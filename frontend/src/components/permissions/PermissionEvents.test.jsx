@@ -1,0 +1,213 @@
+// @vitest-environment jsdom
+import React from "react";
+import { afterEach, describe, it, expect, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import PermissionEvents from "./PermissionEvents";
+
+afterEach(cleanup);
+
+const longQuery = `release notes ${"x".repeat(300)}`;
+const search = {
+  tool_call_id: "c1",
+  tool: "web_search",
+  tool_key: "web_search",
+  args: { query: longQuery },
+  explanation: { key: "web_search", params: { query: longQuery } },
+};
+const calc = {
+  tool_call_id: "c2",
+  tool: "calculator",
+  tool_key: "calculator",
+  args: { expression: "6*7" },
+  explanation: { key: "calculator", params: { expression: "6*7" } },
+};
+const request = (id = "a1", calls = [search, calc]) => ({
+  t: "approval_request",
+  approval_id: id,
+  mode: "ask",
+  calls,
+});
+const decision = (extra) => ({
+  t: "approval_decision",
+  approval_id: "a1",
+  decision: "allowed",
+  by: "user",
+  scope: "once",
+  reason: null,
+  ...extra,
+});
+
+describe("the approval card", () => {
+  it("shows every call whole, with its explanation", () => {
+    render(<PermissionEvents trace={[request()]} pendingApprovalId="a1" onDecide={vi.fn()} />);
+    const card = screen.getByTestId("approval-card");
+    expect(card.getAttribute("data-approval-id")).toBe("a1");
+    expect(card.textContent).toContain("Allow this action?");
+    const calls = screen.getAllByTestId("approval-card-call");
+    expect(calls.map((c) => c.textContent)).toEqual([
+      `web_search\nquery: ${longQuery}`,
+      "calculator\nexpression: 6*7",
+    ]);
+    expect(screen.getAllByTestId("approval-card-explanation")[1].textContent).toBe(
+      "Calculates 6*7."
+    );
+  });
+
+  it.each([
+    ["approval-allow-once", "allow_once"],
+    ["approval-allow-conversation", "allow_conversation"],
+    ["approval-allow-always", "allow_always"],
+    ["approval-refuse", "refuse"],
+  ])("%s answers the whole card with %s", (testId, answer) => {
+    const onDecide = vi.fn();
+    render(<PermissionEvents trace={[request()]} pendingApprovalId="a1" onDecide={onDecide} />);
+    fireEvent.click(screen.getByTestId(testId));
+    expect(onDecide).toHaveBeenCalledWith("a1", answer, null);
+  });
+
+  it("refuses with the reason typed", () => {
+    const onDecide = vi.fn();
+    render(<PermissionEvents trace={[request()]} pendingApprovalId="a1" onDecide={onDecide} />);
+    fireEvent.click(screen.getByTestId("approval-refuse-reason-toggle"));
+    const submit = screen.getByTestId("approval-refuse-reason-submit");
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(screen.getByTestId("approval-refuse-reason-input"), {
+      target: { value: "  keep the copies  " },
+    });
+    fireEvent.click(submit);
+    expect(onDecide).toHaveBeenCalledWith("a1", "refuse", "keep the copies");
+  });
+
+  it("is shown disabled while its answer is on its way, or while its turn streams", () => {
+    const onDecide = vi.fn();
+    const { rerender } = render(
+      <PermissionEvents
+        trace={[request()]}
+        pendingApprovalId="a1"
+        decidingApprovalId="a1"
+        onDecide={onDecide}
+      />
+    );
+    expect(screen.getByTestId("approval-allow-once").disabled).toBe(true);
+    rerender(<PermissionEvents trace={[request()]} streaming onDecide={onDecide} />);
+    fireEvent.click(screen.getByTestId("approval-allow-once"));
+    expect(onDecide).not.toHaveBeenCalled();
+  });
+
+  it("says the last answer could not be sent", () => {
+    render(
+      <PermissionEvents trace={[request()]} pendingApprovalId="a1" failed onDecide={vi.fn()} />
+    );
+    expect(screen.getByRole("alert").textContent).toBe("Your answer could not be sent. Try again.");
+  });
+});
+
+describe("the folded line", () => {
+  const line = () => screen.getByTestId("approval-line");
+
+  it.each([
+    [{ scope: "once" }, "Allowed by you", "allowed", "user", "once"],
+    [{ scope: "conversation" }, "Allowed for this conversation", "allowed", "user", "conversation"],
+    [{ scope: "always" }, "Always allowed", "allowed", "user", "always"],
+    [{ decision: "refused", scope: null }, "Refused by you", "refused", "user", ""],
+    [
+      { decision: "refused", by: "stop", scope: null },
+      "Refused: you stopped the answer",
+      "refused",
+      "stop",
+      "",
+    ],
+    [
+      { decision: "refused", by: "model_change", scope: null },
+      "Refused: the model changed",
+      "refused",
+      "model_change",
+      "",
+    ],
+    [
+      { decision: "refused", by: "mode_change", scope: null },
+      "Refused: the permission mode changed",
+      "refused",
+      "mode_change",
+      "",
+    ],
+    [
+      { decision: "refused", by: "compaction", scope: null },
+      "Refused: the conversation was compacted",
+      "refused",
+      "compaction",
+      "",
+    ],
+    [
+      { decision: "refused", by: "new_message", scope: null },
+      "Refused: a new message was sent",
+      "refused",
+      "new_message",
+      "",
+    ],
+    [
+      { decision: "interrupted", by: "quit", scope: null },
+      "Request interrupted",
+      "interrupted",
+      "quit",
+      "",
+    ],
+  ])("words %o", (extra, label, tone, by, scope) => {
+    render(<PermissionEvents trace={[request(), decision(extra)]} pendingApprovalId={null} />);
+    expect(screen.queryByTestId("approval-card")).toBeNull();
+    expect(line().textContent).toContain(label);
+    expect(line().textContent).toContain("Web search · release notes");
+    expect(line().getAttribute("data-decision")).toBe(tone);
+    expect(line().getAttribute("data-by")).toBe(by);
+    expect(line().getAttribute("data-scope")).toBe(scope);
+  });
+
+  it("says the user's reason under a refusal", () => {
+    render(
+      <PermissionEvents
+        trace={[request(), decision({ decision: "refused", scope: null, reason: "Not now." })]}
+      />
+    );
+    expect(screen.getByTestId("approval-line-reason").textContent).toBe("Your reason: “Not now.”");
+  });
+
+  it("opens to show the calls whole again", () => {
+    render(<PermissionEvents trace={[request(), decision()]} />);
+    expect(screen.queryByTestId("approval-card-call")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getAllByTestId("approval-card-call")[0].textContent).toContain(longQuery);
+  });
+
+  it("shows a request no decision answers, that no longer waits, as interrupted", () => {
+    render(<PermissionEvents trace={[request()]} pendingApprovalId="other" onDecide={vi.fn()} />);
+    expect(screen.queryByTestId("approval-card")).toBeNull();
+    expect(line().getAttribute("data-decision")).toBe("interrupted");
+    expect(line().getAttribute("data-by")).toBe("");
+    expect(line().textContent).toContain("Request interrupted");
+  });
+});
+
+describe("the discreet notes", () => {
+  it.each([
+    ["never_ask", "Ran without asking (Never ask mode)"],
+    ["auto", "Ran without asking (Auto mode)"],
+    ["refused_by_rule", "Refused by a rule"],
+  ])("says %s", (permission, text) => {
+    render(
+      <PermissionEvents
+        trace={[{ t: "tool_call", name: "calculator", args: { expression: "1+1" }, permission }]}
+      />
+    );
+    const note = screen.getByTestId("tool-permission-note");
+    expect(note.getAttribute("data-permission")).toBe(permission);
+    expect(note.textContent).toContain(text);
+    expect(note.textContent).toContain("Calculator · 1+1");
+  });
+
+  it("says nothing of a call the default rules let through", () => {
+    const { container } = render(
+      <PermissionEvents trace={[{ t: "tool_call", name: "calculator", args: {} }]} />
+    );
+    expect(container.textContent).toBe("");
+  });
+});

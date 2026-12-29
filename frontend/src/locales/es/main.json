@@ -81,6 +81,7 @@
     "summaryTitleWithFailures": "{{count}} respuestas han terminado",
     "summaryBodyWithFailures": "Fallidas: {{failed}}. Haz clic para abrir la más reciente.",
     "overlayDescription": "Respuestas sin ver: {{count}}",
-    "arenaTitle": "Arena"
+    "arenaTitle": "Arena",
+    "approvalWaiting": "Erudi espera tu aprobación"
   }
 }

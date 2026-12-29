@@ -43,23 +43,55 @@ const DEFAULT_CONVERSATION_NAME = "New Conversation";
 export const SEARCH_DEBOUNCE_MS = 300;
 // What a row's indicator says of its conversation's turn: an answer is being
 // prepared or written (a pulsing dot), a message waits its turn (a hollow
-// dot), or one ended out of sight and waits to be seen — ready (a solid
+// dot), an answer waits for the user's approval on a permission card (an
+// amber dot), or one ended out of sight and waits to be seen — ready (a solid
 // emerald dot) or failed (a solid red dot), cleared when the conversation is
-// opened or the window comes back to it.
-const TURN_INDICATORS = {
-  waiting: { labelKey: "chat:history.badge.answering", className: "bg-emerald-400 animate-pulse" },
-  "loading-model": {
-    labelKey: "chat:history.badge.answering",
-    className: "bg-emerald-400 animate-pulse",
-  },
-  streaming: {
-    labelKey: "chat:history.badge.answering",
-    className: "bg-emerald-400 animate-pulse",
-  },
-  queued: { labelKey: "chat:history.badge.waiting", className: "border border-emerald-400" },
-  "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
-  "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
+// opened or the window comes back to it. `badge` is the indicator's kind, as
+// the end-to-end suite reads it (`data-badge`).
+const ANSWERING = {
+  badge: "answering",
+  labelKey: "chat:history.badge.answering",
+  className: "bg-emerald-400 animate-pulse",
 };
+const TURN_INDICATORS = {
+  waiting: ANSWERING,
+  "loading-model": ANSWERING,
+  streaming: ANSWERING,
+  queued: {
+    badge: "waiting",
+    labelKey: "chat:history.badge.waiting",
+    className: "border border-emerald-400",
+  },
+  approval: {
+    badge: "approval",
+    labelKey: "chat:history.badge.approval",
+    className: "bg-amber-400",
+  },
+  "done-unseen": {
+    badge: "ready",
+    labelKey: "chat:history.badge.ready",
+    className: "bg-emerald-400",
+  },
+  "error-unseen": {
+    badge: "failed",
+    labelKey: "chat:history.badge.failed",
+    className: "bg-red-400",
+  },
+};
+
+// A row's indicator: the turn store's, which knows best once this session
+// has seen the conversation's card (`approvalKnown`); before that (the app
+// just opened), the history list's `approval_pending` says a card waits.
+export function indicatorFor(entry, conversation) {
+  const status = entry?.status;
+  if (status && status !== "idle") {
+    return TURN_INDICATORS[status] ?? null;
+  }
+  if (!entry?.approvalKnown && conversation?.approval_pending === true) {
+    return TURN_INDICATORS.approval;
+  }
+  return null;
+}
 
 ChatCollapsibleSection.propTypes = {
   title: PropTypes.string.isRequired,
@@ -283,7 +315,7 @@ export default function ChatCollapsibleSection({
       return shown.map((conv) => {
         const isSelected = selectedId === conv.id;
         const isEditing = editingId === conv.id;
-        const indicator = TURN_INDICATORS[turnStatuses.get(String(conv.id))?.status];
+        const indicator = indicatorFor(turnStatuses.get(String(conv.id)), conv);
 
         return (
           <div
@@ -325,12 +357,13 @@ export default function ChatCollapsibleSection({
               <span data-testid="conversation-row-name">{rowName(conv)}</span>
             )}
 
-            {/* An answer is being written for this conversation, or ended
-                unseen (wherever the user is): a small dot, yielding to the
-                action icons on hover or focus. */}
+            {/* An answer is being written for this conversation, waits for
+                the user's approval, or ended unseen (wherever the user is): a
+                small dot, yielding to the action icons on hover or focus. */}
             {indicator && !isEditing && (
               <span
                 role="status"
+                data-badge={indicator.badge}
                 aria-label={t(indicator.labelKey)}
                 className={`absolute right-2 top-1/2 -translate-y-1/2 h-2 w-2 rounded-full group-hover:opacity-0 group-focus-within:opacity-0 ${indicator.className}`}
               />

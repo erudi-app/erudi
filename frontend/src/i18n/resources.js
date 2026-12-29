@@ -18,6 +18,7 @@ import enKnowledgeBase from "../locales/en/knowledgeBase.json";
 import enLanding from "../locales/en/landing.json";
 import enMain from "../locales/en/main.json";
 import enModels from "../locales/en/models.json";
+import enPermissions from "../locales/en/permissions.json";
 import enSettings from "../locales/en/settings.json";
 
 import frArena from "../locales/fr/arena.json";
@@ -30,6 +31,7 @@ import frKnowledgeBase from "../locales/fr/knowledgeBase.json";
 import frLanding from "../locales/fr/landing.json";
 import frMain from "../locales/fr/main.json";
 import frModels from "../locales/fr/models.json";
+import frPermissions from "../locales/fr/permissions.json";
 import frSettings from "../locales/fr/settings.json";
 
 import esArena from "../locales/es/arena.json";
@@ -42,6 +44,7 @@ import esKnowledgeBase from "../locales/es/knowledgeBase.json";
 import esLanding from "../locales/es/landing.json";
 import esMain from "../locales/es/main.json";
 import esModels from "../locales/es/models.json";
+import esPermissions from "../locales/es/permissions.json";
 import esSettings from "../locales/es/settings.json";
 
 import zhArena from "../locales/zh/arena.json";
@@ -54,6 +57,7 @@ import zhKnowledgeBase from "../locales/zh/knowledgeBase.json";
 import zhLanding from "../locales/zh/landing.json";
 import zhMain from "../locales/zh/main.json";
 import zhModels from "../locales/zh/models.json";
+import zhPermissions from "../locales/zh/permissions.json";
 import zhSettings from "../locales/zh/settings.json";
 
 export const NAMESPACES = [
@@ -68,6 +72,7 @@ export const NAMESPACES = [
   "errors",
   "main",
   "diagnostics",
+  "permissions",
 ];
 
 export const DEFAULT_NAMESPACE = "common";
@@ -84,6 +89,7 @@ export const resources = {
     landing: enLanding,
     main: enMain,
     models: enModels,
+    permissions: enPermissions,
     settings: enSettings,
   },
   fr: {
@@ -97,6 +103,7 @@ export const resources = {
     landing: frLanding,
     main: frMain,
     models: frModels,
+    permissions: frPermissions,
     settings: frSettings,
   },
   es: {
@@ -110,6 +117,7 @@ export const resources = {
     landing: esLanding,
     main: esMain,
     models: esModels,
+    permissions: esPermissions,
     settings: esSettings,
   },
   zh: {
@@ -123,6 +131,7 @@ export const resources = {
     landing: zhLanding,
     main: zhMain,
     models: zhModels,
+    permissions: zhPermissions,
     settings: zhSettings,
   },
 };

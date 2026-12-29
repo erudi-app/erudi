@@ -73,6 +73,10 @@ function QuestionInputBody({
   // The square's tooltip: the Arena's says "the answers".
   stopLabel,
   disabled = false,
+  // Why sending waits (a permission card waits for the user's answer): the
+  // text stays editable and the commands run, but no message goes out; the
+  // send button is disabled and its tooltip says this. Stop stays beside it.
+  sendBlockedReason = null,
   // The "+" menu follows the composer unless the page says otherwise: a
   // conversation without a usable model keeps it, for its commands.
   plusMenuDisabled = disabled,
@@ -170,7 +174,11 @@ function QuestionInputBody({
 
   const stopMode = answering && typeof onStop === "function";
   const effectiveStopLabel = stopLabel ?? t("chat:composer.stop");
-  const canSend = !disabled && (value.trim() !== "" || images.length > 0 || attachments.length > 0);
+  const canSend =
+    !disabled &&
+    !sendBlockedReason &&
+    (value.trim() !== "" || images.length > 0 || attachments.length > 0);
+  const sendBlockedId = useId();
 
   // Clipboard images have no source path, so persist their bytes to a real file
   // and use that path; otherwise they'd be stored as a bare [image] placeholder
@@ -413,6 +421,10 @@ function QuestionInputBody({
       onUnavailableCommand?.(unavailable);
       updateValue("");
       setDismissedFor(null);
+      return;
+    }
+    // Nothing goes out while sending waits; what is typed stays.
+    if (sendBlockedReason) {
       return;
     }
     // The caps bind a send, wherever the content came from (a restore adds
@@ -775,9 +787,10 @@ function QuestionInputBody({
         />
 
         <div className="pr-0 md:pr-2 flex items-center">
-          {stopMode ? (
-            // While this conversation answers, the one button stops it and
-            // keeps the partial answer; Enter still sends (and queues).
+          {stopMode && (
+            // While this conversation answers (or a card waits), this button
+            // stops it and keeps the partial answer; Enter still sends (and
+            // queues), unless sending waits.
             <button
               onClick={onStop}
               data-testid="composer-stop"
@@ -787,20 +800,34 @@ function QuestionInputBody({
             >
               <Square className="w-5 h-5" fill="currentColor" />
             </button>
-          ) : (
-            <button
-              onClick={handleSend}
-              data-testid="composer-send"
-              disabled={!canSend}
-              className={[
-                "inline-flex items-center justify-center",
-                "p-2",
-                "text-white/70 hover:text-white disabled:opacity-50 transition",
-              ].join(" ")}
-              aria-label={t("common:actions.send")}
-            >
-              <ArrowRight className="w-6 h-6" />
-            </button>
+          )}
+          {(!stopMode || sendBlockedReason) && (
+            <span className="group/send relative inline-flex">
+              <button
+                onClick={handleSend}
+                data-testid="composer-send"
+                disabled={!canSend}
+                aria-describedby={sendBlockedReason ? sendBlockedId : undefined}
+                className={[
+                  "inline-flex items-center justify-center",
+                  "p-2",
+                  "text-white/70 hover:text-white disabled:opacity-50 transition",
+                ].join(" ")}
+                aria-label={t("common:actions.send")}
+              >
+                <ArrowRight className="w-6 h-6" />
+              </button>
+              {sendBlockedReason && (
+                <span
+                  id={sendBlockedId}
+                  role="tooltip"
+                  data-testid="composer-send-blocked"
+                  className="pointer-events-none absolute bottom-full right-0 mb-2 w-max max-w-[16rem] rounded-lg border border-amber-400/30 bg-[#1a1a1a] px-3 py-2 text-xs text-amber-100 opacity-0 shadow-xl transition-opacity group-hover/send:opacity-100"
+                >
+                  {sendBlockedReason}
+                </span>
+              )}
+            </span>
           )}
         </div>
       </div>
@@ -824,6 +851,7 @@ const questionInputPropTypes = {
   answering: PropTypes.bool,
   stopLabel: PropTypes.string,
   disabled: PropTypes.bool,
+  sendBlockedReason: PropTypes.string,
   plusMenuDisabled: PropTypes.bool,
   plusMenuHidden: PropTypes.arrayOf(PropTypes.string),
   plusMenuPlacement: PropTypes.oneOf(["above", "below"]),

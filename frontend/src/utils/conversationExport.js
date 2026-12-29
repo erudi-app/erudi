@@ -6,6 +6,8 @@ import { responseError } from "./apiErrors";
 import { buildConversationMarkdown } from "./conversationMarkdown";
 import { withCuratedTurn } from "./curatedTurns";
 import { splitInterruptedAnswer } from "./interruptedAnswer";
+import { exportedApprovalLine, isWaitingForApproval } from "./permissions";
+import { permissionItemsOf } from "./traceEvents";
 
 // The renderer's half of "Export as Markdown" (#430), shared by the history row
 // and a conversation's /export (typed, or from the composer's "+" menu). It
@@ -26,10 +28,18 @@ export function exportLabels(conversation, t) {
     created: date ? t("chat:export.created", { date }) : "",
     compaction: (count) =>
       count > 0 ? t("chat:export.compaction", { count }) : t("chat:export.compactionNoCount"),
-    // An answer as the conversation shows it: its notes (#764) and its
-    // curated line (#690) in the interface language, and an interrupted
-    // answer's label in place of its stored line.
-    answer: (content, trace) => exportedAnswer(content, trace, t),
+    // An answer as the conversation shows it: its permission requests (one
+    // line each, how they were answered), its notes (#764) and its curated
+    // line (#690) in the interface language, and an interrupted answer's
+    // label in place of its stored line; an answer paused on a card has no
+    // text of its own.
+    answer: (content, trace) => {
+      const approvals = permissionItemsOf(trace)
+        .filter((item) => item.kind === "approval")
+        .map((item) => `*${exportedApprovalLine(item.request, item.decision)}*`);
+      const text = isWaitingForApproval(content) ? "" : exportedAnswer(content, trace, t);
+      return [...approvals, text].filter(Boolean).join("\n\n");
+    },
   };
 }
 

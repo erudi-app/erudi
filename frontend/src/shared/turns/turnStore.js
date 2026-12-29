@@ -17,7 +17,8 @@ import {
   getImagePaths,
 } from "../../utils/messageContent";
 import { withoutPastedImageFiles } from "../../utils/pastedImagePaths";
-import { errorTurnTrace } from "../../utils/traceEvents";
+import { errorTurnTrace, openApprovalRequest } from "../../utils/traceEvents";
+import { APPROVAL_NOT_PENDING } from "../../utils/permissions";
 import i18n from "../../i18n";
 import { composerContentOf, queueRestore } from "../composerDrafts";
 import { readMessageRecord } from "../../utils/messageRecord";
@@ -83,6 +84,10 @@ let backendGate = null;
 // conversation id (`{ turnId, error }`), until the new backend is ready and
 // says whether it saved them (`verifyRestartCut`).
 const restartCuts = new Map();
+// Counts the changes of the conversations' waiting cards: a read of the
+// backend that started before a change says nothing about it
+// (`approvalReadMark`).
+let approvalChanges = 0;
 
 const EMPTY_SNAPSHOT = Object.freeze({
   status: "idle",
@@ -99,6 +104,9 @@ const EMPTY_SNAPSHOT = Object.freeze({
   hidden: null,
   endedSeq: 0,
   queueNotice: null,
+  pendingApproval: null,
+  deciding: null,
+  approvalFailed: false,
 });
 
 // A v4 UUID for `client_turn_id` (the backend validates the format): through
@@ -177,6 +185,23 @@ function ensureRecord(id) {
       withdrawn: new Map(),
       // The hand-backs of this conversation in flight, chained in order.
       handBacks: null,
+      // The card this conversation's answer paused on (backend contract:
+      // `{approval_id, assistant_message_id, mode, calls}`), until it is
+      // answered, stopped, or refused by the backend. `approvalKnown` once
+      // this session knows the conversation's state (a paused turn, a read of
+      // the conversation): the sidebar trusts the store over the history
+      // list from then on.
+      pendingApproval: null,
+      approvalKnown: false,
+      // While a card waits, and until the answer it resumes ends, this
+      // conversation's queued messages hold here (no slot is taken).
+      approvalHold: null,
+      // The card whose answer is on its way (its id), the resume item that
+      // carries it, and whether the last answer could not be sent.
+      deciding: null,
+      resumeItem: null,
+      approvalFailed: false,
+      approvalMark: 0,
     };
     records.set(key, record);
   }
@@ -191,6 +216,10 @@ const statusOf = (record, view) => {
       return "streaming";
     }
     return view.reloading || view.compacting ? "loading-model" : "waiting";
+  }
+  // An answer paused on a card: nothing runs until the user answers it.
+  if (record.pendingApproval) {
+    return "approval";
   }
   if (record.queue.length > 0) {
     return "queued";
@@ -275,8 +304,11 @@ function buildSnapshot(record) {
           firstReply: live.firstReply && !view.firstEventSeen,
           userMessageId: view.userMessageId,
           regenerate: Boolean(live.item.regenerate),
-          // An edit or a regenerate: Stop is its way out, never a take-back.
-          rewrite: isRewrite(live.item),
+          // An edit, a regenerate or a card's answer: Stop is its way out,
+          // never a take-back.
+          rewrite: isRewrite(live.item) || Boolean(live.item.resume),
+          // A card's answer resuming a paused answer: the row it continues.
+          resume: resumeView(live.item),
           // The queued messages that slipped into this answer (`user_injected`),
           // shown between its question and its answer.
           injected: live.injected.map(injectedView),
@@ -303,7 +335,44 @@ function buildSnapshot(record) {
     hidden: record.hidden,
     endedSeq: record.endedSeq,
     queueNotice: record.queueNotice,
+    pendingApproval: record.pendingApproval,
+    deciding: record.deciding,
+    approvalFailed: record.approvalFailed,
   };
+}
+
+// What the page needs of a card's answer to show it in place of the paused
+// answer: the card, the row it continues and that row's trace before it.
+function resumeView(item) {
+  if (!item.resume) {
+    return null;
+  }
+  const { approvalId, assistantMessageId, priorTrace } = item.resume;
+  return { approvalId, assistantMessageId, priorTrace };
+}
+
+// The gate this conversation's queued messages wait on while a card waits.
+function closeApprovalHold(record) {
+  if (!record.approvalHold) {
+    let open;
+    const promise = new Promise((resolve) => {
+      open = resolve;
+    });
+    record.approvalHold = { promise, open };
+  }
+}
+
+// A change of this conversation's waiting card, newer than any read in flight.
+function touchApproval(record) {
+  approvalChanges += 1;
+  record.approvalMark = approvalChanges;
+}
+
+function openApprovalHold(record) {
+  if (record.approvalHold) {
+    record.approvalHold.open();
+    record.approvalHold = null;
+  }
 }
 
 const sayQueue = (record, kind) => {
@@ -702,7 +771,12 @@ function returnQueueToComposer(record) {
 }
 
 const sameStatusEntry = (a, b) =>
-  a && b && a.status === b.status && a.queued === b.queued && a.titleDraft === b.titleDraft;
+  a &&
+  b &&
+  a.status === b.status &&
+  a.queued === b.queued &&
+  a.titleDraft === b.titleDraft &&
+  a.approvalKnown === b.approvalKnown;
 
 function publish(id) {
   const key = String(id);
@@ -722,6 +796,7 @@ function publish(id) {
     status: snapshot.status,
     queued: record.queue.length,
     titleDraft: record.titleDraft,
+    approvalKnown: record.approvalKnown,
   };
   if (!sameStatusEntry(statusesCache.get(key), entry)) {
     statusesCache = new Map(statusesCache);
@@ -980,9 +1055,9 @@ async function runTurn(record, item) {
       await record.flusher();
     }
 
-    // An edit or a regenerate rewrites a conversation that has messages:
-    // never a first exchange, never titled.
-    if (!isRewrite(item)) {
+    // An edit or a regenerate rewrites a conversation that has messages, and
+    // a card's answer resumes one: never a first exchange, never titled.
+    if (!isRewrite(item) && !item.resume) {
       // The preparation (the first-turn probe and the title) answers to its
       // own signal: Stop during it abandons the title but still sends the
       // message, so the question is persisted and carries the interrupted
@@ -1009,43 +1084,49 @@ async function runTurn(record, item) {
       }
     }
 
-    const res = await request(`${API_BASE_URL}/conversations/${id}/query`, {
+    // A card's answer is a turn of its own route, read like /query.
+    const url = item.resume
+      ? `${API_BASE_URL}/conversations/${id}/approvals/${encodeURIComponent(item.resume.approvalId)}`
+      : `${API_BASE_URL}/conversations/${id}/query`;
+    const res = await request(url, {
       method: "POST",
       signal: controller.signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
-        item.regenerate
-          ? {
-              // The backend rebuilds the question from its stored row: the
-              // request carries no question, images or attachments, and a
-              // regenerate is never mirrored to the backend's queue.
-              regenerate: true,
-              regenerate_user_message_id: item.regenerate.userMessageId,
-              client_turn_id: item.turnId,
-            }
-          : item.edit
+        item.resume
+          ? { decision: item.resume.answer, reason: item.resume.reason }
+          : item.regenerate
             ? {
-                // The edited message's new content, sent like a message
-                // (never mirrored), in place of the message it names.
-                edit_of_message_id: item.edit.userMessageId,
-                question: item.question,
-                images: item.images,
-                image_paths: item.imagePaths,
-                attachments: item.attachmentPaths,
+                // The backend rebuilds the question from its stored row: the
+                // request carries no question, images or attachments, and a
+                // regenerate is never mirrored to the backend's queue.
+                regenerate: true,
+                regenerate_user_message_id: item.regenerate.userMessageId,
                 client_turn_id: item.turnId,
               }
-            : {
-                question: item.question,
-                images: item.images,
-                image_paths: item.imagePaths,
-                attachments: item.attachmentPaths,
-                // The turn's id on this side (backend contract): the `turn`
-                // event echoes it with the persisted user row's id.
-                client_turn_id: item.turnId,
-                // The mirror row this message leaves, deleted with the
-                // question's write (absent for a message never mirrored).
-                queue_id: item.persisted ? item.queueId : undefined,
-              }
+            : item.edit
+              ? {
+                  // The edited message's new content, sent like a message
+                  // (never mirrored), in place of the message it names.
+                  edit_of_message_id: item.edit.userMessageId,
+                  question: item.question,
+                  images: item.images,
+                  image_paths: item.imagePaths,
+                  attachments: item.attachmentPaths,
+                  client_turn_id: item.turnId,
+                }
+              : {
+                  question: item.question,
+                  images: item.images,
+                  image_paths: item.imagePaths,
+                  attachments: item.attachmentPaths,
+                  // The turn's id on this side (backend contract): the `turn`
+                  // event echoes it with the persisted user row's id.
+                  client_turn_id: item.turnId,
+                  // The mirror row this message leaves, deleted with the
+                  // question's write (absent for a message never mirrored).
+                  queue_id: item.persisted ? item.queueId : undefined,
+                }
       ),
     });
     const refusal = res.ok ? null : await refusalReason(res);
@@ -1138,6 +1219,20 @@ async function runTurn(record, item) {
           paint.now();
         }
       }
+    } else if (item.resume) {
+      // The card's answer went nowhere: nothing was written. Already answered
+      // (a second click, another window): the conversation is read again,
+      // nothing is said. Any other failure brings the card back, with a word.
+      live.persistedNothing = true;
+      if (refusal === APPROVAL_NOT_PENDING) {
+        log.info(
+          `Permission request ${item.resume.approvalId} of conversation ${id} was already answered`
+        );
+        live.approvalGone = true;
+      } else {
+        log.error("Server error while answering a permission request", { status: res.status });
+        live.approvalFailed = true;
+      }
     } else if (isRewrite(item)) {
       // Refused by the pre-check (409 with a reason) or failed outright: the
       // backend rewrote nothing either way.
@@ -1173,6 +1268,11 @@ async function runTurn(record, item) {
   } catch (error) {
     if (leftByUser()) {
       log.info(`Message to conversation ${id} abandoned: the user left or deleted it`);
+    } else if (item.resume && !live.streamed) {
+      // The answer never reached the backend: the card comes back.
+      log.error("Failed to send the answer to a permission request", error);
+      live.persistedNothing = true;
+      live.approvalFailed = true;
     } else if (isRewrite(item) && !live.streamed) {
       // The request never got an answer: nothing was rewritten.
       log.error(`Failed to send the ${rewriteKind(item).toLowerCase()}`, error);
@@ -1204,6 +1304,8 @@ function finalizeTurn(record, item, aborted) {
     queueItemGone,
     restartCut,
     injected,
+    approvalGone,
+    approvalFailed,
   } = record.live;
   const final = acc.finalView();
   // The turn ended before the backend named its question (refused, taken
@@ -1241,6 +1343,34 @@ function finalizeTurn(record, item, aborted) {
     publish(record.id);
     return;
   }
+  if (item.resume) {
+    if (record.deciding === item.resume.approvalId) {
+      record.deciding = null;
+    }
+    if (record.resumeItem === item) {
+      record.resumeItem = null;
+    }
+  }
+  if (approvalFailed && !record.dropped) {
+    // The card's answer never reached the backend: the card is answerable
+    // again, and says the answer could not be sent.
+    record.pendingApproval = item.resume.pending;
+    record.approvalFailed = true;
+    touchApproval(record);
+    publish(record.id);
+    return;
+  }
+  if (approvalGone && !record.dropped) {
+    // The card was answered elsewhere: the page reads the conversation again
+    // (its rows and whether another card waits), and the held messages go.
+    record.pendingApproval = null;
+    record.approvalKnown = false;
+    openApprovalHold(record);
+    touchApproval(record);
+    record.endedSeq += 1;
+    publish(record.id);
+    return;
+  }
   // A failed answer stops the queue (never the user's own stop): this
   // conversation's queued messages come back into its composer, and when
   // the model itself cannot run, every conversation's do — the next message
@@ -1259,6 +1389,7 @@ function finalizeTurn(record, item, aborted) {
     final.sawError &&
     final.userMessageId === null &&
     !isRewrite(item) &&
+    !item.resume &&
     !queueItemGone &&
     !aborted &&
     !record.dropped;
@@ -1340,7 +1471,34 @@ function finalizeTurn(record, item, aborted) {
     // The backend persisted nothing at all (a refusal before the stream):
     // the page releases this settled turn at the first refetch.
     transient: Boolean(persistedNothing),
+    // A card's answer: the paused row it continued.
+    resume: resumeView(item),
   };
+  // The answer paused on a card (`approval_request`, then `done`): the
+  // conversation waits for the user. Its queued messages hold until the card
+  // is answered and that answer has ended. A card's answer that ended any
+  // other way (answered, failed, stopped) leaves nothing waiting.
+  const paused =
+    final.sawDone && !final.sawError && !aborted && !stopRequested
+      ? openApprovalRequest(final.trace)
+      : null;
+  if (paused) {
+    record.pendingApproval = {
+      approval_id: paused.approval_id,
+      assistant_message_id: final.assistantMessageId,
+      mode: paused.mode ?? null,
+      calls: Array.isArray(paused.calls) ? paused.calls : [],
+    };
+    record.approvalKnown = true;
+    record.approvalFailed = false;
+    closeApprovalHold(record);
+    touchApproval(record);
+  } else if (item.resume) {
+    record.pendingApproval = null;
+    record.approvalKnown = true;
+    openApprovalHold(record);
+    touchApproval(record);
+  }
   if (restartCut) {
     restartCuts.set(record.id, { turnId, error: restartCut });
   }
@@ -1358,7 +1516,8 @@ function finalizeTurn(record, item, aborted) {
   // hidden window): the sidebar says so until the conversation is viewed. A
   // turn the user aborted is not an unseen answer.
   const seen = viewing === record.id && !(typeof document !== "undefined" && document.hidden);
-  record.unseen = seen || aborted ? null : final.sawError ? "error" : "done";
+  // A paused answer is not an answer: its conversation says it waits instead.
+  record.unseen = seen || aborted || paused ? null : final.sawError ? "error" : "done";
   publish(record.id);
   // Announced at every end that is not the user's doing: an answer, or a
   // failure (a red dot) — including a turn refused before its stream or lost
@@ -1371,7 +1530,7 @@ function finalizeTurn(record, item, aborted) {
     // After the publication: a listener reads the statuses this end set.
     announceEnd({
       id: record.id,
-      outcome: final.sawError ? "failed" : "answered",
+      outcome: paused ? "approval" : final.sawError ? "failed" : "answered",
       content: final.content,
       queued: record.queue.length,
       titleDraft: record.titleDraft,
@@ -1398,7 +1557,20 @@ async function dispatch(record, item) {
   if (settling) {
     await settling;
   }
-  const release = await requestSlot("chat", record.id);
+  // While a card waits in this conversation, its queued messages hold here,
+  // without the slot (another conversation may answer meanwhile); the card's
+  // own answer never holds.
+  let release;
+  for (;;) {
+    while (record.approvalHold && !item.resume && !item.cancelled && !record.dropped) {
+      await record.approvalHold.promise;
+    }
+    release = await requestSlot("chat", record.id);
+    if (!record.approvalHold || item.resume || item.cancelled || record.dropped) {
+      break;
+    }
+    release();
+  }
   // A DELETE is in flight for this conversation: the item keeps its place in
   // the queue (the delete may fail) but posts nothing meanwhile, and the slot
   // waits with it — the backend is busy deleting anyway.
@@ -1431,6 +1603,13 @@ async function dispatch(record, item) {
   if (record.maxKnownRowId !== undefined && record.maxKnownRowId !== null) {
     item.baselineRowId = Math.max(item.baselineRowId ?? 0, record.maxKnownRowId);
   }
+  if (item.resume) {
+    // The card is answered from here on; kept on the item, it comes back if
+    // the answer cannot be sent.
+    item.resume.pending = record.pendingApproval;
+    record.pendingApproval = null;
+    record.approvalFailed = false;
+  }
   record.live = {
     item,
     turnId: item.turnId,
@@ -1449,6 +1628,10 @@ async function dispatch(record, item) {
     restartCut: null,
     // The queued messages that slipped into this answer (`user_injected`).
     injected: [],
+    // A card's answer the backend refused as already answered, or that
+    // never reached it.
+    approvalGone: false,
+    approvalFailed: false,
   };
   const { prep, controller: turnController } = record.live;
   turnController.signal.addEventListener("abort", () => prep.abort());
@@ -1508,7 +1691,8 @@ export function send(
     record.live ||
     record.queue.length > 0 ||
     record.retractGate ||
-    record.deleteGate
+    record.deleteGate ||
+    record.approvalHold
   ) {
     placement = "queuedHere";
   } else if (backendGate || whenQueueSettled()) {
@@ -1687,6 +1871,176 @@ export function stop(id) {
   // saved, and the title is never stored.
   live.stopRequested = true;
   live.prep.abort();
+}
+
+/**
+ * Answers the card this conversation's answer paused on: `answer` one of
+ * "allow_once", "allow_conversation", "allow_always", "refuse" (with the
+ * user's `reason`, for the model, or null). The answer is a turn of the
+ * conversation like a message (`POST .../approvals/{approval_id}`, read like
+ * /query): it takes the engine slot, its stream continues the paused answer
+ * (`priorTrace`, that row's trace, shows above what streams), Stop stops it,
+ * and its end is announced. A card already answered elsewhere (409) reads the
+ * conversation again and says nothing; an answer that cannot be sent brings
+ * the card back (`approvalFailed`). Returns false when `approvalId` is not
+ * the waiting card, or an answer to it is already on its way.
+ */
+export function answerApproval(id, { approvalId, answer, reason = null, priorTrace = [] } = {}) {
+  const record = records.get(String(id));
+  const pending = record?.pendingApproval;
+  if (!pending || pending.approval_id !== approvalId || record.deciding !== null) {
+    return false;
+  }
+  record.dropped = false;
+  record.deciding = approvalId;
+  record.approvalFailed = false;
+  const item = {
+    turnId: newTurnId(),
+    question: "",
+    images: [],
+    imagePaths: [],
+    attachmentPaths: [],
+    attachmentNames: [],
+    baselineRowId: null,
+    resume: {
+      approvalId,
+      answer,
+      reason: reason || null,
+      assistantMessageId: pending.assistant_message_id ?? null,
+      priorTrace: Array.isArray(priorTrace) ? priorTrace : [],
+    },
+    cancelled: false,
+  };
+  record.resumeItem = item;
+  touchApproval(record);
+  publish(record.id);
+  dispatch(record, item);
+  return true;
+}
+
+/**
+ * Stop while a card waits: the card is refused (`POST .../approvals/{id}/stop`)
+ * and the conversation is read again (its answer then reads as interrupted).
+ * An answer to it still waiting for the engine is not sent. A card already
+ * answered (409) ends the same way. Resolves whether the card is gone.
+ */
+export async function stopApproval(id) {
+  const record = records.get(String(id));
+  const pending = record?.pendingApproval;
+  if (!pending) {
+    return false;
+  }
+  const approvalId = pending.approval_id;
+  if (record.resumeItem) {
+    record.resumeItem.cancelled = true;
+    record.resumeItem = null;
+  }
+  record.deciding = approvalId;
+  record.approvalFailed = false;
+  touchApproval(record);
+  publish(record.id);
+  const failed = () => {
+    record.deciding = null;
+    record.approvalFailed = true;
+    publish(record.id);
+    return false;
+  };
+  try {
+    const res = await request(
+      `${API_BASE_URL}/conversations/${record.id}/approvals/${encodeURIComponent(approvalId)}/stop`,
+      { method: "POST" }
+    );
+    if (!res.ok) {
+      if ((await refusalReason(res)) !== APPROVAL_NOT_PENDING) {
+        log.error(`Could not stop permission request ${approvalId}`, { status: res.status });
+        return failed();
+      }
+      log.info(
+        `Permission request ${approvalId} of conversation ${record.id} was already answered`
+      );
+    }
+  } catch {
+    // tracedFetch recorded the request that got no answer; the card stays.
+    return failed();
+  }
+  if (record.pendingApproval?.approval_id === approvalId) {
+    record.pendingApproval = null;
+  }
+  record.deciding = null;
+  record.approvalKnown = true;
+  openApprovalHold(record);
+  touchApproval(record);
+  record.endedSeq += 1;
+  publish(record.id);
+  return true;
+}
+
+/** Where the cards' changes stand: taken before a read of the backend, and
+ * handed back with what it read (`setPendingApproval`, `syncApprovalsFromList`). */
+export function approvalReadMark() {
+  return approvalChanges;
+}
+
+const pendingOf = (pending) =>
+  pending && typeof pending.approval_id === "string"
+    ? {
+        approval_id: pending.approval_id,
+        assistant_message_id: pending.assistant_message_id ?? null,
+        mode: pending.mode ?? null,
+        calls: Array.isArray(pending.calls) ? pending.calls : [],
+      }
+    : null;
+
+// Whether a read that started at `since` may change this conversation's
+// card: never while a turn of it runs or an answer to the card waits to go
+// out, never when the card changed after the read began.
+const readMayChange = (record, since) =>
+  !record.live && !record.resumeItem && (since === undefined || record.approvalMark <= since);
+
+/**
+ * What `GET /conversations/{id}` says of its waiting card (`pending_approval`,
+ * null for none), read since `since` (`approvalReadMark()` before the read).
+ */
+export function setPendingApproval(id, pending, { since } = {}) {
+  const record = ensureRecord(id);
+  if (!readMayChange(record, since)) {
+    return;
+  }
+  const next = pendingOf(pending);
+  record.approvalKnown = true;
+  if (next) {
+    if (record.pendingApproval?.approval_id !== next.approval_id) {
+      record.pendingApproval = next;
+      record.approvalFailed = false;
+    }
+    closeApprovalHold(record);
+  } else {
+    record.pendingApproval = null;
+    record.approvalFailed = false;
+    openApprovalHold(record);
+  }
+  publish(record.id);
+}
+
+/**
+ * The history list says which conversations wait for an approval
+ * (`approval_pending`): a card this session still holds that the backend no
+ * longer has (refused by a model change, a compaction, another window) goes.
+ */
+export function syncApprovalsFromList(conversations, { since } = {}) {
+  for (const conversation of Array.isArray(conversations) ? conversations : []) {
+    if (conversation?.approval_pending !== false) {
+      continue;
+    }
+    const record = records.get(String(conversation.id));
+    if (!record || !record.pendingApproval || !readMayChange(record, since)) {
+      continue;
+    }
+    record.pendingApproval = null;
+    record.approvalFailed = false;
+    openApprovalHold(record);
+    publish(record.id);
+  }
 }
 
 /**
@@ -2142,6 +2496,10 @@ export function dropConversation(id) {
   // releases the slot.
   record.deleteGate?.open();
   record.deleteGate = null;
+  if (record.resumeItem) {
+    record.resumeItem.cancelled = true;
+  }
+  openApprovalHold(record);
   records.delete(record.id);
   publish(record.id);
 }
@@ -2263,10 +2621,11 @@ export function viewedConversation() {
 }
 
 /**
- * Hears every answer that ended on its own — answered or failed, never one
- * the user stopped or took back, one refused before it ran or lost before its
- * question was written, nor one of a conversation deleted or left: `{id, outcome:
- * "answered"|"failed", content, queued, titleDraft}`, `queued` the messages
+ * Hears every answer that ended on its own — answered, failed, or paused on a
+ * card that waits for the user ("approval"), never one the user stopped or
+ * took back, one refused before it ran or lost before its question was
+ * written, nor one of a conversation deleted or left: `{id, outcome:
+ * "answered"|"failed"|"approval", content, queued, titleDraft}`, `queued` the messages
  * still waiting in that conversation. Called after the statuses changed.
  * Returns the unsubscribe function.
  */
@@ -2360,6 +2719,11 @@ export function resetTurnStore() {
     record.live?.controller.abort();
     record.deleteGate?.open();
     record.deleteGate = null;
+    if (record.resumeItem) {
+      record.resumeItem.cancelled = true;
+    }
+    record.approvalHold?.open();
+    record.approvalHold = null;
   }
   records.clear();
   snapshots.clear();
@@ -2380,6 +2744,7 @@ export function resetTurnStore() {
   deleteTimeout = DELETE_TIMEOUT_MS;
   replayGiveUp = REPLAY_GIVE_UP_MS;
   restartCuts.clear();
+  approvalChanges = 0;
   backendGate?.open();
   backendGate = null;
   injectedFetcher = null;

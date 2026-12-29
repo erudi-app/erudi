@@ -1,0 +1,107 @@
+{
+  "modes": {
+    "ask": {
+      "label": "Ask",
+      "description": "The rules below apply; what they do not cover asks for your approval."
+    },
+    "auto": {
+      "label": "Auto",
+      "description": "What is set to “Ask” runs without asking you when the action only touches files the agent created in this conversation or files you named; otherwise, Erudi asks you."
+    },
+    "never_ask": {
+      "label": "Never ask",
+      "description": "Every action runs without asking you, deletions included. The refusals you set still apply."
+    }
+  },
+  "decisions": {
+    "allow": "Allow",
+    "ask": "Ask",
+    "refuse": "Refuse"
+  },
+  "groups": {
+    "files": "Files (shell)",
+    "search": "Search and memory",
+    "memory": "Memory",
+    "mcp": "MCP",
+    "other": "Other tools"
+  },
+  "tools": {
+    "web_search": {
+      "label": "Web search",
+      "hint": "search the internet"
+    },
+    "knowledge_base": {
+      "label": "Knowledge Base",
+      "hint": "search an assistant's documents"
+    },
+    "calculator": {
+      "label": "Calculator",
+      "hint": "do a calculation"
+    }
+  },
+  "explain": {
+    "web_search": "Searches the web for “{{query}}”: the query leaves this computer.",
+    "knowledge_base": "Searches the assistant's documents for “{{query}}”.",
+    "calculator": "Calculates {{expression}}.",
+    "generic": "Uses the tool “{{tool}}” with the arguments above."
+  },
+  "card": {
+    "title": "Allow this action?",
+    "refuseWithReason": "Refuse and say why…",
+    "reasonLabel": "Why you refuse",
+    "reasonPlaceholder": "The model reads your reason.",
+    "sendReason": "Refuse with this reason",
+    "refuse": "Refuse",
+    "allowAlways": "Always allow",
+    "allowConversation": "In this conversation",
+    "allowOnce": "Allow once",
+    "failed": "Your answer could not be sent. Try again."
+  },
+  "line": {
+    "allowedByYou": "Allowed by you",
+    "allowedConversation": "Allowed for this conversation",
+    "allowedAlways": "Always allowed",
+    "refusedByYou": "Refused by you",
+    "reason": "Your reason: “{{reason}}”",
+    "refusedStop": "Refused: you stopped the answer",
+    "refusedModelChange": "Refused: the model changed",
+    "refusedModeChange": "Refused: the permission mode changed",
+    "refusedCompaction": "Refused: the conversation was compacted",
+    "refusedNewMessage": "Refused: a new message was sent",
+    "interrupted": "Request interrupted",
+    "interruptedHint": "Erudi was closed while it waited for your answer.",
+    "show": "Show the call",
+    "hide": "Hide the call"
+  },
+  "notes": {
+    "never_ask": "Ran without asking (Never ask mode)",
+    "auto": "Ran without asking (Auto mode)",
+    "refused_by_rule": "Refused by a rule"
+  },
+  "settings": {
+    "title": "Agent permissions",
+    "description": "What the agent may do without asking you, for all its tools. A conversation can change these rules for itself, in its settings.",
+    "modeLabel": "Permission mode",
+    "rulesLabel": "Rules per tool",
+    "loadFailed": "The permissions could not be read.",
+    "saveFailed": "The change could not be saved."
+  },
+  "conversation": {
+    "title": "Permissions",
+    "help": "The permission mode of this conversation, and the rules set for it alone. They win over the rules of the Settings.",
+    "modeLabel": "Mode",
+    "rulesTitle": "Rules set in this conversation",
+    "noRules": "No rule of this conversation's own.",
+    "remove": "Remove",
+    "removeLabel": "Remove the rule for {{tool}}",
+    "allRules": "All the rules in Settings",
+    "loadFailed": "The permissions of this conversation could not be read.",
+    "saveFailed": "The change could not be saved."
+  },
+  "window": {
+    "title": "Permissions of this conversation"
+  },
+  "export": {
+    "requested": "Permission asked: {{call}}"
+  }
+}

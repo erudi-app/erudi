@@ -115,9 +115,14 @@ export function createTurnAccumulator({ conversationId } = {}) {
           trace.push({ t: "notice", ...evt.notice });
         }
         break;
+      // A request for the user's approval (the turn pauses on it: `done`
+      // follows) and the decision that answered one join the trace like the
+      // strip's events: the card and its folded line render from it.
       case "thinking":
       case "tool_call":
       case "tool_result":
+      case "approval_request":
+      case "approval_decision":
         reloading = false;
         compacting = false;
         trace.push(evt);

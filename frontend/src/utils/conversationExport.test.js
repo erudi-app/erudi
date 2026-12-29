@@ -128,4 +128,48 @@ describe("exportLabels", () => {
       "*Ce modèle ne prend pas en charge les images : votre image a été ignorée.*\n\n*Réponse interrompue*"
     );
   });
+
+  it("writes one line per permission request, how it was answered, in the interface language", async () => {
+    await i18n.changeLanguage("fr");
+    const call = { tool: "web_search", tool_key: "web_search", args: { query: "météo" } };
+    const trace = [
+      { t: "approval_request", approval_id: "a1", mode: "ask", calls: [call] },
+      {
+        t: "approval_decision",
+        approval_id: "a1",
+        decision: "refused",
+        by: "user",
+        scope: null,
+        reason: "Pas maintenant.",
+      },
+      { t: "approval_request", approval_id: "a2", mode: "ask", calls: [call] },
+      {
+        t: "approval_decision",
+        approval_id: "a2",
+        decision: "allowed",
+        by: "user",
+        scope: "conversation",
+        reason: null,
+      },
+    ];
+
+    const answer = exportLabels(conversation, i18n.t).answer("Il fait beau.", trace);
+
+    expect(answer).toBe(
+      "*Refusée par vous · Recherche web · météo Votre raison : « Pas maintenant. »*\n\n" +
+        "*Autorisée pour cette conversation · Recherche web · météo*\n\nIl fait beau."
+    );
+  });
+
+  it("writes an answer paused on a card as its request alone, never the stored line", () => {
+    const call = { tool: "calculator", tool_key: "calculator", args: { expression: "2+2" } };
+    const trace = [{ t: "approval_request", approval_id: "a1", mode: "ask", calls: [call] }];
+
+    const answer = exportLabels(conversation, tr).answer(
+      "[Waiting for the user's approval.]",
+      trace
+    );
+
+    expect(answer).toBe("*Permission asked: Calculator · 2+2*");
+  });
 });

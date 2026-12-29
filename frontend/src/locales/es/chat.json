@@ -20,7 +20,8 @@
       "answering": "Respondiendo",
       "ready": "Respuesta lista",
       "failed": "La respuesta ha fallado",
-      "waiting": "En espera"
+      "waiting": "En espera",
+      "approval": "Espera tu aprobación"
     }
   },
   "export": {
@@ -90,6 +91,9 @@
     },
     "context": {
       "description": "Ver cuánto del contexto del modelo ocupa esta conversación"
+    },
+    "permissions": {
+      "description": "Ajustar los permisos de esta conversación"
     },
     "needsConversation": "{{command}} funciona cuando la conversación ya existe: envía un primer mensaje.",
     "pickModelFirst": "Esta conversación no tiene modelo: elige uno primero.",
@@ -197,7 +201,8 @@
       "noVision": "Este modelo no puede leer imágenes. Elige un modelo compatible con imágenes para adjuntar una.",
       "noVisionAny": "Ninguno de los modelos seleccionados puede leer imágenes. Elige un modelo compatible con imágenes para adjuntar una."
     },
-    "removeFile": "Quitar archivo"
+    "removeFile": "Quitar archivo",
+    "sendBlockedByApproval": "Responde primero a la solicitud de permiso"
   },
   "plusMenu": {
     "open": "Añadir archivos y más",

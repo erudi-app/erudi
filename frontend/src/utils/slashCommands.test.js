@@ -15,7 +15,7 @@ import {
 const ALL = commandsFor(COMMAND_SCOPES.CONVERSATION);
 
 describe("the registry", () => {
-  it("offers the six commands in a conversation, and three on the new-conversation page", () => {
+  it("offers the seven commands in a conversation, and three on the new-conversation page", () => {
     expect(SLASH_COMMANDS.map((c) => c.name)).toEqual([
       "config",
       "context",
@@ -23,6 +23,7 @@ describe("the registry", () => {
       "effort",
       "export",
       "model",
+      "permissions",
     ]);
     expect(commandsFor(COMMAND_SCOPES.CONVERSATION).map((c) => c.name)).toEqual([
       "config",
@@ -31,6 +32,7 @@ describe("the registry", () => {
       "effort",
       "export",
       "model",
+      "permissions",
     ]);
     expect(commandsFor(COMMAND_SCOPES.DRAFT).map((c) => c.name)).toEqual([
       "config",
@@ -47,6 +49,7 @@ describe("the registry", () => {
       "effort",
       "export",
       "model",
+      "permissions",
     ]);
     expect(plusMenuCommands(ALL).map((c) => c.name)).toEqual(["compact", "context", "export"]);
     // Only the commands the page offers.
@@ -62,11 +65,12 @@ describe("the registry", () => {
     expect(parseSlashCommand("/export now", ALL)).toBeNull();
   });
 
-  it("names the commands a page does not offer: /compact, /context and /export before a conversation exists", () => {
+  it("names the commands a page does not offer: /compact, /context, /export and /permissions before a conversation exists", () => {
     expect(commandsOutside(COMMAND_SCOPES.DRAFT).map((c) => c.name)).toEqual([
       "context",
       "compact",
       "export",
+      "permissions",
     ]);
     expect(commandsOutside(COMMAND_SCOPES.CONVERSATION)).toEqual([]);
   });
@@ -105,6 +109,7 @@ describe("matchCommands: the drop-up list", () => {
     expect(matchCommands("/con", ALL).map((c) => c.name)).toEqual(["config", "context"]);
     expect(matchCommands("/com", ALL).map((c) => c.name)).toEqual(["compact"]);
     expect(matchCommands("/m", ALL).map((c) => c.name)).toEqual(["model"]);
+    expect(matchCommands("/p", ALL).map((c) => c.name)).toEqual(["permissions"]);
     expect(matchCommands("/e", ALL).map((c) => c.name)).toEqual(["effort", "export"]);
   });
 

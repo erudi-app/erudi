@@ -8,7 +8,8 @@
 //   subscribe(fn)  calls fn on any change; returns the unsubscribe function
 //   unseenKeys()   the keys whose answer ended unseen (ready or failed)
 //   onAnswerEnded(fn)  calls fn({key, title, excerpt, outcome}) for an answer
-//                  that ended on its own (answered or failed, never stopped)
+//                  that ended on its own (answered or failed, never stopped),
+//                  or paused on a permission card ("approval")
 //   isDisplayed(key)   whether the page shows that answer now
 //   pathFor(key)   the route that opens it
 // The conversations are one (conversationAttentionSource.js); the Arena is

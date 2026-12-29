@@ -20,7 +20,8 @@
       "answering": "Answering",
       "ready": "Answer ready",
       "failed": "Answer failed",
-      "waiting": "Waiting"
+      "waiting": "Waiting",
+      "approval": "Waiting for your approval"
     }
   },
   "export": {
@@ -90,6 +91,9 @@
     },
     "context": {
       "description": "Show how much of the model's context this conversation uses"
+    },
+    "permissions": {
+      "description": "Set this conversation's permissions"
     },
     "needsConversation": "{{command}} works once the conversation exists: send a first message.",
     "pickModelFirst": "This conversation has no model: pick one first.",
@@ -197,7 +201,8 @@
       "noVision": "This model cannot read images. Choose a model that supports images to attach one.",
       "noVisionAny": "None of the selected models can read images. Choose a model that supports images to attach one."
     },
-    "removeFile": "Remove file"
+    "removeFile": "Remove file",
+    "sendBlockedByApproval": "Answer the permission request first"
   },
   "plusMenu": {
     "open": "Add files and more",

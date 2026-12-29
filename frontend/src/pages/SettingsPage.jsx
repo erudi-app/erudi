@@ -1,4 +1,5 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { Bell, Brain, Cpu, Globe, Languages, ScrollText, ShieldCheck, Timer } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Sidebar from "../components/Sidebar";
@@ -6,6 +7,8 @@ import SettingsCard from "../components/SettingsCard";
 import ToggleSwitch from "../components/ToggleSwitch";
 import UpdatePreferencesCard from "../components/UpdatePreferencesCard";
 import UpdatesCard from "../components/UpdatesCard";
+import PermissionsSettingsCard from "../components/permissions/PermissionsSettingsCard";
+import { SETTINGS_FOCUS_PERMISSIONS } from "../components/permissions/ConversationPermissions";
 import EngineSwitchConfirmation from "../components/modals/EngineSwitchConfirmation";
 import { useUserSettings, useAppStartupInfo } from "../shared/hooks/api";
 import { useEngineSwitch } from "../shared/hooks/useEngineSwitch";
@@ -51,7 +54,9 @@ export function showsInferenceEngineSetting(backendType, inferenceBackend) {
 /**
  * App-wide settings page (gear icon in the sidebar rail).
  *
- * Sections: the global Web Search default (#310), the defaults new
+ * Sections: the global Web Search default (#310), the agent's permissions
+ * (its mode and a rule per tool, `PermissionsSettingsCard`; a conversation's
+ * "All the rules in Settings" link lands here scrolled to it), the defaults new
  * conversations copy (reasoning effort, compaction threshold #607), how long
  * an unused model stays loaded (#619, applied by the backend at once), the
  * System notifications switch (handed to the Electron main process, which
@@ -81,6 +86,16 @@ export default function SettingsPage() {
   const { t, i18n } = useTranslation();
   const { settings, loading, updateSettings } = useUserSettings();
   const { startupInfo, refetchesAfterReady } = useAppStartupInfo();
+  // A conversation's "All the rules in Settings" link opens the page on the
+  // permissions card.
+  const location = useLocation();
+  const permissionsRef = useRef(null);
+  const focus = location.state?.focus ?? null;
+  useEffect(() => {
+    if (focus === SETTINGS_FOCUS_PERMISSIONS) {
+      permissionsRef.current?.scrollIntoView?.({ block: "start" });
+    }
+  }, [focus]);
   const persistInferenceBackend = useCallback(
     (next) => updateSettings({ inference_backend: next }),
     [updateSettings]
@@ -203,6 +218,8 @@ export default function SettingsPage() {
               />
             }
           />
+
+          <PermissionsSettingsCard ref={permissionsRef} />
 
           <SettingsCard
             icon={<Brain className="w-5 h-5 text-[var(--fit-good)]" />}

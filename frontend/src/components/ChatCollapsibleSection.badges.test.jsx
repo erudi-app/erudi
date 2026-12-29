@@ -23,7 +23,13 @@ vi.mock("react-router-dom", () => ({
 }));
 
 import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
-import { configureTurnStore, resetTurnStore, send, setViewing } from "../shared/turns/turnStore";
+import {
+  configureTurnStore,
+  resetTurnStore,
+  send,
+  setPendingApproval,
+  setViewing,
+} from "../shared/turns/turnStore";
 
 const encoder = new TextEncoder();
 
@@ -105,6 +111,7 @@ describe("the history rows' answering indicator", () => {
     });
     const badge = await screen.findByRole("status");
     expect(badge.getAttribute("aria-label")).toBe("Answering");
+    expect(badge.getAttribute("data-badge")).toBe("answering");
     // On the answering row only.
     expect(screen.getByText("Named chat").parentElement.contains(badge)).toBe(true);
     expect(screen.getAllByRole("status")).toHaveLength(1);
@@ -123,6 +130,33 @@ describe("the history rows' answering indicator", () => {
       setViewing("7");
     });
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows a card waiting for the user's approval, from the store or the history list", async () => {
+    configureTurnStore({ fetcher: storeRoutes({ detail: { id: 7, name: "Named chat" } }) });
+    // Just opened: the list alone knows conversation 9 waits.
+    render(
+      <ChatCollapsibleSection
+        title="Previous Chats"
+        items={[
+          { id: 7, name: "Named chat", approval_pending: false },
+          { id: 9, name: "Another chat", approval_pending: true },
+        ]}
+      />
+    );
+    const listed = screen.getByRole("status");
+    expect(listed.getAttribute("data-badge")).toBe("approval");
+    expect(listed.getAttribute("aria-label")).toBe("Waiting for your approval");
+    expect(screen.getByText("Another chat").parentElement.contains(listed)).toBe(true);
+
+    // The store learns conversation 7 waits too, and that 9 no longer does.
+    await act(async () => {
+      setPendingApproval("7", { approval_id: "ap", assistant_message_id: 2, calls: [] });
+      setPendingApproval("9", null);
+    });
+    const badge = screen.getByRole("status");
+    expect(badge.getAttribute("data-badge")).toBe("approval");
+    expect(screen.getByText("Named chat").parentElement.contains(badge)).toBe(true);
   });
 
   it("shows answer-failed after an error, and seeing the window again clears it", async () => {
