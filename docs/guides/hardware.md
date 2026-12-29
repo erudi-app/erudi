@@ -197,7 +197,7 @@ ceiling. The model library uses it to tell you which catalog entries fit your ma
 Hardware is re-detected on every app launch. Force a re-detection without restarting:
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/hardware/refresh
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/refresh
 ```
 
 Refresh after a RAM upgrade, a GPU change, or if the reported specs look wrong.
@@ -207,7 +207,7 @@ Refresh after a RAM upgrade, a GPU change, or if the reported specs look wrong.
 ### Startup summary
 
 ```bash
-curl http://127.0.0.1:27182/erudi/hardware/app_startup
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/app_startup
 ```
 
 Returns the backend type, the boosted score and its label, the raw score, and the
@@ -216,7 +216,7 @@ recommended parameter range.
 ### Detailed diagnostics
 
 ```bash
-curl http://127.0.0.1:27182/erudi/hardware/detailed
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/detailed
 ```
 
 Returns the full profile with the score breakdown and both raw and boosted values.
@@ -224,7 +224,7 @@ Returns the full profile with the score breakdown and both raw and boosted value
 ### Refresh
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/hardware/refresh
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/refresh
 ```
 
 Forces re-detection and updates the stored profile.
@@ -232,7 +232,7 @@ Forces re-detection and updates the stored profile.
 ### GPU contention
 
 ```bash
-curl http://127.0.0.1:27182/erudi/hardware/gpu_contention/status
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/gpu_contention/status
 ```
 
 Returns whether another app is taking the graphics card's memory from the loaded model
@@ -277,7 +277,7 @@ Expected relative throughput for a similarly sized model:
 
 ### Hardware shows an error in the UI
 
-1. Check the backend is running: `curl http://127.0.0.1:27182/erudi/health/`
+1. Check the backend is running: `curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/health/`
 2. Look for a `HARDWARE_ERROR` entry in `backend/logs/backend.log`
 3. Force a refresh with `POST /erudi/hardware/refresh`
 

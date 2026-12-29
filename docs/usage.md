@@ -111,6 +111,7 @@ cd backend
 source venv/bin/activate        # macOS/Linux
 # Windows: .\venv\Scripts\Activate
 
+export ERUDI_SESSION_TOKEN=$(python3 -c "import secrets; print(secrets.token_urlsafe(32))")
 python run.py --port 27182
 ```
 
@@ -118,6 +119,13 @@ python run.py --port 27182
 embedded PostgreSQL cluster through the app lifespan, and emits newline-delimited JSON
 lifecycle events on stdout (`starting`, `ready`, `shutdown`, `startup_error`). Keep using
 it when testing the Electron integration.
+
+The API refuses every request that does not carry its **session token** in the
+`X-Erudi-Session` header, and a backend started without `ERUDI_SESSION_TOKEN` (or with a
+value shorter than 32 characters of `A-Z a-z 0-9 - _`) refuses every request, with a
+`WARNING` at boot saying so. The installed app mints a new token at each launch and hands
+it to the backend it starts; by hand, export one value to the backend and to `npm start`
+(below). See [Calling the API](#calling-the-api).
 
 For API-only iteration you can skip the JSON events:
 
@@ -137,7 +145,9 @@ npm start
 ```
 
 The Electron window opens on its own. In development the frontend expects the backend to
-be running already.
+be running already, and takes the backend's session token from its own environment: export
+the same `ERUDI_SESSION_TOKEN` in both terminals (a development run without it logs a
+warning, and the backend refuses its requests).
 
 ### Both at once (macOS)
 
@@ -145,8 +155,9 @@ be running already.
 bash scripts/dev/dev-start.sh
 ```
 
-This opens two Terminal windows (backend and frontend) and first kills whatever is
-listening on the port. Set `BACKEND_PORT` to override 27182.
+This opens two Terminal windows (backend and frontend), with one session token minted for
+the run and exported to both, and first kills whatever is listening on the port. Set
+`BACKEND_PORT` to override 27182.
 
 ### Environment variables
 
@@ -165,10 +176,25 @@ ERUDI_LOG_LEVEL=DEBUG
 
 ## First checks
 
+### Calling the API
+
+Every request carries the session token in `X-Erudi-Session`; without it the backend answers
+`401` (`SESSION_TOKEN_REQUIRED`, or `SESSION_TOKEN_INVALID` for a wrong one). The examples
+below read it from `$ERUDI_SESSION_TOKEN`:
+
+- a backend you started by hand: the value you exported to it;
+- the installed app: open **View → Toggle Developer Tools**, and in the Console run
+  `await backendAPI.getSessionToken()`, then `export ERUDI_SESSION_TOKEN=<that value>` in
+  your terminal. The token lasts as long as that launch of the app.
+
+The token keeps web pages out of the API: a page can send a request to `127.0.0.1`, and a
+sandboxed frame does it with the same `Origin: null` as the app's window, but it cannot
+present a token it never sees ([Privacy](privacy.md#what-is-exposed-on-this-computer)).
+
 ### Health
 
 ```bash
-curl http://127.0.0.1:27182/erudi/health/
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/health/
 ```
 
 The trailing slash matters. Expected response:
@@ -183,7 +209,7 @@ database for a dead backend; `db` carries the truth (`ok`, `recovering`, or `fai
 ### List models
 
 ```bash
-curl http://127.0.0.1:27182/erudi/llms/
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/
 ```
 
 On a first boot the catalog is reconciled from the snapshot bundled with the app, with no
@@ -193,7 +219,7 @@ is downloaded.
 ### Create a conversation
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/conversations/ \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/ \
   -H "Content-Type: application/json" \
   -d '{"llm_id": 1, "temperature": 0.2, "top_p": 0.5, "max_tokens": 1024}'
 ```
@@ -204,7 +230,7 @@ later through `POST /erudi/conversations/{id}/generate_title`.
 ### Ask a question
 
 ```bash
-curl -N -X POST http://127.0.0.1:27182/erudi/conversations/1/query \
+curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/conversations/1/query \
   -H "Content-Type: application/json" \
   -d '{"question": "What is the capital of France?"}'
 ```

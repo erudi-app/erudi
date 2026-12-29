@@ -56,6 +56,10 @@ contextBridge.exposeInMainWorld("backendAPI", {
   },
   // Recover {port, ready} if the renderer mounted after the events fired.
   getInfo: () => ipcRenderer.invoke("backend:getInfo"),
+  // The launch's session token (#89): every request to the backend carries it
+  // in X-Erudi-Session (config/api.js). Main answers the app window only, and
+  // the window keeps it in memory (never in the URL nor in localStorage).
+  getSessionToken: () => ipcRenderer.invoke("backend:getSessionToken"),
   // Actually re-spawn the backend (used by the error screen's Retry button).
   restartBackend: () => ipcRenderer.invoke("backend:restart"),
   // OS-correct path to the backend log, for the error screen.

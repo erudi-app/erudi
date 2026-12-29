@@ -1,5 +1,5 @@
 import { createLogger } from "../../utils/logger";
-import { getApiBaseUrl } from "../../config/api";
+import { cachedSessionHeaders, getApiBaseUrl, sessionHeaders } from "../../config/api";
 import { truncateValue } from "../../utils/interactionLogger";
 import { reportNetworkFailure, reportNetworkSuccess } from "../../utils/networkStatus";
 import i18n from "../../i18n";
@@ -19,6 +19,16 @@ const nextRequestId = () => {
 };
 
 const BODY_PREVIEW_MAX_CHARS = 500;
+
+/**
+ * The launch's session header (#89, config/api.js): without waiting once the
+ * token is known (or where there is no bridge), so a request made as the page
+ * goes away (`keepalive`) still leaves before it does.
+ * @returns {Promise<Object>|Object}
+ */
+function sessionHeadersFor() {
+  return cachedSessionHeaders() ?? sessionHeaders();
+}
 
 /** Path + query of an absolute URL for log entries; falls back to the raw string. */
 function pathForLog(url) {
@@ -82,7 +92,8 @@ function describeBody(body) {
  * Behaves exactly like `fetch`: no retry, no timeout, no JSON parsing, no
  * ok-check — the raw `Response` is returned (or the raw error rethrown) and
  * the body is never touched, so streaming readers keep working. The only
- * additions are the `X-Request-ID` header (merged into caller headers) and
+ * additions are the `X-Request-ID` and session (`X-Erudi-Session`, #89)
+ * headers (merged into caller headers) and
  * api.request / api.response / api.failure log entries, giving raw call sites
  * the same click→request correlation as `apiClient`. api.response is logged
  * when the headers arrive, before the body is consumed.
@@ -109,9 +120,14 @@ export async function tracedFetch(url, options = {}) {
       : options.headers;
 
   try {
+    const session = sessionHeadersFor();
     const response = await fetch(url, {
       ...options,
-      headers: { ...callerHeaders, "X-Request-ID": rid },
+      headers: {
+        ...callerHeaders,
+        ...(session instanceof Promise ? await session : session),
+        "X-Request-ID": rid,
+      },
     });
     reportNetworkSuccess();
     log.info("api.response", {
@@ -272,9 +288,11 @@ class APIClient {
       // Set timeout
       const timeoutId = setTimeout(() => controller.abort(), this.timeout);
 
+      const session = sessionHeadersFor();
       const headers = {
         "Content-Type": "application/json",
         ...fetchOptions.headers,
+        ...(session instanceof Promise ? await session : session),
         "X-Request-ID": rid,
       };
 

@@ -43,25 +43,33 @@ if lsof -ti ":$BACKEND_PORT" >/dev/null 2>&1; then
     sleep 1
 fi
 
+# The local API's session token (#89, backend/.env.example): the backend
+# refuses every request without it, so both windows get the same one. Minted
+# here for this run; the two scripts that carry it are readable by you alone.
+SESSION_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+umask 077
+
 # Backend script
 BACKEND_SCRIPT="/tmp/erudi-backend-dev.sh"
+rm -f "$BACKEND_SCRIPT"
 cat > "$BACKEND_SCRIPT" << BACKEND_EOF
 #!/usr/bin/env bash
 cd "$PROJECT_ROOT/backend"
 source "$VENV_ACTIVATE"
 echo "Backend starting on port $BACKEND_PORT..."
-PYTHONPATH=. uvicorn src.main:app --reload --port $BACKEND_PORT
+ERUDI_SESSION_TOKEN=$SESSION_TOKEN PYTHONPATH=. uvicorn src.main:app --reload --port $BACKEND_PORT
 BACKEND_EOF
-chmod +x "$BACKEND_SCRIPT"
+chmod 700 "$BACKEND_SCRIPT"
 
 # Frontend script
 FRONTEND_SCRIPT="/tmp/erudi-frontend-dev.sh"
+rm -f "$FRONTEND_SCRIPT"
 cat > "$FRONTEND_SCRIPT" << FRONTEND_EOF
 #!/usr/bin/env bash
 cd "$PROJECT_ROOT/frontend"
-BACKEND_PORT=$BACKEND_PORT npm start
+ERUDI_SESSION_TOKEN=$SESSION_TOKEN BACKEND_PORT=$BACKEND_PORT npm start
 FRONTEND_EOF
-chmod +x "$FRONTEND_SCRIPT"
+chmod 700 "$FRONTEND_SCRIPT"
 
 # Open terminals
 osascript -e "tell application \"Terminal\" to do script \"$BACKEND_SCRIPT\""

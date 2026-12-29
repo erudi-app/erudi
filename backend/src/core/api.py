@@ -84,6 +84,12 @@ from src.core.exceptions import (
 )
 from src.core import config
 from src.core.build_flags import seam_startup_record
+from src.core.session_token import (
+    SessionTokenMiddleware,
+    SessionTokenSetting,
+    startup_warning,
+    take_session_token,
+)
 from sqlalchemy.exc import TimeoutError as SQLAlchemyPoolTimeout
 from src.core.request_context import new_request_id, request_id_var
 from src.engines.base_engine import (
@@ -308,9 +314,10 @@ def add_exception_handlers(app: FastAPI) -> None:
 # server, and the packaged app's ``file://`` page — which browsers serialize
 # to the literal origin string "null" on cross-origin requests. Anything else
 # (i.e. any website the user visits while Erudi runs) gets no CORS grant, so
-# the browser blocks it from reading the unauthenticated localhost API.
-# Residual: sandboxed iframes also send "null" (mitigated by Chromium's
-# private-network-access; per-session token tracked in #89).
+# the browser blocks it from reading the API's answers. Sandboxed iframes of
+# any page send "null" too: what keeps them out is the session token
+# (src/core/session_token.py), which no page can present, not this list. The
+# grant only lets a page that holds the token read the answers.
 RENDERER_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
@@ -324,22 +331,33 @@ RENDERER_ORIGINS = [
 LOCAL_HOSTS = ["127.0.0.1", "localhost"]
 
 
-def add_middleware(app: FastAPI) -> None:
-    """Configure the middleware stack: host pinning + CORS + request logging.
+def add_middleware(app: FastAPI, session: SessionTokenSetting | None = None) -> None:
+    """Configure the middleware stack: session token, host pinning, CORS, logging.
 
-    The API binds 127.0.0.1 without auth (single-user desktop), so the
-    browser's same-origin machinery is the wall between a malicious website
-    and the user's data (#89): CORS grants are restricted to the two real
-    renderer origins with credentials off, and TrustedHostMiddleware rejects
-    non-local Host headers (DNS rebinding). Request logging is added last so
-    it sits outermost and also covers CORS-short-circuited requests.
+    The API binds 127.0.0.1 for one user (#89). Every request must carry the
+    launch's session token (``X-Erudi-Session``, src/core/session_token.py),
+    which is what keeps a web page, or any program not given the token, from
+    using it; CORS grants are restricted to the two real renderer origins with
+    credentials off, so a page cannot read an answer either, and
+    TrustedHostMiddleware rejects non-local Host headers (DNS rebinding).
+
+    Outermost first: request logging (every request gets an id and one access
+    line), CORS (a preflight is answered before the token is looked at, and a
+    refusal still carries the renderer's grant), host pinning, then the token.
 
     Args:
         app: The FastAPI application instance to configure.
+        session: The token to require. None reads (and removes)
+            ``ERUDI_SESSION_TOKEN`` from the environment, as the production
+            app does; tests pass their own.
 
     Returns:
         None. Modifies the app instance in-place.
     """
+    setting = session if session is not None else take_session_token()
+    app.state.session_token_setting = setting
+    # Added first -> innermost.
+    app.add_middleware(SessionTokenMiddleware, token=setting.token)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=LOCAL_HOSTS)
     app.add_middleware(
         CORSMiddleware,
@@ -351,6 +369,15 @@ def add_middleware(app: FastAPI) -> None:
     )
     # Added last -> outermost: every request gets an id and one access line.
     app.add_middleware(RequestLoggingMiddleware)
+
+
+def lifespan_session_warning(app: FastAPI) -> None:
+    """One WARNING at boot when the backend has no session token to check:
+    it then refuses every request (src/core/session_token.py)."""
+    setting = getattr(app.state, "session_token_setting", None)
+    message = startup_warning(setting) if setting is not None else None
+    if message is not None:
+        logger.warning(message)
 
 
 def apply_inference_backend_preference() -> None:
@@ -640,6 +667,7 @@ async def lifespan(app: FastAPI):
     # Before yield comes the startup code
     logger.info("==== Starting up... ====")
     _log_seam_startup_check()
+    lifespan_session_warning(app)
     # Startup-progress phases for the Electron loader. run.py injects the emitter
     # on app.state (same process/stdout); absent (plain uvicorn in dev/tests) this
     # is a no-op. Phases are informational only — readiness is still the `ready`

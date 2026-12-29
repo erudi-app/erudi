@@ -374,6 +374,10 @@ def test_db_session(test_db_engine) -> Generator[Session, None, None]:
         connection.close()
 
 
+# The session token the `client` fixture's app requires and its requests carry.
+TEST_SESSION_TOKEN = "test-session-token-0123456789abcdefABCDEF"
+
+
 @pytest.fixture(scope="function")
 def client(test_db_session):
     """Create FastAPI test client with dependency injection.
@@ -392,9 +396,13 @@ def client(test_db_session):
     from src.engines.base_engine import BaseEngine
     from src.core import config
 
+    from src.core.session_token import SESSION_HEADER, SessionTokenSetting
+
     # Create app WITHOUT lifespan
     test_app = FastAPI(title="Erudi Test", version="0.1.0")
-    add_middleware(app=test_app)
+    # The production stack, with a token of the test's own: every request of
+    # this client carries it (tests/test_session_token.py covers the refusals).
+    add_middleware(app=test_app, session=SessionTokenSetting(TEST_SESSION_TOKEN, None))
     add_exception_handlers(app=test_app)
     register_routers(app=test_app)
 
@@ -419,7 +427,10 @@ def client(test_db_session):
     # base_url pins the Host header to a local name: TrustedHostMiddleware
     # (#89) rejects TestClient's default "testserver" host.
     with TestClient(
-        test_app, raise_server_exceptions=False, base_url="http://127.0.0.1"
+        test_app,
+        raise_server_exceptions=False,
+        base_url="http://127.0.0.1",
+        headers={SESSION_HEADER: TEST_SESSION_TOKEN},
     ) as test_client:
         yield test_client
 

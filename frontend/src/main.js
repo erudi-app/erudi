@@ -31,6 +31,12 @@ const {
   WAITING_PREVIOUS_SESSION_PHASE,
 } = require("./utils/backendSupervisor");
 const { buildBackendSpawnOptions, buildBackendEnv } = require("./utils/backendSpawn");
+const {
+  SESSION_TOKEN_ENV,
+  createSessionTokenHandler,
+  resolveSessionToken,
+} = require("./utils/sessionToken");
+const { SESSION_HEADER } = require("./config/api");
 const { gracefulShutdown } = require("./utils/backendShutdown");
 const { singleFlight } = require("./utils/singleFlight");
 const { readAppLogTailResult } = require("./utils/appLogTail");
@@ -94,6 +100,15 @@ const dataLocations = resolveDataLocations({
 if (dataLocations.instanceRoot) {
   process.env.ERUDI_DATA_ROOT = dataLocations.instanceRoot;
 }
+
+// The local API's session token (#89, utils/sessionToken.js): minted once for
+// this launch (a development run takes the developer's), kept in memory only.
+// The backend gets it in its environment, the window over IPC, and every
+// request main makes to the backend carries it. Removed from this process's own
+// environment, so nothing else main starts inherits a developer's value.
+const sessionToken = resolveSessionToken({ isPackaged: app.isPackaged, env: process.env });
+delete process.env[SESSION_TOKEN_ENV];
+const backendRequestHeaders = { [SESSION_HEADER]: sessionToken.token };
 
 // electron-updater: only loaded in production to avoid dev noise. Reads
 // latest.yml / latest-mac.yml from GitHub Releases and handles download +
@@ -361,6 +376,7 @@ if (updaterLoadError) {
 if (updaterSwitchedOff) {
   log(`Automatic updates are off: smoke build started with ${DISABLE_AUTOUPDATE_ENV}=1`);
 }
+if (sessionToken.warning) logWarn(sessionToken.warning);
 
 // ── What no catch sees ────────────────────────────────────────────────────────
 // Each handler writes one ERROR record and changes nothing else about how the
@@ -439,6 +455,7 @@ const startRealBackend = () => {
 
             const response = await fetch(`http://127.0.0.1:${devPort}/erudi/health/`, {
               signal: controller.signal,
+              headers: backendRequestHeaders,
             });
             clearTimeout(timeoutId);
 
@@ -504,9 +521,14 @@ const startRealBackend = () => {
     // buildBackendEnv inherits the parent environment, strips what must never
     // cross into the backend (the LangChain/LangSmith family, which would turn
     // on cloud tracing of every conversation), and adds PYTHONUTF8 and
-    // ERUDI_WATCH_STDIN, and ERUDI_APP_VERSION (backend.log belongs to the
-    // running version, #576). See utils/backendSpawn.js for the reasoning.
-    const backendEnv = buildBackendEnv(process.env, { appVersion: app.getVersion() });
+    // ERUDI_WATCH_STDIN, ERUDI_APP_VERSION (backend.log belongs to the
+    // running version, #576) and ERUDI_SESSION_TOKEN (the launch's session
+    // token, #89: in the environment, never on the command line). See
+    // utils/backendSpawn.js for the reasoning.
+    const backendEnv = buildBackendEnv(process.env, {
+      appVersion: app.getVersion(),
+      sessionToken: sessionToken.token,
+    });
 
     backendProcess = spawn(
       backendPath,
@@ -605,7 +627,7 @@ const startRealBackend = () => {
           if (event.port) actualPort = event.port;
           log(`Backend reported ready on port ${actualPort}; confirming health...`);
           confirmBackendHealth({
-            fetchFn: (url) => fetch(url),
+            fetchFn: (url) => fetch(url, { headers: backendRequestHeaders }),
             url: `http://127.0.0.1:${actualPort}/erudi/health/`,
           })
             .then((ok) => {
@@ -957,6 +979,14 @@ if (process.platform === "linux") {
 // recover the resolved port / ready state if it mounted after the events fired
 // (race-safe); restart actually re-spawns the backend (used by the Retry button).
 ipcMain.handle("backend:getInfo", () => ({ port: resolvedPort, ready: backendIsReady }));
+// The session token, to the app window's main frame only (preload.js).
+ipcMain.handle(
+  "backend:getSessionToken",
+  createSessionTokenHandler({
+    token: sessionToken.token,
+    isTrustedSender: (event) => isAppWindowEvent(event, mainWindow),
+  })
+);
 ipcMain.handle("app:getLogPath", () => logFile);
 
 // ── Diagnostics ───────────────────────────────────────────────────────────────
