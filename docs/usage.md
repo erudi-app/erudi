@@ -38,7 +38,7 @@ Intel Macs are not a target.
 - **NVIDIA GPU**: 8 GB or more of VRAM
 - **CPU only**: 16 GB or more of RAM (slower fallback)
 
-The app computes a recommended model-size range for your machine and exposes it on
+The app computes a recommended model-size range for your computer and exposes it on
 `GET /erudi/hardware/app_startup`. See the [Hardware guide](guides/hardware.md).
 
 ## Installation
