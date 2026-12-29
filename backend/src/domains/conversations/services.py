@@ -58,7 +58,7 @@ from src.agents.runner import (
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.agents.mid_turn import USER_INJECTED_EVENT
-from src.domains.conversations import approvals
+from src.domains.conversations import approvals, workdirs
 from src.domains.conversations.approvals import (
     APPROVAL_DECISION_EVENT,
     APPROVAL_PENDING_MESSAGE,
@@ -619,9 +619,11 @@ class ConversationService:
             )
         return updated
 
-    # ============ Deletion (DB + checkpointer thread + pasted images) ============
+    # ============ Deletion (rows, thread, pasted images, work folder) ============
     async def delete_conversation(self, conversation_id: int) -> None:
-        """Delete a conversation, its checkpointer thread and its pasted images.
+        """Delete a conversation, its checkpointer thread, its pasted images
+        and its work folder (to the Trash; gone for good for an ephemeral
+        conversation).
 
         Both stores must be cleared: ids can be reused after a fresh start or a
         sequence reset, so a stale checkpointer thread would otherwise leak a deleted
@@ -644,10 +646,33 @@ class ConversationService:
         logger.info(f"Deleting conversation {conversation_id}")
         async with conversation_turns.closing(conversation_id):
             images = await run_in_threadpool(self._pasted_images_of, conversation_id)
+            workdir = await run_in_threadpool(self._workdir_of, conversation_id)
             await run_in_threadpool(self._delete_conversation_db, conversation_id)
             await self._purge_thread(conversation_id)
             if images:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
+            await run_in_threadpool(self._dispose_workdir, conversation_id, *workdir)
+
+    def _workdir_of(self, conversation_id: int) -> tuple[str, bool]:
+        conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
+        return conversation.workdir_id, bool(conversation.ephemeral)
+
+    @staticmethod
+    def _dispose_workdir(conversation_id: int, workdir_id: str, ephemeral: bool) -> None:
+        """The conversation's work folder, after its rows: to the Trash, or
+        gone for good for an ephemeral one (``workdirs.dispose_workdir``). A
+        failure leaves it to the next start's sweep, with one WARNING."""
+        try:
+            outcome = workdirs.dispose_workdir(workdir_id, ephemeral=ephemeral)
+        except OSError:
+            logger.warning(
+                f"Work folder of conversation {conversation_id} could not be disposed of; "
+                f"the next start tries again",
+                exc_info=True,
+            )
+            return
+        if outcome != workdirs.DISPOSED_ABSENT:
+            logger.info(f"Work folder of conversation {conversation_id}: {outcome}")
 
     def _pasted_images_of(self, conversation_id: int) -> list[PastedImage]:
         # The images of its queued messages too: they go with it.

@@ -28,6 +28,7 @@ def _isolated_module_state(monkeypatch, tmp_path):
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.delenv("ERUDI_DATA_ROOT", raising=False)
+    monkeypatch.delenv("ERUDI_HOME_DIR", raising=False)
     yield
 
 
@@ -316,9 +317,12 @@ def test_prod_layout_matches_the_table_shared_with_electron(case, monkeypatch, t
 
     assert paths.data_dir.relative_to(home).as_posix() == case["data_dir"]
     assert paths.log_dir.relative_to(home).as_posix() == case["log_dir"]
+    assert paths.home_dir.relative_to(home).as_posix() == case["home_dir"]
     # A packaged start writes into both before anything else runs.
     assert paths.data_dir.is_dir()
     assert paths.log_dir.is_dir()
+    # The home is created only when something is written into it.
+    assert not paths.home_dir.exists()
 
 
 # =====================================================================
@@ -338,6 +342,57 @@ def test_the_pasted_images_folder_is_the_one_electron_writes_to():
     # Electron writes a pasted image there (frontend/src/utils/pastedImage.js);
     # a conversation's delete removes only the files inside it.
     assert rp.PASTED_IMAGES_FOLDER == _SHARED_TABLE["pasted_images_folder"]
+
+
+def test_the_home_folder_names_are_the_ones_shared_with_electron():
+    assert rp.HOME_FOLDER_NAME == _SHARED_TABLE["home_folder_name"]
+    assert rp.DATA_HOME_FOLDER == _SHARED_TABLE["data_home_folder"]
+
+
+def test_a_run_from_source_keeps_its_home_in_its_data_folder(monkeypatch, tmp_path):
+    # Never the installed app's ~/.erudi: a dev backend, a test or Clear All
+    # Data in dev cannot reach it.
+    monkeypatch.delenv("ERUDI_HOME_DIR", raising=False)
+    monkeypatch.delenv("ERUDI_DATA_ROOT", raising=False)
+    paths = rp._compute_runtime_paths(
+        mode="dev", backend_root=tmp_path / "backend", packaged_data_dir=None
+    )
+    assert paths.home_dir == (tmp_path / "backend" / "data" / "home").resolve()
+    assert paths.home_owned_by_name
+
+
+class TestEnsureHomeDir:
+    def _paths(self, monkeypatch, tmp_path, home_dir, owned_by_name):
+        paths = rp.RuntimePaths(
+            mode="prod",
+            backend_root=tmp_path,
+            data_dir=tmp_path / "data",
+            log_dir=tmp_path / "logs",
+            home_dir=home_dir,
+            home_owned_by_name=owned_by_name,
+        )
+        monkeypatch.setattr(rp, "_RUNTIME_PATHS", paths)
+
+    def test_creates_and_marks_the_home_on_first_write(self, monkeypatch, tmp_path):
+        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi", True)
+        folder = rp.ensure_home_dir()
+        assert folder == tmp_path / ".erudi"
+        assert (folder / rp.OWNERSHIP_SENTINEL).is_file()
+
+    def test_marks_a_default_home_an_earlier_start_created(self, monkeypatch, tmp_path):
+        (tmp_path / ".erudi").mkdir()
+        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi", True)
+        assert (rp.ensure_home_dir() / rp.OWNERSHIP_SENTINEL).is_file()
+
+    def test_never_marks_an_existing_folder_named_by_erudi_home_dir(self, monkeypatch, tmp_path):
+        # A folder of the user's own: Clear All Data must skip it.
+        (tmp_path / "mine").mkdir()
+        self._paths(monkeypatch, tmp_path, tmp_path / "mine", False)
+        assert not (rp.ensure_home_dir() / rp.OWNERSHIP_SENTINEL).exists()
+
+    def test_marks_a_folder_erudi_home_dir_names_when_erudi_creates_it(self, monkeypatch, tmp_path):
+        self._paths(monkeypatch, tmp_path, tmp_path / "new-home", False)
+        assert (rp.ensure_home_dir() / rp.OWNERSHIP_SENTINEL).is_file()
 
 
 def test_pasted_images_dir_is_in_the_data_folder(monkeypatch, tmp_path):

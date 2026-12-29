@@ -11,6 +11,16 @@ AND log dir -- at an explicit root instead of the default dev/prod layout.
 It exists for isolated side-by-side instances (integration tests booting a
 throwaway backend, QA runs next to a live app) that must not share the
 default embedded-Postgres cluster or append to the same log files.
+
+The **home** (``home_dir``) is the folder of what the agent works on, apart
+from the database, the models and the logs: the work folders of the
+conversations (``conversations/<workdir id>/``) and the mirrors the shell
+runs its commands on (``mirrors/``). A packaged app keeps it at ``~/.erudi``
+(``C:\\Users\\<name>\\.erudi`` on Windows); a run from source and an
+``ERUDI_DATA_ROOT`` instance keep it in their data folder (``<data>/home``),
+so a test, a QA run or a dev backend never touches the installed app's;
+``ERUDI_HOME_DIR`` names it explicitly. It is resolved at start and created
+only when something is written into it (``ensure_home_dir``).
 """
 
 from __future__ import annotations
@@ -18,7 +28,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
@@ -44,6 +54,13 @@ _SENTINEL_TEXT = (
 # backend/tests/fixtures/runtime_paths_layout.json.
 PASTED_IMAGES_FOLDER = "pasted-images"
 
+# The home's folder name in the user's home folder (a packaged app's
+# default), and its folder name inside the data folder (a run from source,
+# an ERUDI_DATA_ROOT instance). Pinned on both sides by
+# backend/tests/fixtures/runtime_paths_layout.json.
+HOME_FOLDER_NAME = ".erudi"
+DATA_HOME_FOLDER = "home"
+
 
 @dataclass(frozen=True)
 class RuntimePaths:
@@ -53,6 +70,12 @@ class RuntimePaths:
     backend_root: Path
     data_dir: Path
     log_dir: Path
+    # The agent's home (see the module docstring); not created at start.
+    home_dir: Optional[Path] = None
+    # Whether Erudi owns the home by its location (the default ones), or
+    # only when it creates it (an ERUDI_HOME_DIR that may name a folder of
+    # the user's).
+    home_owned_by_name: bool = True
 
 
 _RUNTIME_PATHS: Optional[RuntimePaths] = None
@@ -127,10 +150,52 @@ def pasted_images_dir() -> Path:
     return ensure_runtime_paths_initialized().data_dir / PASTED_IMAGES_FOLDER
 
 
+def home_dir() -> Path:
+    """The agent's home, whether or not it exists yet."""
+    paths = ensure_runtime_paths_initialized()
+    return paths.home_dir or paths.data_dir / DATA_HOME_FOLDER
+
+
+def ensure_home_dir() -> Path:
+    """The agent's home, created (and marked as Erudi's when Erudi owns it)
+    if it does not exist yet."""
+    paths = ensure_runtime_paths_initialized()
+    folder = home_dir()
+    created = not folder.exists()
+    folder.mkdir(parents=True, exist_ok=True)
+    _claim_folder(folder, owned=created or paths.home_owned_by_name)
+    return folder
+
+
+def _home_override() -> Optional[Path]:
+    """Explicit home from ``ERUDI_HOME_DIR`` (empty/unset -> None)."""
+    raw = os.getenv("ERUDI_HOME_DIR")
+    if not raw:
+        return None
+    return Path(raw).expanduser().resolve()
+
+
+def _with_home(paths: RuntimePaths, default: Path) -> RuntimePaths:
+    override = _home_override()
+    if override is not None:
+        return replace(paths, home_dir=override, home_owned_by_name=False)
+    return replace(paths, home_dir=default, home_owned_by_name=True)
+
+
 def _compute_runtime_paths(
     mode: str, backend_root: Path, packaged_data_dir: Optional[Path]
 ) -> RuntimePaths:
     """Resolve runtime paths based on mode and platform."""
+    paths = _compute_storage_paths(mode, backend_root, packaged_data_dir)
+    if paths.mode == "prod" and _data_root_override() is None:
+        return _with_home(paths, Path.home() / HOME_FOLDER_NAME)
+    return _with_home(paths, paths.data_dir / DATA_HOME_FOLDER)
+
+
+def _compute_storage_paths(
+    mode: str, backend_root: Path, packaged_data_dir: Optional[Path]
+) -> RuntimePaths:
+    """The data and log folders, by mode and platform."""
     normalized_mode = mode.lower()
     if normalized_mode not in {"dev", "prod"}:
         raise ValueError(f"Unsupported runtime mode: {mode}")

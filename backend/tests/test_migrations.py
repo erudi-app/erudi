@@ -15,6 +15,7 @@ own. Two guarantees:
 """
 
 import itertools
+import uuid
 import logging
 import subprocess
 from dataclasses import replace
@@ -998,6 +999,57 @@ def test_tool_permissions_land_on_a_populated_database_and_go_back_down(fresh_cl
         engine.dispose()
     assert "permission_mode" not in columns
     assert not {"permission_rules", "tool_approvals"} & tables
+
+
+@pytest.mark.integration
+def test_workdir_ids_land_unique_on_a_populated_database_and_go_back_down(fresh_cluster):
+    # Every existing conversation gets a work folder name of its own (its
+    # folder is created at the agent's first write); two never share one.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "b9c4e1a7d3f2")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            for name in ("One", "Two"):
+                conn.execute(
+                    text("INSERT INTO conversations (name, web_search_enabled) VALUES (:n, false)"),
+                    {"n": name},
+                )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            ids = [r[0] for r in conn.execute(text("SELECT workdir_id FROM conversations"))]
+        assert len(ids) == 2 and len(set(ids)) == 2
+        assert all(uuid.UUID(i) for i in ids)
+        with pytest.raises(Exception):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO conversations (name, web_search_enabled, workdir_id) "
+                        "VALUES ('Three', false, :w)"
+                    ),
+                    {"w": ids[0]},
+                )
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "b9c4e1a7d3f2")
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("conversations")}
+    finally:
+        engine.dispose()
+    assert "workdir_id" not in columns
 
 
 @pytest.mark.integration

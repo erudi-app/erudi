@@ -128,14 +128,17 @@
         "temperature": "double precision",
         "top_p": "double precision",
         "updated_at": "timestamp without time zone not null default now()",
-        "web_search_enabled": "boolean not null default false"
+        "web_search_enabled": "boolean not null default false",
+        "workdir_id": "character varying(36) not null"
       },
       "constraints": {
         "conversations_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES public.llms(id) ON DELETE SET NULL",
-        "conversations_pkey": "PRIMARY KEY (id)"
+        "conversations_pkey": "PRIMARY KEY (id)",
+        "conversations_workdir_id_key": "UNIQUE (workdir_id)"
       },
       "indexes": {
         "conversations_pkey": "CREATE UNIQUE INDEX conversations_pkey ON public.conversations USING btree (id)",
+        "conversations_workdir_id_key": "CREATE UNIQUE INDEX conversations_workdir_id_key ON public.conversations USING btree (workdir_id)",
         "ix_conversations_id": "CREATE INDEX ix_conversations_id ON public.conversations USING btree (id)",
         "ix_conversations_name": "CREATE INDEX ix_conversations_name ON public.conversations USING btree (name)"
       },

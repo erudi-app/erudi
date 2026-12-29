@@ -101,6 +101,10 @@ const dataLocations = resolveDataLocations({
 if (dataLocations.instanceRoot) {
   process.env.ERUDI_DATA_ROOT = dataLocations.instanceRoot;
 }
+// The same for ERUDI_HOME_DIR, the agent's home when a run names it.
+if (dataLocations.erudiHomeOverridden) {
+  process.env.ERUDI_HOME_DIR = dataLocations.erudiHome;
+}
 
 // The local API's session token (#89, utils/sessionToken.js): minted once for
 // this launch (a development run takes the developer's), kept in memory only.
@@ -1195,7 +1199,7 @@ async function openDataFolder() {
 }
 
 // What Clear All Data deletes (utils/dataLocations.js): the backend's data
-// and log folders, the pasted images an earlier version kept elsewhere, the
+// and log folders, the agent's home (~/.erudi), the pasted images an earlier version kept elsewhere, the
 // Electron logs (electron-log writes nothing in a dev run without an
 // instance root, and there that folder is the installed app's), Erudi's own
 // files in the user data folder, and the app log.

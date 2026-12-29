@@ -14,6 +14,15 @@ Architecture:
     across tests. Never assert on absolute primary-key values.
 """
 
+# The agent's home (runtime_paths.home_dir) of the whole suite: a throwaway
+# folder, set before anything resolves the runtime paths, so no test ever
+# writes into the installed app's ~/.erudi or the dev backend's home. A test
+# that needs a home of its own sets ERUDI_HOME_DIR or patches the paths.
+import os as _os
+import tempfile as _tempfile
+
+_os.environ["ERUDI_HOME_DIR"] = _tempfile.mkdtemp(prefix="erudi-test-home-")
+
 # Force the multiprocessing start method to "spawn" BEFORE any heavy import
 # below loads modules that would interact with multiprocessing internals.
 # This mirrors `backend/run.py:force_mp_spawn()` and is required because:
@@ -145,6 +154,40 @@ def _memory_observations_in_tmp(tmp_path, monkeypatch):
     path = tmp_path / "memory_calibration.json"
     monkeypatch.setattr(memory_observations, "observations_path", lambda: path)
     yield path
+
+
+class FakeTrash:
+    """The Trash of a test: a folder of its own. Each item keeps its name
+    and its original path (``items``), like the system's Trash records it."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.items = []  # (original path, path in the fake Trash)
+
+    def __call__(self, path):
+        import shutil as _shutil
+
+        if not os.path.lexists(path):
+            raise FileNotFoundError(str(path))
+        target = self.folder / f"{len(self.items)}-{path.name}"
+        _shutil.move(str(path), str(target))
+        self.items.append((path, target))
+
+    @property
+    def originals(self):
+        return [original for original, _target in self.items]
+
+
+@pytest.fixture(autouse=True)
+def fake_trash(tmp_path_factory):
+    """No test ever reaches the system's Trash (``src.utils.trash``): every
+    test gets a Trash folder of its own, which this fixture returns."""
+    from src.utils import trash
+
+    fake = FakeTrash(tmp_path_factory.mktemp("trash"))
+    trash.set_trash_override(fake)
+    yield fake
+    trash.set_trash_override(None)
 
 
 @pytest.fixture(autouse=True)
