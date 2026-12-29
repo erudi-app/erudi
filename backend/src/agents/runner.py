@@ -2477,11 +2477,30 @@ def _summarization_middleware_class():
 # defaults leave a runaway agent unbounded: a small model that keeps issuing the
 # identical tool call gets the identical result back and never converges (Qwen3
 # 0.6B repeated one KB search 53 times, holding the turn for ~16 minutes before
-# emitting garbage). Each tool round is roughly two super-steps (model -> tools),
-# so this allows ~7 legitimate tool rounds before the graph raises
-# GraphRecursionError, which we then handle gracefully below instead of letting
-# the user stare at a spinner.
-AGENT_RECURSION_LIMIT = 15
+# emitting garbage). Past the bound the graph raises GraphRecursionError, which
+# the turn handles gracefully below instead of letting the user stare at a
+# spinner.
+#
+# The bound is counted in tool steps, the product's budget, and the limit
+# LangGraph takes is computed from the agent each turn builds
+# (``recursion_limit_for``): a step costs one superstep per node it crosses
+# (the model, the tools, and each ``before_model`` and ``after_model``
+# middleware node), so a constant would shrink the budget silently whenever a
+# node joins the stack (the permission step did: one more per step).
+MAX_TOOL_HOPS = 10
+
+
+def recursion_limit_for(agent: Any, max_hops: int = MAX_TOOL_HOPS) -> int:
+    """LangGraph's recursion limit that lets ``agent`` take ``max_hops``
+    tool steps and its final answer: ``(2 + B + A) x (max_hops + 1)``, with
+    B and A its ``before_model`` and ``after_model`` middleware nodes. A
+    resumed run starts LangGraph's budget again, so a turn split by approval
+    cards is bounded by the permission step's own count, from the thread
+    state (``src.agents.permission_middleware``)."""
+    names = list(getattr(agent, "nodes", {}) or {})
+    hooks = sum(1 for n in names if n.endswith(".before_model") or n.endswith(".after_model"))
+    return (2 + hooks) * (max_hops + 1)
+
 
 # The generic failure: the English apology behind ``ERROR_SENTINEL`` (defined
 # with the curated turns, ``src.agents.curated_turns``). It is also what closes
@@ -2533,6 +2552,10 @@ STOPPED_QUESTION_NOTE = "[The user stopped this message before any answer.]"
 # call without its result is as invalid to a chat template as two user
 # messages in a row. ASCII, addressed to the model.
 INTERRUPTED_TOOL_RESULT = "[The tool call was interrupted.]"
+# The result written for a call of a paused step that a settled card never
+# let run (a call the rules allowed beside an asked one). ASCII, addressed to
+# the model.
+NOT_RUN_TOOL_RESULT = "[The tool call was not run.]"
 # How long closing an interrupted turn may take (a checkpointer write). The
 # guard waits for it; past this, the turn is released with one WARNING.
 INTERRUPTED_WRITE_TIMEOUT_S = 10.0
@@ -2854,21 +2877,35 @@ def _fallback_text(message: Any, text: str) -> str:
     return text
 
 
-def _drain_tool_calls(pending: dict) -> list:
+def _drain_tool_calls(pending: dict, verdicts: Optional[dict] = None) -> list:
     """Emit one complete ``tool_call`` event per accumulated call (index order),
-    then clear the buffer so the next agent step accumulates fresh."""
+    then clear the buffer so the next agent step accumulates fresh. A call
+    the permission step let run or refused without a card (``verdicts``)
+    carries its ``permission``."""
     events = []
     for index in sorted(pending):
         slot = pending[index]
-        events.append(
-            {
-                "t": "tool_call",
-                "name": slot["name"] or "",
-                "args": _parse_tool_args(slot["args"]),
-            }
-        )
+        event = {
+            "t": "tool_call",
+            "name": slot["name"] or "",
+            "args": _parse_tool_args(slot["args"]),
+        }
+        permission = getattr((verdicts or {}).get(slot["id"]), "permission", None)
+        if permission:
+            event["permission"] = permission
+        events.append(event)
     pending.clear()
     return events
+
+
+@dataclass(frozen=True)
+class TurnPermissions:
+    """The permission step of a conversation turn: the conversation it
+    decides for and where it reads the rules and records the calls it asks
+    about (``src.agents.permission_middleware``)."""
+
+    conversation_id: int
+    store: Any
 
 
 @dataclass
@@ -3110,6 +3147,8 @@ class AgentRunner:
         announce_idle_reload: bool = False,
         turn_id: Optional[str] = None,
         mid_turn: Optional[MidTurnSource] = None,
+        permissions: Optional[TurnPermissions] = None,
+        resume: Optional[dict] = None,
     ) -> AsyncIterator[dict]:
         """The turn's event stream (:meth:`_astream_events`), closed with its
         consumer.
@@ -3147,6 +3186,15 @@ class AgentRunner:
         slips in at the next tool boundary, announced as ``user_injected``.
         Needs ``summarize=True`` (the compaction middleware takes them in);
         None: nothing slips in.
+
+        ``permissions``: the conversation's permission step
+        (``TurnPermissions``), on a stateful turn; None: every call runs (the
+        Arena, which cannot pause). A step that asks pauses the turn: the
+        stream ends on ``{"t": "approval_request", ...}`` (the card), the
+        thread keeps the pending step, and nothing closes the turn.
+        ``resume``: the value a card's answer resumes the paused turn with
+        (``user_message`` is then not read): the run continues the thread's
+        pending step instead of starting from a new question.
         """
         # ``aclosing``: closing THIS generator closes the capture loop (and,
         # through it, LangGraph) right away, inside the generation guard.
@@ -3168,6 +3216,8 @@ class AgentRunner:
                 announce_idle_reload=announce_idle_reload,
                 turn_id=turn_id,
                 mid_turn=mid_turn,
+                permissions=permissions,
+                resume=resume,
             )
         ) as events:
             async for event in events:
@@ -3192,6 +3242,8 @@ class AgentRunner:
         announce_idle_reload: bool = False,
         turn_id: Optional[str] = None,
         mid_turn: Optional[MidTurnSource] = None,
+        permissions: Optional[TurnPermissions] = None,
+        resume: Optional[dict] = None,
     ) -> AsyncIterator[dict]:
         """The single capture loop: structured events for the whole turn (#90).
 
@@ -3223,6 +3275,8 @@ class AgentRunner:
         from langchain_core.messages import HumanMessage
         from langgraph.errors import GraphRecursionError
 
+        from src.agents.permission_middleware import ToolHopLimitException
+
         from src.agents.middleware import (
             _AlternationSeparatorMiddleware,
             _FoldSystemIntoUserMiddleware,
@@ -3244,8 +3298,12 @@ class AgentRunner:
         # (``mid_turn``): its bounds skip them, and its closures write them.
         slipped = TurnSlipped()
         # recursion_limit bounds a runaway agent (#277); it rides at the top level
-        # of the run config, alongside (not inside) ``configurable``.
-        run_config: dict = {"recursion_limit": AGENT_RECURSION_LIMIT}
+        # of the run config, alongside (not inside) ``configurable``, computed
+        # from the agent once it is built (``recursion_limit_for``).
+        run_config: dict = {"recursion_limit": 3 * (MAX_TOOL_HOPS + 1)}
+        # The verdict of each call of the turn (the permission step's), read
+        # when its ``tool_call`` event goes out.
+        verdicts: dict = {}
         if stateful:
             run_config["configurable"] = {"thread_id": thread_id}
 
@@ -3378,7 +3436,11 @@ class AgentRunner:
                 # formula, until a request's usage corrects them).
                 images = await run_in_threadpool(_turn_images, engine, llm, supports_vision)
                 question = HumanMessage(user_message, id=question_id)
-                entries = await run_in_threadpool(cost_entries, user_message, images.rule)
+                entries = (
+                    await run_in_threadpool(cost_entries, user_message, images.rule)
+                    if resume is None
+                    else None
+                )
                 if entries:
                     question = HumanMessage(
                         user_message,
@@ -3464,6 +3526,20 @@ class AgentRunner:
                     # on the final messages. A model without those rules
                     # gets no middleware: its request is unchanged.
                     middleware = [*middleware, _AlternationSeparatorMiddleware(alternation)]
+                if stateful and permissions is not None and (effective_tools or resume):
+                    from src.agents.permission_middleware import _PermissionMiddleware
+
+                    # Outermost: a refused call never reaches another
+                    # tool wrapper (the KB-before-web guard would search).
+                    middleware = [
+                        _PermissionMiddleware(
+                            permissions.conversation_id,
+                            permissions.store,
+                            max_hops=MAX_TOOL_HOPS,
+                            verdicts=verdicts,
+                        ),
+                        *middleware,
+                    ]
                 agent = create_agent(
                     model,
                     tools=effective_tools,
@@ -3472,12 +3548,14 @@ class AgentRunner:
                     middleware=middleware,
                     context_schema=type(context) if context is not None else None,
                 )
+                run_config["recursion_limit"] = recursion_limit_for(agent)
                 logger.info(
                     f"Agent built: llm={getattr(llm, 'id', '?')} "
                     f"({getattr(llm, 'name', '?')}), "
                     f"tools={[getattr(t, 'name', str(t)) for t in effective_tools]}, "
                     f"stateful={stateful}, summarize={summarize}, "
                     f"kb_context={'yes' if kb_context_block else 'no'}"
+                    + (", resumed=yes" if resume is not None else "")
                 )
             except Exception as exc:
                 if isinstance(exc, ModelLoadCancelledException):
@@ -3618,8 +3696,14 @@ class AgentRunner:
                     # registry of what slips in is this turn's for every
                     # node of it, and for nothing outside it.
                     enter_turn(slipped)
+                    if resume is not None:
+                        from langgraph.types import Command
+
+                        agent_input: Any = Command(resume=resume)
+                    else:
+                        agent_input = {"messages": [question]}
                     return agent.astream(
-                        {"messages": [question]},
+                        agent_input,
                         config=run_config,
                         context=context,
                         # ``custom`` carries the compaction middleware's
@@ -3650,7 +3734,7 @@ class AgentRunner:
                                 for buffered in hop_text_buffer:
                                     yield {"t": "thinking", "text": buffered}
                                 hop_text_buffer.clear()
-                                for tc_event in _drain_tool_calls(pending_tool_calls):
+                                for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
                                     yield tc_event
                                 yield {
                                     "t": "tool_result",
@@ -3725,6 +3809,26 @@ class AgentRunner:
                                                 emitted_model_text = True
                                             char_count += len(event["text"])
                                             yield _record(event)
+                        # A step that asked paused the turn (the permission step's
+                        # ``interrupt``): no answer, no fallback, no curated turn
+                        # and no closure -- any of them would write over the
+                        # pending step and lose the card. Its calls and the card
+                        # go out, and the turn ends here, its memory with it.
+                        pause = await self._pending_approval(agent, run_config, permissions)
+                        if pause is not None:
+                            for buffered in hop_text_buffer:
+                                yield {"t": "thinking", "text": buffered}
+                            hop_text_buffer.clear()
+                            for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
+                                yield tc_event
+                            yield {"t": "approval_request", **pause}
+                            await _finish_turn_memory()
+                            logger.info(
+                                f"Agent stream paused for approval: llm={getattr(llm, 'id', '?')}, "
+                                f"thread_id={thread_id}, approval_id={pause.get('approval_id')}, "
+                                f"duration_ms={(time.perf_counter() - stream_start_s) * 1000:.0f}"
+                            )
+                            return
                         # The final hop ended without a tool call: its buffered text IS
                         # the final answer (#297) -- flush it as ANSWER events (this is
                         # the only place buffered text counts as emitted answer).
@@ -3759,7 +3863,7 @@ class AgentRunner:
                             yield _record({"t": "answer", "text": last_tool_result})
                         # A tool call that never produced a ToolMessage this turn (rare):
                         # emit it now so the trace still records the attempt.
-                        for tc_event in _drain_tool_calls(pending_tool_calls):
+                        for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
                             yield tc_event
                         # No answer text and nothing to fall back to (#554): deliver
                         # the curated empty-answer turn as a NORMAL answer instead of
@@ -3885,8 +3989,12 @@ class AgentRunner:
                             yield _record({"t": "answer", "text": text})
                         hop_text_buffer.clear()
                         yield _record(curated_answer(refusal.kind, **refusal.params))
-                    except (GraphRecursionError, RunawayToolCallException) as exc:
-                        # #277: the agent hit AGENT_RECURSION_LIMIT (a small model looping
+                    except (
+                        GraphRecursionError,
+                        RunawayToolCallException,
+                        ToolHopLimitException,
+                    ) as exc:
+                        # #277: the agent hit its recursion limit (a small model looping
                         # on the same tool call). Degrade gracefully instead of surfacing a
                         # generic error after a long hang: flush any buffered answer text,
                         # then, if the model never produced usable text, fall back to the
@@ -3899,7 +4007,7 @@ class AgentRunner:
                             f"Agent stopped inside a tool call that never ended: "
                             f"reason={exc.reason}, kept=0, dropped={exc.dropped}"
                             if isinstance(exc, RunawayToolCallException)
-                            else f"Agent hit recursion limit ({AGENT_RECURSION_LIMIT}) "
+                            else f"Agent hit recursion limit ({MAX_TOOL_HOPS} tool steps) "
                             f"-- likely a tool-call loop",
                             getattr(llm, "id", "?"),
                             thread_id,
@@ -4443,6 +4551,58 @@ class AgentRunner:
         (``add_messages``), so writing the same questions again adds nothing.
         Raises when the checkpointer cannot write."""
         await self._write_thread_messages(thread_id, list(questions))
+
+    async def aclose_paused_turn(
+        self, thread_id: str, asked_ids: frozenset, refusal: str, answer: str
+    ) -> bool:
+        """Close the step a paused turn left open, as the ``model`` node,
+        without running anything (the settle of a card, #902): one error
+        result per unanswered call -- ``refusal`` for the asked ones
+        (``asked_ids``), ``NOT_RUN_TOOL_RESULT`` for the others -- then
+        ``answer``. Decided on the COMMITTED thread, whose pending step the
+        new checkpoint leaves behind with its interrupt. Only a thread whose
+        last AI message has unanswered calls is written; returns whether one
+        was. Raises when the checkpointer cannot write."""
+        from langchain_core.messages import AIMessage, ToolMessage
+
+        committed = await self._committed_messages({"configurable": {"thread_id": thread_id}})
+        caller = next(
+            (
+                i
+                for i in range(len(committed) - 1, -1, -1)
+                if committed[i].type == "ai" and getattr(committed[i], "tool_calls", None)
+            ),
+            None,
+        )
+        if caller is None or any(m.type in ("ai", "human") for m in committed[caller + 1 :]):
+            return False
+        answered = {getattr(m, "tool_call_id", None) for m in committed[caller + 1 :]}
+        closing = [
+            ToolMessage(
+                content=refusal if call.get("id") in asked_ids else NOT_RUN_TOOL_RESULT,
+                tool_call_id=call.get("id"),
+                name=call.get("name"),
+                status="error",
+            )
+            for call in committed[caller].tool_calls
+            if call.get("id") not in answered
+        ]
+        await self._write_thread_messages(thread_id, [*closing, AIMessage(content=answer)])
+        return True
+
+    async def ahas_open_step(self, thread_id: str) -> bool:
+        """Whether the committed thread ends with an AI message whose tool
+        calls are not all answered: the step a paused turn waits on."""
+        committed = await self._committed_messages({"configurable": {"thread_id": thread_id}})
+        for index in range(len(committed) - 1, -1, -1):
+            message = committed[index]
+            if message.type == "human":
+                return False
+            if message.type == "ai":
+                calls = {c.get("id") for c in getattr(message, "tool_calls", None) or []}
+                answered = {getattr(m, "tool_call_id", None) for m in committed[index + 1 :]}
+                return bool(calls - answered)
+        return False
 
     async def aremove_questions(self, thread_id: str, ids: list) -> None:
         """Remove the messages ``ids`` from the thread (``RemoveMessage``), as
@@ -5257,6 +5417,23 @@ class AgentRunner:
             # Advisory signal: losing it costs one warning, never the answer.
             logger.exception("Memory warning evaluation failed; skipping the warning")
             return None
+
+    async def _pending_approval(
+        self, agent, run_config, permissions: Optional[TurnPermissions]
+    ) -> Optional[dict]:
+        """The card a paused turn waits on (the permission step's interrupt
+        value), or None when the turn did not pause. Read from the graph
+        that just ran, in the same process, so its permission node is the
+        one that raised the interrupt; a later start finds pending cards from
+        ``tool_approvals`` instead, never from here."""
+        if permissions is None or "configurable" not in run_config:
+            return None
+        state = await agent.aget_state(run_config)
+        for pending in getattr(state, "interrupts", None) or ():
+            value = getattr(pending, "value", None)
+            if isinstance(value, dict) and value.get("approval_id"):
+                return dict(value)
+        return None
 
     async def _close_interrupted_turn(
         self,

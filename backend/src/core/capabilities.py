@@ -29,6 +29,7 @@ APP_CAPABILITIES: frozenset[str] = frozenset(
         "mid_turn_insert",
         "regenerate_any_answer",
         "take_back_last",
+        "tool_permissions",
         "tool_result_memory",
     }
 )
@@ -47,6 +48,9 @@ EVENT_CAPABILITIES: dict[str, str] = {
     "turn": BASE,
     # The messages that slipped into the answer at a tool boundary (#798).
     "user_injected": "mid_turn_insert",
+    # An approval card (stream and trace) and its decision (#902).
+    "approval_request": "tool_permissions",
+    "approval_decision": "tool_permissions",
     # The stored trace only.
     "curated_error": BASE,
     "error_detail": BASE,

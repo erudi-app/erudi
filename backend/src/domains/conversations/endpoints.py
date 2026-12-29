@@ -129,7 +129,15 @@ from src.domains.conversations.schemas import (
     QueueItemUpdate,
     QueueSettleResponse,
 )
+from src.domains.conversations import approvals
 from src.domains.conversations.queue import ConversationQueueService
+from src.domains.permissions.schemas import (
+    ApprovalDecision,
+    ApprovalStopResponse,
+    ConversationPermissionsResponse,
+    ConversationPermissionsUpdate,
+)
+from src.domains.permissions.services import conversation_permissions, update_conversation_permissions
 from src.domains.conversations.repository import ConversationRepository, MessageRepository
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.truncation import summarized_zone_boundary_row_id
@@ -545,6 +553,10 @@ async def get_conversation_by_id(
         lambda: ConversationWithMessagesResponse.model_validate(conversation, from_attributes=True)
     )
     response.messages = await run_in_threadpool(_message_responses, conversation.messages)
+    # The card waiting in it (#902), read from its pending rows.
+    response.pending_approval = await run_in_threadpool(
+        approvals.pending_approval_of, db, conversation_id
+    )
     return response
 
 
@@ -712,6 +724,14 @@ async def update_conversation(
         (``ConversationService.update_conversation`` has the rule); the
         response is the updated conversation.
     """
+    if payload.llm_id is not None:
+        current = await run_in_threadpool(
+            lambda: service.conversation_repo.get_conversation_by_id(conversation_id).llm_id
+        )
+        if current != payload.llm_id:
+            # A card asked under the old model is refused before the switch
+            # (#902): the new model never answers a step it did not write.
+            await service.settle_approval_for(conversation_id, approvals.CAUSE_MODEL_CHANGE)
     try:
         result = await run_in_threadpool(
             service.update_conversation,
@@ -948,6 +968,99 @@ async def retract_turn(
     is untouched).
     """
     return await service.retract_turn(conversation_id, client_turn_id.lower())
+
+
+# ===================== Permissions and approval cards (#902) =====================
+
+
+@router.get(
+    "/{conversation_id}/permissions", response_model=ConversationPermissionsResponse
+)
+async def get_conversation_permissions(conversation_id: int, db: Session = Depends(get_db)):
+    """The conversation's own permission mode (null: it follows the global
+    one), the mode in effect, its own rules, and the id of the approval card
+    waiting in it, if any. 404 for an unknown conversation."""
+    return await run_in_threadpool(conversation_permissions, db, conversation_id)
+
+
+@router.put(
+    "/{conversation_id}/permissions", response_model=ConversationPermissionsResponse
+)
+async def put_conversation_permissions(
+    conversation_id: int,
+    payload: ConversationPermissionsUpdate,
+    service: ConversationService = Depends(get_conversation_service),
+    db: Session = Depends(get_db),
+):
+    """Set the conversation's own mode (``mode``: one of the three, or null
+    to follow the global one) and rules (``rules``: a null decision removes
+    the conversation's rule for that key); omitted fields are kept. A mode
+    change refuses the approval card waiting in it (``settled`` true): it was
+    asked under the old mode. 400 for an invalid key, 404 for an unknown
+    conversation."""
+    settled = False
+    if "mode" in payload.model_fields_set:
+        current = await run_in_threadpool(
+            lambda: service.conversation_repo.get_conversation_by_id(conversation_id)
+        )
+        if current.permission_mode != payload.mode:
+            settled = await service.settle_approval_for(
+                conversation_id, approvals.CAUSE_MODE_CHANGE
+            )
+    result = await run_in_threadpool(
+        update_conversation_permissions, db, conversation_id, payload
+    )
+    return result.model_copy(update={"settled": settled})
+
+
+@router.post("/{conversation_id}/approvals/{approval_id}")
+async def answer_approval(
+    conversation_id: int,
+    approval_id: Annotated[str, Path(max_length=36)],
+    payload: ApprovalDecision,
+    service: ConversationService = Depends(get_conversation_service),
+):
+    """Answer the approval card ``approval_id`` and resume its turn.
+
+    ``decision``: ``allow_once``, ``allow_conversation`` (also writes an
+    Allow rule for the card's tools in this conversation), ``allow_always``
+    (a global Allow rule) or ``refuse`` (``reason``, optional, is what the
+    model reads). The card's rows flip before the stream starts; the stream
+    is the turn's NDJSON (the events of ``/query``): ``turn`` with
+    ``resumed: true`` and the paused turn's question id, the
+    ``approval_decision`` event, the resumed answer, and ``done`` with the
+    paused turn's answer row, which the resumed answer continues.
+
+    Errors: 404 unknown conversation; 409 ``STATE_CONFLICT`` (``detail.reason:
+    "approval_not_pending"``) when the card no longer waits (answered,
+    stopped, settled by another gesture), nothing changed.
+    """
+    resumed = await service.answer_approval(
+        conversation_id, approval_id, payload.decision, payload.reason
+    )
+    return StreamingResponse(
+        service.resume_turn_stream(conversation_id, resumed),
+        media_type="application/x-ndjson",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.post(
+    "/{conversation_id}/approvals/{approval_id}/stop", response_model=ApprovalStopResponse
+)
+async def stop_approval(
+    conversation_id: int,
+    approval_id: Annotated[str, Path(max_length=36)],
+    service: ConversationService = Depends(get_conversation_service),
+):
+    """Stop while the card ``approval_id`` waits: Stop is a refusal. The
+    card's calls are refused, its step is closed in the thread and its
+    answer becomes the interrupted line; no model runs. 404 unknown
+    conversation; 409 ``approval_not_pending`` when it no longer waits."""
+    return await service.stop_approval(conversation_id, approval_id)
 
 
 @router.get("/{conversation_id}/context", response_model=ContextUsageResponse)

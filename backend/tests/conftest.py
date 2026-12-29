@@ -374,6 +374,23 @@ def test_db_session(test_db_engine) -> Generator[Session, None, None]:
         connection.close()
 
 
+@pytest.fixture(autouse=True)
+def _permission_sessions(request, monkeypatch):
+    """The sessions a turn's permission step opens (``DbPermissionStore``),
+    on the test session's connection when the test has one: each joins its
+    transaction as a savepoint, so it reads the test's rows and what it
+    commits is rolled back with them."""
+    if "test_db_session" not in request.fixturenames:
+        yield
+        return
+    from src.domains.permissions import store as permission_store
+
+    session = request.getfixturevalue("test_db_session")
+    factory = sessionmaker(bind=session.connection(), join_transaction_mode="create_savepoint")
+    monkeypatch.setattr(permission_store, "_default_session_factory", lambda: factory)
+    yield
+
+
 # The session token the `client` fixture's app requires and its requests carry.
 TEST_SESSION_TOKEN = "test-session-token-0123456789abcdefABCDEF"
 

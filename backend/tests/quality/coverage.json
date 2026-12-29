@@ -41,6 +41,13 @@
       "status": "active",
       "activated_by": ["PR-IMG-2"],
       "scenarios": ["CH-I1", "CH-I2", "CH-I3", "CH-I4"]
+    },
+    "tool_permissions": {
+      "description": "Decide what the agent's tools may do: three modes (Ask, Auto, Never ask) and a rule per tool (Allow, Ask, Refuse), global and per conversation; a call the rules ask about pauses the answer on an approval card (allow once, in this conversation, always, or refuse with a reason), Stop and the gestures that change the conversation refuse it, and a card left waiting at a quit comes back as an interrupted request.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-12"],
+      "scenarios": ["CH-P1", "CH-P2", "CH-P3", "CH-P4", "CH-P5", "CH-P6"]
     }
   }
 }
