@@ -19,6 +19,12 @@ vi.mock("../services/api/client", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
@@ -106,7 +112,9 @@ describe("the history rows' answering indicator", () => {
     const badge = await screen.findByRole("status");
     expect(badge.getAttribute("aria-label")).toBe("Answering");
     // On the answering row only.
-    expect(screen.getByText("Named chat").parentElement.contains(badge)).toBe(true);
+    expect(
+      screen.getByText("Named chat").closest('[data-testid="conversation-row"]').contains(badge)
+    ).toBe(true);
     expect(screen.getAllByRole("status")).toHaveLength(1);
 
     // The turn ends while nobody views the conversation: the dot says an
@@ -230,7 +238,8 @@ describe("the history rows' answering indicator", () => {
     const label = (name) =>
       screen
         .getByText(name)
-        .parentElement.querySelector('[role="status"]')
+        .closest('[data-testid="conversation-row"]')
+        .querySelector('[role="status"]')
         ?.getAttribute("aria-label");
     // The conversation being answered shows as answering, the other waits.
     expect(label("Named chat")).toBe("Answering");

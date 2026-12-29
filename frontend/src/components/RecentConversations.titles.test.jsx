@@ -12,6 +12,12 @@ vi.mock("../services/api/client", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
   useNavigate: () => vi.fn(),
 }));
 

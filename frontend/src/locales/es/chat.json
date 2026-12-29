@@ -433,6 +433,7 @@
     "hint": "↑ ↓ para navegar · Intro para abrir · Esc para cerrar",
     "noResults": "Ninguna conversación coincide.",
     "failed": "La búsqueda ha fallado. Vuelve a intentarlo.",
-    "empty": "Todavía no hay conversaciones."
+    "empty": "Todavía no hay conversaciones.",
+    "loading": "Leyendo tus conversaciones…"
   }
 }

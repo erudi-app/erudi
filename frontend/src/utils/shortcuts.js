@@ -6,16 +6,19 @@ export function isMacPlatform(platform = globalThis.navigator?.platform ?? "") {
 }
 
 /**
- * Whether a keydown is the search palette's shortcut: ⌘K on macOS, Ctrl+K
- * elsewhere (either modifier is accepted), without Shift or Alt.
+ * Whether a keydown is the search palette's shortcut: ⌘K on macOS (Ctrl+K
+ * stays the text fields' "delete to the end of the line" there), Ctrl+K
+ * elsewhere, without Shift or Alt. The physical K key whatever the keyboard
+ * layout (`code`), and a held key opens it once (no repeats).
  */
-export function isSearchShortcut(event) {
+export function isSearchShortcut(event, platform) {
+  const mac = isMacPlatform(platform);
   return (
-    (event.metaKey || event.ctrlKey) &&
+    event.code === "KeyK" &&
+    !event.repeat &&
     !event.altKey &&
     !event.shiftKey &&
-    typeof event.key === "string" &&
-    event.key.toLowerCase() === "k"
+    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
   );
 }
 

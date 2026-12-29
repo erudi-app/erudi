@@ -1762,7 +1762,10 @@ that can answer (none installed, or only Knowledge Base assistants whose base mo
 greeting stays, the composer is disabled and one line replaces the model line: "No model on this
 computer — Choose a model" (or "Your assistants have no model to run on — Download a model"), whose
 link opens the Models page; on a first launch the welcome dialog
-(`frontend/src/components/WelcomeDialog.jsx`) opens over it. A `?model=<id or name>` deep link
+(`frontend/src/components/WelcomeDialog.jsx`) opens over it. The welcome dialog is first-run only:
+`GET /erudi/startup/welcome-popup` marks it shown the first time it is read, and nothing in the app
+opens it again; the computer's evaluation it shows stays on the Models page (the computer readout
+at its top). A `?model=<id or name>` deep link
 preselects that model; a reference the page does not know reads the installed models once more (a
 model installed while the page was open).
 
@@ -1797,20 +1800,28 @@ the user did not move, so the backend applies the model's saved or recommended v
 Every page shares one sidebar (`frontend/src/components/Sidebar.jsx`, mounted once by
 `AppLayout.jsx` around the routes of `App.jsx`): the Erudi logo (a link to the home page) and a
 fold button, **New conversation** (the home page), **Search** (the [search
-palette](#search-the-history), ⌘K or Ctrl+K), **Models**, **Knowledge bases**, **Arena**, then
+palette](#search-the-history), ⌘K on macOS, Ctrl+K elsewhere), **Models**, **Knowledge bases**, **Arena**, then
 **Recents ▾**, and at the bottom **Settings**, **Report a bug** (the Diagnostics page, hidden during a
 download, with its error badge) and the connection status. The current page's entry is marked
 (`aria-current="page"`). Folded, the sidebar keeps the icons (their names as tooltips), hides Recents
 and shows the connection's dot alone; the choice is kept in `localStorage`
-(`erudi.sidebarCollapsed`).
+(`erudi.sidebarCollapsed`). On the home page, **New conversation** starts it over in place (the
+composer emptied and focused, the ephemeral switch off, the model kept) instead of navigating to
+where it already is. The connection status (`ConnectionStatus.jsx`) sits in the sidebar, so it is
+on every page: it asks the local backend's `GET /erudi/health/` once at mount and every 15 s
+while the window is open, and nothing else (connectivity comes from the operating system).
 
 Recents (`frontend/src/components/RecentConversations.jsx`) lists the conversations, newest
-activity first, from one list the pages share (`frontend/src/shared/conversationList.js`): the
-sidebar reads `GET /erudi/conversations/` on every page change, a conversation page publishes the
-list it reads with its messages (a first turn's title, the new order), and a rename or a delete
-from a row changes it in place; a read overtaken by a change is dropped, so a deleted row never
-comes back. A failed read keeps the list and says so above it. Each row opens its conversation
-(the open one is marked); on hover or keyboard focus it offers export, rename (in place: Enter
+activity first, from one list the pages share (`frontend/src/shared/conversationList.js`). The
+sidebar alone reads it (`GET /erudi/conversations/`), on the changes that move it rather than on
+every page change: when it mounts, when a turn ends in any conversation (a first answer's title,
+the new order; a turn is over once its status leaves waiting, loading and streaming, a stopped one
+included), when the page shows a conversation the list does not hold (one just created), and when
+a restarted backend is ready again. A rename or a delete from a row changes the list in place once
+its request succeeded. A read never brings back what such a change removed: a read that started
+before the last rename or delete is dropped and the list is read once more, and a read overtaken
+by a newer one is dropped too. A failed read keeps the list and says so above it. Each row is a
+link to its conversation (Tab reaches it, Enter opens it; the open one is marked); on hover or keyboard focus it offers export, rename (in place: Enter
 saves, Escape cancels) and delete (after a confirmation; the row issues the one `DELETE`). Deleting
 the open conversation leads to the home page. A row shows its conversation's turn as a dot
 (answering, waiting, ready or failed out of sight) and, while the first answer's title streams,
@@ -1890,7 +1901,9 @@ edit or a regenerate in flight shows its key between its two writes, which is no
 repairs nothing: a GET deletes no rows and never races a gesture in flight; the next gesture or
 turn finishes the truncation.
 
-`GET /erudi/conversations/` lists conversations without their messages (and
+`GET /erudi/conversations/` lists conversations without their messages, in one statement: each
+row's `last_message_time` (its newest message's time, else its creation's) is computed in SQL with
+it, so no conversation's messages are loaded to list it (and
 `GET /erudi/conversations/search?q=` finds some, see [Search the history](#search-the-history));
 `GET /erudi/conversations/{id}` returns the conversation with its full message list.
 
@@ -1920,15 +1933,21 @@ before `/{conversation_id}`, which would otherwise take `search` for an id.
 
 In the app, the search is the **search palette** (`frontend/src/components/SearchPalette.jsx`),
 opened by the sidebar's **Search** and by ⌘K (macOS) or Ctrl+K (Windows, Linux) on any page
-(`AppLayout.jsx`; the shortcut closes it again). With nothing typed it lists the 8 most recent
-conversations (the sidebar's list). Typing asks `GET /erudi/conversations/search?q=<text>&limit=20`
+(`AppLayout.jsx`; the shortcut closes it again). The shortcut is the physical K key whatever the
+keyboard layout, a held key opens it once, Ctrl+K on macOS stays the text fields' own (delete to
+the end of the line), and it does nothing while another dialog is open (the welcome dialog, a
+confirmation), so Escape keeps closing that dialog. While the palette is open the sidebar and the
+page are inert and Tab keeps the focus in its field; any change of page closes it (a link, the back
+button, a notification's click). With nothing typed it lists the 8 most recent conversations (the
+sidebar's list), or says the list is being read before its first read. Typing asks `GET /erudi/conversations/search?q=<text>&limit=20`
 after a pause of 200 ms; each result shows the conversation's title in bold, the excerpt below it,
 the typed text highlighted in green in both (`utils/highlight.js`), and on the right its last
 activity (`formatRelativeDay` in `frontend/src/i18n/format.js`: the time today, "yesterday",
 "3 d" up to 30 days, then the date). A "No conversation matches." line says when nothing does, a
 red line when the search fails. Only the latest query's answer is shown; the previous results stay
 on screen while the next answer is on its way. ↑ and ↓ move the highlighted result, Enter opens it,
-Escape or a click outside closes the palette and the focus goes back where it was.
+Escape or a click outside closes the palette and the focus goes back where it was. The match is
+case-insensitive but not accent-insensitive: "ecole" does not find "École".
 
 ### Export as Markdown
 

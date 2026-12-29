@@ -12,7 +12,15 @@ vi.mock("../services/api/client", () => ({
   apiClient: { get: vi.fn(async () => []) },
   tracedFetch: vi.fn(),
 }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => vi.fn(),
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 import RecentConversations from "./RecentConversations.jsx";
 

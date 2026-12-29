@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { ChevronDown, Download, RefreshCcw, PenLine, X } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import ErrorModal from "./modals/ErrorModal";
 import { API_BASE_URL } from "../config/api.js";
@@ -48,9 +48,10 @@ const deletesInFlight = new Set();
 
 /**
  * The sidebar's "Recents": the conversations, newest activity first, under a
- * heading that folds them away (and a refresh button). A row opens its
- * conversation; on hover or keyboard focus it offers export, rename and
- * delete (each reachable with Tab, pressed with Enter or Space). A row shows
+ * heading that folds them away (and a refresh button). A row is a link to its
+ * conversation (Tab reaches it, Enter opens it); on hover or keyboard focus it
+ * offers export, rename and delete (each reachable with Tab, pressed with
+ * Enter or Space). A row shows
  * its conversation's turn (an answer written, waiting, ready or failed out of
  * sight) and, while the first answer's title streams, that title.
  *
@@ -80,7 +81,6 @@ export default function RecentConversations({
   const [open, setOpen] = useState(true);
   const [editingId, setEditingId] = useState(null);
   const [tempName, setTempName] = useState("");
-  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   useCloseOnEscape(showDeleteConfirm, () => setShowDeleteConfirm(false));
@@ -199,11 +199,7 @@ export default function RecentConversations({
           key={conv.id}
           data-testid="conversation-row"
           data-conversation-id={conv.id}
-          aria-current={isSelected ? "page" : undefined}
-          onClick={() => {
-            if (!isEditing) navigate(conversationPath(conv.id));
-          }}
-          className={`relative group py-1.5 px-3 rounded-lg cursor-pointer text-sm transition-colors duration-150 ${
+          className={`relative group rounded-lg text-sm transition-colors duration-150 ${
             isSelected
               ? "bg-white/10 text-white"
               : "text-gray-300 hover:bg-white/5 hover:text-white"
@@ -226,16 +222,22 @@ export default function RecentConversations({
               }}
               onBlur={() => setEditingId(null)}
               autoFocus
-              className="w-full bg-transparent focus:outline-none focus:ring-0 focus:shadow-none focus:border-transparent border-b border-emerald-400"
+              className="w-full px-3 py-1.5 bg-transparent focus:outline-none focus:ring-0 focus:shadow-none focus:border-transparent border-b border-emerald-400"
             />
           ) : (
-            <span
-              data-testid="conversation-row-name"
-              className="block truncate group-hover:pr-16 group-focus-within:pr-16"
+            <Link
+              to={conversationPath(conv.id)}
+              aria-current={isSelected ? "page" : undefined}
               title={rowName(conv)}
+              className={`block rounded-lg py-1.5 px-3 ${FOCUS_RING}`}
             >
-              {rowName(conv)}
-            </span>
+              <span
+                data-testid="conversation-row-name"
+                className="block truncate group-hover:pr-16 group-focus-within:pr-16"
+              >
+                {rowName(conv)}
+              </span>
+            </Link>
           )}
 
           {/* An answer is being written for this conversation, or ended

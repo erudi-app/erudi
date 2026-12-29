@@ -433,6 +433,7 @@
     "hint": "↑ ↓ to navigate · Enter to open · Esc to close",
     "noResults": "No conversation matches.",
     "failed": "The search failed. Try again.",
-    "empty": "No conversation yet."
+    "empty": "No conversation yet.",
+    "loading": "Reading your conversations…"
   }
 }

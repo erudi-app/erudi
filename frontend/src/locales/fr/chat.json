@@ -433,6 +433,7 @@
     "hint": "↑ ↓ pour naviguer · Entrée pour ouvrir · Échap pour fermer",
     "noResults": "Aucune conversation ne correspond.",
     "failed": "La recherche a échoué. Réessayez.",
-    "empty": "Aucune conversation pour l'instant."
+    "empty": "Aucune conversation pour l'instant.",
+    "loading": "Lecture de vos conversations…"
   }
 }

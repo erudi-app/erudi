@@ -27,8 +27,9 @@ export const RESULT_LIMIT = 20;
  * the conversations' titles and message text (`GET /conversations/search`).
  * Each result is a conversation: its title in bold, below it the excerpt
  * where the words appear (highlighted), its last activity on the right. With
- * nothing typed it lists the most recent conversations. ↑ ↓ move, Enter
- * opens, Escape (or a click outside) closes.
+ * nothing typed it lists the most recent conversations (or says they are
+ * being read). ↑ ↓ move, Enter opens, Escape (or a click outside) closes; Tab
+ * keeps the focus in its field.
  */
 export default function SearchPalette({ isOpen, onClose }) {
   if (!isOpen) return null;
@@ -43,7 +44,7 @@ function OpenPalette({ onClose }) {
   const optionId = (index) => `${baseId}-option-${index}`;
   const inputRef = useRef(null);
   const listRef = useRef(null);
-  const { items: recent } = useConversationList();
+  const { items: recent, loaded } = useConversationList();
   const [query, setQuery] = useState("");
   // What the backend answered for the text it was asked about —
   // `{ text, rows }` or `{ text, failed }` — counted only while that text is
@@ -140,6 +141,7 @@ function OpenPalette({ onClose }) {
   let status = null;
   if (failed) status = t("chat:search.failed");
   else if (searching && current?.rows && rows.length === 0) status = t("chat:search.noResults");
+  else if (!searching && !loaded) status = t("chat:search.loading");
   else if (!searching && rows.length === 0) status = t("chat:search.empty");
 
   return (
@@ -151,6 +153,14 @@ function OpenPalette({ onClose }) {
     >
       <div
         data-testid="search-palette"
+        // The focus stays in the palette: its field is the one place to type,
+        // and what is behind it is inert (AppLayout).
+        onKeyDown={(event) => {
+          if (event.key === "Tab") {
+            event.preventDefault();
+            inputRef.current?.focus();
+          }
+        }}
         role="dialog"
         aria-modal="true"
         aria-label={t("chat:search.label")}

@@ -15,10 +15,12 @@ const log = createLogger("ConnectionStatus");
  * folded to its icons) shows the dot alone, its label kept for screen readers
  * and in the tooltip, and the Restart button as an icon.
  *
- * Two signals, neither of which costs a request to anyone else:
+ * Two signals, neither of which costs a request to anything but the local
+ * backend:
  *
  *   - GET /health/ -> {status, db: "ok"|"recovering"|"failed"}
- *       Local and cheap; polled every ~15s. Drives the backend-reachable check
+ *       Local and cheap; polled every ~15s on every page, the sidebar being
+ *       mounted for as long as the window is open. Drives the backend-reachable check
  *       and surfaces the DB watchdog state added in #162/#270.
  *   - Connectivity, from `navigator.onLine` plus the `online` / `offline`
  *       events, corrected by the requests the app already makes (see

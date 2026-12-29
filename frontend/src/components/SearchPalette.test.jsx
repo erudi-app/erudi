@@ -16,7 +16,7 @@ vi.mock("../services/api/client", () => ({ default: { get: getMock } }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => navigateMock }));
 
 import SearchPalette, { RECENT_COUNT, SEARCH_DEBOUNCE_MS } from "./SearchPalette";
-import { publishConversations, resetConversationList } from "../shared/conversationList";
+import { refreshConversations, resetConversationList } from "../shared/conversationList";
 
 const day = (n) => new Date(Date.now() - n * 86_400_000).toISOString();
 const recent = Array.from({ length: 10 }, (_, i) => ({
@@ -46,10 +46,17 @@ const typeAndWait = async (text) => {
 };
 const results = () => screen.queryAllByTestId("search-result");
 
-beforeEach(() => {
+/** The sidebar's list, as read from the backend. */
+const listConversations = async (rows) => {
+  getMock.mockResolvedValueOnce(rows);
+  await refreshConversations();
+};
+
+beforeEach(async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   resetConversationList();
-  publishConversations(recent);
+  getMock.mockReset();
+  await listConversations(recent);
   getMock.mockReset();
   getMock.mockResolvedValue(HITS);
   navigateMock.mockReset();
@@ -168,9 +175,21 @@ describe("SearchPalette", () => {
     expect(results()).toHaveLength(RECENT_COUNT);
   });
 
-  it("says there is nothing yet when there is no conversation at all", () => {
+  it("says the list is being read before its first read, then that there is none yet", async () => {
     resetConversationList();
     render(<SearchPalette isOpen onClose={() => {}} />);
+    expect(screen.getByRole("status").textContent).toBe("Reading your conversations…");
+    await act(() => listConversations([]));
     expect(screen.getByRole("status").textContent).toBe("No conversation yet.");
+  });
+
+  it("keeps the focus in its field on Tab and Shift+Tab", () => {
+    render(<SearchPalette isOpen onClose={() => {}} />);
+    const input = screen.getByTestId("search-palette-input");
+    for (const shiftKey of [false, true]) {
+      const allowed = fireEvent.keyDown(input, { key: "Tab", shiftKey });
+      expect(allowed).toBe(false);
+      expect(document.activeElement).toBe(input);
+    }
   });
 });

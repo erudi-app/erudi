@@ -19,6 +19,12 @@ vi.mock("../services/api/client", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
@@ -38,20 +44,20 @@ afterEach(() => {
 });
 
 describe("RecentConversations interactions", () => {
-  it("opens the conversation of a clicked row", () => {
+  it("makes each row a link to its conversation", () => {
     render(<RecentConversations items={items} selectedId="8" />);
 
-    fireEvent.click(screen.getByText("My chat"));
-    expect(navigateMock).toHaveBeenCalledWith("/erudi/conversations/7");
+    const link = screen.getByRole("link", { name: "My chat" });
+    expect(link.getAttribute("href")).toBe("/erudi/conversations/7");
   });
 
   it("marks the open conversation, whatever the type of its id", () => {
     render(<RecentConversations items={items} selectedId={8} />);
 
     const rows = screen.getAllByTestId("conversation-row");
-    expect(rows[1].getAttribute("aria-current")).toBe("page");
+    expect(rows[1].querySelector("a").getAttribute("aria-current")).toBe("page");
     expect(rows[1].className).toContain("bg-white/10");
-    expect(rows[0].getAttribute("aria-current")).toBeNull();
+    expect(rows[0].querySelector("a").getAttribute("aria-current")).toBeNull();
   });
 
   it("shows the read error it is given above the list", () => {

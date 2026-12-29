@@ -427,12 +427,13 @@
     "ephemeralNotice": "临时对话：不会保留任何内容"
   },
   "search": {
-    "label": "搜索你的对话",
-    "placeholder": "搜索你的对话…",
+    "label": "搜索您的对话",
+    "placeholder": "搜索您的对话…",
     "resultsLabel": "对话",
     "hint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭",
     "noResults": "没有匹配的对话。",
     "failed": "搜索失败，请重试。",
-    "empty": "还没有对话。"
+    "empty": "还没有对话。",
+    "loading": "正在读取您的对话…"
   }
 }

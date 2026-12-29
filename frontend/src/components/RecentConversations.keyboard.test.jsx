@@ -6,7 +6,8 @@ import userEvent from "@testing-library/user-event";
 
 // The heading's controls are real buttons (#766): the "Recents" toggle and
 // the refresh button are reachable with Tab and work with Enter / Space, and
-// refreshing never folds the list.
+// refreshing never folds the list. A row is a link: Tab reaches it, Enter
+// follows it.
 
 const { tracedFetchMock, navigateMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -18,7 +19,15 @@ vi.mock("../services/api/client", () => ({
   apiClient: { get: vi.fn(async () => []) },
   tracedFetch: tracedFetchMock,
 }));
-vi.mock("react-router-dom", () => ({ useNavigate: () => navigateMock }));
+vi.mock("react-router-dom", () => ({
+  useNavigate: () => navigateMock,
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 import RecentConversations from "./RecentConversations.jsx";
 
@@ -33,7 +42,7 @@ afterEach(cleanup);
 const toggleButton = () => screen.getByRole("button", { name: /Recents/ });
 
 describe("RecentConversations keyboard access (#766)", () => {
-  it("reaches the toggle, the refresh button and the rows' actions with Tab", async () => {
+  it("reaches the toggle, the refresh button, the row and its actions with Tab", async () => {
     const user = userEvent.setup();
     render(<RecentConversations items={items} />);
     await user.tab();
@@ -42,6 +51,10 @@ describe("RecentConversations keyboard access (#766)", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Refresh conversations" })
     );
+    await user.tab();
+    // The row itself: a link to its conversation, which Enter follows.
+    expect(document.activeElement).toBe(screen.getByRole("link", { name: "My chat" }));
+    expect(document.activeElement.getAttribute("href")).toBe("/erudi/conversations/7");
     await user.tab();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Export as Markdown" }));
   });
