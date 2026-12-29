@@ -25,9 +25,6 @@ vi.mock("../services/api/client", () => ({
 }));
 
 // Stub the heavy children — none are needed to observe the refresh fetch.
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
-vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
 vi.mock("../components/QuestionInput", () => ({ default: () => null }));
 vi.mock("../components/modals/ErrorModal", () => ({ default: () => null }));
 
@@ -56,10 +53,10 @@ afterEach(() => {
 });
 
 describe("ChatPage refresh on download completion (#303)", () => {
-  it("replaces the empty state with the composer once the refreshed list has models", async () => {
-    const { rerender, queryByText } = renderPage();
+  it("replaces the no-model line with the model line once the refreshed list has models", async () => {
+    const { rerender, queryByText, queryByTestId } = renderPage();
 
-    await waitFor(() => expect(queryByText(/No current local models found/)).toBeTruthy());
+    await waitFor(() => expect(queryByText(/No model on this computer/)).toBeTruthy());
 
     apiClient.get.mockImplementation(async (path) => (path === "/llms/local" ? MODELS : []));
     ctx.completionCount = 1;
@@ -69,7 +66,8 @@ describe("ChatPage refresh on download completion (#303)", () => {
       </MemoryRouter>
     );
 
-    await waitFor(() => expect(queryByText(/No current local models found/)).toBeNull());
+    await waitFor(() => expect(queryByText(/No model on this computer/)).toBeNull());
+    expect(queryByTestId("home-model-line")).toBeTruthy();
   });
 
   it("does not refresh on mount when no download has completed", async () => {

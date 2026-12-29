@@ -1,9 +1,6 @@
 {
   "history": {
-    "title": "Historique",
-    "previousChats": "Discussions précédentes",
     "empty": "Rien ici…",
-    "newChat": "Nouvelle discussion",
     "refreshConversations": "Actualiser les conversations",
     "renameConversation": "Renommer la conversation",
     "deleteConversation": "Supprimer la conversation",
@@ -11,17 +8,13 @@
     "deleteConfirmBody": "Cette action est irréversible.",
     "renameFailed": "Impossible de renommer la conversation, réessayez : {{error}}",
     "deleteFailed": "La suppression de la conversation a échoué : {{error}}",
-    "searchPlaceholder": "Rechercher dans les conversations",
-    "searchLabel": "Rechercher dans les conversations",
-    "clearSearch": "Effacer la recherche",
-    "noResults": "Aucune conversation ne correspond.",
-    "searchFailed": "La recherche a échoué. Réessayez.",
     "badge": {
       "answering": "Réponse en cours",
       "ready": "Réponse prête",
       "failed": "La réponse a échoué",
       "waiting": "En attente"
-    }
+    },
+    "recents": "Récents"
   },
   "export": {
     "action": "Exporter en Markdown",
@@ -369,10 +362,7 @@
     "confirmBody": "Il sera installé localement sur votre système."
   },
   "empty": {
-    "noModels": "Aucun modèle local trouvé. Ajoutez des modèles locaux pour continuer.",
-    "orphansTitle": "Vos assistants n'ont pas de modèle pour répondre",
-    "orphansBody": "Le modèle de base de chaque assistant Knowledge Base installé a été supprimé. Téléchargez un modèle : vous pourrez discuter avec lui et y rattacher chaque assistant depuis sa carte dans Modèles.",
-    "orphansDownload": "Télécharger un modèle"
+    "orphansBody": "Le modèle de base de chaque assistant Knowledge Base installé a été supprimé. Téléchargez un modèle : vous pourrez discuter avec lui et y rattacher chaque assistant depuis sa carte dans Modèles."
   },
   "errorDetails": {
     "show": "Détails",
@@ -417,5 +407,32 @@
     "pressureExternal": "La mémoire de votre ordinateur est sous pression à cause d'autres applications ; cette conversation en utilise peu.",
     "gpuContention": "Une autre application occupe la mémoire de votre carte graphique : les réponses sont plus lentes jusqu'à ce qu'elle en libère. Libérer la carte décharge le modèle ; votre prochain message le recharge, avec seulement ce qui tient alors sur la carte. Rien n'est perdu.",
     "freeGraphicsCard": "Libérer la carte graphique"
+  },
+  "home": {
+    "greeting": {
+      "morning": "Bonjour, que puis-je pour vous ?",
+      "afternoon": "Bon après-midi, que puis-je pour vous ?",
+      "evening": "Bonsoir, que puis-je pour vous ?"
+    },
+    "onThisComputer": "Sur cet ordinateur",
+    "effort": {
+      "none": "Sans raisonnement",
+      "low": "Effort faible",
+      "medium": "Effort moyen",
+      "high": "Effort élevé",
+      "xhigh": "Effort très élevé"
+    },
+    "noModel": "Aucun modèle sur cet ordinateur — <models>Choisir un modèle</models>",
+    "orphans": "Vos assistants n'ont pas de modèle pour répondre — <models>Télécharger un modèle</models>",
+    "ephemeralNotice": "Conversation éphémère : rien ne sera conservé"
+  },
+  "search": {
+    "label": "Rechercher dans vos conversations",
+    "placeholder": "Rechercher dans vos conversations…",
+    "resultsLabel": "Conversations",
+    "hint": "↑ ↓ pour naviguer · Entrée pour ouvrir · Échap pour fermer",
+    "noResults": "Aucune conversation ne correspond.",
+    "failed": "La recherche a échoué. Réessayez.",
+    "empty": "Aucune conversation pour l'instant."
   }
 }

@@ -136,7 +136,8 @@ cd frontend
 npm start
 ```
 
-The Electron window opens on its own. In development the frontend expects the backend to
+The Electron window opens on its own, on the home page (a new conversation; with no model
+installed, the welcome dialog over it). In development the frontend expects the backend to
 be running already.
 
 ### Both at once (macOS)

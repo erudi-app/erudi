@@ -1,9 +1,6 @@
 {
   "history": {
-    "title": "History",
-    "previousChats": "Previous Chats",
     "empty": "Nothing here…",
-    "newChat": "New chat",
     "refreshConversations": "Refresh conversations",
     "renameConversation": "Rename conversation",
     "deleteConversation": "Delete conversation",
@@ -11,17 +8,13 @@
     "deleteConfirmBody": "This action is irreversible.",
     "renameFailed": "Could not rename conversation, try again: {{error}}",
     "deleteFailed": "Deleting conversation failed: {{error}}",
-    "searchPlaceholder": "Search conversations",
-    "searchLabel": "Search conversations",
-    "clearSearch": "Clear search",
-    "noResults": "No conversation matches.",
-    "searchFailed": "The search failed. Try again.",
     "badge": {
       "answering": "Answering",
       "ready": "Answer ready",
       "failed": "Answer failed",
       "waiting": "Waiting"
-    }
+    },
+    "recents": "Recents"
   },
   "export": {
     "action": "Export as Markdown",
@@ -369,10 +362,7 @@
     "confirmBody": "It will be installed locally on your system."
   },
   "empty": {
-    "noModels": "No current local models found, please add local models to proceed.",
-    "orphansTitle": "Your assistants have no model to run on",
-    "orphansBody": "The base model of every installed Knowledge Base assistant was deleted. Download a model: you can chat with it, and re-bind each assistant to it from its card in Models.",
-    "orphansDownload": "Download a model"
+    "orphansBody": "The base model of every installed Knowledge Base assistant was deleted. Download a model: you can chat with it, and re-bind each assistant to it from its card in Models."
   },
   "errorDetails": {
     "show": "Details",
@@ -417,5 +407,32 @@
     "pressureExternal": "Your computer's memory is under pressure from other apps; this conversation uses little of it.",
     "gpuContention": "Another app is taking your graphics card's memory: answers are slower until it frees some. Freeing the card unloads the model; your next message reloads it, with only what fits on the card then. Nothing is lost.",
     "freeGraphicsCard": "Free the graphics card"
+  },
+  "home": {
+    "greeting": {
+      "morning": "Good morning, what can I do for you?",
+      "afternoon": "Good afternoon, what can I do for you?",
+      "evening": "Good evening, what can I do for you?"
+    },
+    "onThisComputer": "On this computer",
+    "effort": {
+      "none": "No reasoning",
+      "low": "Low effort",
+      "medium": "Medium effort",
+      "high": "High effort",
+      "xhigh": "Very high effort"
+    },
+    "noModel": "No model on this computer — <models>Choose a model</models>",
+    "orphans": "Your assistants have no model to run on — <models>Download a model</models>",
+    "ephemeralNotice": "Ephemeral conversation: nothing will be kept"
+  },
+  "search": {
+    "label": "Search your conversations",
+    "placeholder": "Search your conversations…",
+    "resultsLabel": "Conversations",
+    "hint": "↑ ↓ to navigate · Enter to open · Esc to close",
+    "noResults": "No conversation matches.",
+    "failed": "The search failed. Try again.",
+    "empty": "No conversation yet."
   }
 }

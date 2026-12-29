@@ -4,10 +4,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
-// The Chat page has three states: no installed model at all, only KB
+// The home page has three states: no installed model at all, only KB
 // assistants whose base model was deleted (nothing can answer: guidance, not
-// a header asking for a pick with nothing to pick), and a selectable model
-// (#690). The list may also become empty after a refresh.
+// a picker asking for a pick with nothing to pick), and a selectable model
+// (#690). Without a model the composer stays, disabled, and one line leads to
+// the Models page instead of the model line. The list may also become empty
+// after a refresh.
 
 const { downloadState } = vi.hoisted(() => ({ downloadState: { completionCount: 0 } }));
 
@@ -20,10 +22,13 @@ vi.mock("../contexts/DownloadModalContext", () => ({
   useDownloadModal: () => ({ open: vi.fn(), completionCount: downloadState.completionCount }),
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
-vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
-vi.mock("../components/QuestionInput", () => ({ default: () => <div data-testid="composer" /> }));
+vi.mock("../components/QuestionInput", () => ({
+  default: ({ disabled }) => <div data-testid="composer" data-disabled={String(disabled)} />,
+}));
+// The first-launch dialog has its own tests (WelcomeDialog.test.jsx).
+vi.mock("../components/WelcomeDialog", () => ({
+  default: ({ active }) => <div data-testid="welcome-dialog" data-active={String(active)} />,
+}));
 vi.mock("../components/modals/ErrorModal", () => ({ default: () => null }));
 
 import apiClient from "../services/api/client";
@@ -59,55 +64,81 @@ afterEach(() => {
   cleanup();
 });
 
+const composerDisabled = () => screen.getByTestId("composer").dataset.disabled === "true";
+
 describe("ChatPage empty states (#690)", () => {
-  it("shows the no-models state when nothing is installed", async () => {
+  it("disables the composer and leads to the Models page when nothing is installed", async () => {
     useModels([]);
     render(tree());
-    expect(await screen.findByText(/No current local models found/)).toBeTruthy();
-    expect(screen.queryByTestId("composer")).toBeNull();
+    const line = await screen.findByTestId("home-no-model");
+    expect(line.textContent).toBe("No model on this computer — Choose a model");
+    expect(composerDisabled()).toBe(true);
+    expect(screen.queryByTestId("home-model-line")).toBeNull();
+    // The greeting stays.
+    expect(screen.getByTestId("home-greeting").textContent).toMatch(/what can I do for you\?/);
+  });
+
+  it("opens the welcome dialog over the home page only while no model is installed", async () => {
+    useModels([]);
+    const view = render(tree());
+    await screen.findByTestId("home-no-model");
+    expect(screen.getByTestId("welcome-dialog").dataset.active).toBe("true");
+    view.unmount();
+
+    useModels([HEALTHY]);
+    render(tree());
+    await screen.findByTestId("home-model-line");
+    expect(screen.getByTestId("welcome-dialog").dataset.active).toBe("false");
   });
 
   it("shows guidance, not the red picker, when only orphaned assistants exist", async () => {
     useModels([ORPHAN]);
     render(tree());
     expect(await screen.findByText(/was deleted/)).toBeTruthy();
+    expect(screen.getByTestId("home-no-model").textContent).toContain(
+      "Your assistants have no model to run on — Download a model"
+    );
     expect(screen.queryByRole("button", { name: "Please select a model" })).toBeNull();
-    expect(screen.queryByTestId("composer")).toBeNull();
-    expect(screen.getByRole("button", { name: "Download a model" })).toBeTruthy();
+    expect(composerDisabled()).toBe(true);
     expect(screen.queryByRole("button", { name: "Re-bind the assistant" })).toBeNull();
   });
 
-  it("falls back to the no-models text when a plain model lost its weights", async () => {
+  it("falls back to the no-model line when a plain model lost its weights", async () => {
     useModels([{ id: 5, name: "Gone Model", weights_available: false }]);
     render(tree());
-    expect(await screen.findByText(/No current local models found/)).toBeTruthy();
+    expect(await screen.findByText(/No model on this computer/)).toBeTruthy();
     expect(screen.queryByText(/was deleted/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Please select a model" })).toBeNull();
   });
 
-  it("falls back to the no-models text when a plain model and an assistant both lack weights", async () => {
+  it("falls back to the no-model line when a plain model and an assistant both lack weights", async () => {
     useModels([ORPHAN, { id: 5, name: "Gone Model", weights_available: false }]);
     render(tree());
-    expect(await screen.findByText(/No current local models found/)).toBeTruthy();
+    expect(await screen.findByText(/No model on this computer/)).toBeTruthy();
   });
 
-  it("opens the Models page from the download button", async () => {
-    useModels([ORPHAN]);
+  it.each([
+    ["no model", [], "Choose a model"],
+    ["only orphaned assistants", [ORPHAN], "Download a model"],
+  ])("opens the Models page from the line's link, with %s", async (_label, models, name) => {
+    useModels(models);
     render(tree());
-    fireEvent.click(await screen.findByRole("button", { name: "Download a model" }));
+    fireEvent.click(await screen.findByRole("link", { name }));
     expect(await screen.findByText("models page")).toBeTruthy();
   });
 
-  it("drops the stale list when a refresh returns an empty one", async () => {
+  it("shows the model line once a model is installed, and drops it when a refresh returns none", async () => {
     useModels([HEALTHY]);
     const view = render(tree());
-    expect(await screen.findByTestId("composer")).toBeTruthy();
+    expect(await screen.findByTestId("home-model-line")).toBeTruthy();
+    expect(composerDisabled()).toBe(false);
 
     useModels([]);
     downloadState.completionCount = 1;
     view.rerender(tree());
-    await waitFor(() => expect(screen.getByText(/No current local models found/)).toBeTruthy());
-    expect(screen.queryByTestId("composer")).toBeNull();
+    await waitFor(() => expect(screen.getByText(/No model on this computer/)).toBeTruthy());
+    expect(composerDisabled()).toBe(true);
+    expect(screen.queryByTestId("home-model-line")).toBeNull();
   });
 
   it.each([
@@ -116,8 +147,8 @@ describe("ChatPage empty states (#690)", () => {
   ])("shows no note about the language to chat in, %s", async (_label, models) => {
     useModels(models);
     render(tree());
-    if (models.length) await screen.findByTestId("composer");
-    else await screen.findByText(/No current local models found/);
+    if (models.length) await screen.findByTestId("home-model-line");
+    else await screen.findByTestId("home-no-model");
     // The keys are gone: a restored note would show them raw.
     expect(screen.queryByText(/languageNote/)).toBeNull();
   });

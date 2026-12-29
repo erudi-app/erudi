@@ -15,9 +15,9 @@
 //                  `queued` what still waits in the Arena's queue.
 import i18n from "../../i18n";
 import { answerExcerpt } from "../../utils/answerExcerpt";
+import { ARENA_PATH } from "../../utils/routes";
 
 export const ARENA_KEY = "arena";
-export const ARENA_PATH = "/erudi/arena";
 
 const UNSEEN_STATUSES = new Set(["done-unseen", "error-unseen"]);
 const UNSEEN = Object.freeze([ARENA_KEY]);

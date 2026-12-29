@@ -50,13 +50,19 @@
     "models": "Modelos",
     "chat": "Chat",
     "arena": "Arena",
-    "knowledgeBase": "Base de conocimiento",
+    "knowledgeBase": "Bases de conocimiento",
     "settings": "Ajustes",
     "reportBug": "Informar de un error",
     "reportBugWithCount_one": "Informar de un error ({{count}} error nuevo)",
     "reportBugWithCount_other": "Informar de un error ({{count}} errores nuevos)",
-    "toggleModelsSidebar": "Mostrar u ocultar el panel de modelos",
-    "toggleChatSidebar": "Mostrar u ocultar el panel de chat"
+    "label": "Navegación principal",
+    "home": "Inicio de Erudi",
+    "newConversation": "Nueva conversación",
+    "search": "Buscar",
+    "searchShortcut": "Ctrl+K",
+    "searchShortcutMac": "⌘K",
+    "collapseSidebar": "Contraer la barra lateral",
+    "expandSidebar": "Desplegar la barra lateral"
   },
   "boot": {
     "logoAlt": "Logotipo de erudi",
@@ -101,5 +107,10 @@
     "failed": "la aplicación no pudo extraer su texto",
     "empty_folder": "ningún documento compatible en esta carpeta",
     "too_many": "solo se adjuntaron los primeros {{limit}} archivos"
+  },
+  "relative": {
+    "yesterday": "ayer",
+    "daysAgo_one": "{{count}} d",
+    "daysAgo_other": "{{count}} d"
   }
 }

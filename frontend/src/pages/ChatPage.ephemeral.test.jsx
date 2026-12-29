@@ -4,9 +4,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
-// The ephemeral toggle of the new-conversation page (#428): off by default,
-// and when switched on the conversation is created with `ephemeral: true` and
-// remembered as ephemeral, so leaving it deletes it.
+// The ephemeral switch of the home page (#428), the ghost icon at its top
+// right: off by default, and when switched on the conversation is created
+// with `ephemeral: true` and remembered as ephemeral, so leaving it deletes it.
 
 const { tracedFetchMock, navigateMock, sendMock } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
@@ -32,8 +32,6 @@ vi.mock("react-router-dom", async (importOriginal) => ({
 vi.mock("../contexts/DownloadModalContext", () => ({
   useDownloadModal: () => ({ open: vi.fn(), completionCount: 0 }),
 }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/QuestionInput", () => ({
   default: ({ onSend }) => <button onClick={() => onSend("Secret plans", [], [])}>SEND</button>,
 }));
@@ -76,23 +74,27 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("ChatPage ephemeral toggle", () => {
+describe("ChatPage ephemeral switch", () => {
   it("creates an ephemeral conversation when switched on, and says what that means", async () => {
     tracedFetchMock.mockResolvedValue({
       ok: true,
       json: async () => ({ id: 124, ephemeral: true }),
     });
     renderPage();
-    const toggle = await screen.findByRole("switch", { name: "Ephemeral conversation" });
+    const toggle = await screen.findByRole("button", { name: "Ephemeral conversation" });
     // Off by default (a regular creation: ChatPage.send.test.jsx).
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByTestId("home-ephemeral-notice")).toBeNull();
     await waitFor(() =>
       expect(apiClient.get).toHaveBeenCalledWith("/llms/7/conversation_defaults")
     );
 
     fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText("This conversation is deleted when you leave it.")).toBeTruthy();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(toggle.className).toContain("text-emerald-300");
+    expect(screen.getByTestId("home-ephemeral-notice").textContent).toBe(
+      "Ephemeral conversation: nothing will be kept"
+    );
 
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(navigateMock).toHaveBeenCalled());
@@ -103,5 +105,23 @@ describe("ChatPage ephemeral toggle", () => {
     // it is mirrored, and may slip into the answer being written.
     expect(sendMock).toHaveBeenCalledWith("124", expect.not.objectContaining({ ephemeral: true }));
     expect(navigateMock.mock.calls[0][0]).toBe("/erudi/conversations/124");
+  });
+
+  it("turns off again on a second click, and the conversation is a regular one", async () => {
+    tracedFetchMock.mockResolvedValue({ ok: true, json: async () => ({ id: 125 }) });
+    renderPage();
+    const toggle = await screen.findByRole("button", { name: "Ephemeral conversation" });
+    await waitFor(() =>
+      expect(apiClient.get).toHaveBeenCalledWith("/llms/7/conversation_defaults")
+    );
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByTestId("home-ephemeral-notice")).toBeNull();
+
+    fireEvent.click(screen.getByText("SEND"));
+    await waitFor(() => expect(navigateMock).toHaveBeenCalled());
+    expect(created()).toEqual({ llm_id: 7 });
+    expect(isEphemeral(125)).toBe(false);
   });
 });

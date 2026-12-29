@@ -50,13 +50,19 @@
     "models": "Models",
     "chat": "Chat",
     "arena": "Arena",
-    "knowledgeBase": "Knowledge Base",
+    "knowledgeBase": "Knowledge bases",
     "settings": "Settings",
     "reportBug": "Report a bug",
     "reportBugWithCount_one": "Report a bug ({{count}} new error)",
     "reportBugWithCount_other": "Report a bug ({{count}} new errors)",
-    "toggleModelsSidebar": "Toggle models sidebar",
-    "toggleChatSidebar": "Toggle chat sidebar"
+    "label": "Main navigation",
+    "home": "Erudi home",
+    "newConversation": "New conversation",
+    "search": "Search",
+    "searchShortcut": "Ctrl+K",
+    "searchShortcutMac": "⌘K",
+    "collapseSidebar": "Collapse the sidebar",
+    "expandSidebar": "Expand the sidebar"
   },
   "boot": {
     "logoAlt": "erudi Logo",
@@ -101,5 +107,10 @@
     "failed": "the app could not extract its text",
     "empty_folder": "no supported document in this folder",
     "too_many": "only the first {{limit}} files were attached"
+  },
+  "relative": {
+    "yesterday": "yesterday",
+    "daysAgo_one": "{{count}} d",
+    "daysAgo_other": "{{count}} d"
   }
 }

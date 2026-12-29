@@ -79,13 +79,14 @@ test("the Hugging Face search lists the fixture repositories of the mock", async
   controlDir,
 }) => {
   await expect(appPage.getByTestId("loading-screen")).toHaveCount(0, { timeout: 60_000 });
-  // A first launch: the welcome dialog opens once the hardware is read.
-  await expect(appPage.getByTestId("machine-readout")).toHaveAttribute("data-loading", "false", {
-    timeout: 30_000,
-  });
-  await expect(appPage.getByTestId("welcome-modal")).toBeVisible();
+  // A first launch: the welcome dialog opens over the home page and closes
+  // once the hardware is read; the sidebar leads to the Models page.
+  const welcome = appPage.getByTestId("welcome-modal");
+  await expect(welcome).toHaveAttribute("data-loading", "false", { timeout: 30_000 });
   await appPage.keyboard.press("Escape");
-  await expect(appPage.getByTestId("welcome-modal")).toHaveCount(0);
+  await expect(welcome).toHaveCount(0);
+  await appPage.getByTestId("sidebar-models").click();
+  await expect(appPage.getByTestId("models-page")).toBeVisible();
 
   const search = appPage.getByTestId("hf-search");
   await search.getByTestId("hf-search-input").fill("erudi fixture");

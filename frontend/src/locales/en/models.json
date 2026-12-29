@@ -56,12 +56,7 @@
     "noRebindTarget": "No installed base model available"
   },
   "explore": {
-    "title": "Explore",
-    "buildingCatalog": "Building catalog...",
     "buildingCatalogInline": "building catalog…",
-    "recommended": "Recommended for you",
-    "searchHuggingFace": "Search Hugging Face",
-    "community": "Community",
     "seeAll": "See all",
     "notSupported": "Not supported on your hardware",
     "sizeUnknown": "Size unknown",
