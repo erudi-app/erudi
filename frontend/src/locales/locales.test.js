@@ -94,7 +94,7 @@ describe("translation catalogs", () => {
 
 // Vocabulary (docs/i18n.md, "Vocabulary"). A new legitimate use of one of
 // these words (a machine that is not the user's computer, "machine learning")
-// is excluded here by its key, with the reason.
+// needs an exception added to its pattern, with the reason.
 const allLeaves = (lang) =>
   NAMESPACES.flatMap((ns) =>
     Object.entries(flatten(resources[lang][ns])).map(([key, value]) => [`${ns}:${key}`, value])
@@ -109,7 +109,8 @@ describe("vocabulary", () => {
   it.each([
     ["en", /\bmachines?\b/i],
     ["fr", /\bmachines?\b/i],
-    ["es", /máquina|\bmachines?\b/i],
+    // « equipo » is also the computer in Spanish; « equipo de Erudi » is the team.
+    ["es", /m[aá]quinas?|equipos?(?!\s+de\s+Erudi)|\bmachines?\b/i],
     ["zh", /机器|\bmachines?\b/i],
   ])("%s calls the user's computer a computer, never a machine", (lang, pattern) => {
     expect(offenders(lang, pattern)).toEqual([]);
@@ -127,7 +128,7 @@ describe("vocabulary", () => {
 
   it.each([
     ["token", /\btokens?\b/i, /token/i],
-    ["log", /\blogs?\b/i, /logs?/i],
+    ["log", /\blogs?\b/i, /(?<!\p{L})logs?(?!\p{L})/iu],
     ["prompt", /\bprompts?\b/i, /prompt/i],
   ])("fr keeps %s where en uses it", (_term, inSource, inTarget) => {
     const target = Object.fromEntries(allLeaves("fr"));
