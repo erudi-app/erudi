@@ -105,7 +105,7 @@
     "saveFailed": "Your change could not be saved.",
     "model": {
       "label": "Model",
-      "help": "The installed model that writes the answers. Switching to another one brings its own settings, from the next message."
+      "help": "The installed model that writes the answers. Switching to another model applies its own settings, from the next message."
     },
     "effort": {
       "label": "Reasoning effort",
@@ -202,7 +202,9 @@
   "plusMenu": {
     "open": "Add files and more",
     "attach": "Add photos and files",
+    "attachHint": "Photos, documents or a folder; you can also drop them on the message box, or paste a photo there",
     "attachFiles": "Add files",
+    "attachFilesHint": "Documents or a folder; you can also drop them on the message box",
     "compact": "Compact the conversation",
     "context": "Context used",
     "export": "Export as Markdown"

@@ -166,4 +166,94 @@ describe("the + menu", () => {
     expect(menu()).toBeNull();
     expect(document.activeElement).toBe(plus());
   });
+
+  it("leaves out what the page hides from it (export on an ephemeral conversation), typed /export still running", () => {
+    renderComposer({ plusMenuHidden: ["export"] });
+    fireEvent.click(plus());
+    expect(itemIds()).toEqual(["plus-menu-attach", "plus-menu-compact", "plus-menu-context"]);
+    fireEvent.mouseDown(document.body);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "/export" } });
+    fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "Enter" });
+    expect(onCommand).toHaveBeenCalledWith({ name: "export", arg: null });
+  });
+
+  it("says on the attach item that files can be dropped (a folder too) and a photo pasted", () => {
+    renderComposer();
+    fireEvent.click(plus());
+    expect(screen.getByTestId("plus-menu-attach").getAttribute("title")).toBe(
+      "Photos, documents or a folder; you can also drop them on the message box, or paste a photo there"
+    );
+    cleanup();
+    renderComposer({ canAttachImages: false });
+    fireEvent.click(plus());
+    expect(screen.getByTestId("plus-menu-attach").getAttribute("title")).toBe(
+      "Documents or a folder; you can also drop them on the message box"
+    );
+  });
+
+  it("opens above the composer by default, and below it where the page asks (the home page)", () => {
+    renderComposer();
+    fireEvent.click(plus());
+    expect(menu().getAttribute("data-placement")).toBe("above");
+    expect(menu().className).toContain("bottom-full");
+    cleanup();
+    renderComposer({ plusMenuPlacement: "below" });
+    fireEvent.click(plus());
+    expect(menu().getAttribute("data-placement")).toBe("below");
+    expect(menu().className).toContain("top-full");
+  });
+
+  it("goes on to the message box on Tab from an item, and back to the + on Shift+Tab", async () => {
+    const user = userEvent.setup();
+    renderComposer();
+    plus().focus();
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByTestId("plus-menu-attach"));
+    await user.tab();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("composer-input"));
+
+    plus().focus();
+    await user.keyboard("{ArrowDown}");
+    await user.tab({ shift: true });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+  });
+
+  it("closes on Escape and Tab from the + itself when no item can take the focus, Escape stopping there", async () => {
+    const user = userEvent.setup();
+    const pageEscape = vi.fn();
+    const onWindowKey = (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented) pageEscape();
+    };
+    window.addEventListener("keydown", onWindowKey);
+    try {
+      // The Arena with both caps reached: the attach item is the only one,
+      // greyed, so the focus stays on the +.
+      render(
+        <QuestionInput
+          draftKey="arena"
+          placeholder="ask"
+          onSend={vi.fn()}
+          disabled
+          plusMenuDisabled={false}
+        />
+      );
+      plus().focus();
+      await user.keyboard("{Enter}");
+      expect(menu()).toBeTruthy();
+      expect(document.activeElement).toBe(plus());
+      await user.keyboard("{Escape}");
+      expect(menu()).toBeNull();
+      // Escape was the menu's: the page's own Escape (the Arena's stop) never ran.
+      expect(pageEscape).not.toHaveBeenCalled();
+
+      await user.keyboard("{Enter}");
+      expect(menu()).toBeTruthy();
+      await user.tab();
+      expect(menu()).toBeNull();
+    } finally {
+      window.removeEventListener("keydown", onWindowKey);
+    }
+  });
 });

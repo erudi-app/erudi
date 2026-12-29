@@ -105,7 +105,7 @@
     "saveFailed": "No se pudo guardar el cambio.",
     "model": {
       "label": "Modelo",
-      "help": "El modelo instalado que escribe las respuestas. Cambiar a otro trae sus propios ajustes, a partir del siguiente mensaje."
+      "help": "El modelo instalado que escribe las respuestas. Cambiar a otro modelo aplica sus propios ajustes, a partir del siguiente mensaje."
     },
     "effort": {
       "label": "Esfuerzo de razonamiento",
@@ -202,7 +202,9 @@
   "plusMenu": {
     "open": "Añadir archivos y más",
     "attach": "Añadir fotos y archivos",
+    "attachHint": "Fotos, documentos o una carpeta; también puedes soltarlos en el cuadro de mensaje, o pegar allí una foto",
     "attachFiles": "Añadir archivos",
+    "attachFilesHint": "Documentos o una carpeta; también puedes soltarlos en el cuadro de mensaje",
     "compact": "Compactar la conversación",
     "context": "Contexto usado",
     "export": "Exportar como Markdown"

@@ -76,6 +76,11 @@ function QuestionInputBody({
   // The "+" menu follows the composer unless the page says otherwise: a
   // conversation without a usable model keeps it, for its commands.
   plusMenuDisabled = disabled,
+  // Commands the "+" menu leaves out although the page offers them (export
+  // on an ephemeral conversation, which can only refuse), and where it opens:
+  // above the composer, or below it on the home page.
+  plusMenuHidden = [],
+  plusMenuPlacement = "above",
   className = "",
   canAttachImages = true,
   // The Arena composer serves several models: its notice says "none of them".
@@ -728,12 +733,17 @@ function QuestionInputBody({
           menuHost={plusMenuHost}
           disabled={plusMenuDisabled}
           attachLabel={canAttachImages ? t("chat:plusMenu.attach") : t("chat:plusMenu.attachFiles")}
+          attachHint={
+            canAttachImages ? t("chat:plusMenu.attachHint") : t("chat:plusMenu.attachFilesHint")
+          }
           attachDisabled={
             disabled || (images.length >= maxImages && attachments.length >= maxAttachments)
           }
           onAttach={() => fileInputRef.current?.click()}
-          commands={plusMenuCommands(commands)}
+          commands={plusMenuCommands(commands).filter((c) => !plusMenuHidden.includes(c.name))}
           onCommand={onCommand}
+          placement={plusMenuPlacement}
+          nextFocusRef={textareaRef}
         />
 
         <textarea
@@ -815,6 +825,8 @@ const questionInputPropTypes = {
   stopLabel: PropTypes.string,
   disabled: PropTypes.bool,
   plusMenuDisabled: PropTypes.bool,
+  plusMenuHidden: PropTypes.arrayOf(PropTypes.string),
+  plusMenuPlacement: PropTypes.oneOf(["above", "below"]),
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,
   severalModels: PropTypes.bool,

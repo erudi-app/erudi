@@ -37,6 +37,8 @@ const COMMANDS = commandsFor(COMMAND_SCOPES.DRAFT);
 const NEEDS_CONVERSATION = commandsOutside(COMMAND_SCOPES.DRAFT);
 // What the header's settings icon runs: the settings window.
 const CONFIG_COMMAND = { name: "config", arg: null };
+// Where the composer's "+" menu opens here: below the message box.
+const PLUS_MENU_PLACEMENT = "below";
 
 export default function ChatPage() {
   const { t } = useTranslation();
@@ -394,6 +396,8 @@ export default function ChatPage() {
                 onSend={handleAsk}
                 disabled={!selectedModel}
                 placeholder={t("chat:composer.placeholderNew")}
+                // The home page's "+" menu opens below the message box.
+                plusMenuPlacement={PLUS_MENU_PLACEMENT}
                 canAttachImages={canAttachImages(llm)}
                 commands={COMMANDS}
                 onCommand={runCommand}

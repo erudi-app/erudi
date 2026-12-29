@@ -68,8 +68,8 @@ What differs from a regular conversation:
   thing as the toggle and that the conversation is not in the history.
 - **No title.** The page asks for none, and `generate_title` streams nothing and stores nothing for
   it; the stored name stays `New Conversation`.
-- **No export.** `/export` (typed, or **Export as Markdown** in the "+" menu) exports nothing and a
-  notice says the conversation is deleted when it is left, and `conversationExport.js` refuses an
+- **No export.** The "+" menu offers no **Export as Markdown**; `/export` typed exports nothing and
+  a notice says the conversation is deleted when it is left, and `conversationExport.js` refuses an
   ephemeral conversation before anything reaches the main process.
 
 **Leaving deletes it.** Leaving is the conversation id of the route changing (another conversation,
@@ -1600,18 +1600,23 @@ now." and the button names that model. The next message of a conversation then s
 reloading it…" until the model answers (see [Model residency](#model-residency)).
 
 Left of the message box, a green **+** (`frontend/src/components/PlusMenu.jsx`,
-`data-testid="plus-menu-button"`) opens a menu above the composer (`plus-menu`): **Add photos and
+`data-testid="plus-menu-button"`) opens a menu above the composer, or below it on the
+new-conversation page (`plus-menu`, `data-placement` `above` or `below`): **Add photos and
 files** (`plus-menu-attach`; **Add files** on a model without vision) opens the composer's file
 picker, with the same accepted types and caps as before, greyed while the composer is blocked or
-both caps are reached; then, after a line, **Compact the conversation** (`plus-menu-compact`),
+both caps are reached; its tooltip says files and a folder can also be dropped on the message box,
+and a photo pasted there; then, after a line, **Compact the conversation** (`plus-menu-compact`),
 **Context used** (`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its
 slash form as a hint and run exactly as typing it does, without touching the text being written.
 The menu lists those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and
 `plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the new-conversation page and in
-the Arena it holds the attach item alone, and while this conversation answers Compact and Context
-leave it, as they leave the drop-up. Enter, Space and the arrows on the **+** open it on an item;
-the arrows, Home and End move, Enter and Space run, Escape closes it and gives the focus back to the
-**+**, Tab or a press outside closes it. It is greyed with the composer, except on a conversation
+the Arena it holds the attach item alone, while this conversation answers Compact and Context
+leave it, as they leave the drop-up, and on an ephemeral conversation Export is left out. Enter,
+Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and Space
+run, Escape closes it and gives the focus back to the **+** (an Escape the menu takes never stops
+an answer), Tab closes it and goes on to the message box, Shift+Tab back to the **+**, and a press
+outside closes it. With every item greyed the focus stays on the **+**, where Escape and Tab close
+it the same way. It is greyed with the composer, except on a conversation
 without a usable model (above). Dropping or pasting files on the composer works as before.
 
 The same commands are typed in the composer. Slash names are a typing shortcut: they appear in the
@@ -1646,7 +1651,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   **Model** section comes first (`data-testid="conversation-settings-model"`): the same picker as
   the header's line, as a field (`conversation-settings-model-picker`), picking through the same
   path and locked at the same moments, with the Unload button below it; the window stays open on
-  the new model's values. Then every adjustable value: the reasoning effort as a 5-notch slider (None, Low,
+  the new model's values. The window opens with the focus on the reasoning effort (the first field
+  after the section). When the picker's list closes by itself, the focus goes back to the picker,
+  or, when the picker locked (this conversation's answer starts), to the section around it. Then every adjustable value: the reasoning effort as a 5-notch slider (None, Low,
   Medium, High, Xhigh), web search as a switch, creativity (0–2) and diversity (0–1) as sliders,
   the compaction threshold (50 % to 90 % in steps of 5) and the custom instructions. Web search is
   disabled, its help saying why, when the model cannot run tools or its tool calls are not verified
@@ -1742,7 +1749,8 @@ closes the help alone. An engine failure that opens its dialog closes any comman
 
 The new-conversation page carries the same header, settings window and commands, editing the draft
 the conversation is created from. `/compact`, `/context` and `/export` are neither in its drop-up
-nor in its "+" menu, which holds **Add photos and files** alone; typed exactly, they send nothing
+nor in its "+" menu, which holds **Add photos and files** alone and opens below the message box;
+typed exactly, they send nothing
 and a notice says they work once the conversation exists. Picking a model reads its resolved values with `GET
 /erudi/llms/{id}/conversation_defaults` (when that read fails, the sliders show the model's
 recommended sampling and the shipped defaults); an answer for a model the user has since left is

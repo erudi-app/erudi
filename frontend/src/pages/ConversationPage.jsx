@@ -152,6 +152,9 @@ const GPU_CONTENTION_POLL_MS = 10_000;
 const COMMANDS = commandsFor(COMMAND_SCOPES.CONVERSATION);
 // What the header's settings icon runs: the settings window.
 const CONFIG_COMMAND = { name: "config", arg: null };
+// What the "+" menu leaves out: export on an ephemeral conversation.
+const EPHEMERAL_PLUS_MENU_HIDDEN = ["export"];
+const NOTHING_HIDDEN = [];
 // While THIS conversation's turn is live — from the send to the end of the
 // stream — switching model waits for it to end (the header would name a model
 // other than the one answering), and so do /context (a snapshot taken
@@ -2379,6 +2382,9 @@ export default function ConversationPage() {
               // Without a usable model the "+" menu stays: /compact and
               // /context say to pick a model, /export still exports.
               plusMenuDisabled={compactingHere || !conversationSettings.loaded}
+              // An ephemeral conversation is never exported: the "+" menu
+              // leaves Export out; typed, /export says why.
+              plusMenuHidden={ephemeral ? EPHEMERAL_PLUS_MENU_HIDDEN : NOTHING_HIDDEN}
               canAttachImages={canAttachImages(assignedModel)}
               maxImages={maxImagesForModel(assignedModel)}
               // While this conversation's turn is live, /model, /context and

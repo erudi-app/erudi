@@ -261,6 +261,8 @@ describe("/compact and /context before the conversation exists (#585)", () => {
     fireEvent.click(screen.getByTestId("plus-menu-button"));
     const items = within(screen.getByTestId("plus-menu")).getAllByRole("menuitem");
     expect(items.map((item) => item.getAttribute("data-testid"))).toEqual(["plus-menu-attach"]);
+    // Below the message box, as on the home page's design.
+    expect(screen.getByTestId("plus-menu").getAttribute("data-placement")).toBe("below");
   });
 
   // One command is enough: /compact and /context take the same branch

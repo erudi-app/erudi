@@ -105,7 +105,7 @@
     "saveFailed": "Votre modification n'a pas pu être enregistrée.",
     "model": {
       "label": "Modèle",
-      "help": "Le modèle installé qui écrit les réponses. En passer à un autre apporte ses propres réglages, dès le prochain message."
+      "help": "Le modèle installé qui écrit les réponses. Passer à un autre modèle applique ses propres réglages, dès le prochain message."
     },
     "effort": {
       "label": "Effort de raisonnement",
@@ -202,7 +202,9 @@
   "plusMenu": {
     "open": "Ajouter des fichiers et plus",
     "attach": "Ajouter des photos et des fichiers",
+    "attachHint": "Photos, documents ou un dossier ; vous pouvez aussi les déposer sur la zone de saisie, ou y coller une photo",
     "attachFiles": "Ajouter des fichiers",
+    "attachFilesHint": "Documents ou un dossier ; vous pouvez aussi les déposer sur la zone de saisie",
     "compact": "Compacter la conversation",
     "context": "Contexte utilisé",
     "export": "Exporter en Markdown"

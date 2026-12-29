@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
 // An ephemeral conversation (#428) on the conversation page: the header shows
-// the badge and /export refuses it, the first message asks for no title, and
+// the badge, the "+" menu offers no export and a typed /export refuses it, the first message asks for no title, and
 // the answer streaming when the user leaves is aborted -- without a red
 // bubble or an error record, since the user asked for it.
 
@@ -42,8 +42,9 @@ vi.mock("../components/ConversationHeader", () => ({
 vi.mock("../utils/conversationExport", () => ({ exportConversation: exportMock }));
 // The composer, reduced to a send and the /export its "+" menu runs.
 vi.mock("../components/QuestionInput", () => ({
-  default: ({ onSend, onCommand }) => (
+  default: ({ onSend, onCommand, plusMenuHidden = [] }) => (
     <>
+      <span data-testid="plus-hidden">{plusMenuHidden.join(",")}</span>
       <button onClick={() => onSend("hi", [], [])}>SEND</button>
       <button onClick={() => onCommand({ name: "export", arg: null })}>EXPORT</button>
     </>
@@ -146,6 +147,9 @@ describe("ConversationPage, ephemeral conversation", () => {
     await renderAndSettle();
 
     expect(await screen.findByText("HEADER_EPHEMERAL")).toBeTruthy();
+    // The "+" menu leaves Export out, as the header used to.
+    expect(screen.getByTestId("plus-hidden").textContent).toBe("export");
+    // Typed, /export says why it exports nothing.
     fireEvent.click(screen.getByText("EXPORT"));
     expect(
       await screen.findByText(
@@ -161,6 +165,7 @@ describe("ConversationPage, ephemeral conversation", () => {
     exportMock.mockResolvedValue({ status: "saved" });
     await renderAndSettle();
 
+    expect(screen.getByTestId("plus-hidden").textContent).toBe("");
     fireEvent.click(screen.getByText("EXPORT"));
     await waitFor(() => expect(exportMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("HEADER_EPHEMERAL")).toBeNull();

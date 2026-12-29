@@ -19,26 +19,34 @@ const enabledItems = (menu) =>
  * The composer's "+" (1.6.0): a green button left of the message box that
  * opens a menu above the composer. Its first item adds photos and files (the
  * composer's own file picker, `onAttach`; `attachLabel` says what this model
- * takes, `attachDisabled` when the caps are reached); then, after a line, one
+ * takes and `attachHint`, its tooltip, that files can also be pasted or
+ * dropped, a folder too; `attachDisabled` when the caps are reached); then, after a line, one
  * item per command of `commands` (the "+" menu's commands the page offers,
  * from the registry), each with its slash form as a hint, run through
  * `onCommand` exactly as typing it does. On the new-conversation page and in
  * the Arena no command is offered: the menu holds the attach item alone.
  *
  * The menu is drawn in `menuHost` (outside the composer's pill, whose
- * overflow is hidden). Keyboard: Enter, Space and the arrows on the button
+ * overflow is hidden), above the composer or, with `placement="below"`, under
+ * it (the home page). Keyboard: Enter, Space and the arrows on the button
  * open it on an item; the arrows, Home and End move between the items, Enter
- * and Space run one, Escape closes it and gives the focus back to the button,
- * Tab closes it. A press outside closes it too.
+ * and Space run one, Escape closes it and gives the focus back to the button
+ * (an Escape the menu takes is never the page's: an answer is not stopped),
+ * Tab closes it and goes on to `nextFocusRef` (the message box), Shift+Tab
+ * back to the button. With every item greyed the focus stays on the button,
+ * where Escape and Tab close it the same way. A press outside closes it too.
  */
 export default function PlusMenu({
   menuHost,
   disabled = false,
   attachLabel,
+  attachHint,
   attachDisabled = false,
   onAttach,
   commands = [],
   onCommand,
+  placement = "above",
+  nextFocusRef = null,
 }) {
   const { t } = useTranslation();
   const menuId = useId();
@@ -81,7 +89,28 @@ export default function PlusMenu({
     action();
   };
 
+  // Escape and Tab while the menu is open, on an item or on the button.
+  const closeOnKey = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close(true);
+      return true;
+    }
+    if (event.key === "Tab") {
+      // The menu sits before the composer in the page: Tab goes on to the
+      // message box, never back through what precedes it.
+      event.preventDefault();
+      close(false);
+      if (event.shiftKey || !nextFocusRef?.current) buttonRef.current?.focus();
+      else nextFocusRef.current.focus();
+      return true;
+    }
+    return false;
+  };
+
   const onButtonKeyDown = (event) => {
+    if (isOpen && closeOnKey(event)) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       openMenu(event.key === "ArrowUp" ? "last" : "first");
@@ -89,18 +118,11 @@ export default function PlusMenu({
   };
 
   const onMenuKeyDown = (event) => {
+    if (closeOnKey(event)) return;
     const enabled = enabledItems(menuRef.current);
     const at = enabled.indexOf(document.activeElement);
     const move = (index) => enabled[(index + enabled.length) % enabled.length]?.focus();
     switch (event.key) {
-      case "Escape":
-        event.preventDefault();
-        event.stopPropagation();
-        close(true);
-        break;
-      case "Tab":
-        close(false);
-        break;
       case "ArrowDown":
         event.preventDefault();
         move(at + 1);
@@ -135,9 +157,11 @@ export default function PlusMenu({
       role="menu"
       aria-label={t("chat:plusMenu.open")}
       data-testid="plus-menu"
+      data-placement={placement}
       onKeyDown={onMenuKeyDown}
       className={[
-        "absolute bottom-full left-0 z-40 mb-2 w-80 max-w-full rounded-[18px] p-1.5",
+        "absolute left-0 z-40 w-80 max-w-full rounded-[18px] p-1.5",
+        placement === "below" ? "top-full mt-2" : "bottom-full mb-2",
         "border border-white/10 bg-[rgba(22,40,36,0.92)] backdrop-blur-[18px] saturate-[1.4]",
         "shadow-[0_10px_30px_-6px_rgba(0,0,0,0.5)]",
       ].join(" ")}
@@ -146,6 +170,7 @@ export default function PlusMenu({
         type="button"
         role="menuitem"
         data-testid="plus-menu-attach"
+        title={attachHint}
         disabled={attachDisabled}
         onClick={() => run(onAttach)}
         className={itemClass}
@@ -210,8 +235,11 @@ PlusMenu.propTypes = {
   menuHost: PropTypes.instanceOf(Element),
   disabled: PropTypes.bool,
   attachLabel: PropTypes.string.isRequired,
+  attachHint: PropTypes.string,
   attachDisabled: PropTypes.bool,
   onAttach: PropTypes.func.isRequired,
   commands: PropTypes.arrayOf(PropTypes.shape({ name: PropTypes.string.isRequired })),
   onCommand: PropTypes.func,
+  placement: PropTypes.oneOf(["above", "below"]),
+  nextFocusRef: PropTypes.shape({ current: PropTypes.any }),
 };
