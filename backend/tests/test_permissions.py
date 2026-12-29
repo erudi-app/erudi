@@ -70,6 +70,16 @@ def test_auto_asks_for_a_call_touching_any_other_file():
     assert verdict.action == "ask"
 
 
+def test_auto_runs_a_call_measured_to_touch_no_file():
+    """S9/N6: an empty measurement means "touches no file" and runs; a
+    producer that cannot measure passes no effects (None), which asks."""
+    measured = decide(RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset()), scope=AutoScope())
+    unmeasured = decide(RULE_ASK, MODE_AUTO, effects=None, scope=AutoScope())
+
+    assert (measured.action, measured.by) == ("run", "auto")
+    assert (unmeasured.action, unmeasured.by) == ("ask", "mode")
+
+
 def test_auto_never_overrides_a_refuse_rule_even_on_created_files():
     scope = AutoScope(created=frozenset({"/w/a.txt"}))
     verdict = decide(

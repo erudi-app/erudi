@@ -6,7 +6,10 @@ resumes it, and the resumed step takes each call's fate from its row -- a
 refused call never runs (E1); a mixed step runs its allowed call and refuses
 the asked one in call order; a pause skips the curated empty turn and the #90
 fallback (X2); the tool-step count survives the resumes (E2); the Arena has
-no permission step and the step refuses to run without a checkpointer (X3).
+no permission step, a turn without a checkpointer refuses what would ask
+(fail closed) and a pausing step refuses to run without one (X3); a name
+the model invented is no permission matter (B1); the rules are read again
+at the resume (S4).
 The model is scripted, the store in memory; the graph and the checkpointer
 are the real ones.
 """
@@ -22,7 +25,11 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import runner as runner_module
-from src.agents.permission_middleware import _PermissionMiddleware
+from src.agents.permission_middleware import (
+    NOT_AUTHORIZED,
+    REFUSED_BY_RULE,
+    _PermissionMiddleware,
+)
 from src.agents.permissions import (
     MODE_ASK,
     MODE_NEVER_ASK,
@@ -74,8 +81,9 @@ class _Store:
 
     async def record_step(self, conversation_id, message_id, calls):
         approval_id = f"card-{len(self.rows) + 1}"
+        self.recorded = list(calls)
         self.rows[message_id] = [
-            StepRow(approval_id, c.tool_call_id, c.status, None) for c in calls
+            StepRow(approval_id, c.tool_call_id, c.status, None, c.decided_by) for c in calls
         ]
         return approval_id
 
@@ -86,7 +94,7 @@ class _Store:
             new = []
             for row in rows:
                 if row.approval_id == approval_id and row.status == "pending":
-                    row = StepRow(row.approval_id, row.tool_call_id, status, reason)
+                    row = StepRow(row.approval_id, row.tool_call_id, status, reason, "user")
                     flipped += 1
                 new.append(row)
             self.rows[message_id] = new
@@ -373,7 +381,190 @@ async def test_the_tool_step_count_survives_the_resumes(monkeypatch):
     assert messages[-1].type == "ai" and not messages[-1].tool_calls
 
 
-async def test_the_arena_has_no_permission_step(monkeypatch):
+async def test_a_call_to_a_tool_the_turn_does_not_offer_gets_no_card(monkeypatch):
+    """B1: a name the model invented is no permission matter. No row, no
+    card: the agent's own unknown-tool error answers it, as before #902."""
+    model = ToolableFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(content="", tool_calls=[_call("python", "x.py", "p1")]),
+                AIMessage(content="Sorry."),
+            ]
+        )
+    )
+    _patch_model(monkeypatch, model)
+    checkpointer = InMemorySaver()
+    store = _Store()
+
+    events = await _turn(AgentRunner(checkpointer=checkpointer), store)
+
+    assert not any(e["t"] == "approval_request" for e in events)
+    assert store.rows == {}
+    result = (await _messages(checkpointer))[2]
+    assert result.type == "tool" and result.status == "error"
+    assert "is not a valid tool" in result.content
+    assert _answer(events) == "Sorry."
+
+
+async def test_a_mixed_step_asks_only_about_its_offered_calls(monkeypatch):
+    """B1: the invented call beside an asked one is neither recorded nor on
+    the card; once the card is answered it gets the unknown-tool error."""
+    model = ToolableFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "files.delete", "args": {"path": "/"}, "id": "f1"},
+                        _call("delete_file", "x.txt", "d1"),
+                    ],
+                ),
+                AIMessage(content="Done."),
+            ]
+        )
+    )
+    _patch_model(monkeypatch, model)
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
+    store = _Store()
+    card = (await _turn(runner, store))[-1]
+
+    assert [c["tool"] for c in card["calls"]] == ["delete_file"]
+    assert [c.tool_name for c in store.recorded] == ["delete_file"]
+    store.answer(card["approval_id"], "approved")
+    await _turn(runner, store, resume={"approval_id": card["approval_id"]})
+
+    assert RUNS == [("delete_file", "x.txt")]
+    messages = await _messages(checkpointer)
+    assert "is not a valid tool" in messages[2].content
+    assert messages[3].content == "deleted x.txt"
+
+
+async def test_a_step_records_each_call_id_once(monkeypatch):
+    """Two calls under one id would break the step's unique key: the step
+    records the first and both share its fate."""
+    model = ToolableFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        _call("delete_file", "x.txt", "same"),
+                        _call("delete_file", "y.txt", "same"),
+                    ],
+                ),
+                AIMessage(content="Done."),
+            ]
+        )
+    )
+    _patch_model(monkeypatch, model)
+    store = _Store()
+
+    card = (await _turn(AgentRunner(checkpointer=InMemorySaver()), store))[-1]
+
+    assert [c.tool_call_id for c in store.recorded] == ["same"]
+    assert [c["tool_call_id"] for c in card["calls"]] == ["same"]
+
+
+async def test_two_calls_under_one_id_take_the_strictest_fate(monkeypatch):
+    """A call that asks never runs unasked because another call of the step
+    reused its id with a rule that allows."""
+    model = ToolableFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        _call("read_file", "a.txt", "same"),
+                        _call("delete_file", "x.txt", "same"),
+                    ],
+                ),
+                AIMessage(content="Done."),
+            ]
+        )
+    )
+    _patch_model(monkeypatch, model)
+    store = _Store(rules={"read_file": "allow"})
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), store)
+
+    assert events[-1]["t"] == "approval_request"
+    assert [c["tool"] for c in events[-1]["calls"]] == ["delete_file"]
+    assert [(c.tool_name, c.status) for c in store.recorded] == [("delete_file", "pending")]
+    assert RUNS == []
+
+
+async def test_a_refuse_rule_set_while_the_card_waits_wins_at_the_resume(monkeypatch):
+    """S4: the rules are read again when the step resumes. A Refuse set
+    meanwhile refuses the call a rule had approved at the pause, and the
+    asked call the user allowed once."""
+    model = ToolableFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        _call("read_file", "a.txt", "r1"),
+                        _call("delete_file", "x.txt", "d1"),
+                    ],
+                ),
+                AIMessage(content="Done."),
+            ]
+        )
+    )
+    _patch_model(monkeypatch, model)
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
+    store = _Store(rules={"read_file": "allow"})
+    card = (await _turn(runner, store))[-1]
+
+    store.rules = {"read_file": "refuse", "delete_file": "refuse"}
+    store.answer(card["approval_id"], "approved")
+    events = await _turn(runner, store, resume={"approval_id": card["approval_id"]})
+
+    assert RUNS == []
+    messages = await _messages(checkpointer)
+    assert [m.content for m in messages[2:4]] == [REFUSED_BY_RULE, REFUSED_BY_RULE]
+    assert _answer(events) == "Done."
+
+
+async def test_a_call_a_rule_refused_at_the_pause_keeps_the_rule_s_text(monkeypatch):
+    """N1: in a resumed mixed step, a call refused by a rule tells the model
+    so, never "Refused by the user."."""
+    model = ToolableFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        _call("read_file", "a.txt", "r1"),
+                        _call("delete_file", "x.txt", "d1"),
+                    ],
+                ),
+                AIMessage(content="Done."),
+            ]
+        )
+    )
+    _patch_model(monkeypatch, model)
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
+    store = _Store(rules={"read_file": "refuse"})
+    card = (await _turn(runner, store))[-1]
+
+    store.answer(card["approval_id"], "approved")
+    events = await _turn(runner, store, resume={"approval_id": card["approval_id"]})
+
+    assert RUNS == [("delete_file", "x.txt")]
+    messages = await _messages(checkpointer)
+    assert messages[2].content == REFUSED_BY_RULE
+    assert _answer(events) == "Done."
+
+
+@pytest.mark.parametrize("rule", ["ask", "refuse"])
+async def test_a_turn_without_a_checkpointer_refuses_what_would_ask(monkeypatch, rule):
+    """S7: a turn that cannot pause (no checkpointer) fails closed: a call
+    that would ask, or a rule refuses, never runs, and no card is shown.
+    (The Arena passes no permissions at all: tests/test_arena.py.)"""
     model = ToolableFakeChatModel(
         messages=iter(
             [
@@ -383,14 +574,7 @@ async def test_the_arena_has_no_permission_step(monkeypatch):
         )
     )
     _patch_model(monkeypatch, model)
-    built: list = []
-    real = runner_module.recursion_limit_for
-
-    def _spy(agent, *args):
-        built.append(agent)
-        return real(agent, *args)
-
-    monkeypatch.setattr(runner_module, "recursion_limit_for", _spy)
+    store = _Store(rules={"delete_file": rule})
 
     events = [
         e
@@ -402,12 +586,16 @@ async def test_the_arena_has_no_permission_step(monkeypatch):
             thread_id=None,
             summarize=False,
             tools=[delete_file],
-            permissions=TurnPermissions(5, _Store()),
+            permissions=TurnPermissions(5, store),
         )
     ]
 
+    assert RUNS == []
+    assert not any(e["t"] == "approval_request" for e in events)
+    assert store.rows == {}
     assert _answer(events) == "Done."
-    assert not any(".after_model" in name for name in built[0].nodes)
+    results = [e["text"] for e in events if e["t"] == "tool_result"]
+    assert results == [NOT_AUTHORIZED if rule == "ask" else REFUSED_BY_RULE]
 
 
 async def test_the_permission_step_refuses_to_run_without_a_checkpointer():

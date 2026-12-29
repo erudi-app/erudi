@@ -3188,8 +3188,11 @@ class AgentRunner:
         None: nothing slips in.
 
         ``permissions``: the conversation's permission step
-        (``TurnPermissions``), on a stateful turn; None: every call runs (the
-        Arena, which cannot pause). A step that asks pauses the turn: the
+        (``TurnPermissions``); None: every call runs (the Arena, which
+        decides what it offers instead). Only the calls of the tools the
+        turn offers are decided; a name the model invented gets the agent's
+        unknown-tool error. A turn without a checkpointer cannot pause, so
+        its step refuses what would ask (fail closed). A step that asks pauses the turn: the
         stream ends on ``{"t": "approval_request", ...}`` (the card), the
         thread keeps the pending step, and nothing closes the turn.
         ``resume``: the value a card's answer resumes the paused turn with
@@ -3528,10 +3531,12 @@ class AgentRunner:
                     # on the final messages. A model without those rules
                     # gets no middleware: its request is unchanged.
                     middleware = [*middleware, _AlternationSeparatorMiddleware(alternation)]
-                if stateful and permissions is not None and (effective_tools or resume):
+                if permissions is not None and (effective_tools or resume):
                     from src.agents.permission_middleware import _PermissionMiddleware
 
-                    permission_step = permissions
+                    # A turn without a checkpointer cannot pause: its step
+                    # refuses what would ask, and never shows a card.
+                    permission_step = permissions if stateful else None
                     # Outermost: a refused call never reaches another
                     # tool wrapper (the KB-before-web guard would search).
                     middleware = [
@@ -3540,6 +3545,8 @@ class AgentRunner:
                             permissions.store,
                             max_hops=MAX_TOOL_HOPS,
                             verdicts=verdicts,
+                            offered=frozenset(getattr(t, "name", None) for t in effective_tools),
+                            pausable=stateful,
                         ),
                         *middleware,
                     ]
