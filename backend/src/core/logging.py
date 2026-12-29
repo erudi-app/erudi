@@ -76,8 +76,10 @@ Warning:
 
 import logging
 import os
+import re
 import sys
 import time
+import urllib.parse
 from logging.handlers import RotatingFileHandler
 
 from src.core.logutils import reduce_record
@@ -191,6 +193,31 @@ def attach_data_url_filter(*logger_names: str) -> None:
         for handler in logging.getLogger(name).handlers:
             if _DATA_URL_FILTER not in handler.filters:
                 handler.addFilter(_DATA_URL_FILTER)
+
+
+# What a request's path may cost a record: anything past it is cut.
+LOGGED_PATH_MAX_CHARS = 512
+
+# Every character a log reader may take for a line break: the C0 controls (CR,
+# LF, and the separators str.splitlines() honours), DEL, the C1 controls (NEL
+# among them) and the Unicode line and paragraph separators.
+_LINE_BREAKING = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def loggable_path(path: str, limit: int = LOGGED_PATH_MAX_CHARS) -> str:
+    """A request path as a record may write it: on one line, and bounded.
+
+    The path is the client's text, and any page in a browser can send a
+    request to the loopback API: a ``%0A`` the server decodes would otherwise
+    start a line of the page's own in backend.log (a forged ERROR, which the
+    Diagnostics page and the end-to-end suite read). Each line-breaking
+    character is written percent-encoded (UTF-8), as it came over the wire,
+    and a path longer than ``limit`` is cut, its length said.
+    """
+    text = _LINE_BREAKING.sub(lambda m: urllib.parse.quote(m.group(), safe=""), path)
+    if len(text) > limit:
+        text = f"{text[:limit]}...({len(path)} chars)"
+    return text
 
 
 # ----------------------------

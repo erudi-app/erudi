@@ -249,3 +249,42 @@ def test_the_app_reads_its_token_from_the_environment(monkeypatch):
     client = TestClient(app, base_url="http://127.0.0.1")
     assert client.get("/erudi/ping").status_code == 401
     assert client.get("/erudi/ping", headers={SESSION_HEADER: TOKEN}).status_code == 200
+
+
+@pytest.mark.unit
+class TestTheRequestsAPageCanShape:
+    # A page sends what it likes without the token: none of it reaches a
+    # handler, and none of it can write a record of its own into the log.
+
+    def test_an_options_request_that_is_no_preflight_is_refused(self):
+        response = _client().options("/erudi/ping", headers={"Origin": "null"})
+        assert response.status_code == 401
+
+    def test_a_head_request_is_refused(self):
+        assert _client().head("/erudi/ping").status_code == 401
+
+    def test_a_preflight_without_an_origin_is_refused(self):
+        response = _client().options(
+            "/erudi/ping", headers={"Access-Control-Request-Method": "GET"}
+        )
+        assert response.status_code == 401
+
+    def test_a_path_cannot_forge_a_log_record(self, caplog):
+        forged = "2026-12-29 00:00:00 - ERROR - forged"
+        with caplog.at_level(logging.DEBUG):
+            _client().get(f"/erudi/x%0A{forged.replace(' ', '%20')}%0D%E2%80%A8end")
+        messages = [r.getMessage() for r in caplog.records]
+        assert messages, "the refusal and the access line are written"
+        for message in messages:
+            # One line per record: the path's line breaks are written escaped.
+            assert message.splitlines() == [message], message
+        refusal = next(m for m in messages if "SESSION_TOKEN_REQUIRED" in m)
+        assert "/erudi/x%0A2026-12-29" in refusal
+        assert "%0D" in refusal and "%E2%80%A8" in refusal
+
+    def test_a_long_path_is_cut(self, caplog):
+        with caplog.at_level(logging.DEBUG, logger="erudi"):
+            _client().get("/erudi/" + "a" * 5000)
+        refusal = next(r.getMessage() for r in caplog.records if "SESSION_TOKEN" in r.getMessage())
+        assert len(refusal) < 1000
+        assert "(5007 chars)" in refusal

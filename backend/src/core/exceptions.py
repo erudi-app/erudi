@@ -131,7 +131,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from fastapi import status
 from typing import Any, Optional
-from src.core.logging import logger
+from src.core.logging import loggable_path, logger
 from src.core.request_context import get_request_id
 
 
@@ -1235,7 +1235,8 @@ async def app_base_exception_handler(request: Request, exc: AppBaseException):
     """
     level = log_level_for_status(exc.status_code)
     record = (
-        f"{request.method} {request.url.path} -> {exc.status_code} {exc.erudi_code}: {exc.message}"
+        f"{request.method} {loggable_path(request.url.path)} -> {exc.status_code} "
+        f"{exc.erudi_code}: {exc.message}"
     )
     if exc.trace:
         record = f"{record}\n- Trace: {exc.trace}"
@@ -1285,7 +1286,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     """
     request_id = get_request_id()
     logger.error(
-        f"Unhandled exception on {request.method} {request.url.path}: {exc}",
+        f"Unhandled exception on {request.method} {loggable_path(request.url.path)}: {exc}",
         exc_info=exc,
     )
     return JSONResponse(

@@ -37,7 +37,7 @@ import re
 from dataclasses import dataclass
 
 from src.core.exceptions import SessionTokenRefusedException, app_error_response
-from src.core.logging import logger
+from src.core.logging import loggable_path, logger
 
 SESSION_TOKEN_ENV = "ERUDI_SESSION_TOKEN"
 SESSION_HEADER = "X-Erudi-Session"
@@ -129,9 +129,8 @@ class SessionTokenMiddleware:
             return
         refused = SessionTokenRefusedException(code)
         method = scope.get("method", "WEBSOCKET")
-        logger.info(
-            f"{method} {scope.get('path', '-')} -> 401 {refused.erudi_code}: {refused.message}"
-        )
+        path = loggable_path(scope.get("path", "-"))
+        logger.info(f"{method} {path} -> 401 {refused.erudi_code}: {refused.message}")
         if scope["type"] == "websocket":
             # No route of the API is a WebSocket; refuse one all the same
             # (1008: policy violation) rather than let it reach the router.

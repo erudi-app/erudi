@@ -100,7 +100,7 @@ from src.engines.base_engine import (
 )
 from src.engines.cuda_compatibility import cuda_preflight_notice
 from src.launcher.events import emit_event
-from src.core.logging import logger
+from src.core.logging import loggable_path, logger
 from src.agents.checkpoint import open_checkpointer
 
 from src.domains.llms.endpoints import router as llms_router
@@ -162,7 +162,8 @@ class RequestLoggingMiddleware:
         request_id_var.set(request_id)
 
         method = scope.get("method", "-")
-        path = scope.get("path", "-")
+        # The client's text: written on one line and bounded (loggable_path).
+        path = loggable_path(scope.get("path", "-"))
         start = time.perf_counter()
         status_code = 500  # overwritten on http.response.start
         # CORS preflights carry no QA signal — keep them out of the INFO stream.
