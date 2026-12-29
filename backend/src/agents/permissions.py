@@ -1,0 +1,262 @@
+"""What the agent may do without asking: modes, rules and the decision (#902).
+
+Every tool call of a conversation turn is decided before it runs
+(``src.agents.permission_middleware``), from two settings:
+
+* the **mode** -- ``ask`` (the default), ``auto`` or ``never_ask`` -- the
+  conversation's own when it set one, else the global one (Settings);
+* the **rule** of the call's tool -- ``allow``, ``ask`` or ``refuse`` -- the
+  conversation's own when it set one, else the global one, else the tool's
+  default from ``PERMISSION_TOOLS``.
+
+The decision (``decide``): a ``refuse`` rule refuses in every mode; an
+``allow`` rule runs; an ``ask`` rule shows the approval card in ``ask`` mode,
+runs in ``never_ask`` mode, and in ``auto`` mode runs without a card only when
+the call's measured file effects touch nothing but files the agent created in
+this conversation or files the user named in their messages -- a tool without
+file effects (``effects=None``, every tool today) is asked as in ``ask`` mode.
+
+``PERMISSION_TOOLS`` is data: a tool that joins the agent (the shell, MCP,
+memory, skills) adds its entry -- its rule key, the tool names under it, its
+default and its group -- and the decision, the routes and the screens take it
+as it is. A tool with no entry is under its own name with an ``ask`` default:
+nothing new ever runs unasked by omission.
+
+The sentence a card explains a call with is never written by a model: the
+backend sends ``explanation(tool, args)`` -- a template key and its
+parameters -- and the interface fills the template of that key in its
+language (``permissions:explain.<key>``).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Iterable, Mapping, Optional
+
+# The modes, as stored (user_settings.permission_mode, and
+# conversations.permission_mode where NULL inherits the global one).
+MODE_ASK = "ask"
+MODE_AUTO = "auto"
+MODE_NEVER_ASK = "never_ask"
+PERMISSION_MODES = (MODE_ASK, MODE_AUTO, MODE_NEVER_ASK)
+DEFAULT_PERMISSION_MODE = MODE_ASK
+
+# The rules, as stored (permission_rules.decision).
+RULE_ALLOW = "allow"
+RULE_ASK = "ask"
+RULE_REFUSE = "refuse"
+RULE_DECISIONS = (RULE_ALLOW, RULE_ASK, RULE_REFUSE)
+
+# What a rule key may look like: lowercase words, digits and the separators
+# a family or an MCP tool uses (``files.delete``, ``mcp:github/create_issue``).
+TOOL_KEY_PATTERN = re.compile(r"^[a-z0-9_][a-z0-9_.:/\-]{0,63}$")
+
+# The rule groups the screens list rules under.
+GROUP_FILES = "files"
+GROUP_SEARCH = "search"
+GROUP_MEMORY = "memory"
+GROUP_MCP = "mcp"
+GROUP_OTHER = "other"
+
+
+@dataclass(frozen=True)
+class PermissionTool:
+    """One rule key: the tool names it covers, its default rule, the group
+    the screens list it under, and the argument its card explanation names
+    (``None``: the generic sentence)."""
+
+    key: str
+    tools: tuple
+    default: str
+    group: str
+    explained_by: Optional[str] = None
+
+
+PERMISSION_TOOLS: tuple = (
+    PermissionTool("web_search", ("web_search",), RULE_ALLOW, GROUP_SEARCH, "query"),
+    PermissionTool("knowledge_base", ("search_knowledge_base",), RULE_ALLOW, GROUP_SEARCH, "query"),
+    PermissionTool("calculator", ("calculator",), RULE_ALLOW, GROUP_OTHER, "expression"),
+)
+
+_BY_KEY = {entry.key: entry for entry in PERMISSION_TOOLS}
+_BY_TOOL = {tool: entry for entry in PERMISSION_TOOLS for tool in entry.tools}
+
+
+def tool_key_of(tool_name: str) -> str:
+    """The rule key a tool is decided under: its entry's, else its own name
+    (lowercased, so it stays a valid key)."""
+    entry = _BY_TOOL.get(tool_name)
+    if entry is not None:
+        return entry.key
+    return (tool_name or "").strip().lower()[:64] or "unknown"
+
+
+def default_rule(tool_key: str) -> str:
+    """A key's default rule: its entry's, ``ask`` for a key with none."""
+    entry = _BY_KEY.get(tool_key)
+    return entry.default if entry is not None else RULE_ASK
+
+
+def group_of(tool_key: str) -> str:
+    entry = _BY_KEY.get(tool_key)
+    return entry.group if entry is not None else GROUP_OTHER
+
+
+def registered_keys() -> tuple:
+    return tuple(entry.key for entry in PERMISSION_TOOLS)
+
+
+def is_tool_key(value: Any) -> bool:
+    return isinstance(value, str) and bool(TOOL_KEY_PATTERN.match(value))
+
+
+def effective_mode(conversation_mode: Optional[str], global_mode: Optional[str]) -> str:
+    """The conversation's mode when it set one, else the global one."""
+    if conversation_mode in PERMISSION_MODES:
+        return conversation_mode
+    if global_mode in PERMISSION_MODES:
+        return global_mode
+    return DEFAULT_PERMISSION_MODE
+
+
+def effective_rule(
+    tool_key: str,
+    conversation_rules: Mapping[str, str],
+    global_rules: Mapping[str, str],
+) -> str:
+    """The conversation's rule for the key when it set one, else the global
+    one, else the key's default."""
+    for rules in (conversation_rules, global_rules):
+        decision = rules.get(tool_key)
+        if decision in RULE_DECISIONS:
+            return decision
+    return default_rule(tool_key)
+
+
+# The verdicts ``decide`` returns.
+VERDICT_RUN = "run"
+VERDICT_ASK = "ask"
+VERDICT_REFUSE = "refuse"
+
+
+@dataclass(frozen=True)
+class FileEffects:
+    """What a call does to files, as measured before it is applied (the
+    shell fills it; no tool of today has any). Paths are compared as given,
+    so the producer hands them in one normal form."""
+
+    paths: frozenset
+
+
+@dataclass(frozen=True)
+class AutoScope:
+    """What Auto mode lets a call touch without asking: the files the agent
+    created in this conversation and the files the user named in their
+    messages."""
+
+    created: frozenset = frozenset()
+    named: frozenset = frozenset()
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """``run``, ``ask`` or ``refuse``, and what decided it: ``rule`` (the
+    rule alone), ``never_ask`` or ``auto`` (an ``ask`` rule the mode let
+    run), ``mode`` (an ``ask`` rule the mode asks for)."""
+
+    action: str
+    by: str
+
+
+def decide(
+    rule: str,
+    mode: str,
+    *,
+    effects: Optional[FileEffects] = None,
+    scope: Optional[AutoScope] = None,
+) -> Verdict:
+    """The decision for one call, pure: see the module docstring."""
+    if rule == RULE_REFUSE:
+        return Verdict(VERDICT_REFUSE, "rule")
+    if rule == RULE_ALLOW:
+        return Verdict(VERDICT_RUN, "rule")
+    if mode == MODE_NEVER_ASK:
+        return Verdict(VERDICT_RUN, "never_ask")
+    if mode == MODE_AUTO and effects is not None:
+        allowed = (scope or AutoScope()).created | (scope or AutoScope()).named
+        if effects.paths <= allowed:
+            return Verdict(VERDICT_RUN, "auto")
+    return Verdict(VERDICT_ASK, "mode")
+
+
+@dataclass(frozen=True)
+class PermissionSettings:
+    """What decides a conversation's calls: its effective mode and the
+    rules of both levels."""
+
+    mode: str
+    conversation_rules: dict
+    global_rules: dict
+
+
+@dataclass(frozen=True)
+class StepRow:
+    """A recorded call of a step that asked: its card, its call id, its
+    status and the user's reason for a refusal."""
+
+    approval_id: str
+    tool_call_id: str
+    status: str
+    reason: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class RecordedCall:
+    """A call of a step that asked, as it is recorded: ``pending`` for an
+    asked call, ``approved`` or ``refused`` (``decided_by`` ``rule``) for
+    the others."""
+
+    tool_call_id: str
+    tool_name: str
+    tool_key: str
+    args: dict
+    status: str
+    decided_by: Optional[str]
+
+
+def explanation(tool_name: str, args: Any) -> dict:
+    """The card's sentence for a call, as a template key and its parameters
+    (``permissions:explain.<key>``): the key's own template naming the
+    argument its entry says, the generic one naming the tool otherwise."""
+    entry = _BY_TOOL.get(tool_name)
+    if entry is not None and entry.explained_by and isinstance(args, Mapping):
+        value = args.get(entry.explained_by)
+        if isinstance(value, str) and value.strip():
+            return {"key": entry.key, "params": {entry.explained_by: value}}
+    return {"key": "generic", "params": {"tool": tool_name or ""}}
+
+
+def rules_listing(stored: Mapping[str, str], *, include_defaults: bool) -> list:
+    """The rules a screen lists: every registered key (its stored rule, else
+    its default) when ``include_defaults``, then the stored keys of tools
+    with no entry; only the stored ones otherwise. Registry order first."""
+    keys: list = list(registered_keys()) if include_defaults else []
+    keys += [key for key in _ordered(stored) if key not in keys]
+    listing = []
+    for key in keys:
+        decision = stored.get(key)
+        if decision not in RULE_DECISIONS:
+            if not include_defaults:
+                continue
+            decision = default_rule(key)
+        listing.append({"tool_key": key, "group": group_of(key), "decision": decision})
+    return listing
+
+
+def _ordered(stored: Mapping[str, str]) -> Iterable[str]:
+    registered = registered_keys()
+    return [
+        *(k for k in registered if k in stored),
+        *sorted(k for k in stored if k not in registered),
+    ]
