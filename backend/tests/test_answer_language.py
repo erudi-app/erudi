@@ -164,6 +164,23 @@ async def test_a_question_too_short_to_tell_follows_the_earlier_ones():
     assert (await _web({"messages": [summary, HumanMessage("E12?")]})).endswith(GENERIC)
 
 
+async def test_an_old_language_request_does_not_outlast_a_later_message():
+    earlier = [
+        HumanMessage("Translate into French: good morning"),
+        AIMessage("Bonjour"),
+        HumanMessage("Thanks! Now what is the tallest building in the world?"),
+        AIMessage("The Burj Khalifa."),
+    ]
+    assert (await _web({"messages": [*earlier, HumanMessage("bitcoin price today")]})).endswith(
+        "Answer in English."
+    )
+    # The latest message that tells may be the request itself.
+    asked = [*earlier, HumanMessage("Now answer in Spanish, please."), AIMessage("Vale.")]
+    assert (await _web({"messages": [*asked, HumanMessage("bitcoin price today")]})).endswith(
+        REQUESTED
+    )
+
+
 @pytest.mark.parametrize(
     "text, code",
     [

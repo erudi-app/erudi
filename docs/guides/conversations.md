@@ -3022,9 +3022,11 @@ few keywords are often detected as another language (`turn_question` in
 `backend/src/agents/tools.py`).
 
 The words read are those of the turn's question and of the messages slipped into the answer, the
-latest one that tells deciding; attachments, code, URLs, quoted lines and a pasted text following an
-instruction line do not count. When the turn does not tell ("E12?"), the latest earlier message
-that does is followed; when none does, the line is the generic "Answer in the same language as the
+latest one that tells deciding, by asking for a language or by being in a known one; attachments,
+code, URLs, quoted lines and a pasted text following an instruction line do not count. When the turn
+does not tell ("E12?"), the latest earlier message that does is followed, so a request older than it
+is done with ("Translate into French: good morning", then an English question, then "bitcoin price
+today": English); when none does, the line is the generic "Answer in the same language as the
 user's question.".
 
 The classifier alone is confidently wrong on keywords and names ("Bordeaux wine regions" is French

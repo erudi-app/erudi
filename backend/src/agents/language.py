@@ -410,14 +410,15 @@ def question_language(text: str) -> Optional[str]:
 
 def language_deciding_text(texts: "list[str]") -> str:
     """Of the messages the user sent, in order, the text that says which
-    language to answer in: the latest one that asks for a language, else the
-    own words of the latest one whose language is known
-    (``question_language``). ``""`` when none tells: the generic
+    language to answer in: the latest one that tells, by asking for a
+    language (its typed text) or by its own words' known language
+    (``question_language``). A request older than a message that tells does
+    not count: "Translate into French: good morning" two messages before an
+    English question is done with. ``""`` when none tells: the generic
     same-language line is better than a guess."""
     for text in reversed(texts):
         if names_an_answer_language(text):
             return _typed_text(text)
-    for text in reversed(texts):
         words = own_words(text)[-_DETECTION_MAX_CHARS:]
         if question_language(words):
             return words
