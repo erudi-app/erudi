@@ -3023,15 +3023,30 @@ few keywords are often detected as another language (`turn_question` in
 
 The words read are those of the turn's question and of the messages slipped into the answer, the
 latest one that tells deciding; attachments, code, URLs, quoted lines and a pasted text following an
-instruction line do not count. A few keywords are often detected as the wrong language, so the
-function words of the text decide first (`question_language` in `backend/src/agents/language.py`).
-When the turn does not tell ("E12?"), the latest earlier message that does is followed; when none
-does, the line is the generic "Answer in the same language as the user's question.".
+instruction line do not count. When the turn does not tell ("E12?"), the latest earlier message
+that does is followed; when none does, the line is the generic "Answer in the same language as the
+user's question.".
 
-A single function word does not decide against the classifier: when it places the text in a language
-outside the seven that have their own line ("Co to jest E47?" is Polish, not English for its "to"),
-the message is in that language when the classifier is sure of it (the generic line), and tells
-nothing otherwise.
+The classifier alone is confidently wrong on keywords and names ("Bordeaux wine regions" is French
+at 0.99999, "Bosch dishwasher error" German), so `question_language` in
+`backend/src/agents/language.py` reads the function words of the text first ("the", "de", "como"),
+compared without accents, and the verbs an English request opens with ("explain", "tell"):
+
+- the language with the most of them is the text's; on a tie (French and Spanish share "tu", "me",
+  "la", "un", "a"), the confident classifier settles it;
+- a confident language without a word list (Danish, Russian, Chinese) is believed in a text of eight
+  words or more, or written in another script than Latin;
+- a single function word does not decide against the classifier when it places the text in a
+  language outside the table ("Co to jest E47?" is not English for its "to"): that language when the
+  classifier is sure of it (the generic line), nothing otherwise;
+- with no function word at all, the classifier is believed for English and for a text holding an
+  accented or non-Latin letter ("remboursement vol annulé"); unaccented keywords in another language
+  ("rimborso volo cancellato") tell nothing, since the classifier is as sure of English names.
+
+`backend/tests/fixtures/answer_language_corpus.json` holds everyday questions in seven languages
+(the Spanish ones half typed without accents) and keyword queries; `test_answer_language.py`
+requires on its sentences at least as many right answers as the classifier alone in every language,
+and every French and English one right, and on its keyword queries never a wrong language.
 
 When a message asks for a language ("answer in Spanish", "réponds en anglais", "translate this into
 German", "In English, please."), it is "Answer in the language the user asked for, or else in the

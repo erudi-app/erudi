@@ -5,6 +5,8 @@ detected language is often wrong ("Voltane 7 error E47 troubleshooting" is
 detected as Italian). It never decides the language the answer is asked in.
 """
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -174,11 +176,20 @@ async def test_a_question_too_short_to_tell_follows_the_earlier_ones():
         ("Comment cuire un risotto ?", "fr"),
         ("Mi bomba Voltane 7 muestra E47, ¿qué debo hacer?", "es"),
         ("¿Qué significa E47?", "es"),
-        # Keywords it is right about.
+        # Keywords it is right about: English, or with an accented letter.
         ("remboursement vol annulé", "fr"),
-        ("rimborso volo cancellato", "it"),
-        ("Erstattung stornierter Flug", "de"),
         ("Voltane 7 maintenance interval", "en"),
+        # Unaccented keywords in another language tell nothing: the classifier
+        # is as sure of them as of English names ("Bosch dishwasher error" is
+        # German at 0.99998).
+        ("rimborso volo cancellato", None),
+        ("Erstattung stornierter Flug", None),
+        ("Bosch dishwasher error", None),
+        # French and Spanish share "tu", "me", "la", "un", "a": the classifier
+        # settles it.
+        ("Tu peux me donner un exemple ?", "fr"),
+        ("Necesito ir a la farmacia", "es"),
+        ("como puedo ir a madrid", "es"),
         # A sentence in a language that shares function words with Dutch.
         ("Hvad er den bedste måde at rense en varmepumpe på?", "da"),
         # One function word a language outside the table shares does not
@@ -192,6 +203,32 @@ async def test_a_question_too_short_to_tell_follows_the_earlier_ones():
 )
 def test_the_language_of_a_short_question(text, code):
     assert question_language(text) == code
+
+
+_CORPUS = json.loads(
+    (Path(__file__).parent / "fixtures" / "answer_language_corpus.json").read_text("utf-8")
+)
+
+
+@pytest.mark.parametrize("code", sorted(_CORPUS["sentences"]))
+def test_a_sentence_is_never_worse_than_the_classifier_alone(code):
+    sentences = _CORPUS["sentences"][code]
+    wrong = [s for s in sentences if question_language(s) != code]
+    classifier_right = sum(detect_language(s) == code for s in sentences)
+    assert len(sentences) - len(wrong) >= classifier_right, wrong
+    if code in ("fr", "en"):
+        assert wrong == []
+
+
+@pytest.mark.parametrize("code", sorted(_CORPUS["keywords"]))
+def test_keywords_are_never_given_a_wrong_language(code):
+    """No language at all is allowed: the generic line is better than a wrong one."""
+    wrong = {
+        k: question_language(k)
+        for k in _CORPUS["keywords"][code]
+        if question_language(k) not in (code, None)
+    }
+    assert wrong == {}
 
 
 @SEARCHES

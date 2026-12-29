@@ -289,10 +289,17 @@ def names_an_answer_language(text: str) -> bool:
     return False
 
 
+def _folded(text: str) -> str:
+    """Lowercase, accents removed: "Cómo" and "como" are one word."""
+    text = unicodedata.normalize("NFKD", (text or "").lower())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
 # Function words of the languages an answer-language line exists for: what a
-# sentence holds and a string of keywords or product names does not.
+# sentence holds and a string of keywords or product names does not. Compared
+# with accents removed (``_folded``): a question is often typed without them.
 _FUNCTION_WORDS = {
-    code: frozenset(words.split())
+    code: frozenset(_folded(words).split())
     for code, words in {
         "en": (
             "the a an of to in on is are was were be been do does did have has can could should "
@@ -303,11 +310,11 @@ _FUNCTION_WORDS = {
             "le la les un une des du de et ou est sont était a ai as ont au aux en dans sur pour "
             "avec sans par que qui quoi quel quelle quels quelles quand où comment pourquoi "
             "combien je tu il elle on nous vous ils elles mon ma mes ton ta tes son sa ses ce "
-            "cette ces ne pas plus moi se y"
+            "cette ces ne pas plus moi toi me te lui leur se y qu"
         ),
         "es": (
-            "el la los las un una unos unas de del y o es son era está están ha he han al en con "
-            "sin por para que qué quién cuál cuáles cuándo dónde cómo cuánto cuánta cuesta yo tú "
+            "el la los las un una unos unas de del y o es son era está están ha he han a al en "
+            "con sin por para que qué quién cuál cuáles cuándo dónde cómo cuánto cuánta yo tú "
             "él ella mi mis tu tus su sus este esta estos lo le me se no más hay"
         ),
         "de": (
@@ -317,7 +324,7 @@ _FUNCTION_WORDS = {
             "meine dein nicht noch mehr mir man"
         ),
         "it": (
-            "il lo la i gli le un una uno di del della dei delle e o è sono era ha ho hanno al "
+            "il lo la i gli le un una uno di del della dei delle e o è sono era ha ho hanno a al "
             "alla in nel nella con senza per da dal che chi cosa quale quali quando dove come "
             "perché quanto quanta io tu lui lei mio mia tuo suo questo questa non più mi si ci"
         ),
@@ -335,53 +342,70 @@ _FUNCTION_WORDS = {
 }
 
 
-# From this many words on, a confident detection outside ``_FUNCTION_WORDS``
-# is believed over the function words its language shares with them (Danish
-# "er" and "en" are Dutch words too).
+# Verbs an English request opens with: an imperative may hold no function word
+# ("Explain quantum computing simply"). No other language of the table spells
+# them, so each counts as two function words and outweighs a single word shared
+# with a language outside the table.
+_ENGLISH_REQUEST_VERBS = frozenset(
+    "please explain tell give show find write make list search".split()
+)
+
+# From this many words on, or in a script other than Latin, a confident
+# detection outside ``_FUNCTION_WORDS`` is believed over the function words
+# its language shares with them (Danish "er" and "en" are Dutch words too; the
+# English words of "Python 中的 list 和 tuple 有什么区别？" do not make it English).
 _SENTENCE_WORDS = 8
-# How sure the classifier must be that unaccented keywords ("rimborso volo
-# cancellato") are not English: over 393 short texts in seven languages, most
-# of its mistakes on English keywords lie below it, and few of its right
-# answers on the other languages.
-_KEYWORDS_CONFIDENCE = 0.95
 
 
 def question_language(text: str) -> Optional[str]:
     """The language to answer ``text`` in, or None when nothing tells.
 
-    Stricter than ``detect_language`` on the few words a question often is:
-    the classifier is confidently wrong on keywords and names ("flight
-    cancellation refund" is Italian, "opening hours Louvre" French at 0.998),
-    which no threshold alone sorts out. The function words decide; the
-    classifier settles a tie. Without any, it is believed for English and for
-    a text with an accented or non-Latin letter, and else when it is nearly
-    certain. A single function word decides only when the classifier does not
-    place the text in a language outside the table ("Co to jest E47?" is not
-    English for its "to").
+    Stricter than ``detect_language`` on the few words a query often is: the
+    classifier is confidently wrong on keywords and names ("Bordeaux wine
+    regions" is French at 0.99999, "Bosch dishwasher error" German), which no
+    threshold sorts out. Measured on ``tests/fixtures/answer_language_corpus.json``
+    (everyday questions in seven languages, keyword queries), held by
+    ``test_answer_language.py``.
+
+    - The function words decide, with the English request verbs and "¿" or
+      "¡" for Spanish; on a tie the confident classifier settles it ("Tu
+      peux me donner un exemple ?" shares "tu", "me", "un" with Spanish, and
+      is French at 1.0).
+    - A confident language outside ``_FUNCTION_WORDS`` is believed from
+      ``_SENTENCE_WORDS`` words on, or in a script other than Latin.
+    - A single function word decides only when the classifier does not place
+      the text in a language outside the table ("Co to jest E47?" is not
+      English for its "to").
+    - Without any, the classifier is believed for English and for a text
+      with an accented or non-Latin letter; unaccented keywords in another
+      language tell nothing ("rimborso volo cancellato" scores as high as
+      "Bosch dishwasher error").
     """
     guess = _classify(text)
     code = guess[0] if guess and guess[1] >= MIN_CONFIDENCE else None
-    tokens = re.findall(r"\w+", (text or "").lower())
-    if code and code not in _FUNCTION_WORDS and len(tokens) >= _SENTENCE_WORDS:
-        return code
+    tokens = re.findall(r"\w+", _folded(text))
+    if code and code not in _FUNCTION_WORDS:
+        if len(tokens) >= _SENTENCE_WORDS or any(
+            _script(c) not in (None, "LATIN") for c in text or ""
+        ):
+            return code
     hits = {c: sum(t in known for t in tokens) for c, known in _FUNCTION_WORDS.items()}
+    hits["en"] += 2 * sum(t in _ENGLISH_REQUEST_VERBS for t in tokens)
     if "¿" in (text or "") or "¡" in (text or ""):
         hits["es"] += 1
     best = max(hits.values())
+    if best == 0:
+        accented = any(ord(c) > 127 and c.isalpha() for c in text or "")
+        return code if code == "en" or accented else None
+    top = [c for c, count in hits.items() if count == best]
+    if code in top:
+        return code
     if best == 1 and guess and guess[0] not in _FUNCTION_WORDS:
         # One word a language outside the table shares with one inside it
         # (Polish "to", Danish "er") does not outvote the classifier: its
         # language when it is sure, else nothing.
         return code
-    if best == 0:
-        accented = any(ord(c) > 127 and c.isalpha() for c in text or "")
-        if code == "en" or accented:
-            return code
-        return detect_language(text, _KEYWORDS_CONFIDENCE)
-    top = [c for c, count in hits.items() if count == best]
-    if len(top) == 1:
-        return top[0]
-    return code if code in top else None
+    return top[0] if len(top) == 1 else None
 
 
 def language_deciding_text(texts: "list[str]") -> str:
