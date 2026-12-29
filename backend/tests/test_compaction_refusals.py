@@ -771,7 +771,7 @@ def test_the_summary_failed_copy_names_compact_never_a_slash_command(language):
     locales = Path(__file__).resolve().parents[2] / "frontend" / "src" / "locales"
     chat = json.loads((locales / language / "chat.json").read_text(encoding="utf-8"))
     line = chat["curated"]["summary_failed"]
-    assert chat["commands"]["compact"]["label"] in line
+    assert chat["plusMenu"]["compact"] in line
     assert "/" not in line
     template = CURATED_KINDS["summary_failed"].template
     assert "Compact" in template and "/" not in template

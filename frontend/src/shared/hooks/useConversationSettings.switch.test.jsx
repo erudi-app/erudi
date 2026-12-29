@@ -46,7 +46,14 @@ function Page({ id }) {
       <button data-testid="adopt" onClick={() => settings.adopt(conversation(id))}>
         a
       </button>
-      <ConfigPopup isOpen={open} onClose={() => setOpen(false)} settings={settings} model={MODEL} />
+      <ConfigPopup
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        settings={settings}
+        model={MODEL}
+        models={[MODEL]}
+        onPickModel={() => {}}
+      />
     </>
   );
 }

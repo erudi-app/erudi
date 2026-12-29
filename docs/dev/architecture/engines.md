@@ -359,7 +359,7 @@ with `reason: "memory"`) before it resolves the model, for the id the record nam
 a sibling id whose `link` holds the record's artifact.
 
 **The idle and manual reloads.** The idle reap (`BaseEngine._cleanup_tick`) and the
-header's Unload button (`BaseEngine.unload`, behind `POST /erudi/llms/loaded/unload`) both
+settings window's Unload button (`BaseEngine.unload`, behind `POST /erudi/llms/loaded/unload`) both
 go through `_unload_and_record`, which leaves
 `_idle_unload = {"model_id": ..., "model_path": ..., "reason": "idle" | "manual"}`
 (the unloaded artifact's path beside the id, like the brake's record: two model rows can

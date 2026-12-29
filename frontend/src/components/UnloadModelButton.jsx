@@ -5,10 +5,11 @@ import apiClient from "../services/api/client";
 import useModelUnload from "../shared/hooks/useModelUnload";
 
 /**
- * The Unload button of the conversation header's settings panel (#619).
+ * The Unload button of the conversation settings window's Model section
+ * (#619).
  *
- * Rendered as a child of `ConversationHeader`, so it exists only while the
- * panel is open: it asks the backend which model is loaded when it appears
+ * Rendered inside `ConfigPopup`, so it exists only while the window is open:
+ * it asks the backend which model is loaded when it appears
  * (`GET /llms/loaded`), again whenever the page's `refreshKey` changes (the
  * conversation page changes it when a turn has completed, after its own
  * refetch, and when the conversation's model changes; a change also clears a
@@ -66,7 +67,7 @@ export default function UnloadModelButton({ refreshKey }) {
   if (!loaded) return null;
 
   return (
-    <span className="ml-auto inline-flex flex-wrap items-center justify-end gap-2">
+    <span className="inline-flex flex-wrap items-center justify-end gap-2">
       {refusal && (
         <span role="alert" className="text-xs text-red-300/90">
           {refusal}
@@ -76,6 +77,7 @@ export default function UnloadModelButton({ refreshKey }) {
         type="button"
         onClick={unload}
         disabled={pending}
+        data-testid="conversation-settings-unload"
         title={loaded.name}
         className={[
           "inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-medium",

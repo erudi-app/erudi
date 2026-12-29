@@ -74,28 +74,28 @@
   "commands": {
     "listLabel": "Commands",
     "config": {
-      "label": "Config",
       "description": "Adjust this conversation's settings"
     },
     "effort": {
-      "label": "Effort",
       "description": "Set how much the model reasons before answering"
     },
+    "export": {
+      "description": "Save this conversation as a Markdown file"
+    },
     "model": {
-      "label": "Model",
       "description": "Switch to another installed model"
     },
     "compact": {
-      "label": "Compact",
       "description": "Summarize earlier messages now to free up context"
     },
     "context": {
-      "label": "Context",
       "description": "Show how much of the model's context this conversation uses"
     },
     "needsConversation": "{{command}} works once the conversation exists: send a first message.",
-    "pickModelFirst": "This conversation has no model: pick one with Model first.",
-    "waitForAnswer": "Wait for the answer to end to use /{{command}}."
+    "pickModelFirst": "This conversation has no model: pick one first.",
+    "waitForAnswer": "Wait for the answer to end to use /{{command}}.",
+    "exportEphemeral": "An ephemeral conversation is not exported: it is deleted when you leave it.",
+    "waitForCompaction": "Wait for the compaction to end to use /{{command}}."
   },
   "config": {
     "title": "Conversation settings",
@@ -103,6 +103,10 @@
     "subtitleDraft": "The new conversation starts with these values.",
     "help": "Help: {{field}}",
     "saveFailed": "Your change could not be saved.",
+    "model": {
+      "label": "Model",
+      "help": "The installed model that writes the answers. Switching to another model applies its own settings, from the next message."
+    },
     "effort": {
       "label": "Reasoning effort",
       "help": "How much the model may deliberate before answering. Higher levels reason more but take longer; None asks it to answer directly.",
@@ -175,8 +179,6 @@
     "stop": "Stop — keep the answer",
     "placeholder": "Ask a question…",
     "placeholderNew": "Ask me anything...",
-    "attachImage": "Attach image",
-    "attachImageHint": "Attach image (or paste / drag and drop)",
     "addImage": "Add image",
     "addAnotherImage": "Add another image",
     "removeImage": "Remove image",
@@ -195,9 +197,17 @@
       "noVision": "This model cannot read images. Choose a model that supports images to attach one.",
       "noVisionAny": "None of the selected models can read images. Choose a model that supports images to attach one."
     },
-    "attachFile": "Attach file",
-    "attachFileHint": "Attach a document or folder (or drag and drop)",
     "removeFile": "Remove file"
+  },
+  "plusMenu": {
+    "open": "Add files and more",
+    "attach": "Add photos and files",
+    "attachHint": "Photos, documents or a folder; you can also drop them on the message box, or paste a photo there",
+    "attachFiles": "Add files",
+    "attachFilesHint": "Documents or a folder; you can also drop them on the message box",
+    "compact": "Compact the conversation",
+    "context": "Context used",
+    "export": "Export as Markdown"
   },
   "message": {
     "firstReplyHint": "First response may take a bit longer while loading the model into memory...",
@@ -386,7 +396,7 @@
     "memory_overflow": "This conversation no longer fits what your computer's memory can hold for this model (the request needs about {{prompt_tokens}} tokens; memory allows {{context_tokens}}). Start a new conversation, send less at once, or switch to a smaller model.",
     "message_too_long": "This message alone is too long for the model's context window (with the app's instructions and room for an answer it needs about {{prompt_tokens}} tokens; the window holds {{context_tokens}}). Send a shorter message or split it into several, or switch to a model with a larger window.",
     "message_too_long_memory": "This message alone is too large for what your computer's memory can hold for this model (with the app's instructions and room for an answer it needs about {{prompt_tokens}} tokens; memory allows {{context_tokens}}). Send a shorter message or split it into several, or switch to a smaller model.",
-    "summary_failed": "This conversation no longer fits the model's context window, and its earlier messages could not be summarized to make room (with room for an answer the request needs about {{prompt_tokens}} tokens; the window holds {{context_tokens}}). Start a new conversation, or use Compact in this conversation's settings to summarize it now.",
+    "summary_failed": "This conversation no longer fits the model's context window, and its earlier messages could not be summarized to make room (with room for an answer the request needs about {{prompt_tokens}} tokens; the window holds {{context_tokens}}). Start a new conversation, or choose \"Compact the conversation\" in the + menu beside the message box to summarize it now.",
     "prefill_timeout": "This model did not start answering within {{minutes}} min on this computer. Before writing a word it has to read everything this turn sends it (the whole conversation so far), and it did not get through that in time. Sending the same thing again will take longer, not less: start a new conversation, send less at once, or pick a smaller model.",
     "decode_timeout": "This model started answering, then went silent for {{seconds}} seconds, so the turn was stopped. Anything it had already written is kept above. Please try asking your question again.",
     "loop_limit": "I couldn't reach a final answer for this request (the model kept retrying without making progress). Please try rephrasing your question.",

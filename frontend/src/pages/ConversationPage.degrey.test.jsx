@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act, within } from "@testing-library/react";
 
 // De-greying (#604): nothing app-wide is disabled by a turn. While an answer
 // is being written, the sidebar, the history list, export and the composer
 // stay usable; in the conversation being answered only the model picker,
 // Save as defaults, /model, /context and /compact stay unavailable — in the
-// header AND in the composer (the old gate held only before the first stream
+// header, the settings window, the "+" menu AND in the composer (the old gate held only before the first stream
 // event, and never in the composer). A turn in ANOTHER conversation disables
 // nothing here.
 
@@ -108,8 +108,14 @@ const typeAndEnter = (value) => {
   fireEvent.change(composer(), { target: { value } });
   fireEvent.keyDown(composer(), { key: "Enter" });
 };
-const openSettings = () =>
-  fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
+// The composer's "+" menu, opened, and the testids of its items.
+const openPlusMenu = () => {
+  fireEvent.click(screen.getByTestId("plus-menu-button"));
+  return within(screen.getByTestId("plus-menu"))
+    .getAllByRole("menuitem")
+    .map((item) => item.getAttribute("data-testid"));
+};
+const closePlusMenu = () => fireEvent.mouseDown(document.body);
 const pickerButton = () => screen.getByRole("button", { name: /Qwen3-4B/ });
 
 const renderAndSettle = async () => {
@@ -156,12 +162,13 @@ describe("de-greying (#604)", () => {
     // Nothing app-wide is disabled by a turn.
     expect(historyProps.at(-1).disabled).toBeFalsy();
     expect(composer().disabled).toBe(false);
-    openSettings();
-    expect(screen.getByRole("button", { name: "Export as Markdown" }).disabled).toBe(false);
+    expect(openPlusMenu()).toContain("plus-menu-export");
+    expect(screen.getByTestId("plus-menu-export").disabled).toBe(false);
+    closePlusMenu();
     queryStream.end();
   });
 
-  it("gates /model, /context and /compact in the header for the WHOLE turn, streaming included", async () => {
+  it("gates the model, /context and /compact in the header, the window and the + menu for the WHOLE turn, streaming included", async () => {
     await renderAndSettle();
     // Red before this change: the gate only held while `loading`, which ended
     // at the first stream event.
@@ -169,22 +176,29 @@ describe("de-greying (#604)", () => {
     // While streaming, nothing app-wide is disabled either.
     expect(historyProps.at(-1).disabled).toBeFalsy();
     expect(composer().disabled).toBe(false);
-    openSettings();
-    expect(screen.getByRole("button", { name: "Export as Markdown" }).disabled).toBe(false);
-    expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(true);
-    expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(true);
-    expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(true);
-    expect(screen.getByRole("button", { name: /^Config/ }).disabled).toBe(false);
+    expect(openPlusMenu()).toEqual(["plus-menu-attach", "plus-menu-export"]);
+    closePlusMenu();
     expect(pickerButton().disabled).toBe(true);
+    // The settings window opens; its model picker waits.
+    fireEvent.click(screen.getByTestId("conversation-settings-button"));
+    const dialog = await screen.findByRole("dialog");
+    const windowPicker = within(dialog).getByTestId("conversation-settings-model-picker");
+    expect(windowPicker.disabled).toBe(true);
 
     await act(async () => {
       queryStream.push('{"t":"done"}');
       queryStream.end();
     });
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(false)
-    );
+    await waitFor(() => expect(windowPicker.disabled).toBe(false));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(pickerButton().disabled).toBe(false);
+    expect(openPlusMenu()).toEqual([
+      "plus-menu-attach",
+      "plus-menu-compact",
+      "plus-menu-context",
+      "plus-menu-export",
+    ]);
   });
 
   it("gates the same commands in the composer: typed in full they run nothing and say to wait", async () => {
@@ -220,9 +234,8 @@ describe("de-greying (#604)", () => {
     // This conversation's composer and commands stay usable.
     expect(composer().disabled).toBe(false);
     expect(pickerButton().disabled).toBe(false);
-    openSettings();
-    expect(screen.getByRole("button", { name: /^Model/ }).disabled).toBe(false);
-    expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(false);
+    expect(openPlusMenu()).toContain("plus-menu-context");
+    closePlusMenu();
     fireEvent.change(composer(), { target: { value: "/" } });
     expect(screen.getByRole("listbox").textContent).toContain("/model");
     fireEvent.change(composer(), { target: { value: "" } });

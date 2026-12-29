@@ -68,8 +68,9 @@ What differs from a regular conversation:
   thing as the toggle and that the conversation is not in the history.
 - **No title.** The page asks for none, and `generate_title` streams nothing and stores nothing for
   it; the stored name stays `New Conversation`.
-- **No export.** The header offers no **Export as Markdown**, and `conversationExport.js` refuses
-  an ephemeral conversation before anything reaches the main process.
+- **No export.** The "+" menu offers no **Export as Markdown**; `/export` typed exports nothing and
+  a notice says the conversation is deleted when it is left, and `conversationExport.js` refuses an
+  ephemeral conversation before anything reaches the main process.
 
 **Leaving deletes it.** Leaving is the conversation id of the route changing (another conversation,
 the Chat page, a new chat, any other page) or the window closing or reloading (`pagehide`; on
@@ -484,7 +485,7 @@ the answers that described it are what the summary keeps of it.
 | `tool_result` | `name`, `text` | What that tool returned |
 | `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary`, `kept_from` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text, `kept_from` (automatic compactions only) = the `client_turn_id` of the first user message the compaction **kept** — the [summarized-zone boundary](#edit-a-message): that message and everything after it stay editable, regenerable and retractable. Omitted when no kept user message has an id; a marker stored by 1.4.x, and a `/compact` separator, carry none and freeze everything above the marker row. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
 | `user_injected` | `items`: `[{queue_id, user_message_id, content, notices}]` | Messages sent while this answer is written slipped into it at a tool boundary (see [Messages that slip into the answer](#messages-that-slip-into-the-answer)): each one is a user row already committed (`user_message_id`, `content` its stored content, markers included), with the `{kind, params}` of what the model did not get from it (`notices`, stored in its row's trace too). One event per boundary that took some. Not the model speaking. Never persisted: the rows are the record |
-| `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the header's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
+| `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the settings window's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the computer's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
 | `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `refused: "nothing_to_edit"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: an [edit](#edit-a-message) was refused and wrote nothing; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
 | `done` | `user_message_id`, `assistant_message_id` | Terminal event, always sent, including after an `error`: the ids of the turn's question and answer rows, each `null` when that row was not written (a turn refused while its conversation is deleted, a question that could not be saved) |
@@ -1551,42 +1552,44 @@ without `kept_from` (stored by 1.4.x, or moved by a truncation) and one whose me
 their usual place (see [What the thread shows of a compaction](#what-the-thread-shows-of-a-compaction)),
 and earlier compactions always stay where they were drawn.
 
-## Session controls in the app: the header and the slash commands
+## Session controls in the app: the header, the settings window, the "+" menu and the slash commands
 
 A conversation's header reads "You are chatting with <model>", and the model name is a picker: one
 click (or Enter, Space or an arrow key on it) opens the installed models, the arrows move, Enter
 picks, Escape closes and returns the focus to the name
 (`frontend/src/components/ModelPicker.jsx`). It lists the models `/model` lists (a Knowledge Base
 assistant whose weights are missing is left out, `offeredModels` in
-`frontend/src/utils/modelWeights.js`) and picks through the same path as the Model button, a
+`frontend/src/utils/modelWeights.js`) and picks through the same path as `/model`, a
 `PATCH` of `llm_id` alone, so the model's saved or recommended values apply exactly as there. It is
 disabled while an answer is being written and while a compaction runs, like `/model`. When no model
 can be offered, the open picker says to download one in Models or to re-bind the assistant in
-Knowledge Base. The settings icon opens a panel with one button per command (Model, Config, Effort,
-Compact, Context), labelled in words and never by slash name, each running that command exactly as
-typing it does, followed by **Export as Markdown** (not a command: it has no slash form; see
-[Export as Markdown](#export-as-markdown)). When the conversation's model was deleted, the whole line becomes a red "Please
-select a model" that is the picker's button, and the composer is blocked; picking a model there, or
-with the panel's Model button, unblocks sending (Compact and Context then say to pick a model first
-and ask the backend nothing). The state is also announced in a polite live region, and the picker
-button keeps the keyboard focus when the pick ends it. The list is drawn beside the heading, not
-inside it; it closes when the conversation changes, and a picker locked while open hands the focus
-to the settings icon. The composer also stays blocked until the conversation's
+Knowledge Base. The settings icon beside the line (`data-testid="conversation-settings-button"`)
+opens the conversation settings window directly, the window `/config` opens (see below); it is
+greyed while a compaction runs. When the conversation's model was deleted, the whole line becomes a
+red "Please select a model" that is the picker's button, the settings icon is outlined red, and the
+composer is blocked; picking a model there, or in the settings window's Model section, unblocks
+sending. The composer's "+" menu stays usable then: Compact the conversation and Context used say
+to pick a model first and ask the backend nothing, Export as Markdown exports. The state is also
+announced in a polite live region, and the picker button keeps the keyboard focus when the pick
+ends it. The list is drawn beside the heading, not inside it; it closes when the conversation
+changes, and a picker locked while open hands the focus to the settings icon. The composer also stays blocked until the conversation's
 values are loaded, so no turn goes out without them; when the conversation cannot be read, an error
 line with a Retry button shows above the composer and runs the load again. When it no longer
 exists (its detail answers 404 with the code `CONVERSATION_NOT_FOUND`: an ephemeral conversation
 deleted when it was left, reached again through Back), the page says "This conversation no longer
 exists." with no Retry, and the renderer records it at info, since the user's own action caused it.
-Any other 404 (a route an older backend does not serve) keeps the error line and its Retry. Model, Context and
-Compact are unavailable while this conversation's turn is live — from the send to the end of the
-stream, in the header and in the composer alike (typed in full they run nothing and a notice says
-to wait for the answer; the drop-up leaves them out) — and enabled again the moment it ends; a
-turn in another conversation disables nothing here. A context panel drawn earlier goes the moment
+Any other 404 (a route an older backend does not serve) keeps the error line and its Retry. The
+model pickers, `/model`, `/context` and `/compact` are unavailable while this conversation's turn
+is live — from the send to the end of the stream, in the header, the settings window and the
+composer alike (typed in full they run nothing and a notice says to wait for the answer; the
+drop-up and the "+" menu leave them out) — and enabled again the moment it ends; a turn in another
+conversation disables nothing here. A context panel drawn earlier goes the moment
 a message is sent (it describes a request now sent).
 
-While a model is loaded, the panel (here and on the new-conversation page) also shows a small red
-**Unload <model>** button naming the model in memory, whichever conversation loaded it; it asks
-`GET /erudi/llms/loaded` when the panel opens, when this conversation's turn starts, once a turn
+While a model is loaded, the settings window's Model section (here and on the new-conversation
+page) also shows a small red **Unload <model>** button (`data-testid="conversation-settings-unload"`)
+naming the model in memory, whichever conversation loaded it; it asks
+`GET /erudi/llms/loaded` when the window opens, when this conversation's turn starts, once a turn
 has completed in any conversation (the loaded model may have changed), when
 the conversation's model changes and after an unload, and is absent when nothing is loaded. Any of
 these reads clears a refusal message shown earlier. Pressing it unloads the model it names
@@ -1596,11 +1599,33 @@ interrupted, and when another model was loaded since, it refuses with "Another m
 now." and the button names that model. The next message of a conversation then says "You unloaded the model;
 reloading it…" until the model answers (see [Model residency](#model-residency)).
 
+Left of the message box, a green **+** (`frontend/src/components/PlusMenu.jsx`,
+`data-testid="plus-menu-button"`) opens a menu above the composer, or below it on the
+new-conversation page (`plus-menu`, `data-placement` `above` or `below`): **Add photos and
+files** (`plus-menu-attach`; **Add files** on a model without vision) opens the composer's file
+picker, with the same accepted types and caps as before, greyed while the composer is blocked or
+both caps are reached; its tooltip says files and a folder can also be dropped on the message box,
+and a photo pasted there; then, after a line, **Compact the conversation** (`plus-menu-compact`),
+**Context used** (`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its
+slash form as a hint and run exactly as typing it does, without touching the text being written.
+The menu lists those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and
+`plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the new-conversation page and in
+the Arena it holds the attach item alone, while this conversation answers Compact and Context
+leave it, as they leave the drop-up, and on an ephemeral conversation Export is left out. Enter,
+Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and Space
+run, Escape closes it and gives the focus back to the **+** (an Escape the menu takes never stops
+an answer), Tab closes it and goes on to the message box, Shift+Tab back to the **+**, and a press
+outside closes it. With every item greyed the focus stays on the **+**, where Escape and Tab close
+it the same way. It is greyed with the composer, except on a conversation
+without a usable model (above). Dropping or pasting files on the composer works as before.
+
 The same commands are typed in the composer. Slash names are a typing shortcut: they appear in the
-composer's drop-up and nowhere else in the interface (the Settings page and the header explain
-defaults in their own words). Their names are fixed English identifiers in every interface language
-(`frontend/src/utils/slashCommands.js`); their descriptions and popups are translated. A message runs a command only when it is exactly one of `/config`, `/config global`,
-`/context`, `/compact`, `/effort` or `/model` (surrounding spaces aside); anything else is an
+composer's drop-up and as the hints of the "+" menu, drawn from the registry, and nowhere else in
+the interface (the Settings page and the header explain defaults in their own words). Their names
+are fixed English identifiers in every interface language
+(`frontend/src/utils/slashCommands.js`); their descriptions and popups are translated. A message
+runs a command only when it is exactly one of `/config`, `/config global`, `/context`, `/compact`,
+`/effort`, `/export` or `/model` (surrounding spaces aside); anything else is an
 ordinary message sent to the model — an unknown name (`/foo`), an argument a command does not take
 (`/effort high`, `/compact now`), or text before the command. A command never reaches the model, clears the composer and keeps the files
 attached to it for the next message.
@@ -1615,13 +1640,20 @@ highlighted `/config`. Enter while an input method is composing (Chinese, Japane
 
 The popups share one shell: it takes the focus when it opens (its first field), keeps Tab inside,
 closes on Escape (not the Escape that cancels an input method's composition) and gives the focus
-back to where it was. The keys are heard on the whole page
+back to where it was. It is at most 85 % of the window's height: its title and close button stay in
+place and its body scrolls (`frontend/src/components/modals/ModalShell.jsx`). The keys are heard on the whole page
 while a popup is open, so a click on a heading or a label never lets them escape. Each popup carries
 a subtitle and a `?` help button next to each field, whose help shows on hover and on keyboard
 focus, drawn above the page so nothing clips it and placed inside the popup; Escape on the `?`
 closes the help alone. An engine failure that opens its dialog closes any command popup first.
 
-- **`/config`** shows every adjustable value: the reasoning effort as a 5-notch slider (None, Low,
+- **`/config`** (and the header's settings icon) opens the conversation settings window. Its
+  **Model** section comes first (`data-testid="conversation-settings-model"`): the same picker as
+  the header's line, as a field (`conversation-settings-model-picker`), picking through the same
+  path and locked at the same moments, with the Unload button below it; the window stays open on
+  the new model's values. The window opens with the focus on the reasoning effort (the first field
+  after the section). When the picker's list closes by itself, the focus goes back to the picker,
+  or, when the picker locked (this conversation's answer starts), to the section around it. Then every adjustable value: the reasoning effort as a 5-notch slider (None, Low,
   Medium, High, Xhigh), web search as a switch, creativity (0–2) and diversity (0–1) as sliders,
   the compaction threshold (50 % to 90 % in steps of 5) and the custom instructions. Web search is
   disabled, its help saying why, when the model cannot run tools or its tool calls are not verified
@@ -1636,7 +1668,7 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   holds (the last saved value when that read fails too), and a short error says the change was not
   saved, until the next successful save, a conversation switch or a few seconds. A conversation
   row loaded while a save or a `/model` switch was made is dropped, and so is a load of a
-  conversation the page has already left. The header panel, the popups
+  conversation the page has already left. The header, the popups
   and the send path read one state (`frontend/src/shared/hooks/useConversationSettings.js`), so
   two views never disagree. At the bottom of the window, **Save as defaults for <model>** does what
   `/config global` does (it opens the same popup, after saving the instructions being edited), on a
@@ -1649,6 +1681,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   confirms the save and lists what was saved (a value not known yet reads as a dash, and nothing
   is saved then). Empty instructions clear the instructions saved for the model.
 - **`/effort`** is the effort slider alone, saved the same way.
+- **`/export`** exports the conversation as Markdown (see [Export as Markdown](#export-as-markdown)).
+  On an ephemeral conversation it exports nothing and a notice says it is deleted when it is left;
+  while a compaction runs it says to wait for it.
 - **`/model`** lists the installed models, leaving out a knowledge-base assistant whose weights are
   missing. Picking one sends `PATCH {"llm_id": <id>}` alone, after the pending saves; the backend
   applies the new model's saved values and recommended sampling (see
@@ -1712,9 +1747,11 @@ closes the help alone. An engine failure that opens its dialog closes any comman
   closing one never moves it. A read that fails says the usage could not be read; for a
   conversation whose model is gone it loads the conversation again and says to pick a model first.
 
-The new-conversation page carries the same header and commands, editing the draft the conversation
-is created from. `/compact` and `/context` are neither in its drop-up nor in its header panel;
-typed exactly, they send nothing and a notice says they work once the conversation exists. Picking a model reads its resolved values with `GET
+The new-conversation page carries the same header, settings window and commands, editing the draft
+the conversation is created from. `/compact`, `/context` and `/export` are neither in its drop-up
+nor in its "+" menu, which holds **Add photos and files** alone and opens below the message box;
+typed exactly, they send nothing
+and a notice says they work once the conversation exists. Picking a model reads its resolved values with `GET
 /erudi/llms/{id}/conversation_defaults` (when that read fails, the sliders show the model's
 recommended sampling and the shipped defaults); an answer for a model the user has since left is
 ignored. On a model switch, the values the user did not set take the new model's; those set before
@@ -1727,7 +1764,8 @@ page. `/config global` there, and the **Save as defaults** button of the draft's
 (shown there because the draft holds the values and the model it saves), save the draft's values
 for the picked model; they refuse while the model's values are on their way, and after a failed
 read they read them again first, so they never save the shipped defaults shown in their place. The
-header's model name is the same picker there, and picks through the draft's Model path.
+header's model name and the window's Model section are the same picker there, and pick through
+the draft's model path.
 
 The Arena keeps its own panel header (model picker, creativity and diversity sliders, custom
 instructions). Each panel shows the values its model starts from (`GET
@@ -1841,10 +1879,11 @@ a delete), so the results never keep a title the history no longer has.
 
 ### Export as Markdown
 
-An open conversation exports from two places: the download icon on its history row (with rename and
-delete: shown on hover or keyboard focus, each reachable with Tab and pressed with Enter or Space) and
-the **Export as Markdown** button of the conversation header's settings panel, disabled while a turn
-or a compaction runs. Both run `frontend/src/utils/conversationExport.js`: it reads
+A conversation exports from two places: the download icon on its history row (with rename and
+delete: shown on hover or keyboard focus, each reachable with Tab and pressed with Enter or Space) and,
+for the open conversation, `/export`, typed or run from **Export as Markdown** in the composer's "+"
+menu; `/export` exports nothing while a compaction runs (a notice says to wait for it) nor on an
+ephemeral conversation. Both run `frontend/src/utils/conversationExport.js`: it reads
 `GET /erudi/conversations/{id}`, writes the Markdown in the interface language
 (`utils/conversationMarkdown.js`, a pure function) and hands the title and the text to the Electron
 main process (`window.exportAPI.saveMarkdown`, the `conversation:saveMarkdown` channel). **Main**
@@ -2766,13 +2805,13 @@ the prompt names it
    notice, and no turn runs, it polls `GET /hardware/gpu_contention/status` about every 10 s and
    drops the notice once `active` is false; a failed poll, or `active: null` (no reading),
    keeps it. The notice carries **Free the graphics card**: it unloads the conversation's model
-   (`POST /erudi/llms/loaded/unload` with its `llm_id`, the request of the header's Unload
-   button), is disabled while a conversation's turn or an Arena comparison holds the renderer's engine
+   (`POST /erudi/llms/loaded/unload` with its `llm_id`, the request of the settings window's
+   Unload button), is disabled while a conversation's turn or an Arena comparison holds the renderer's engine
    slot, says
    why on a `409` ("The model is
    busy; try again in a moment." or "Another model is loaded now.") and keeps the notice then,
-   and drops the notice once the model is unloaded (the header's Unload button then reads the
-   loaded model again). Said before the answer, the notice leaves the typing indicator up for
+   and drops the notice once the model is unloaded (the settings window's Unload button then
+   reads the loaded model again). Said before the answer, the notice leaves the typing indicator up for
    the prefill (a `memory_warning` is not the model's first reply), and picking another model
    for the conversation drops it. The next message shows the reload state
    (`reason: "manual"`), and that load sizes the model against the card's free memory at that
@@ -3183,7 +3222,7 @@ Only one model is resident at a time, and it is unloaded once it has gone unused
 idle delay ("Unload the model when idle": 5, 15, 30 or 60 minutes, or Never; 5 by default):
 `BaseEngine._max_idle_time` holds that delay and the cleanup monitor started by the FastAPI
 lifespan ticks every 30 seconds, so at the default the unload lands about 300 to 330 seconds after
-the last request. The header's settings panel also offers **Unload <model>**, which unloads the
+the last request. The conversation settings window's Model section also offers **Unload <model>**, which unloads the
 loaded model at once (refused with "The model is busy; try again in a moment." while an answer is
 being generated). The next question reloads it, which costs the usual load time; the next turn of
 an existing conversation says why it reloads (`memory_reload` with `reason: "idle"` or

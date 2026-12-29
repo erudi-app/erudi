@@ -88,7 +88,7 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   `GET|PUT /erudi/llms/{llm_id}/conversation_defaults` (the conversation values saved for a
   model with `/config global`, read by conversation creation, the model switch and the Arena),
   `GET /erudi/llms/loaded` and `POST /erudi/llms/loaded/unload` (the model in memory and the
-  header's Unload button),
+  Unload button of the conversation settings window),
   `GET /erudi/llms/generation/status` (who holds the generation lock and how many wait)
 - **Entities**: `Llm`, `DownloadJob`, `ModelDefaults`
 - **Features**: Hugging Face integration, download of pre-built quants only, KB attachment
@@ -808,7 +808,7 @@ during a reload leaves the reload record alone (the idle/manual record is read b
 load and taken once the model is resolved) and hands its reason to the background load
 (`background_reload_reason`), so the next message says why the model reloads while it waits.
 
-The conversation header's Unload button (`POST /erudi/llms/loaded/unload` with the `llm_id` it
+The conversation settings window's Unload button (`POST /erudi/llms/loaded/unload` with the `llm_id` it
 names) unloads that model on demand through `BaseEngine.unload`, under `try_generation_guard`:
 refused with 409 while an answer, a reload or a memory check holds the engine, or when another
 model is loaded now, otherwise the same `cleanup()` as the idle reap (shielded from a cancelled

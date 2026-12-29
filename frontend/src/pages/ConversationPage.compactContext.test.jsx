@@ -182,8 +182,9 @@ const compactCalls = () =>
 const messageReads = () =>
   tracedFetchMock.mock.calls.filter(([url]) => String(url).endsWith("/fetch_messages")).length;
 const contextReads = () => getMock.mock.calls.filter(([path]) => path.endsWith("/context"));
-const openSettings = () =>
-  fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
+// The composer's "+" menu and one of its items.
+const openPlusMenu = () => fireEvent.click(screen.getByTestId("plus-menu-button"));
+const plusItem = (name) => screen.queryByTestId(`plus-menu-${name}`);
 const contextPanel = () => screen.queryByRole("region", { name: "Context usage" });
 /** Whether `a` comes before `b` in the document. */
 const before = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -256,7 +257,7 @@ describe("/compact asks first", () => {
 });
 
 describe("while /compact runs", () => {
-  it("shows a status row at the end of the thread and disables sending, the header buttons and the commands", async () => {
+  it("shows a status row at the end of the thread and disables sending, the model, the settings and the + menu", async () => {
     const gate = deferred();
     compactAnswer = async () => {
       await gate.promise;
@@ -269,16 +270,16 @@ describe("while /compact runs", () => {
     expect(status.textContent).toBe("Summarizing earlier messages to make room…");
     expect(before(screen.getByText("Lyon is lovely."), status)).toBe(true);
     expect(composer().disabled).toBe(true);
-    openSettings();
-    for (const label of ["Model", "Config", "Effort", "Compact", "Context"]) {
-      expect(screen.getByRole("button", { name: new RegExp(`^${label}`) }).disabled).toBe(true);
-    }
+    expect(within(header()).getByRole("button").disabled).toBe(true);
+    expect(screen.getByTestId("conversation-settings-button").disabled).toBe(true);
+    expect(screen.getByTestId("plus-menu-button").disabled).toBe(true);
 
     messages = withSeparator();
     gate.resolve();
     await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
     expect(composer().disabled).toBe(false);
-    expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(false);
+    expect(screen.getByTestId("conversation-settings-button").disabled).toBe(false);
+    expect(screen.getByTestId("plus-menu-button").disabled).toBe(false);
   });
 });
 
@@ -316,7 +317,7 @@ describe("what /compact answers", () => {
     [
       "the conversation has no model",
       () => appError(409, "STATE_CONFLICT", "no model", { reason: "no_model" }),
-      "This conversation has no model: pick one with Model first.",
+      "This conversation has no model: pick one first.",
     ],
     [
       "the last question has no answer",
@@ -480,9 +481,7 @@ describe("/context", () => {
     });
     await renderPage();
     typeAndEnter("/context");
-    expect(
-      await screen.findByText("This conversation has no model: pick one with Model first.")
-    ).toBeTruthy();
+    expect(await screen.findByText("This conversation has no model: pick one first.")).toBeTruthy();
     expect(contextPanel()).toBeNull();
   });
 
@@ -510,14 +509,16 @@ describe("an orphaned conversation", () => {
           "Please select a model"
         )
       );
-      openSettings();
-      fireEvent.click(screen.getByRole("button", { name: /^Context/ }));
-      await screen.findByText("This conversation has no model: pick one with Model first.");
-      fireEvent.click(screen.getByRole("button", { name: /^Compact/ }));
+      // The composer is blocked; its "+" menu stays, its attach item greyed.
+      expect(composer().disabled).toBe(true);
+      openPlusMenu();
+      expect(plusItem("attach").disabled).toBe(true);
+      fireEvent.click(plusItem("context"));
+      await screen.findByText("This conversation has no model: pick one first.");
+      openPlusMenu();
+      fireEvent.click(plusItem("compact"));
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(
-        screen.getByText("This conversation has no model: pick one with Model first.")
-      ).toBeTruthy();
+      expect(screen.getByText("This conversation has no model: pick one first.")).toBeTruthy();
       expect(contextReads()).toHaveLength(0);
       expect(compactCalls()).toHaveLength(0);
       expect(patchMock).not.toHaveBeenCalled();
@@ -625,14 +626,14 @@ describe("a /compact already running", () => {
     await renderPage();
     typeAndEnter("A long answer please");
     await screen.findByText("Long");
-    openSettings();
-    expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(true);
+    openPlusMenu();
+    expect(plusItem("compact")).toBeNull();
+    fireEvent.mouseDown(document.body);
     stream.end();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Compact/ }).disabled).toBe(false)
-    );
-    // The header's Compact button asks first, like /compact typed.
-    fireEvent.click(screen.getByRole("button", { name: /^Compact/ }));
+    await waitFor(() => expect(within(header()).getByRole("button").disabled).toBe(false));
+    // The + menu's Compact asks first, like /compact typed.
+    openPlusMenu();
+    fireEvent.click(plusItem("compact"));
     const dialog = await screen.findByRole("dialog", { name: "Summarize earlier messages?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Summarize" }));
     expect(await screen.findByText("The model is busy; try again in a moment.")).toBeTruthy();
@@ -788,7 +789,7 @@ describe("a /compact refusal that changes the page", () => {
     };
     await renderPage();
     await confirmCompact();
-    await screen.findByText("This conversation has no model: pick one with Model first.");
+    await screen.findByText("This conversation has no model: pick one first.");
     await waitFor(() => expect(header().textContent).toBe("Please select a model"));
   });
 
@@ -907,25 +908,25 @@ describe("an answer that ends after a switch to another conversation", () => {
 });
 
 describe("/context while an answer streams", () => {
-  it("waits, like Model, until the answer ends — in the header and the composer", async () => {
+  it("waits, like Model, until the answer ends — in the + menu and the composer", async () => {
     const stream = openStream({ started: false });
     tracedFetchMock.mockImplementation(async (url, opts) =>
       String(url).includes("/query") ? stream.response : routeFetch(url, opts)
     );
     await renderPage();
     typeAndEnter("A long answer please");
-    openSettings();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(true)
-    );
+    await waitFor(() => expect(within(header()).getByRole("button").disabled).toBe(true));
+    openPlusMenu();
+    expect(plusItem("context")).toBeNull();
+    fireEvent.mouseDown(document.body);
     // Typed in full in the composer, it runs nothing and says to wait.
     typeAndEnter("/context");
     expect(contextReads()).toHaveLength(0);
     expect(await screen.findByText("Wait for the answer to end to use /context.")).toBeTruthy();
     stream.end();
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /^Context/ }).disabled).toBe(false)
-    );
+    await waitFor(() => expect(within(header()).getByRole("button").disabled).toBe(false));
+    openPlusMenu();
+    expect(plusItem("context")).toBeTruthy();
   });
 
   it("drops a panel drawn earlier the moment a message is sent", async () => {
@@ -937,9 +938,9 @@ describe("/context while an answer streams", () => {
       String(url).includes("/query") ? stream.response : routeFetch(url, opts)
     );
     await renderPage();
-    // Opened from the header's Context button, like /context typed.
-    openSettings();
-    fireEvent.click(screen.getByRole("button", { name: /^Context/ }));
+    // Opened from the + menu, like /context typed.
+    openPlusMenu();
+    fireEvent.click(plusItem("context"));
     await screen.findByRole("region", { name: "Context usage" });
     typeAndEnter("A long answer please");
     await waitFor(() => expect(contextPanel()).toBeNull());

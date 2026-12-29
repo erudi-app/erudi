@@ -49,15 +49,15 @@ vi.mock("react-router-dom", () => ({
 vi.mock("../components/Sidebar", () => ({ default: () => null }));
 vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({
-  default: ({ children, onPickModel }) => (
+  default: ({ onPickModel }) => (
     <div>
       <button onClick={() => onPickModel({ id: 2 })}>PICK</button>
-      {children}
     </div>
   ),
 }));
-vi.mock("../components/UnloadModelButton", () => ({
-  default: ({ refreshKey }) => <span data-testid="unload-key">{refreshKey}</span>,
+// The settings window's Unload button is read again on this key.
+vi.mock("../components/CommandPopups", () => ({
+  default: ({ unloadRefreshKey }) => <span data-testid="unload-key">{unloadRefreshKey}</span>,
 }));
 vi.mock("../components/TypingIndicator", () => ({
   default: () => <span data-testid="typing" />,
@@ -414,7 +414,7 @@ describe("ConversationPage gpu contention notice", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
-  it("unloads the conversation's model, hides the notice and has the header's Unload button read the loaded model again", async () => {
+  it("unloads the conversation's model, hides the notice and has the settings window's Unload button read the loaded model again", async () => {
     const turn = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute([turn]));
     postMock.mockResolvedValue(undefined);

@@ -72,8 +72,9 @@ const notLoaded = (fields) => new Error(`Conversation values not loaded yet: ${f
 const newBook = () => ({ saved: {}, latest: {}, inFlight: {}, changes: 0 });
 
 /**
- * The one owner of a conversation's settings (#609): the header panel,
- * /config, /config global, /effort and /model all read and write through it,
+ * The one owner of a conversation's settings (#609): the header's model
+ * picker, the settings window (/config), /config global, /effort and /model
+ * all read and write through it,
  * so two views can never disagree.
  *
  * In a conversation (`conversationId` a real id) every change is saved with a

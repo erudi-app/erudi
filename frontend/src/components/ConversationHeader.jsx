@@ -1,31 +1,24 @@
-import React, { useId, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { motion, AnimatePresence } from "framer-motion";
 import { Hourglass, SlidersHorizontal } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import ModelPicker from "./ModelPicker";
-import { headerCommands } from "../utils/slashCommands";
 
 /**
  * The header of a conversation and of the new-conversation page (#585): a
  * "You are chatting with <model>" line whose model name is a picker of the
  * installed models (#704, `ModelPicker`: `models`, `currentModelId`,
- * `onPickModel`, locked with the Model command in `disabledCommands`), and a
- * settings icon that opens a panel with one button per command the page offers
- * (`commands`, from the slash-command registry, shown in its `headerOrder`),
- * labelled in words, never by slash name, each running the command exactly as
- * typing it does. `onExport` (#430) adds an "Export as Markdown" button after
- * them (`exportDisabled` while a turn runs): it is no command and has no
- * slash form. What the page adds as children
- * renders in the panel after the buttons.
+ * `onPickModel`, locked by `modelLocked`), and a settings icon that opens the
+ * conversation settings window (`onOpenSettings`, the page's /config;
+ * `settingsDisabled` while a compaction runs).
  *
  * `ephemeral` (#428) adds a badge beside the line: the conversation is
  * deleted when the user leaves it.
  *
  * `attention` is the orphaned-conversation state (#225): the model is gone,
  * the line is replaced by a red "Please select a model" that is the picker's
- * button, and the panel's Model button stays usable although the composer is
- * blocked.
+ * button, and the settings icon is outlined red; both stay usable although
+ * the composer is blocked.
  */
 export default function ConversationHeader({
   modelName,
@@ -33,18 +26,13 @@ export default function ConversationHeader({
   models,
   currentModelId,
   onPickModel,
-  commands,
-  disabledCommands = [],
-  onCommand,
-  onExport,
-  exportDisabled = false,
+  modelLocked = false,
+  onOpenSettings,
+  settingsDisabled = false,
   saveFailed = false,
   ephemeral = false,
-  children,
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
   const settingsRef = useRef(null);
   // Where the picker's list is drawn: beside the heading, never inside it.
   const [menuHost, setMenuHost] = useState(null);
@@ -55,7 +43,7 @@ export default function ConversationHeader({
       models={models}
       currentId={currentModelId}
       onPick={onPickModel}
-      disabled={disabledCommands.includes("model")}
+      disabled={modelLocked}
       menuHost={menuHost}
       fallbackFocusRef={settingsRef}
     />
@@ -112,13 +100,16 @@ export default function ConversationHeader({
           <button
             ref={settingsRef}
             type="button"
+            data-testid="conversation-settings-button"
             aria-label={t("chat:conversationHeader.settings")}
-            aria-expanded={open}
-            aria-controls={panelId}
-            onClick={() => setOpen((v) => !v)}
+            aria-haspopup="dialog"
+            title={t("chat:conversationHeader.settings")}
+            disabled={settingsDisabled}
+            onClick={onOpenSettings}
             className={[
               "inline-flex items-center justify-center shrink-0 w-9 h-9 rounded-xl",
               "bg-white/5 hover:bg-white/10 border transition",
+              "disabled:opacity-40 disabled:cursor-not-allowed",
               attention
                 ? "border-red-500/60 text-red-300"
                 : "border-white/10 hover:border-white/20 text-gray-300 hover:text-emerald-400",
@@ -132,56 +123,6 @@ export default function ConversationHeader({
             {t("chat:config.saveFailed")}
           </p>
         )}
-
-        <AnimatePresence initial={false}>
-          {open && (
-            <motion.div
-              id={panelId}
-              key="commands"
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ type: "tween", duration: 0.25 }}
-              className="overflow-hidden"
-            >
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {headerCommands(commands).map((command) => (
-                  <button
-                    key={command.name}
-                    type="button"
-                    disabled={disabledCommands.includes(command.name)}
-                    onClick={() => onCommand({ name: command.name, arg: null })}
-                    title={t(`chat:commands.${command.name}.description`)}
-                    className={[
-                      "inline-flex items-baseline rounded-xl px-3.5 py-2 text-sm font-semibold",
-                      "bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20",
-                      "text-gray-100 transition active:scale-95",
-                      "disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100",
-                    ].join(" ")}
-                  >
-                    {t(`chat:commands.${command.name}.label`)}
-                  </button>
-                ))}
-                {onExport && (
-                  <button
-                    type="button"
-                    onClick={onExport}
-                    disabled={exportDisabled}
-                    className={[
-                      "inline-flex items-baseline rounded-xl px-3.5 py-2 text-sm font-semibold",
-                      "bg-white/5 hover:bg-white/10 border border-white/10 hover:border-white/20",
-                      "text-gray-100 transition active:scale-95",
-                      "disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100",
-                    ].join(" ")}
-                  >
-                    {t("chat:export.action")}
-                  </button>
-                )}
-                {children}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
       </div>
     </div>
   );
@@ -193,17 +134,9 @@ ConversationHeader.propTypes = {
   models: PropTypes.array.isRequired,
   currentModelId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onPickModel: PropTypes.func.isRequired,
-  commands: PropTypes.arrayOf(
-    PropTypes.shape({
-      name: PropTypes.string.isRequired,
-      headerOrder: PropTypes.number.isRequired,
-    })
-  ).isRequired,
-  disabledCommands: PropTypes.arrayOf(PropTypes.string),
-  onCommand: PropTypes.func.isRequired,
-  onExport: PropTypes.func,
-  exportDisabled: PropTypes.bool,
+  modelLocked: PropTypes.bool,
+  onOpenSettings: PropTypes.func.isRequired,
+  settingsDisabled: PropTypes.bool,
   saveFailed: PropTypes.bool,
   ephemeral: PropTypes.bool,
-  children: PropTypes.node,
 };

@@ -3,8 +3,9 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
-// The Unload button of the conversation header's settings panel (#619): it
-// asks the backend which model is loaded when it appears (the panel opens),
+// The Unload button of the conversation settings window's Model section
+// (#619): it asks the backend which model is loaded when it appears (the
+// window opens),
 // names that model whichever conversation loaded it, and is absent when
 // nothing is loaded. Pressing it unloads the model and asks again; a busy
 // engine (409) is refused with a short message and nothing is interrupted.
