@@ -300,10 +300,10 @@ required file, so a partial download reads as unavailable and the gate reappears
 the snapshot by local path and never touches the network — an offline machine works.
 
 ```bash
-curl http://127.0.0.1:27182/erudi/knowledge_base/embedding-model/status
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/knowledge_base/embedding-model/status
 # {"available": false, "downloading": false, "error": null}
 
-curl -X POST http://127.0.0.1:27182/erudi/knowledge_base/embedding-model/download
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/knowledge_base/embedding-model/download
 # {"available": false, "downloading": true, "error": null}
 ```
 
@@ -339,7 +339,7 @@ multipart upload. In the desktop app, the drop area resolves each selected or dr
 absolute path through Electron's `webUtils.getPathForFile` before posting.
 
 ```bash
-curl -X POST http://127.0.0.1:27182/erudi/knowledge_base/create \
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/knowledge_base/create \
   -H 'Content-Type: application/json' \
   -d '{
         "selectedModel": 42,
@@ -374,7 +374,7 @@ Adding documents to an assistant whose KB still has a `pending` or `running` job
 ### Poll the job
 
 ```bash
-curl http://127.0.0.1:27182/erudi/knowledge_base/108/status
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/knowledge_base/108/status
 ```
 
 ```json
@@ -410,7 +410,7 @@ Polling a **failed creation** also cleans up: the half-built assistant and its
 There is no `DELETE` route in the knowledge base domain. Deleting the assistant deletes its KB:
 
 ```bash
-curl -X DELETE http://127.0.0.1:27182/erudi/llms/108
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/108
 ```
 
 The assistant's `link` is a copy of the base model's, so the **weights are left on disk** — they

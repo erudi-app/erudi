@@ -41,6 +41,18 @@ class TestLogErrors:
         assert "does not contain" in error and "seam variable set but seam inactive" in error
 
 
+def test_the_boot_gets_a_session_token_of_its_own():
+    # As the Electron app gives one to the backend it starts (#89), never the
+    # caller's: a value inherited from the runner is replaced.
+    env = smoke.boot_env({"PATH": "/usr/bin", "ERUDI_SESSION_TOKEN": "inherited"})
+    assert env["PATH"] == "/usr/bin"
+    assert len(env["ERUDI_SESSION_TOKEN"]) >= 43
+    assert env["ERUDI_SESSION_TOKEN"] != "inherited"
+    assert env["ERUDI_SESSION_TOKEN"] != smoke.boot_env({})["ERUDI_SESSION_TOKEN"]
+    assert env["ERUDI_FORCE_CPU"] == "1"
+    assert smoke.boot_env({"ERUDI_FORCE_CPU": ""})["ERUDI_FORCE_CPU"] == ""
+
+
 def test_a_log_check_without_the_log_file_is_refused():
     """A canary that forgot ``--log-file`` would otherwise pass without reading anything."""
     with pytest.raises(SystemExit):

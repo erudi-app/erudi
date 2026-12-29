@@ -59,7 +59,7 @@ def boot_timeline(
 ) -> list[dict[str, Any]]:
     """Rows (label, epoch, seconds since t0) for the boot sequence.
 
-    marks: harness-observed instants, e.g. {"cdp_answering": t, "health_200": t, "renderer_load": t}.
+    marks: harness-observed instants, e.g. {"cdp_answering": t, "api_answering": t, "renderer_load": t}.
     """
     rows = [{"label": "harness_launch", "t": t0, "since_t0_s": 0.0}]
     for e in events:

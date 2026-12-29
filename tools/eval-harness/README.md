@@ -147,11 +147,13 @@ Shipped examples: `workloads/clean-mac.json`, `workloads/nominal-mac.json`, `wor
 
 Every phase is marked in `events.jsonl`, and the sampler tags each 1 s sample with the current phase.
 
+The app's API refuses every request without the launch's session token (`X-Erudi-Session`), which the packaged app mints for itself and takes from nowhere. The harness reads it in the app window over CDP (`window.backendAPI.getSessionToken()`, on a connection of its own), presents it on every API call, and reads it again after a 401 (a relaunch mints a new one); it writes it to no result nor event. It reads the window at most once every 2 s until it gets the token, then keeps it. So every API phase needs the app started with `--remote-debugging-port`, as `cold_boot` does: a running app the harness cannot read the token from is reported as such ("start the app with --remote-debugging-port"), not as an app that does not answer; the `status` command's API line only says whether the API answers.
+
 | # | Phase | What happens | Typical duration |
 |---|---|---|---|
 | 0 | `preflight` | system info, app version, free disk, `iogpu.wired_limit_mb`; **refuses to start if Erudi is running** (unless `--attach`); first storage snapshot | 2–5 s |
 | 0b | `baseline` | the app is not running yet: samples the idle machine (skipped with `--attach`) | 60 s |
-| 1 | `cold_boot` | switches the sampler to 0.25 s and wakes it, then launches the app binary with `--remote-debugging-port`; records when CDP, the lifecycle events, health 200 and the renderer `load` event first appear; builds the boot timeline with app memory at each mark; restores the normal interval | 5–60 s (first run is longer) |
+| 1 | `cold_boot` | switches the sampler to 0.25 s and wakes it, then launches the app binary with `--remote-debugging-port`; records when CDP, the lifecycle events, the API's first answer (`api_answering`: its health route asked without the session token, a 401 included, so the mark needs no window) and the renderer `load` event first appear; builds the boot timeline with app memory at each mark; restores the normal interval | 5–60 s (first run is longer) |
 | 2 | `idle_after_boot` | nothing | 60 s |
 | 3 | `ui_tour` | hash navigation models → chat → knowledge base → settings → chat; renderer metrics per page | ~30 s |
 | 4 | `model_ready` | finds the installed model (see below), else downloads it from `/llms/remote` after the disk check | 0 s, or the download (5–30 min) |
@@ -286,7 +288,7 @@ The suite is a few dozen deterministic unit tests: no sleep, no real sampling, n
 - **The workload is declared, not controlled**: the harness verifies what it can see (processes, counts) and reports the rest as declared (browser tabs, "idle"). A tab that loads a heavy page during a run shows up as drift, not as a corrected number.
 - **MCP servers spawned by a coding-agent CLI survive their session**, re-parented to launchd (21 of them, ~437 MB, on the Mac used for development). They belong to their own group (`coding_agent_orphans`) so they are not mistaken for a live session's cost.
 - Workload groups are matched by executable path and argv[0]; an app installed elsewhere needs its rule adjusted. The Windows rules have never been run.
-- `--attach` cannot measure boot or take a baseline, and UI phases need the running app to expose CDP.
+- `--attach` cannot measure boot or take a baseline, and UI and API phases need the running app to expose CDP (the API's session token is read there).
 - **Sampling cost bounds the boot resolution**: one sample (process discovery + reads + machine context) measured ~55–95 ms on an M4 with ~1,000 processes. 0.25 s holds there; on a slower machine the effective interval is longer and is recorded in every sample.
 - **The harness itself shows up in machine-wide figures** (CPU %, a few tens of MB): its own cost is recorded in the `harness` block so it can be subtracted by the reader, but machine totals are not corrected.
 - **Top other processes** use RSS (the only cheap per-process figure readable for other users' processes), and processes the harness cannot read are counted as unreadable, not estimated. On macOS about a quarter of processes (system daemons) are unreadable without root.

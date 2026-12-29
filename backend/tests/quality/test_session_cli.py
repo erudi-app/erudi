@@ -32,7 +32,7 @@ from tests.quality.session.launcher import (
     stop_budget,
     stop_grace_seconds,
 )
-from tests.quality.session.state import SessionState, read_json
+from tests.quality.session.state import SessionState, SessionTokenMissing, read_json
 from tests.quality.session.status import GATE_RED, PASS, read_status
 
 FAKE = Path(__file__).resolve().parent / "fixtures" / "fake_backend.py"
@@ -510,7 +510,8 @@ def test_the_backend_environment_carries_no_stray_variable(monkeypatch, tmp_path
         "PATH_KEPT_FOR_THE_TEST": "yes",
     }.items():
         monkeypatch.setenv(name, value)
-    env = backend_env(tmp_path, "default")
+    monkeypatch.setenv("ERUDI_SESSION_TOKEN", "inherited-" + "x" * 40)
+    env = backend_env(tmp_path, "default", "s" * 43)
     upper = {name.upper() for name in env}
     for gone in (
         "ERUDI_MOCK_INFERENCE_ARGV",
@@ -534,8 +535,10 @@ def test_the_backend_environment_carries_no_stray_variable(monkeypatch, tmp_path
         assert gone not in upper, gone
     assert env["PATH_KEPT_FOR_THE_TEST"] == "yes"
     assert env["ERUDI_DATA_ROOT"] == str(tmp_path)
-    assert backend_env(tmp_path, "ctx4096")["ERUDI_CTX"] == "4096"
-    offline = backend_env(tmp_path, "web_offline")
+    # The session's own token, never the runner's (#89).
+    assert env["ERUDI_SESSION_TOKEN"] == "s" * 43
+    assert backend_env(tmp_path, "ctx4096", "s" * 43)["ERUDI_CTX"] == "4096"
+    offline = backend_env(tmp_path, "web_offline", "s" * 43)
     assert offline["HTTPS_PROXY"] == "http://127.0.0.1:9"
     assert "https_proxy" not in offline
 
@@ -710,3 +713,34 @@ def test_a_restricted_status_exits_neither_pass_nor_infra(folder, tmp_path):
     status = ["status", "--models", str(MATRIX), "--dir", str(folder), "--out", str(out)]
     assert main(status + ["--model", "qwen3-0.6b", "--no-ledger"]) == 3
     assert read_status(out, leg="ubuntu-cpu")["status"] == "PASS_RESTRICTED"
+
+
+@pytest.mark.unit
+def test_a_session_mints_its_own_token_readable_by_its_owner_only(tmp_path):
+    # Its backends get it in their environment and every client of the
+    # session presents it (#89). It lives beside session.json, not in it:
+    # the workflow uploads the session's JSON files.
+    state = SessionState.create(tmp_path / "session", leg="ubuntu-cpu", backend_argv=["x"])
+    token = state.session_token
+    assert len(token) >= 43
+    assert token not in SessionState.path(state.folder).read_text(encoding="utf-8")
+    assert SessionState.load(state.folder).session_token == token
+    assert state.api("http://127.0.0.1:9").session_token == token
+    if sys.platform != "win32":
+        assert (state.folder / "session-token").stat().st_mode & 0o777 == 0o600
+    other = SessionState.create(tmp_path / "other", leg="ubuntu-cpu", backend_argv=["x"])
+    assert other.session_token != token
+
+
+@pytest.mark.unit
+def test_a_session_from_before_the_token_says_so(tmp_path):
+    # Created before its backends required a token (#89): it can still be
+    # loaded and stopped, but nothing can start or reach a backend for it.
+    state = SessionState.create(tmp_path / "session", leg="ubuntu-cpu", backend_argv=["x"])
+    SessionState.token_path(state.folder).unlink()
+    old = SessionState.load(state.folder)
+    with pytest.raises(SessionTokenMissing) as caught:
+        old.session_token
+    assert not isinstance(caught.value, FileNotFoundError)
+    assert "before the session token" in str(caught.value)
+    assert "stop" in str(caught.value) and "start" in str(caught.value)

@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import { CircleQuestionMark, RefreshCw } from "lucide-react";
 import Tooltip from "./Tooltip";
-import { getApiBaseUrl } from "../config/api";
+import { getApiBaseUrl, sessionHeaders } from "../config/api";
 import { isNetworkOnline, subscribeNetworkStatus } from "../utils/networkStatus";
 import { createLogger } from "../utils/logger";
 import { holdForBackendRestart, resumeAfterBackendRestart } from "../shared/turns/turnStore";
@@ -132,9 +132,12 @@ export default function ConnectionStatus({
       controllers.add(controller);
       const timer = setTimeout(() => controller.abort(), healthTimeoutRef.current);
       try {
+        // A raw fetch, not the API client: a poll is no user action and must
+        // not log or retry. It carries the session token all the same (#89).
         const res = await fetch(`${getApiBaseUrl()}/health/`, {
           signal: controller.signal,
           cache: "no-store",
+          headers: await sessionHeaders(),
         });
         if (!res.ok) throw new Error(`health ${res.status}`);
         const data = await res.json();

@@ -470,3 +470,33 @@ async def test_response_without_body_still_logs_once(monkeypatch, caplog):
     assert "HTTP GET /nobody -> 204 in " in access[0].getMessage()
     assert _parse_ms(access[0].getMessage()) == pytest.approx(200.0, abs=1.0)
     assert _background_records(caplog) == []
+
+
+@pytest.mark.unit
+def test_the_access_line_writes_a_path_on_one_line(logging_client, caplog):
+    # A path is the client's text: its line breaks must not start a record of
+    # their own in backend.log (a forged ERROR would reach Diagnostics).
+    with caplog.at_level(logging.DEBUG):
+        logging_client.get("/nowhere%0A2026-12-29%2000:00:00%20-%20ERROR%20-%20forged")
+    # Only the app's access line: httpx logs its own "HTTP Request: ..." record
+    # for the same request when its logger is enabled.
+    lines = [
+        m
+        for m in (r.getMessage() for r in _http_records(caplog))
+        if m.startswith("HTTP GET /nowhere")
+    ]
+    (line,) = lines
+    assert line.splitlines() == [line]
+    assert "/nowhere%0A2026-12-29" in line
+
+
+@pytest.mark.unit
+def test_loggable_path_escapes_every_line_break_and_cuts():
+    from src.core.logging import loggable_path
+
+    assert loggable_path("/a\r\nb\x00c\x85d\u2028e\u2029f\x7fg") == (
+        "/a%0D%0Ab%00c%C2%85d%E2%80%A8e%E2%80%A9f%7Fg"
+    )
+    assert loggable_path("/caf\u00e9/ok") == "/caf\u00e9/ok"
+    cut = loggable_path("/" + "x" * 1000)
+    assert cut.endswith("...(1001 chars)") and len(cut) < 600

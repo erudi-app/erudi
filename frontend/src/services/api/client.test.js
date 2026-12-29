@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { apiClient, tracedFetch } from "./client";
+import { SESSION_HEADER, resetSessionTokenForTests } from "../../config/api";
 import i18n from "../../i18n";
 import frErrors from "../../locales/fr/errors.json";
 
@@ -352,5 +353,79 @@ describe("APIClient silentFailure (#485 self-feeding-badge fix)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     // The retry succeeded: no failure entry at all, silent or otherwise.
     expect(clientEntries().some((e) => e.msg === "api.failure")).toBe(false);
+  });
+});
+
+// The local API refuses every request without the launch's session token
+// (#89): both request paths of the window carry it.
+describe("session token", () => {
+  const TOKEN = "s".repeat(43);
+
+  afterEach(() => {
+    delete window.backendAPI;
+    resetSessionTokenForTests();
+  });
+
+  it("apiClient sends the token the bridge gives", async () => {
+    window.backendAPI = { getSessionToken: vi.fn(async () => TOKEN) };
+    await apiClient.get("/llms/local");
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers[SESSION_HEADER]).toBe(TOKEN);
+    expect(init.headers["X-Request-ID"]).toMatch(/^fe-/);
+  });
+
+  it("tracedFetch sends it beside the caller's headers", async () => {
+    window.backendAPI = { getSessionToken: vi.fn(async () => TOKEN) };
+    await tracedFetch("http://127.0.0.1:27182/erudi/x", {
+      method: "POST",
+      headers: new Headers({ "Content-Type": "application/json" }),
+    });
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers).toMatchObject({
+      "content-type": "application/json",
+      [SESSION_HEADER]: TOKEN,
+    });
+  });
+
+  it("a caller cannot replace the token", async () => {
+    window.backendAPI = { getSessionToken: vi.fn(async () => TOKEN) };
+    await tracedFetch("http://127.0.0.1:27182/erudi/x", {
+      headers: { [SESSION_HEADER]: "forged" },
+    });
+    expect(fetchMock.mock.calls[0][1].headers[SESSION_HEADER]).toBe(TOKEN);
+  });
+
+  it("a caller cannot replace it in another letter case, nor through a Headers object", async () => {
+    window.backendAPI = { getSessionToken: vi.fn(async () => TOKEN) };
+    await tracedFetch("http://127.0.0.1:27182/erudi/a", {
+      headers: { "x-erudi-session": "forged", "X-ERUDI-SESSION": "forged" },
+    });
+    await tracedFetch("http://127.0.0.1:27182/erudi/b", {
+      headers: new Headers({ "X-Erudi-Session": "forged", Accept: "text/plain" }),
+    });
+    await apiClient.get("/c", { headers: { "x-erudi-session": "forged" } });
+    await apiClient.get("/d", { headers: new Headers({ "x-erudi-session": "forged" }) });
+    for (const [, init] of fetchMock.mock.calls) {
+      const names = Object.keys(init.headers).filter((n) => n.toLowerCase() === "x-erudi-session");
+      expect(names).toEqual([SESSION_HEADER]);
+      expect(init.headers[SESSION_HEADER]).toBe(TOKEN);
+    }
+    // The caller's other headers are kept.
+    expect(fetchMock.mock.calls[1][1].headers.accept).toBe("text/plain");
+  });
+
+  it("sends no token header where there is no bridge", async () => {
+    await apiClient.get("/a");
+    await tracedFetch("http://127.0.0.1:27182/erudi/b");
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init.headers).not.toHaveProperty(SESSION_HEADER);
+    }
+  });
+
+  it("never writes the token into a log entry", async () => {
+    window.backendAPI = { getSessionToken: vi.fn(async () => TOKEN) };
+    await apiClient.get("/a");
+    await tracedFetch("http://127.0.0.1:27182/erudi/b");
+    expect(JSON.stringify(sendSpy.mock.calls)).not.toContain(TOKEN);
   });
 });

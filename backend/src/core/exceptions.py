@@ -33,7 +33,9 @@ Exception Hierarchy:
     ├── EngineBusyException (409, ENGINE_BUSY)
     ├── LoadedModelChangedException (409, LOADED_MODEL_CHANGED)
     ├── CompactionFailedException (503, COMPACTION_FAILED)
-    └── CompactionSeparatorException (500, COMPACTION_SEPARATOR_NOT_SAVED)
+    ├── CompactionSeparatorException (500, COMPACTION_SEPARATOR_NOT_SAVED)
+    └── SessionTokenRefusedException (401, SESSION_TOKEN_REQUIRED |
+        SESSION_TOKEN_INVALID | SESSION_TOKEN_NOT_CONFIGURED)
 
 Fonctionnalités:
 - Structured exception hierarchy with status codes
@@ -129,7 +131,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 from fastapi import status
 from typing import Any, Optional
-from src.core.logging import logger
+from src.core.logging import loggable_path, logger
 from src.core.request_context import get_request_id
 
 
@@ -1121,6 +1123,39 @@ class CompactionSeparatorException(AppBaseException):
         )
 
 
+class SessionTokenRefusedException(AppBaseException):
+    """A request that does not carry the launch's session token (401, #89).
+
+    Raised (as a response, never thrown) by
+    ``src.core.session_token.SessionTokenMiddleware``. Codes:
+    ``SESSION_TOKEN_REQUIRED`` (no ``X-Erudi-Session`` header, or an empty
+    one), ``SESSION_TOKEN_INVALID`` (a header that is not the token),
+    ``SESSION_TOKEN_NOT_CONFIGURED`` (the backend was started without a valid
+    ``ERUDI_SESSION_TOKEN``, so no request can carry it).
+    """
+
+    MESSAGES = {
+        "SESSION_TOKEN_REQUIRED": (
+            "This request carries no X-Erudi-Session header. The local API serves the "
+            "Erudi window and the tools given the session token of the running app only."
+        ),
+        "SESSION_TOKEN_INVALID": (
+            "The X-Erudi-Session header of this request is not the running app's " "session token."
+        ),
+        "SESSION_TOKEN_NOT_CONFIGURED": (
+            "This backend was started without a valid ERUDI_SESSION_TOKEN, so it "
+            "refuses every request (see backend/.env.example)."
+        ),
+    }
+
+    def __init__(self, code: str):
+        super().__init__(
+            message=self.MESSAGES[code],
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            erudi_code=code,
+        )
+
+
 def log_level_for_status(status_code: int) -> int:
     """The log level of a request that ends with ``status_code``.
 
@@ -1200,7 +1235,8 @@ async def app_base_exception_handler(request: Request, exc: AppBaseException):
     """
     level = log_level_for_status(exc.status_code)
     record = (
-        f"{request.method} {request.url.path} -> {exc.status_code} {exc.erudi_code}: {exc.message}"
+        f"{request.method} {loggable_path(request.url.path)} -> {exc.status_code} "
+        f"{exc.erudi_code}: {exc.message}"
     )
     if exc.trace:
         record = f"{record}\n- Trace: {exc.trace}"
@@ -1250,7 +1286,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     """
     request_id = get_request_id()
     logger.error(
-        f"Unhandled exception on {request.method} {request.url.path}: {exc}",
+        f"Unhandled exception on {request.method} {loggable_path(request.url.path)}: {exc}",
         exc_info=exc,
     )
     return JSONResponse(

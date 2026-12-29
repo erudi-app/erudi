@@ -76,7 +76,7 @@ def phase_preflight(run: Run) -> dict:
     info["conditions"] = conditions(run.sampler.machine.read(), info["gpus"])
     procs, _ = take_snapshot()
     running = app_control.running_erudi(procs, run.layout, run.cfg.api_port, run.state.exclude_pids)
-    health = run.api.health_ok()
+    health = run.api.answers()
     run.event("preflight", running=running, health=health)
     if run.cfg.main_pid is not None:
         try:
@@ -93,6 +93,12 @@ def phase_preflight(run: Run) -> dict:
     if run.cfg.attach:
         if not health:
             raise Abort(f"--attach: no app answering on 127.0.0.1:{run.cfg.api_port}")
+        if run.session_token() is None:
+            raise Abort(
+                f"--attach: the app answers on 127.0.0.1:{run.cfg.api_port}, but its session token "
+                "(read in the app window over CDP) is out of reach: start it with "
+                f"--remote-debugging-port={run.cfg.cdp_port}"
+            )
         ok, message = run.check_flavour()
         info["flavour"]["detected"] = run.flavour_detected
         write_json(run.dir / "system.json", info)
@@ -180,7 +186,7 @@ def _cold_boot(run: Run) -> dict:
     run.launched_proc = proc
     run.state.main_pid, run.state.main_exe, run.state.main_create_time = proc.pid, "", None
     run.event("launched", pid=proc.pid, exe=str(run.layout.main_exe))
-    marks: dict[str, float | None] = {"cdp_answering": None, "health_200": None}
+    marks: dict[str, float | None] = {"cdp_answering": None, "api_answering": None}
     state: dict[str, Any] = {"terminal": None, "terminal_at": None}
 
     def boot_done():
@@ -199,12 +205,14 @@ def _cold_boot(run: Run) -> dict:
                 if e["event"] in ("ready", "startup_error"):
                     state["terminal"], state["terminal_at"] = e, now
                     break
-        if marks["health_200"] is None and run.api.health_ok():
-            marks["health_200"] = time.time()
+        # The API's first answer, asked without the token (its 401 counts: the backend serves from
+        # that moment), so the mark needs no window and opens no CDP connection.
+        if marks["api_answering"] is None and run.api.answers():
+            marks["api_answering"] = time.time()
         terminal = state["terminal"]
         if terminal is None:
             return False
-        if terminal["event"] == "startup_error" or marks["health_200"] is not None:
+        if terminal["event"] == "startup_error" or marks["api_answering"] is not None:
             return True
         return (
             now - state["terminal_at"] > 60
@@ -232,8 +240,8 @@ def _cold_boot(run: Run) -> dict:
         raise PhaseFailed("no ready/startup_error event in the stdout capture log within 330 s")
     if terminal["event"] == "startup_error":
         raise PhaseFailed(f"startup_error {terminal.get('code')}: {terminal.get('message')}")
-    if not marks["health_200"]:
-        raise PhaseFailed("health did not return 200")
+    if not marks["api_answering"]:
+        raise PhaseFailed("the API never answered")
     run.prepare_app()
     # First moment the app can be asked what it actually is: a CUDA run on a CPU build is another measurement.
     ok, message = run.check_flavour()
