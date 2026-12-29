@@ -201,25 +201,19 @@ KB_SEARCH_FAILED_TEXT = "The knowledge base could not be searched right now."
 
 def turn_question(state) -> str:
     """The user's words that set the language of a search result's
-    instructions, from the agent's ``state``: the running turn's question and
-    the messages slipped into its answer (``language_deciding_text``), else
-    the conversation's earlier messages when those are too short to tell
-    ("E12?"): small models read the generic line as English. Never the model's
-    search query: a few keywords, whose detected language is often wrong.
-    ``""`` (the generic line) when no message tells."""
+    instructions, from the agent's ``state``: of every user message, the
+    running turn's question and the messages slipped into its answer
+    included, the latest that tells (``language_deciding_text``), so a
+    question too short to tell ("E12?") follows the earlier ones, and an
+    earlier request for the answers' language lasts: small models read the
+    generic line as English. Never the model's search query: a few keywords,
+    whose detected language is often wrong. ``""`` (the generic line) when
+    no message tells."""
     from src.agents.runner import is_previous_summary, user_text
-    from src.agents.token_accounting import last_human_index
 
-    messages = list((state or {}).get("messages", []))
-    start = last_human_index(messages) or 0
-
-    def words(sent) -> list:
-        users = [m for m in sent if m.type == "human" and not is_previous_summary(m)]
-        return [user_text(m.content) for m in users]
-
-    return language_deciding_text(words(messages[start:])) or language_deciding_text(
-        words(messages[:start])
-    )
+    messages = (state or {}).get("messages", [])
+    users = [m for m in messages if m.type == "human" and not is_previous_summary(m)]
+    return language_deciding_text([user_text(m.content) for m in users])
 
 
 def format_kb_tool_result(excerpts: List[KbExcerpt], question: str) -> str:

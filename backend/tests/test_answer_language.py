@@ -40,6 +40,7 @@ QUERY = "Voltane 7 error E47 troubleshooting"
 ENGLISH = "My Voltane 7 shows E47, what should I do?"
 FRENCH = "Ma Voltane 7 affiche E47, que dois-je faire ?"
 GENERIC = "Answer in the same language as the user's question."
+FRENCH_LINE = "Réponds en français."
 REQUESTED = "Answer in the language the user asked for, or else in the language of their question."
 _CTX = TurnToolContext(kb_id=1, kb_token_budget=500, web_token_budget=1000)
 
@@ -182,6 +183,29 @@ async def test_an_old_language_request_does_not_outlast_a_later_message():
 
 
 @pytest.mark.parametrize(
+    "request_, later, line",
+    [
+        (
+            "À partir de maintenant, réponds-moi toujours en anglais stp",
+            "Quel temps fera-t-il à Lyon demain ?",
+            REQUESTED,
+        ),
+        ("Désormais réponds en anglais", "Et les horaires du Louvre ?", REQUESTED),
+        (
+            "From now on answer in French please",
+            "What is the weather in Paris tomorrow?",
+            REQUESTED,
+        ),
+        # A request with something to translate or write is done with its turn.
+        ("Écris la lettre en anglais", "Quel temps fera-t-il à Lyon demain ?", FRENCH_LINE),
+    ],
+)
+async def test_a_request_for_the_answers_outlasts_later_messages(request_, later, line):
+    messages = [HumanMessage(request_), AIMessage("OK."), HumanMessage(later)]
+    assert (await _web({"messages": messages})).endswith(f"\n\n{line}")
+
+
+@pytest.mark.parametrize(
     "text, code",
     [
         # Keywords detect_language is confidently wrong about.
@@ -235,6 +259,46 @@ def test_a_sentence_is_never_worse_than_the_classifier_alone(code):
     assert len(sentences) - len(wrong) >= classifier_right, wrong
     if code in ("fr", "en"):
         assert wrong == []
+
+
+@pytest.mark.parametrize("code", sorted(_CORPUS["probes"]))
+def test_a_probe_is_never_given_a_language_the_classifier_alone_gets_right(code):
+    """Questions written to break the rules: English words, product names and
+    URLs in French, foreign titles in English, unaccented Spanish. A probe may
+    get no language (the generic line), never a wrong one where the classifier
+    alone is right, and the probes of a language are right at least as often."""
+    probes = _CORPUS["probes"][code]
+    worse = {
+        p: question_language(p)
+        for p in probes
+        if detect_language(p) == code and question_language(p) not in (code, None)
+    }
+    assert worse == {}
+    right = sum(question_language(p) == code for p in probes)
+    assert right >= sum(detect_language(p) == code for p in probes)
+
+
+@pytest.mark.parametrize("code", ["fr", "en"])
+def test_a_french_or_english_probe_is_never_given_another_language(code):
+    wrong = {
+        p: question_language(p)
+        for p in _CORPUS["probes"][code]
+        if question_language(p) not in (code, None) and p not in _CORPUS["known_misses"]
+    }
+    assert wrong == {}
+    # A known miss the classifier alone gets wrong too: none is a regression.
+    misses = [p for p in _CORPUS["probes"][code] if p in _CORPUS["known_misses"]]
+    assert not any(detect_language(p) == code for p in misses)
+
+
+@pytest.mark.parametrize("question", _CORPUS["requests"]["asks"])
+def test_a_request_of_the_corpus_asks(question):
+    assert names_an_answer_language(question)
+
+
+@pytest.mark.parametrize("question", _CORPUS["requests"]["does_not_ask"])
+def test_a_question_about_a_language_does_not_ask(question):
+    assert not names_an_answer_language(question)
 
 
 @pytest.mark.parametrize("code", sorted(_CORPUS["keywords"]))

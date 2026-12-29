@@ -124,9 +124,10 @@ STRUCTURAL = {
     # the question and the messages that slipped into its turn alike, which
     # a turn's bounds would tell apart.
     ("middleware.py", "stopped_question_ids"),
-    # From the turn's question on, the slipped messages count like it: the
-    # latest of them says which language to answer in.
-    ("tools.py", "words"),
+    # Every user message of the thread, the turn's question and the messages
+    # slipped into its answer alike: the latest that tells says which language
+    # to answer in, and an earlier request for the answers' language lasts.
+    ("tools.py", "turn_question"),
 }
 
 _HUMAN = re.compile(r"""(==|!=)\s*["']human["']|["']human["']\s*(==|!=)""")

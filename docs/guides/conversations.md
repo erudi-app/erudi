@@ -3026,57 +3026,83 @@ A search result ends with a line that says which language to answer in ("Answer 
 few keywords are often detected as another language (`turn_question` in
 `backend/src/agents/tools.py`).
 
-The words read are those of the turn's question and of the messages slipped into the answer, the
-latest one that tells deciding, by asking for a language or by being in a known one; attachments,
-code, URLs, quoted lines and a pasted text following an instruction line do not count. When the turn
-does not tell ("E12?"), the latest earlier message that does is followed, so a request older than it
-is done with ("Translate into French: good morning", then an English question, then "bitcoin price
-today": English); when none does, the line is the generic "Answer in the same language as the
-user's question.".
+Every user message of the conversation is read, newest first, and the latest one that tells
+decides, by asking for a language or by being in a known one; attachments, code, URLs, quoted lines
+and a pasted text following an instruction line do not count. A question too short to tell ("E12?")
+follows the earlier messages; when none tells, the line is the generic "Answer in the same language
+as the user's question.". An earlier request for the answers' language lasts over later messages
+("À partir de maintenant, réponds-moi en anglais", "answer in French", "In English, please.",
+"请用英语回答", or any request saying "from now on", "désormais", "toujours"); a request with
+something to translate or write is done with its turn ("Translate into French: good morning", then
+an English question, then "bitcoin price today": English).
 
 The classifier alone is confidently wrong on keywords and names ("Bordeaux wine regions" is French
 at 0.99999, "Bosch dishwasher error" German), so `question_language` in
 `backend/src/agents/language.py` reads the function words of the text first ("the", "de", "como"),
-compared without accents, and the verbs an English request opens with ("explain", "tell"):
+compared without accents, with the attachments, code, URLs ("https://www.bbc.com" holds Portuguese
+"com"), quoted lines and quoted words ("Que veut dire 'out of memory' ?") left out:
 
-- the language with the most of them is the text's; on a tie (French and Spanish share "tu", "me",
-  "la", "un", "a"), the confident classifier settles it;
+- the language with the most of them is the text's, an English request verb opening the text
+  ("Explain quantum computing simply") counting as one; anywhere else such a verb is a word French
+  and Spanish speakers use as is ("Trier une list Python", "Tu peux m'aider please ?");
+- on a tie, the one language whose function word opens the text wins: a title or a place in it sways
+  the classifier ("Who wrote Les Misérables?", "Is Le Monde a reliable source?"); else the confident
+  classifier settles it (French and Spanish share "tu", "me", "la", "un", "a");
 - a confident language without a word list (Danish, Russian, Chinese) is believed in a text of eight
   words or more, or written in another script than Latin;
 - a single function word does not decide against the classifier when it places the text in a
   language outside the table ("Co to jest E47?" is not English for its "to"): that language when the
   classifier is sure of it (the generic line), nothing otherwise;
-- with no function word at all, the classifier is believed for English and for a text holding an
-  accented or non-Latin letter ("remboursement vol annulé"); unaccented keywords in another language
-  ("rimborso volo cancellato") tell nothing, since the classifier is as sure of English names.
+- with no function word at all, the classifier is believed for English and for a text of two words
+  or more holding an accented or non-Latin letter ("remboursement vol annulé"); unaccented keywords
+  in another language ("rimborso volo cancellato") tell nothing, since the classifier is as sure of
+  English names;
+- a language without a name in the app's table (Albanian for "Ça marche pas", Breton) is noise.
 
 `backend/tests/fixtures/answer_language_corpus.json` holds everyday questions in seven languages
-(the Spanish ones half typed without accents) and keyword queries; `test_answer_language.py`
-requires on its sentences at least as many right answers as the classifier alone in every language,
-and every French and English one right, and on its keyword queries never a wrong language.
+(the Spanish ones half typed without accents), questions written to break these rules (English words,
+product names and URLs in French, foreign titles in English, unaccented Spanish), keyword queries, and
+messages that ask for an answer language or name one without asking. `test_answer_language.py`
+requires, in every language, at least as many right answers as the classifier alone, never a wrong
+language where the classifier alone is right, every French and English sentence right, no French or
+English question given another language but the three listed in `known_misses` (wrong with the
+classifier alone too), no keyword query given a wrong language, and every message of the requests
+read as it is listed.
 
-When a message asks for a language ("answer in Spanish", "réponds en anglais", "translate this into
-German", "Write a cover letter in German", "Explique-moi ça en anglais", "In English, please.",
-"请用英语回答"), it is "Answer in the language the user asked for, or else in the language of their
-question.". Asking takes one of:
+When a message asks for a language, the line is "Answer in the language the user asked for, or else
+in the language of their question.". A request verb opens its clause, possibly after "now",
+"please", "can you", "tu peux", "and", or a pronoun ("Tu peux me répondre en anglais ?"), and the
+language closes it or is followed by courtesy, "from now on", or what the request goes on with ("in
+German for this job"), never by a noun it qualifies ("in Portuguese culture"). The verbs
+(`_REQUEST_KINDS`):
 
-- an answer or translation verb shortly before the language, anywhere in the clause;
-- a writing verb ("write", "écris", "summarize") opening the clause, possibly after "now", "please"
-  or "can you", the language closing it or followed by what the request goes on with ("in German for
-  this job"), never by a noun it qualifies ("in Portuguese culture");
-- an explaining verb opening the clause in the same way, whose object is the matter at hand ("it",
-  "this", "ça"): with a noun, the language is what is explained ("Can you explain the subjunctive in
-  Spanish?" asks about Spanish grammar, in English);
-- a clause that is only the request ("In French, please.");
-- in Chinese, 用 and a language before an answer or writing verb ("用中文回答"), or 翻译成 and a
-  language.
+- answer, reply, speak, continue ("Réponds en anglais", "¿Puedes responder en inglés?"): the
+  request lasts;
+- say and tell, with the matter at hand as object ("Say it in Spanish", "Dis-moi en anglais"): it
+  lasts;
+- translate, to or into a language ("Translate this to Spanish", "Tradúcelo al inglés"), and write,
+  rewrite, summarize, give, make ("Write a cover letter in German", "Fais-moi un résumé en anglais"):
+  done with its turn;
+- want, with a word or two ("Je voudrais la réponse en anglais", never "I want to learn to speak in
+  German"): done with its turn;
+- explain, with the matter at hand as object ("Explique-moi ça en anglais"): with a noun, the
+  language is what is explained ("Can you explain the subjunctive in Spanish?" asks about Spanish
+  grammar, in English). Done with its turn.
 
-A language named for another reason asks for nothing: "restaurants in French Polynesia", "how do you
-say thank you in Japanese?", "How do I write hello in Japanese?", "I'm learning to write in
-Spanish", "il est nul en anglais", "用英语怎么说谢谢？". Nor does a request inside a pasted text
-following an instruction and a colon ("Résume ce mail : Hi team, please reply in English…"), once
-the pasted text is clearly longer than the instruction. A systematic Knowledge Base turn, which has
-no search tool, builds its line from the question alone, by the same rules.
+A clause that is only the request ("In French, please.", "Et en anglais ?") lasts. In Chinese, 用 and
+a language before an answer verb ("用中文回答") lasts, before a writing verb or after 翻译成 / 翻译为 /
+换成 it is done with its turn; a question about doing something in a language asks for nothing
+("怎么用英语写简历？", "用英语写邮件有什么技巧？", "用英语怎么说谢谢？").
+
+A question form asks for nothing, since no request verb opens it: "How do I reply in German to a
+formal email?", "Comment répondre à un mail en anglais ?", "I'm learning to write in Spanish". What
+a writing verb opening the request writes is in that language ("Write the word cat in Spanish"). A
+request inside a pasted text following an instruction and a colon ("Résume ce mail : Hi team,
+please reply in English…") does not count once the pasted text is clearly longer than the
+instruction, but the first clause after a label does ("Question : réponds en anglais, …", "Note:
+reply in French."). Only the first and the last 1,000 characters of a message are searched. A
+systematic Knowledge Base turn, which has no search tool, builds its line from the question alone,
+by the same rules: an earlier request does not last there.
 
 ### Search results in later turns
 
