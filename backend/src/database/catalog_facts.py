@@ -108,7 +108,8 @@ _YYMM = re.compile(r"2[0-9](0[1-9]|1[0-2])")
 # A preview or an experimental release: never a target.
 _PREVIEW = re.compile(r"(^|-)(preview|exp)(-|$)")
 _THINKING = re.compile(r"thinking|reasoning")
-_SIZE_UNIT = {"b": 1.0, "m": 1e-3, "t": 1e3}
+# Billions per unit of a size token (``b``, ``m``, ``t``).
+_SIZE_UNIT = dict(zip("bmt", (1.0, 1e-3, 1e3)))
 
 
 def _version(text: str) -> Tuple[int, ...]:
