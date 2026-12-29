@@ -3025,9 +3025,18 @@ function words of the text decide first (`question_language` in `backend/src/age
 When the turn does not tell ("E12?"), the latest earlier message that does is followed; when none
 does, the line is the generic "Answer in the same language as the user's question.".
 
-When a message says "in <language>" ("answer in Spanish", "réponds en anglais"), it is "Answer in
-the language the user asked for, or else in the language of their question.". A systematic Knowledge
-Base turn, which has no search tool, builds its line from the question alone, by the same rules.
+A single function word does not decide against the classifier: when it places the text in a language
+outside the seven that have their own line ("Co to jest E47?" is Polish, not English for its "to"),
+the message is in that language when the classifier is sure of it (the generic line), and tells
+nothing otherwise.
+
+When a message asks for a language ("answer in Spanish", "réponds en anglais", "translate this into
+German", "In English, please."), it is "Answer in the language the user asked for, or else in the
+language of their question.". Asking needs an answer or translation verb shortly before the
+language, or a clause that is only the request; a language named for another reason ("restaurants in
+French Polynesia", "how do you say thank you in Japanese?", "il est nul en anglais") asks for
+nothing. A systematic Knowledge Base turn, which has no search tool, builds its line from the
+question alone, by the same rules.
 
 ### Search results in later turns
 

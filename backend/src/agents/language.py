@@ -61,8 +61,9 @@ def _get_identifier() -> Optional[LanguageIdentifier]:
     return _identifier
 
 
-def detect_language(text: str, min_confidence: float = MIN_CONFIDENCE) -> Optional[str]:
-    """ISO 639-1 code of ``text``'s language, or None when unconfident."""
+def _classify(text: str) -> Optional[tuple]:
+    """The classifier's ``(code, probability)`` for ``text``, however unsure,
+    or None when it cannot tell (no text, no classifier)."""
     text = (text or "").strip()
     if not text:
         return None
@@ -76,7 +77,13 @@ def detect_language(text: str, min_confidence: float = MIN_CONFIDENCE) -> Option
         # text itself is already in the request's INFO records.
         logger.debug("Language detection failed for this turn", exc_info=True)
         return None
-    return language if probability >= min_confidence else None
+    return language, float(probability)
+
+
+def detect_language(text: str, min_confidence: float = MIN_CONFIDENCE) -> Optional[str]:
+    """ISO 639-1 code of ``text``'s language, or None when unconfident."""
+    guess = _classify(text)
+    return guess[0] if guess and guess[1] >= min_confidence else None
 
 
 # English names of the languages an instruction can name. The instruction is
@@ -227,18 +234,54 @@ _REQUESTED_NAMES = (
     "giapponese russo arabo espanhol alemao holandes chines engels frans spaans duits italiaans "
     "portugees nederlands chinees japans"
 ).split()
-_REQUESTED_LANGUAGE_RE = re.compile(
-    r"\b(?:in|into|in het|en|em|auf) (?:"
+_IN_LANGUAGE = (
+    r"(?:into|in het|in|en|em|auf) (?:"
     + "|".join(sorted({*_REQUESTED_NAMES, *(n.lower() for n in LANGUAGE_NAMES.values())}))
-    + r")\b"
+    + r")"
 )
+# The verbs that ask for an answer or a translation, in the same seven
+# languages (accents removed): "Answer in Spanish", "réponds-moi en anglais",
+# "translate this into German", "antworte bitte auf Französisch".
+_ANSWER_VERBS = (
+    "answer reply respond write translate explain summarize summarise "
+    "reponds repondez repondre reponde ecris ecrivez ecrire traduis traduisez traduire "
+    "explique expliquez expliquer "
+    "responde responda respondeme contesta conteste contestame escribe escriba escribeme "
+    "traduce traduzca traducelo explica explicame "
+    "antworte antworten antwortet schreibe schreib schreiben ubersetze ubersetz ubersetzen "
+    "erklare erklar erklaren "
+    "rispondi risponda rispondere rispondimi scrivi scriva scrivere traduci traduca tradurre "
+    "spiega spieghi spiegami "
+    "escreva escreve escrever traduza traduz traduzir explicar "
+    "antwoord beantwoord schrijf vertaal"
+).split()
+# Words a bare request may carry around its language ("In English please").
+_COURTESY = (
+    r"(?:please|pls|plz|only|svp|stp|sil (?:te|vous) plait|seulement|por favor|solo|bitte|nur"
+    r"|per favore|alsjeblieft|graag)"
+)
+# "in <language>" a few words after an answer verb, within one clause...
+_ASKED_RE = re.compile(
+    r"\b(?:" + "|".join(_ANSWER_VERBS) + r")(?: \w+){0,5} " + _IN_LANGUAGE + r"\b"
+)
+# ...or as a whole clause of its own ("Quick question. In French, please.").
+_BARE_RE = re.compile(rf"(?:{_COURTESY} )*{_IN_LANGUAGE}(?: {_COURTESY})*")
+# What ends a clause: "Il est nul en anglais, que faire ?" holds no request.
+_CLAUSE_END_RE = re.compile(r"[.!?;:,\n\u3002\uff01\uff1f\uff0c]+")
 
 
 def names_an_answer_language(text: str) -> bool:
-    """Whether the user's text says "in <language>" ("answer in Spanish",
-    "réponds en anglais"): the language it is written in may then not be the
-    one the user wants to read."""
-    return _REQUESTED_LANGUAGE_RE.search(_normalize(_typed_text(text))) is not None
+    """Whether the user's text asks for an answer in a language ("answer in
+    Spanish", "réponds en anglais", "In English please."): the language it is
+    written in may then not be the one the user wants to read. Naming a
+    language is not asking for it ("restaurants in French Polynesia", "how do
+    you say thank you in Japanese?"): the clause needs an answer or
+    translation verb before it, or to be nothing but the request."""
+    for clause in _CLAUSE_END_RE.split(_typed_text(text)):
+        words = _normalize(clause)
+        if _ASKED_RE.search(words) or _BARE_RE.fullmatch(words):
+            return True
+    return False
 
 
 # Function words of the languages an answer-language line exists for: what a
@@ -307,9 +350,12 @@ def question_language(text: str) -> Optional[str]:
     which no threshold alone sorts out. The function words decide; the
     classifier settles a tie. Without any, it is believed for English and for
     a text with an accented or non-Latin letter, and else when it is nearly
-    certain.
+    certain. A single function word decides only when the classifier does not
+    place the text in a language outside the table ("Co to jest E47?" is not
+    English for its "to").
     """
-    code = detect_language(text)
+    guess = _classify(text)
+    code = guess[0] if guess and guess[1] >= MIN_CONFIDENCE else None
     tokens = re.findall(r"\w+", (text or "").lower())
     if code and code not in _FUNCTION_WORDS and len(tokens) >= _SENTENCE_WORDS:
         return code
@@ -317,6 +363,11 @@ def question_language(text: str) -> Optional[str]:
     if "¿" in (text or "") or "¡" in (text or ""):
         hits["es"] += 1
     best = max(hits.values())
+    if best == 1 and guess and guess[0] not in _FUNCTION_WORDS:
+        # One word a language outside the table shares with one inside it
+        # (Polish "to", Danish "er") does not outvote the classifier: its
+        # language when it is sure, else nothing.
+        return code
     if best == 0:
         accented = any(ord(c) > 127 and c.isalpha() for c in text or "")
         if code == "en" or accented:

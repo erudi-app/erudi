@@ -181,6 +181,11 @@ async def test_a_question_too_short_to_tell_follows_the_earlier_ones():
         ("Voltane 7 maintenance interval", "en"),
         # A sentence in a language that shares function words with Dutch.
         ("Hvad er den bedste måde at rense en varmepumpe på?", "da"),
+        # One function word a language outside the table shares does not
+        # decide: Polish "to" is not English, Danish "er" not Dutch.
+        ("Co to jest E47?", None),
+        ("Jak działa ta funkcja?", "pl"),
+        ("Hvad er E47?", "da"),
         ("E47", None),
         ("", None),
     ],
@@ -204,10 +209,42 @@ async def test_a_language_the_user_asks_for_is_not_contradicted(search, question
     assert (await search(_state(question))).endswith(f"\n\n{REQUESTED}")
 
 
-def test_a_language_named_without_asking_for_it_changes_nothing():
-    for question in ("Who won the French election?", "Is the English version up to date?"):
-        assert not names_an_answer_language(question)
-        assert answer_language_line(question) == "Answer in English."
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Answer in Spanish",
+        "Réponds en anglais",
+        "translate this in German",
+        "Réponds-moi en anglais stp",
+        "Translate 'bonjour tout le monde' into English",
+        "Quick question. In French, please.",
+        "Antwoord in het Engels",
+    ],
+)
+def test_asking_for_a_language_is_recognized(question):
+    assert names_an_answer_language(question)
+    assert answer_language_line(question) == REQUESTED
+
+
+@pytest.mark.parametrize(
+    "question, line",
+    [
+        ("Who won the French election?", "Answer in English."),
+        ("Is the English version up to date?", "Answer in English."),
+        ("What are the best restaurants in French Polynesia?", "Answer in English."),
+        ("How do you say thank you in Japanese?", "Answer in English."),
+        ("Is this word used in German?", "Answer in English."),
+        ("Il est nul en anglais, que faire ?", "Réponds en français."),
+    ],
+)
+def test_a_language_named_without_asking_for_it_changes_nothing(question, line):
+    assert not names_an_answer_language(question)
+    assert answer_language_line(question) == line
+
+
+@pytest.mark.parametrize("question", ["Co to jest E47?", "Hvad er E47?"])
+def test_a_language_without_a_line_gets_the_generic_one(question):
+    assert answer_language_line(question) == GENERIC
 
 
 def test_every_line_leaves_a_past_result():
