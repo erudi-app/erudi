@@ -7,7 +7,10 @@ waits for your approval on a card, or it is refused. Two settings decide.
 
 - **The mode**: **Ask** (the default), **Auto** or **Never ask**. Settings holds the global
   mode; a conversation can set its own (its settings window, or `/permissions`), which
-  then applies there instead.
+  then applies there instead. A new conversation can set it before its first message, in
+  the settings window of the new-conversation page, like its other starting settings
+  (`permission_mode` of `POST /erudi/conversations/`); otherwise it follows the global
+  mode.
 - **The rule of each tool**: **Allow**, **Ask** or **Refuse**. Settings holds the global
   rules; a conversation can set its own rule for a tool, which wins there in both
   directions (an Allow in the conversation beats a global Refuse, and the other way round).
@@ -44,8 +47,9 @@ the screens take it as it is. A tool with no entry is decided under its own name
 ## The approval card
 
 When a step of the answer holds a call the rules ask about, the answer pauses on one card
-for the whole step: the exact call (the tool and every argument, never cut), and one
-sentence saying what it does. The sentence is never written by a model: the backend sends
+for the whole step, "Allow this tool?" ("Allow this command?" when a call is a command, the
+`kind` of its registry entry), with the exact call (the tool and every argument, never cut)
+and one sentence saying what it does. The sentence is never written by a model: the backend sends
 a template key and its parameters (`explanation`), and the interface fills the template
 of that key in its language (`permissions:explain.<key>`, a generic sentence naming the
 tool for a key without one).
@@ -80,8 +84,13 @@ What refuses a waiting card, before anything else happens:
 | A message sent anyway (another window, an older client) | Refused: a new message was sent |
 | Quitting the app | Request interrupted (at the next start) |
 
-Taking the message back, regenerating or editing it removes the paused turn with its card.
-The Arena never pauses: it has no permission step.
+Taking the message back removes the paused turn with its card; while the card waits, the
+window disables Regenerate and Edit (the backend supersedes the card if one arrives anyway),
+and the queued messages are not sent before the conversation's waiting card is known.
+
+The Arena never pauses: it cannot show a card, so it has no permission step, and Ask and
+the modes do not apply there. A global **Refuse** rule does: the refused tool is not offered
+to the Arena's models (a refused web search turns the panel's search off).
 
 ## How it works
 

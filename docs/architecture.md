@@ -284,7 +284,7 @@ Conversations and Arena share one streaming primitive, `AgentRunner`
   output budget, the compaction counter and the amber-warning projection all read it; the
   first-chunk watchdog keeps its own one-token-per-byte upper bound (see Streaming budgets).
 - **Arena** runs stateless: no `thread_id`, no summarization, no checkpointer, and no
-  permission step (it cannot pause).
+  permission step (it cannot pause): it does not offer the tools a global Refuse rule names.
 - **The permission step** (`permission_middleware.py`) decides every tool call of a
   conversation turn that carries tools; a step that asks pauses the turn on one interrupt,
   and the runner then ends the stream on `approval_request` instead of an answer, skipping the
