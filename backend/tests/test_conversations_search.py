@@ -2,16 +2,22 @@
 
 The route matches the title or the text of a message, case-insensitively, with
 the user's ``%`` / ``_`` / ``\\`` taken literally; the model's reasoning (the
-``trace`` column) and the failed turns never match; the answer is bounded.
+``trace`` column) and the failed turns never match; the answer is bounded; each
+hit carries the excerpt of its first matching message, which the search palette
+shows under the title.
 """
 
 import pytest
 from fastapi import status
 
 from src.domains.conversations.repository import (
+    EXCERPT_AFTER,
+    EXCERPT_BEFORE,
     SEARCH_LIMIT,
+    SEARCH_LIMIT_MAX,
     ConversationRepository,
     MessageRepository,
+    search_excerpt,
 )
 
 _SENTINEL = "[ERROR_MESSAGE_SYSTEM]"
@@ -119,10 +125,89 @@ class TestSearchRoute:
         assert len(ids) == SEARCH_LIMIT
         assert ids == [c.id for c in reversed(made)][:SEARCH_LIMIT]
 
+    def test_the_limit_asks_for_fewer(self, client, make_conversation):
+        made = [make_conversation(f"match {i}") for i in range(5)]
+        ids = _ids(client.get(SEARCH, params={"q": "match", "limit": 2}))
+        assert ids == [c.id for c in reversed(made)][:2]
+
+    @pytest.mark.parametrize("limit", [0, SEARCH_LIMIT_MAX + 1])
+    def test_a_limit_out_of_bounds_is_a_422(self, client, limit):
+        response = client.get(SEARCH, params={"q": "x", "limit": limit})
+        assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+
+    def test_the_most_recently_active_comes_first(self, client, make_conversation, test_db_session):
+        older = make_conversation("match old", ("user", "hi"))
+        newer = make_conversation("match new")
+        # PostgreSQL's now() is frozen per transaction: the older one's message
+        # is dated later by hand, which makes it the most recently active.
+        message = older.messages[0]
+        message.timestamp = message.timestamp.replace(year=message.timestamp.year + 1)
+        test_db_session.flush()
+        assert _ids(client.get(SEARCH, params={"q": "match"})) == [older.id, newer.id]
+
     def test_the_payload_is_the_history_row_shape(self, client, make_conversation):
         make_conversation("Shape", ("user", "x"))
         row = client.get(SEARCH, params={"q": "shape"}).json()[0]
-        assert {"id", "name", "llm_id", "last_message_time"} <= set(row)
+        assert {"id", "name", "llm_id", "last_message_time", "excerpt"} <= set(row)
+
+
+class TestExcerpt:
+    """Each hit shows where its text matched: the oldest matching message,
+    around the match."""
+
+    def _hit(self, client, q):
+        return client.get(SEARCH, params={"q": q}).json()
+
+    def test_a_title_only_match_has_no_excerpt(self, client, make_conversation):
+        make_conversation("Warranty notes", ("user", "hello"))
+        assert self._hit(client, "warranty")[0]["excerpt"] is None
+
+    def test_the_excerpt_comes_from_the_oldest_matching_message(self, client, make_conversation):
+        make_conversation(
+            "Plain title",
+            ("user", "unrelated opening"),
+            ("llm", "The legal warranty lasts two years."),
+            ("user", "and the warranty card?"),
+        )
+        assert self._hit(client, "WARRANTY")[0]["excerpt"] == "The legal warranty lasts two years."
+
+    def test_the_excerpt_leaves_the_hidden_markers_out(self, client, make_conversation):
+        make_conversation("Plain title", ("user", "see the report[file_path:/a/report.pdf] please"))
+        assert self._hit(client, "report")[0]["excerpt"] == "see the report please"
+
+    def test_the_excerpt_skips_failed_turns(self, client, make_conversation):
+        make_conversation(
+            "Plain title",
+            ("llm", f"{_SENTINEL} the kiwi failed"),
+            ("llm", "a kiwi is a fruit"),
+        )
+        assert self._hit(client, "kiwi")[0]["excerpt"] == "a kiwi is a fruit"
+
+
+class TestSearchExcerpt:
+    def test_a_short_text_is_whole(self):
+        assert search_excerpt("a kiwi is a fruit", "kiwi") == "a kiwi is a fruit"
+
+    def test_whitespace_collapses(self):
+        assert search_excerpt("line one\n\n  kiwi\tline", "kiwi") == "line one kiwi line"
+
+    def test_a_long_text_is_cut_around_the_match_at_word_boundaries(self):
+        before = " ".join(["alpha"] * 40)
+        after = " ".join(["omega"] * 60)
+        excerpt = search_excerpt(f"{before} kiwi {after}", "kiwi")
+        assert excerpt.startswith("…alpha") and excerpt.endswith("omega…")
+        assert "kiwi" in excerpt
+        body = excerpt.strip("…")
+        assert len(body) <= EXCERPT_BEFORE + len("kiwi") + EXCERPT_AFTER
+        assert all(word in {"alpha", "kiwi", "omega"} for word in body.split())
+
+    def test_the_match_keeps_its_case(self):
+        assert search_excerpt("The Kiwi", "kiwi") == "The Kiwi"
+
+    def test_a_query_python_does_not_find_gives_the_beginning(self):
+        text = " ".join(["word"] * 100)
+        excerpt = search_excerpt(text, "absent")
+        assert excerpt.startswith("word") and excerpt.endswith("…")
 
 
 class TestHiddenMarkers:
