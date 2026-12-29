@@ -200,6 +200,11 @@ def parse_args():
             "then exit without starting anything"
         ),
     )
+    parser.add_argument(
+        "--bashkit-probe",
+        action="store_true",
+        help="Check that the shell tool's dependencies import and work, then exit",
+    )
     return parser.parse_args()
 
 
@@ -959,6 +964,11 @@ def main() -> None:
     if args.build_flags:
         print_build_flags()
         return
+    if args.bashkit_probe:
+        # Like --build-flags, a CI mode: no event, nothing starts (src/core/bashkit_probe.py).
+        from src.core.bashkit_probe import run_bashkit_probe
+
+        sys.exit(run_bashkit_probe())
     requested_port = args.port
     host = "127.0.0.1"
 

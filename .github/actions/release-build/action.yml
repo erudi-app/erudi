@@ -518,6 +518,20 @@ runs:
         if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
         python scripts/ci/check_build_flags.py "$exe" --expect-smoke false
 
+    # The shell tool's dependencies import and work in the frozen backend of
+    # every leg (backend/src/core/bashkit_probe.py): a FAIL line fails the step
+    # before anything is packaged. The runner is thrown away, so the probe may
+    # send a file to its Trash.
+    - name: Probe the shell tool in the frozen backend
+      env:
+        ERUDI_PROBE_TRASH: "1"
+      shell: bash
+      run: |
+        set -euo pipefail
+        exe=backend/dist/backend/backend
+        if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+        "$exe" --bashkit-probe
+
     # The canary: the release backend boots with every seam variable set to
     # a value no seam could use. The lock is closed in a release, so the
     # lifespan logs that it ignores them (src/core/build_flags.py): the boot

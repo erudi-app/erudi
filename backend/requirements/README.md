@@ -26,7 +26,8 @@ requirements/
 │                             #   and of each build entrypoint on its own (lock/win-e5-gguf.txt, …)
 ├── meta/
 │   ├── base.txt              # shared core: FastAPI, SQLAlchemy, pgserver,
-│   │                         #   langchain, jinja2, tokenizers, Pillow
+│   │                         #   langchain, jinja2, tokenizers, Pillow,
+│   │                         #   bashkit and send2trash (the shell tool)
 │   ├── build.txt             # the build tool (PyInstaller); in no entrypoint, locked with each prod one
 │   ├── dev.txt               # pytest / ruff (linter + formatter) / mkdocs, transformers
 │   │                         #   (the suite's reference tokenizers, on every OS)

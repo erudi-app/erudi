@@ -588,6 +588,11 @@ that sets a seam variable, and the freeze step's `ERUDI_SMOKE_BUILD: "0"` is the
 mention of the smoke variable, in the action and the release workflows alike
 (`backend/tests/test_spec_files.py`).
 
+Every leg, and every leg of the smoke gate, also runs `backend --bashkit-probe` on the
+frozen backend (`src/core/bashkit_probe.py`, `ERUDI_PROBE_TRASH=1`): the shell tool's
+dependencies must import, run their sandboxed shell and send a file to the OS Trash, and
+any `PROBE <name>=FAIL` line fails the leg.
+
 Every leg installs its requirements through
 `scripts/ci/install_backend_requirements.sh`. It creates a fresh venv under
 `$RUNNER_TEMP`, so the packages the runner's Python carries (pipx and its

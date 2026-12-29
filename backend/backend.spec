@@ -151,6 +151,32 @@ for _absent in _llama.skipped:
         f"CANNOT run inference and must not be released."
     )
 
+# ── Shell tool: bashkit + send2trash ──────────────────────────────────────────
+# bashkit is a native abi3 extension. Its deepagents and pydantic_ai adapters
+# import frameworks the app does not ship, so they are left out (its langchain
+# adapter imports langchain_core and pydantic only, both shipped).
+_bashkit_optional = ("bashkit.deepagents", "bashkit.pydantic_ai")
+tmp_ret = collect_all(
+    "bashkit",
+    filter_submodules=lambda name: name not in _bashkit_optional,
+    exclude_datas=["deepagents.py", "pydantic_ai.py"],
+)
+datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+# send2trash picks its implementation when it is imported; these are the ones the
+# shipped packages can load (no pyobjc, no pywin32, no gi).
+hiddenimports += [
+    # run.py imports it in a function (the --bashkit-probe mode).
+    "src.core.bashkit_probe",
+    "bashkit._bashkit",
+    "send2trash",
+]
+if IS_WIN:
+    hiddenimports += ["send2trash.win.legacy"]
+elif IS_MAC:
+    hiddenimports += ["send2trash.mac.legacy"]
+else:
+    hiddenimports += ["send2trash.plat_other"]
+
 # ── Build flags: a smoke (test) build or a release ────────────────────────────
 # pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
 # True only when the build environment carries ERUDI_SMOKE_BUILD=1, which
@@ -373,6 +399,8 @@ _excludes_common = [
     "torchaudio",
     "sentence_transformers",
     "sklearn",
+    # bashkit's optional adapters (see "Shell tool" above).
+    *_bashkit_optional,
 ]
 
 # MLX is Apple-Silicon only — exclude it on the llama.cpp platforms (Windows + Linux).
