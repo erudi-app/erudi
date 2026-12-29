@@ -823,3 +823,23 @@ async def test_a_failing_channel_says_the_slipped_messages_were_not_announced(ca
     middleware._announce_done()
     compaction = [r for r in caplog.records if "compaction" in r.getMessage()]
     assert len(compaction) == 1 and compaction[0].levelno == logging.WARNING
+
+
+def test_a_quote_stays_within_its_bound_and_ends_between_two_words():
+    from src.agents.mid_turn import PENDING_QUOTE_CHARS, _quoted
+
+    text = "garantie " * 100
+    quoted = _quoted(HumanMessage(text))
+
+    assert len(quoted) <= PENDING_QUOTE_CHARS and quoted.endswith("...")
+    assert quoted[: -len("...")].split(" ")[-1] == "garantie"
+    assert _quoted(HumanMessage("x" * PENDING_QUOTE_CHARS)) == "x" * PENDING_QUOTE_CHARS
+    assert len(_quoted(HumanMessage("x" * (PENDING_QUOTE_CHARS + 100)))) == PENDING_QUOTE_CHARS
+
+
+def test_message_words_keeps_what_follows_a_greeting_or_a_colon():
+    from src.agents.language import message_words
+
+    assert message_words("Bonjour,\nque veut dire E47 ?") == "Bonjour, que veut dire E47 ?"
+    assert message_words("Question: what is `E47`?") == "Question: what is `E47`?"
+    assert message_words("Why?\n```\ntraceback\n```\n> quoted") == "Why?"

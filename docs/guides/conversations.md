@@ -1295,7 +1295,7 @@ has no boundary: its queued messages wait for its end and run as their own turns
   `_PendingMessagesNoteMiddleware`): it says that the earlier messages have no answer yet and
   quotes what each message says, whole and on one line (`message_words` in
   `backend/src/agents/language.py`: never the text of a document, a code block or a quoted line;
-  at most 300 characters each). Without it a model reads the last message
+  at most 300 characters each, cut between two words). Without it a model reads the last message
   alone as its question and drops the one the turn started with. The note is in the request only:
   not in the thread, not in the stream, not in a later turn. It stays after the same message while
   the turn calls more tools, and moves when another message slips in. When a request ends with the

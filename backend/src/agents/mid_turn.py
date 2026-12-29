@@ -160,23 +160,29 @@ PENDING_REMINDER = (
     PENDING_REMINDER_OPENING + "\n{messages}\nIf a later one cancels or corrects an earlier "
     "one, say nothing about the earlier one. Answer every other one now.]"
 )
-# How much of a message the notes quote: enough to name it, the message
-# itself is in the request.
+# How much of a message the notes quote, at most, ellipsis included: enough
+# to name it, the message itself is in the request.
 PENDING_QUOTE_CHARS = 300
+_ELLIPSIS = "..."
 # A message without words of its own (an image, a document) in that list.
 NO_WORDS = "(what I attached)"
 
 
 def _quoted(message: Any) -> str:
     """What ``message`` says (``language.message_words``: no document, no
-    code block), on one line and bounded; ``""`` when it holds no words."""
+    code block), on one line and bounded to ``PENDING_QUOTE_CHARS``, ellipsis
+    included, cut between two words when it has a space to cut at; ``""``
+    when it holds no words."""
     from src.agents.language import message_words
     from src.agents.token_accounting import message_text
 
     words = message_words(message_text(message))
-    if len(words) > PENDING_QUOTE_CHARS:
-        words = words[:PENDING_QUOTE_CHARS].rstrip() + "..."
-    return words
+    if len(words) <= PENDING_QUOTE_CHARS:
+        return words
+    head = words[: PENDING_QUOTE_CHARS - len(_ELLIPSIS) + 1]
+    cut = head.rfind(" ")
+    head = head[:cut] if cut > 0 else head[:-1]
+    return head.rstrip() + _ELLIPSIS
 
 
 def slipped_positions(messages: List[Any]) -> List[int]:
