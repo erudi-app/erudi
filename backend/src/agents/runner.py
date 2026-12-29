@@ -66,7 +66,7 @@ import logging
 import math
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Optional, Protocol
 
@@ -92,6 +92,7 @@ from src.agents.mid_turn import (
     TurnSlipped,
     bounds_a_turn,
     enter_turn,
+    pending_notes,
     user_injected_event,
 )
 from src.agents.model_factory import build_chat_model
@@ -1982,8 +1983,15 @@ def _summarization_middleware_class():
                 strip_images(strip_stale_tool_results(messages), **images), self._stopped_ids
             )
             self._weights, ratio = frozen_weights(sent, self._past_ids)
+            # The notes a request carries once messages slipped into the turn
+            # are no part of the state: counted with the overhead.
+            overhead, notes = self.overhead, pending_notes(messages)
+            if notes:
+                base = overhead or RequestOverhead()
+                added = "\n\n".join([base.added_text, *(note for _index, note in notes)])
+                overhead = replace(base, added_text=added)
             self._overhead = overhead_tokens(
-                self.overhead,
+                overhead,
                 ratio,
                 dense=COUNTER_DENSE_TOKENS,
                 weight_floor=COUNTER_WEIGHT_FLOOR,
@@ -1998,7 +2006,7 @@ def _summarization_middleware_class():
                 m.id: w for m, w in zip(sent, budget_weights) if getattr(m, "id", None) is not None
             }
             self._budget_overhead = overhead_tokens(
-                self.overhead,
+                overhead,
                 ratio,
                 dense=BUDGET_DENSE_TOKENS,
                 digit_tokens=digits,
@@ -3328,7 +3336,11 @@ class AgentRunner:
                     budget = compaction.budget
                     allocated_window = compaction.allocated_window
                     working_window = compaction.working_window
-                    middleware = compaction.middleware
+                    from src.agents.middleware import _PendingMessagesNoteMiddleware
+
+                    # The messages that slip in come through the compaction
+                    # middleware: the request then names every one to answer.
+                    middleware = [*compaction.middleware, _PendingMessagesNoteMiddleware()]
                 else:
                     budget, allocated_window, working_window = None, None, None
                     middleware = []
