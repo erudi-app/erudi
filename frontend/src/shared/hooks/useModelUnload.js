@@ -14,7 +14,7 @@ function refusalKey(error) {
 
 /**
  * Unloading the loaded model on the user's request (`POST /llms/loaded/unload`
- * with its `llm_id`), shared by the conversation header's Unload button and
+ * with its `llm_id`), shared by the settings window's Unload button and
  * the GPU contention notice's "Free the graphics card" action.
  *
  * `unload(llmId, after)` sends the request, then awaits `after` (the caller's

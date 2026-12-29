@@ -80,11 +80,15 @@ const renderPage = async () => {
   await waitFor(() => expect(getMock).toHaveBeenCalledWith("/llms/7/conversation_defaults"));
 };
 
-const openModelPopupAndPick = async (name) => {
-  fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-  fireEvent.click(screen.getByRole("button", { name: /^Model/ }));
+// The settings window opens from the header's icon; its Model section picks
+// the model, and the window is closed after.
+const openSettingsAndPickModel = async (name) => {
+  fireEvent.click(screen.getByTestId("conversation-settings-button"));
   const dialog = await screen.findByRole("dialog");
-  fireEvent.click(within(dialog).getByRole("button", { name: new RegExp(name) }));
+  fireEvent.click(within(dialog).getByTestId("conversation-settings-model-picker"));
+  fireEvent.click(within(dialog).getByRole("option", { name }));
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 };
 
 beforeEach(() => {
@@ -107,7 +111,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("the new-conversation page", () => {
-  it("offers to unload the loaded model from the settings panel, whichever it is", async () => {
+  it("offers to unload the loaded model from the settings window, whichever it is", async () => {
     const answer = getMock.getMockImplementation();
     getMock.mockImplementation(async (path) =>
       path === "/llms/loaded" ? { llm_id: 42, name: "Beta Model" } : answer(path)
@@ -115,7 +119,8 @@ describe("the new-conversation page", () => {
     await renderPage();
     expect(getMock).not.toHaveBeenCalledWith("/llms/loaded");
     fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    expect(await screen.findByRole("button", { name: "Unload Beta Model" })).toBeTruthy();
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByRole("button", { name: "Unload Beta Model" })).toBeTruthy();
   });
 
   it("creates the conversation with the values set through /effort and /config", async () => {
@@ -159,7 +164,7 @@ describe("the new-conversation page", () => {
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    await openModelPopupAndPick("Beta Model");
+    await openSettingsAndPickModel("Beta Model");
     await waitFor(() => expect(header().textContent).toBe("You are chatting with Beta Model"));
     await waitFor(() => expect(getMock).toHaveBeenCalledWith("/llms/42/conversation_defaults"));
 
@@ -193,7 +198,7 @@ describe("the new-conversation page", () => {
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    await openModelPopupAndPick("Beta Model");
+    await openSettingsAndPickModel("Beta Model");
     await waitFor(() => expect(header().textContent).toBe("You are chatting with Beta Model"));
     typeAndEnter("Now");
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -247,19 +252,20 @@ describe("the new-conversation page", () => {
 });
 
 describe("/compact and /context before the conversation exists (#585)", () => {
-  it("offers neither in the drop-up nor in the header panel", async () => {
+  it("offers neither in the drop-up nor in the + menu, which holds the attach item alone", async () => {
     await renderPage();
     fireEvent.change(composer(), { target: { value: "/" } });
     const names = screen.getAllByRole("option").map((o) => o.getAttribute("data-command"));
     expect(names).toEqual(["config", "effort", "model"]);
-    fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-    expect(screen.queryByRole("button", { name: /^Compact/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Context/ })).toBeNull();
+    fireEvent.change(composer(), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("plus-menu-button"));
+    const items = within(screen.getByTestId("plus-menu")).getAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("data-testid"))).toEqual(["plus-menu-attach"]);
   });
 
   // One command is enough: /compact and /context take the same branch
   // (utils/slashCommands.test.js scopes each command per page).
-  it.each(["/context"])(
+  it.each(["/context", "/export"])(
     "sends nothing for an exact %s, and says it works once the conversation exists",
     async (command) => {
       await renderPage();

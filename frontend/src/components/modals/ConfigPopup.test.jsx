@@ -3,19 +3,21 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act, within, waitFor } from "@testing-library/react";
 
-// /config (#609): every adjustable value of the conversation in one popup,
-// each saved as it changes through the shared settings hook (no Apply). The
-// popup is driven here with the real hook so the requests it makes are the
-// ones the app makes.
+// The conversation settings window (/config, #609, and the header's settings
+// icon): its Model section (the picker and the Unload button), then every
+// adjustable value of the conversation, each saved as it changes through the
+// shared settings hook (no Apply). The window is driven here with the real
+// hook so the requests it makes are the ones the app makes.
 
-const { patchMock, putMock, getMock } = vi.hoisted(() => ({
+const { patchMock, putMock, getMock, postMock } = vi.hoisted(() => ({
   patchMock: vi.fn(),
   putMock: vi.fn(),
   getMock: vi.fn(),
+  postMock: vi.fn(),
 }));
 
 vi.mock("../../services/api/client", () => ({
-  default: { patch: patchMock, put: putMock, get: getMock },
+  default: { patch: patchMock, put: putMock, get: getMock, post: postMock },
 }));
 
 import ConfigPopup from "./ConfigPopup.jsx";
@@ -42,6 +44,9 @@ const TOOL_MODEL = {
   sampling_defaults: { temperature: 0.6, top_p: 0.95, source: "base_generation_config" },
 };
 
+const OTHER_MODEL = { id: 2, name: "Gemma-3-4B" };
+const MODELS = [TOOL_MODEL, OTHER_MODEL];
+
 let hookRef;
 
 function Harness({
@@ -50,6 +55,7 @@ function Harness({
   conversation = CONVERSATION,
   onClose = () => {},
   id = 7,
+  ...rest
 }) {
   const settings = useConversationSettings(id);
   React.useEffect(() => {
@@ -58,7 +64,17 @@ function Harness({
   React.useEffect(() => {
     if (conversation) settings.adopt(conversation);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  return <Popup isOpen onClose={onClose} settings={settings} model={model} />;
+  return (
+    <Popup
+      isOpen
+      onClose={onClose}
+      settings={settings}
+      model={model}
+      models={MODELS}
+      onPickModel={() => {}}
+      {...rest}
+    />
+  );
 }
 
 // /config as the page opens it: Escape and the close button really close it.
@@ -79,6 +95,8 @@ function ClosingHarness() {
         onClose={() => setOpen(false)}
         settings={settings}
         model={TOOL_MODEL}
+        models={MODELS}
+        onPickModel={() => {}}
       />
     </>
   );
@@ -88,6 +106,7 @@ beforeEach(() => {
   patchMock.mockReset();
   putMock.mockReset();
   getMock.mockReset();
+  postMock.mockReset();
   patchMock.mockImplementation(async (_p, body) => ({ ...CONVERSATION, ...body }));
 });
 
@@ -129,6 +148,7 @@ describe("ConfigPopup", () => {
     render(<Harness />);
     await settle();
     for (const field of [
+      "Model",
       "Reasoning effort",
       "Web search",
       "Creativity",
@@ -308,6 +328,86 @@ describe("ConfigPopup", () => {
     render(<Harness />);
     await settle();
     expect(screen.queryByText(/No sampling recommendation/)).toBeNull();
+  });
+});
+
+describe("ConfigPopup's Model section", () => {
+  it("comes first, naming the conversation's model in a picker", async () => {
+    render(<Harness />);
+    await settle();
+    const section = screen.getByTestId("conversation-settings-model");
+    const picker = within(section).getByTestId("conversation-settings-model-picker");
+    expect(picker.textContent).toContain("Qwen3-4B");
+    // Before Effort and every other field of the window.
+    const effort = screen.getByRole("slider", { name: "Reasoning effort" });
+    expect(section.compareDocumentPosition(effort) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The window opens on it: the first field takes the focus.
+    await waitFor(() => expect(document.activeElement).toBe(picker));
+  });
+
+  it("switches the model through the page's pick, offering the same models as the header", async () => {
+    const onPickModel = vi.fn();
+    render(<Harness onPickModel={onPickModel} />);
+    await settle();
+    fireEvent.click(screen.getByTestId("conversation-settings-model-picker"));
+    const options = within(screen.getByRole("listbox"))
+      .getAllByRole("option")
+      .map((o) => o.textContent);
+    expect(options).toEqual(["Qwen3-4BCurrent", "Gemma-3-4B"]);
+    fireEvent.click(screen.getByRole("option", { name: "Gemma-3-4B" }));
+    expect(onPickModel).toHaveBeenCalledWith(OTHER_MODEL);
+    // The window stays open on its new values.
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("closes the picker's list on Escape without closing the window", async () => {
+    const onClose = vi.fn();
+    render(<Harness onClose={onClose} />);
+    await settle();
+    fireEvent.click(screen.getByTestId("conversation-settings-model-picker"));
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("locks the picker while the page locks the model", async () => {
+    render(<Harness modelLocked />);
+    await settle();
+    expect(screen.getByTestId("conversation-settings-model-picker").disabled).toBe(true);
+  });
+
+  it("says to pick a model when the conversation has none", async () => {
+    render(<Harness model={null} modelAttention />);
+    await settle();
+    expect(screen.getByTestId("conversation-settings-model-picker").textContent).toContain(
+      "Please select a model"
+    );
+  });
+
+  it("offers to unload the model in memory, and reads it again after", async () => {
+    getMock.mockImplementation(async (path) =>
+      path === "/llms/loaded" ? { llm_id: 1, name: "Qwen3-4B" } : undefined
+    );
+    postMock.mockResolvedValue({});
+    render(<Harness />);
+    await settle();
+    const unload = await screen.findByTestId("conversation-settings-unload");
+    expect(unload.textContent).toBe("Unload Qwen3-4B");
+    expect(screen.getByTestId("conversation-settings-model").contains(unload)).toBe(true);
+    getMock.mockImplementation(async () => null);
+    fireEvent.click(unload);
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/llms/loaded/unload", { llm_id: 1 })
+    );
+    await waitFor(() => expect(screen.queryByTestId("conversation-settings-unload")).toBeNull());
+  });
+
+  it("shows no Unload button when no model is in memory", async () => {
+    getMock.mockResolvedValue(null);
+    render(<Harness />);
+    await settle();
+    expect(getMock).toHaveBeenCalledWith("/llms/loaded");
+    expect(screen.queryByTestId("conversation-settings-unload")).toBeNull();
   });
 });
 

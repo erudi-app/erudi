@@ -6,7 +6,10 @@
  * mid-stream, keeps what was written and closes the connection to the child;
  * a reload shows the thread from the database; a reasoning streams into a
  * strip that folds once the answer starts and comes back folded after a
- * reload. The steps build on one another, in one conversation.
+ * reload. The header's settings icon opens the settings window on its Model
+ * section, which offers to unload the model in memory, and the composer's "+"
+ * menu offers the conversation's actions. The steps build on one another, in
+ * one conversation.
  */
 import {
   carrierText,
@@ -227,4 +230,31 @@ test("a reasoning streams into a strip that folds once the answer starts, and st
   await expect(kept.locator('[data-testid="trace-row"][data-kind="thinking"]')).toHaveText(
     MOCK_REASONING
   );
+});
+
+test("the settings icon opens the settings window on its Model section, and the + menu offers the conversation's actions", async ({
+  appPage,
+}) => {
+  await appPage.getByTestId("conversation-settings-button").click();
+  const settings = appPage.getByRole("dialog");
+  await expect(settings.getByTestId("conversation-settings-model-picker")).toContainText(
+    model.name
+  );
+  // The model answered the last turn: it is in memory, and the window's Model
+  // section offers to unload it.
+  await expect(settings.getByTestId("conversation-settings-unload")).toContainText(model.name);
+  await appPage.keyboard.press("Escape");
+  await expect(appPage.getByRole("dialog")).toHaveCount(0);
+
+  await appPage.getByTestId("plus-menu-button").click();
+  const items = appPage.getByTestId("plus-menu").getByRole("menuitem");
+  await expect(items).toHaveCount(4);
+  expect(await items.evaluateAll((all) => all.map((item) => item.dataset.testid))).toEqual([
+    "plus-menu-attach",
+    "plus-menu-compact",
+    "plus-menu-context",
+    "plus-menu-export",
+  ]);
+  await appPage.keyboard.press("Escape");
+  await expect(appPage.getByTestId("plus-menu")).toHaveCount(0);
 });

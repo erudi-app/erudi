@@ -8,7 +8,8 @@ import { withCuratedTurn } from "./curatedTurns";
 import { splitInterruptedAnswer } from "./interruptedAnswer";
 
 // The renderer's half of "Export as Markdown" (#430), shared by the history row
-// and the conversation header. It fetches the conversation, writes its Markdown
+// and a conversation's /export (typed, or from the composer's "+" menu). It
+// fetches the conversation, writes its Markdown
 // in the interface language and hands the title and the text to the main
 // process (`window.exportAPI`), which opens the save dialog and writes the file.
 // The renderer never names a path.
@@ -66,8 +67,8 @@ export async function exportConversation(id, { t, fetcher = tracedFetch }) {
     throw await responseError(response);
   }
   const conversation = await response.json();
-  // An ephemeral conversation (#428) is never written to a file: the header
-  // offers no export for it and its history row does not exist.
+  // An ephemeral conversation (#428) is never written to a file: its /export
+  // is refused before it gets here and its history row does not exist.
   if (conversation.ephemeral) {
     throw new Error(t("chat:export.errors.ephemeral"));
   }

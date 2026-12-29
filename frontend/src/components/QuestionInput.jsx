@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, useId } from "react";
 import PropTypes from "prop-types";
-import { ArrowRight, FileText, ImagePlus, Paperclip, Plus, Square, X } from "lucide-react";
+import { ArrowRight, FileText, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { matchCommands, parseSlashCommand } from "../utils/slashCommands";
+import PlusMenu from "./PlusMenu";
+import { matchCommands, parseSlashCommand, plusMenuCommands } from "../utils/slashCommands";
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from "../utils/imageLimits";
 import { SIGNATURE_BYTES, sniffImageType } from "../utils/imageSignature";
 import {
@@ -72,6 +73,9 @@ function QuestionInputBody({
   // The square's tooltip: the Arena's says "the answers".
   stopLabel,
   disabled = false,
+  // The "+" menu follows the composer unless the page says otherwise: a
+  // conversation without a usable model keeps it, for its commands.
+  plusMenuDisabled = disabled,
   className = "",
   canAttachImages = true,
   // The Arena composer serves several models: its notice says "none of them".
@@ -80,7 +84,8 @@ function QuestionInputBody({
   maxAttachments = DEFAULT_MAX_ATTACHMENTS,
   // Slash commands (#585): the registry entries this page offers, and what
   // runs one. Without commands (the Arena) the composer has no drop-up and
-  // every message goes to the model.
+  // every message goes to the model. The "+" menu offers those of them it
+  // lists (`plusMenuCommands`), after adding files.
   commands = [],
   onCommand,
   // The registry's commands this page does not offer: typed exactly, they
@@ -136,6 +141,7 @@ function QuestionInputBody({
     }
   };
   const [dragging, setDragging] = useState(false);
+  const [plusMenuHost, setPlusMenuHost] = useState(null);
   const [attachError, setAttachError] = useState("");
   // A refusal belongs to the model it was said for: reset it during render
   // when the vision capability changes (no effect, no extra paint).
@@ -549,6 +555,8 @@ function QuestionInputBody({
 
   return (
     <div className={["relative w-full", className].join(" ")}>
+      {/* Where the "+" menu is drawn: above the composer, outside the pill. */}
+      <div ref={setPlusMenuHost} />
       {/* The command drop-up: above the whole composer, outside the pill
           (whose overflow is hidden). */}
       {menuOpen && (
@@ -621,7 +629,7 @@ function QuestionInputBody({
                   </button>
                 </div>
               ))}
-              {/* Add-another tile: opens the same picker as the composer icon. */}
+              {/* Add-another tile: opens the same picker as the "+" menu. */}
               {canAttachImages && images.length < maxImages && (
                 <button
                   type="button"
@@ -712,25 +720,21 @@ function QuestionInputBody({
             e.target.value = "";
           }}
         />
-        {/* Attach button. It opens the same picker either way; the icon and the
-            label say what this model can take: images plus documents when the
-            model has vision, documents alone otherwise (#492). */}
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={
+        {/* The "+" menu: add files (the same picker either way; the label
+            says what this model can take: photos and documents when the
+            model has vision, documents alone otherwise, #492), then the
+            commands it lists that this page offers. */}
+        <PlusMenu
+          menuHost={plusMenuHost}
+          disabled={plusMenuDisabled}
+          attachLabel={canAttachImages ? t("chat:plusMenu.attach") : t("chat:plusMenu.attachFiles")}
+          attachDisabled={
             disabled || (images.length >= maxImages && attachments.length >= maxAttachments)
           }
-          className="pl-3 md:pl-4 text-white/70 hover:text-white disabled:opacity-40 transition"
-          aria-label={
-            canAttachImages ? t("chat:composer.attachImage") : t("chat:composer.attachFile")
-          }
-          title={
-            canAttachImages ? t("chat:composer.attachImageHint") : t("chat:composer.attachFileHint")
-          }
-        >
-          {canAttachImages ? <ImagePlus className="w-5 h-5" /> : <Paperclip className="w-5 h-5" />}
-        </button>
+          onAttach={() => fileInputRef.current?.click()}
+          commands={plusMenuCommands(commands)}
+          onCommand={onCommand}
+        />
 
         <textarea
           ref={textareaRef}
@@ -810,6 +814,7 @@ const questionInputPropTypes = {
   answering: PropTypes.bool,
   stopLabel: PropTypes.string,
   disabled: PropTypes.bool,
+  plusMenuDisabled: PropTypes.bool,
   className: PropTypes.string,
   canAttachImages: PropTypes.bool,
   severalModels: PropTypes.bool,

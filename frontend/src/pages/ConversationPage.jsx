@@ -43,7 +43,6 @@ import {
   takeBackLast as takeBackLastTurn,
 } from "../shared/turns/turnStore";
 import { isEngineBusy, subscribeEngineSlot } from "../shared/turns/engineSlot";
-import UnloadModelButton from "../components/UnloadModelButton";
 import FreeGraphicsCardButton from "../components/FreeGraphicsCardButton";
 import CommandPopups from "../components/CommandPopups";
 import CommandNotice from "../components/CommandNotice";
@@ -149,13 +148,16 @@ const RELOAD_COPY = {
 // polled at this pace (the backend samples it every 10 s too).
 const GPU_CONTENTION_STATUS_PATH = "/hardware/gpu_contention/status";
 const GPU_CONTENTION_POLL_MS = 10_000;
-// The slash commands a conversation offers, in the composer and the header.
+// The slash commands a conversation offers, in the composer and its "+" menu.
 const COMMANDS = commandsFor(COMMAND_SCOPES.CONVERSATION);
+// What the header's settings icon runs: the settings window.
+const CONFIG_COMMAND = { name: "config", arg: null };
 // While THIS conversation's turn is live — from the send to the end of the
 // stream — switching model waits for it to end (the header would name a model
 // other than the one answering), and so do /context (a snapshot taken
 // mid-turn would outlive the turn as if current) and /compact (the history it
-// rewrites is being written). Applied in the header and in the composer.
+// rewrites is being written). Applied to the model pickers (the header's and
+// the settings window's) and in the composer.
 const COMMANDS_DISABLED_WHILE_ANSWERING = ["model", "context", "compact"];
 // What the composer's drop-up offers while this conversation answers.
 const COMMANDS_WHILE_ANSWERING = COMMANDS.filter(
@@ -164,8 +166,6 @@ const COMMANDS_WHILE_ANSWERING = COMMANDS.filter(
 const COMMANDS_GATED_WHILE_ANSWERING = COMMANDS.filter((command) =>
   COMMANDS_DISABLED_WHILE_ANSWERING.includes(command.name)
 );
-// Every command waits while /compact runs.
-const ALL_COMMAND_NAMES = COMMANDS.map((command) => command.name);
 // A /compact the backend has not answered after this long is given up (the
 // summary is bounded server-side; a model load that hangs is not).
 const COMPACT_CEILING_MS = 10 * 60 * 1000;
@@ -512,7 +512,7 @@ export default function ConversationPage() {
   // additionally opens the decision dialog — held by the store, shown when the
   // page displays this conversation (it names the conversation's model).
   const engineFailure = turnSnapshot.engineFailure;
-  // Unloads asked from the GPU contention notice: the header's Unload button
+  // Unloads asked from the GPU contention notice: the settings window's Unload button
   // reads the loaded model again after each.
   const [cardsFreed, setCardsFreed] = useState(0);
   const [models, setModels] = useState([]);
@@ -1263,8 +1263,8 @@ export default function ConversationPage() {
     }
   }, [displayedMessages]);
 
-  // Export this conversation as Markdown (#430): the save dialog is main's; a
-  // cancelled dialog is not a failure.
+  // Export this conversation as Markdown (#430, /export): the save dialog is
+  // main's; a cancelled dialog is not a failure.
   const [exportError, setExportError] = useState("");
   const exportThisConversation = async () => {
     try {
@@ -1319,8 +1319,9 @@ export default function ConversationPage() {
 
   // Orphaned conversation (#225): its assigned model was deleted (llm_id null)
   // or no longer exists in the installed list. Sending is blocked and the
-  // header turns red until the user switches to an installed model with
-  // /model (the header panel's Model button stays usable). An assigned model
+  // header turns red until the user switches to an installed model (the
+  // header's picker, the settings window's Model section and /model stay
+  // usable). An assigned model
   // whose weights are gone (an orphaned KB assistant, weights_available ===
   // false) can only fail, so it blocks the same way; undefined/null
   // weights_available (remote or older backend) never blocks.
@@ -1443,10 +1444,12 @@ export default function ConversationPage() {
   // model's saved or recommended values come with it.
   const pickModel = (model) => changeModel(model.id);
 
-  // A command from the composer or the header panel. /context draws its
-  // panel; every other one opens its popup (/compact: its confirmation). A
+  // A command from the composer, its "+" menu or the header's settings icon
+  // (/config). /context draws its panel and /export exports the conversation;
+  // every other one opens its popup (/compact: its confirmation). A
   // conversation without a usable model is told to pick one for /compact and
-  // /context, which would only fail.
+  // /context, which would only fail; an ephemeral conversation is never
+  // exported, and nothing is exported while /compact rewrites the history.
   // Why /model, /context or /compact did nothing while this conversation's
   // answer is being written.
   const sayWaitForAnswer = (command) =>
@@ -1454,6 +1457,9 @@ export default function ConversationPage() {
       tone: "info",
       text: t("chat:commands.waitForAnswer", { command: command.name }),
     });
+
+  // The model waits for this conversation's answer and for a compaction.
+  const modelLocked = compactingHere || liveHere;
 
   const runCommand = (command) => {
     setCommandNotice(null);
@@ -1470,6 +1476,19 @@ export default function ConversationPage() {
     }
     if (command.name === "context") {
       showContextUsage();
+      return;
+    }
+    if (command.name === "export") {
+      if (ephemeral) {
+        setCommandNotice({ tone: "info", text: t("chat:commands.exportEphemeral") });
+      } else if (compactingHere) {
+        setCommandNotice({
+          tone: "info",
+          text: t("chat:commands.waitForCompaction", { command: command.name }),
+        });
+      } else {
+        exportThisConversation();
+      }
       return;
     }
     setOpenCommand(command);
@@ -1800,22 +1819,13 @@ export default function ConversationPage() {
             models={models}
             currentModelId={conversationSettings.values.llm_id}
             onPickModel={pickModel}
-            commands={COMMANDS}
-            disabledCommands={
-              compactingHere ? ALL_COMMAND_NAMES : liveHere ? COMMANDS_DISABLED_WHILE_ANSWERING : []
-            }
-            onCommand={runCommand}
-            onExport={ephemeral ? undefined : exportThisConversation}
+            modelLocked={modelLocked}
+            onOpenSettings={() => runCommand(CONFIG_COMMAND)}
+            // Every command waits while /compact runs, the settings with them.
+            settingsDisabled={compactingHere}
             ephemeral={ephemeral}
-            exportDisabled={compactingHere}
             saveFailed={conversationSettings.saveFailed}
-          >
-            {/* Re-read the loaded model when a turn has completed anywhere
-                (turnsEnded), when this conversation's turn starts (liveHere),
-                when the model changes and when the GPU contention notice
-                unloaded it (cardsFreed). */}
-            <UnloadModelButton refreshKey={`${turnsEnded}:${liveHere}:${llmId}:${cardsFreed}`} />
-          </ConversationHeader>
+          />
         </div>
 
         <div
@@ -2366,6 +2376,9 @@ export default function ConversationPage() {
               // runs too, its commands with it. NEVER locked by an answer
               // being written (#604): sending then waits its turn.
               disabled={compactingHere || isModelOrphaned || !conversationSettings.loaded}
+              // Without a usable model the "+" menu stays: /compact and
+              // /context say to pick a model, /export still exports.
+              plusMenuDisabled={compactingHere || !conversationSettings.loaded}
               canAttachImages={canAttachImages(assignedModel)}
               maxImages={maxImagesForModel(assignedModel)}
               // While this conversation's turn is live, /model, /context and
@@ -2393,6 +2406,13 @@ export default function ConversationPage() {
         model={assignedModel}
         models={models}
         onPickModel={pickModel}
+        modelLocked={modelLocked}
+        modelAttention={isModelOrphaned}
+        // The settings window's Unload button reads the loaded model again
+        // when a turn has completed anywhere (turnsEnded), when this
+        // conversation's turn starts (liveHere), when the model changes and
+        // when the GPU contention notice unloaded it (cardsFreed).
+        unloadRefreshKey={`${turnsEnded}:${liveHere}:${llmId}:${cardsFreed}`}
         onCompact={compactConversation}
       />
 

@@ -74,28 +74,28 @@
   "commands": {
     "listLabel": "命令",
     "config": {
-      "label": "设置",
       "description": "调整此对话的设置"
     },
     "effort": {
-      "label": "推理强度",
       "description": "设置模型回答前的推理程度"
     },
+    "export": {
+      "description": "将此对话保存为 Markdown 文件"
+    },
     "model": {
-      "label": "模型",
       "description": "切换到另一个已安装的模型"
     },
     "compact": {
-      "label": "压缩",
       "description": "立即总结之前的消息以释放上下文"
     },
     "context": {
-      "label": "上下文",
       "description": "查看此对话占用了模型上下文的多少"
     },
     "needsConversation": "{{command}} 需在对话创建后才能使用：请先发送第一条消息。",
-    "pickModelFirst": "此对话没有模型：请先通过“模型”选择一个。",
-    "waitForAnswer": "请等待回答结束后再使用 /{{command}}。"
+    "pickModelFirst": "此对话没有模型：请先选择一个。",
+    "waitForAnswer": "请等待回答结束后再使用 /{{command}}。",
+    "exportEphemeral": "临时对话不会被导出：离开时它会被删除。",
+    "waitForCompaction": "请等待压缩结束后再使用 /{{command}}。"
   },
   "config": {
     "title": "对话设置",
@@ -103,6 +103,10 @@
     "subtitleDraft": "新对话将以这些值开始。",
     "help": "帮助：{{field}}",
     "saveFailed": "无法保存您的更改。",
+    "model": {
+      "label": "模型",
+      "help": "编写回答的已安装模型。切换到另一个模型会带上它自己的设置，从下一条消息开始生效。"
+    },
     "effort": {
       "label": "推理强度",
       "help": "决定模型在回答前可以深思熟虑的程度：级别越高，推理越多但耗时越长；“无”会要求模型直接作答。",
@@ -175,8 +179,6 @@
     "stop": "停止 — 保留回答",
     "placeholder": "提出一个问题…",
     "placeholderNew": "有什么想问的...",
-    "attachImage": "附加图片",
-    "attachImageHint": "附加图片（或粘贴 / 拖放）",
     "addImage": "添加图片",
     "addAnotherImage": "再添加一张图片",
     "removeImage": "移除图片",
@@ -195,9 +197,15 @@
       "noVision": "此模型无法读取图片。请选择支持图片的模型后再添加图片。",
       "noVisionAny": "所选模型均无法读取图片。请选择支持图片的模型后再添加图片。"
     },
-    "attachFile": "添加文件",
-    "attachFileHint": "添加文档或文件夹（也可拖放）",
     "removeFile": "移除文件"
+  },
+  "plusMenu": {
+    "open": "添加文件及更多",
+    "attach": "添加照片和文件",
+    "attachFiles": "添加文件",
+    "compact": "压缩对话",
+    "context": "已用上下文",
+    "export": "导出为 Markdown"
   },
   "message": {
     "firstReplyHint": "首次回复可能会稍慢一些，因为模型正在加载到内存中...",

@@ -12,10 +12,13 @@ const CONFIG_GLOBAL = { name: "config", arg: "global" };
 
 /**
  * The popups the slash commands open (#585), one at a time: `command` is the
- * `{ name, arg }` being run (from the composer or the header panel), or null.
- * Every popup reads and writes the conversation through `settings` (the
- * useConversationSettings owner); /model hands the picked model to the page,
- * and /compact's confirmation hands the go-ahead to it (`onCompact`, on a
+ * `{ name, arg }` being run (from the composer, its "+" menu or the header's
+ * settings icon), or null. Every popup reads and writes the conversation
+ * through `settings` (the useConversationSettings owner); /model and the
+ * settings window's Model section hand the picked model to the page
+ * (`onPickModel`; the section is locked by `modelLocked`, and its Unload
+ * button reads the loaded model again when `unloadRefreshKey` changes), and
+ * /compact's confirmation hands the go-ahead to it (`onCompact`, on a
  * conversation only). /config's "Save as defaults" button runs /config global
  * through `onCommand` (the page's own command runner), unless
  * `saveDefaultsDisabled` (an answer is being written, a compaction runs).
@@ -29,6 +32,9 @@ export default function CommandPopups({
   model,
   models,
   onPickModel,
+  modelLocked = false,
+  modelAttention = false,
+  unloadRefreshKey,
   onCompact,
 }) {
   const { t } = useTranslation();
@@ -47,6 +53,11 @@ export default function CommandPopups({
         onClose={onClose}
         settings={settings}
         model={model}
+        models={models}
+        onPickModel={onPickModel}
+        modelLocked={modelLocked}
+        modelAttention={modelAttention}
+        unloadRefreshKey={unloadRefreshKey}
         onSaveAsDefaults={() => onCommand(CONFIG_GLOBAL)}
         saveAsDefaultsDisabled={saveDefaultsDisabled}
       />
@@ -90,5 +101,8 @@ CommandPopups.propTypes = {
   model: PropTypes.object,
   models: PropTypes.array.isRequired,
   onPickModel: PropTypes.func.isRequired,
+  modelLocked: PropTypes.bool,
+  modelAttention: PropTypes.bool,
+  unloadRefreshKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onCompact: PropTypes.func,
 };

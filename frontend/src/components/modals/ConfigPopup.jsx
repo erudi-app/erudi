@@ -5,6 +5,8 @@ import ModalShell from "./ModalShell";
 import HelpTip from "../HelpTip";
 import ToggleSwitch from "../ToggleSwitch";
 import EffortSlider from "../EffortSlider";
+import ModelPicker from "../ModelPicker";
+import UnloadModelButton from "../UnloadModelButton";
 import { formatNumber } from "../../i18n/format";
 import { COMPACTION_THRESHOLDS, formatCompactionThreshold } from "../../utils/compactionThreshold";
 import { webSearchUnavailabilityReason } from "../../utils/modelCapabilities";
@@ -70,18 +72,31 @@ export function SaveFailedNotice({ shown }) {
 SaveFailedNotice.propTypes = { shown: PropTypes.bool };
 
 /**
- * /config (#609): every adjustable value of the conversation, or of the draft
- * on the new-conversation page, each saved through the settings hook as it
- * changes. No Apply button. At the bottom, "Save as defaults for <model>"
- * (#704) hands over to `onSaveAsDefaults`, which opens the same popup as
- * /config global: the same save and the same confirmation. The instructions
- * being edited are saved first, so the defaults carry what is on screen.
+ * The conversation settings window (/config, #609, and the header's settings
+ * icon): every adjustable value of the conversation, or of the draft on the
+ * new-conversation page, each saved through the settings hook as it changes.
+ * No Apply button.
+ *
+ * Its Model section comes first: the same picker as the header's "You are
+ * chatting with <model>" (`models`, `onPickModel`, the page's own pick, locked
+ * by `modelLocked`; `modelAttention` when the conversation has no usable
+ * model), and the Unload button of the model in memory (`UnloadModelButton`,
+ * read again when `unloadRefreshKey` changes). Then Effort and the other
+ * values. At the bottom, "Save as defaults for <model>" (#704) hands over to
+ * `onSaveAsDefaults`, which opens the same popup as /config global: the same
+ * save and the same confirmation. The instructions being edited are saved
+ * first, so the defaults carry what is on screen.
  */
 export default function ConfigPopup({
   isOpen,
   onClose,
   settings,
   model,
+  models,
+  onPickModel,
+  modelLocked = false,
+  modelAttention = false,
+  unloadRefreshKey,
   onSaveAsDefaults,
   saveAsDefaultsDisabled = false,
 }) {
@@ -135,6 +150,7 @@ export default function ConfigPopup({
     onSaveAsDefaults();
   };
 
+  const modelLabel = t("chat:config.model.label");
   const effortLabel = t("chat:config.effort.label");
   const webSearchLabel = t("chat:config.webSearch.label");
   const creativityLabel = t("chat:config.creativity.label");
@@ -152,6 +168,24 @@ export default function ConfigPopup({
     >
       <div className="grid gap-6 md:grid-cols-2">
         <div className="flex flex-col gap-6">
+          <section aria-label={modelLabel} data-testid="conversation-settings-model">
+            <Field label={modelLabel} help={t("chat:config.model.help")}>
+              <ModelPicker
+                variant="field"
+                testId="conversation-settings-model-picker"
+                modelName={model?.name ?? ""}
+                attention={modelAttention}
+                models={models}
+                currentId={values.llm_id}
+                onPick={onPickModel}
+                disabled={modelLocked}
+              />
+              <div className="mt-2 flex justify-end empty:hidden">
+                <UnloadModelButton refreshKey={unloadRefreshKey} />
+              </div>
+            </Field>
+          </section>
+
           <Field label={effortLabel} help={t("chat:config.effort.help")}>
             <EffortSlider
               value={values.reasoning_effort}
@@ -323,6 +357,11 @@ ConfigPopup.propTypes = {
     isDraft: PropTypes.bool,
   }).isRequired,
   model: PropTypes.object,
+  models: PropTypes.array.isRequired,
+  onPickModel: PropTypes.func.isRequired,
+  modelLocked: PropTypes.bool,
+  modelAttention: PropTypes.bool,
+  unloadRefreshKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onSaveAsDefaults: PropTypes.func,
   saveAsDefaultsDisabled: PropTypes.bool,
 };

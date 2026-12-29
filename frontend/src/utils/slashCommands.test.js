@@ -4,9 +4,9 @@ import {
   SLASH_COMMANDS,
   commandsFor,
   commandsOutside,
-  headerCommands,
   matchCommands,
   parseSlashCommand,
+  plusMenuCommands,
 } from "./slashCommands";
 
 // The slash-command registry (#585): fixed English identifiers, an exact
@@ -15,12 +15,13 @@ import {
 const ALL = commandsFor(COMMAND_SCOPES.CONVERSATION);
 
 describe("the registry", () => {
-  it("offers the five commands in a conversation, and three on the new-conversation page", () => {
+  it("offers the six commands in a conversation, and three on the new-conversation page", () => {
     expect(SLASH_COMMANDS.map((c) => c.name)).toEqual([
       "config",
       "context",
       "compact",
       "effort",
+      "export",
       "model",
     ]);
     expect(commandsFor(COMMAND_SCOPES.CONVERSATION).map((c) => c.name)).toEqual([
@@ -28,6 +29,7 @@ describe("the registry", () => {
       "context",
       "compact",
       "effort",
+      "export",
       "model",
     ]);
     expect(commandsFor(COMMAND_SCOPES.DRAFT).map((c) => c.name)).toEqual([
@@ -37,29 +39,34 @@ describe("the registry", () => {
     ]);
   });
 
-  it("keeps two explicit orders: the drop-up's (the registry's) and the header panel's", () => {
+  it("keeps two explicit orders: the drop-up's (the registry's) and the + menu's", () => {
     expect(matchCommands("/", ALL).map((c) => c.name)).toEqual([
       "config",
       "context",
       "compact",
       "effort",
+      "export",
       "model",
     ]);
-    expect(headerCommands(ALL).map((c) => c.name)).toEqual([
-      "model",
-      "config",
-      "effort",
+    expect(plusMenuCommands(ALL).map((c) => c.name)).toEqual(["compact", "context", "export"]);
+    // Only the commands the page offers.
+    expect(plusMenuCommands(commandsFor(COMMAND_SCOPES.DRAFT))).toEqual([]);
+    expect(plusMenuCommands(ALL.filter((c) => c.name !== "context")).map((c) => c.name)).toEqual([
       "compact",
-      "context",
+      "export",
     ]);
-    // headerCommands never reorders the list it is given.
-    expect(ALL.map((c) => c.name)[0]).toBe("config");
   });
 
-  it("names the commands a page does not offer: /compact and /context before a conversation exists", () => {
+  it("takes /export with no argument", () => {
+    expect(parseSlashCommand("/export", ALL)).toEqual({ name: "export", arg: null });
+    expect(parseSlashCommand("/export now", ALL)).toBeNull();
+  });
+
+  it("names the commands a page does not offer: /compact, /context and /export before a conversation exists", () => {
     expect(commandsOutside(COMMAND_SCOPES.DRAFT).map((c) => c.name)).toEqual([
       "context",
       "compact",
+      "export",
     ]);
     expect(commandsOutside(COMMAND_SCOPES.CONVERSATION)).toEqual([]);
   });
@@ -98,6 +105,7 @@ describe("matchCommands: the drop-up list", () => {
     expect(matchCommands("/con", ALL).map((c) => c.name)).toEqual(["config", "context"]);
     expect(matchCommands("/com", ALL).map((c) => c.name)).toEqual(["compact"]);
     expect(matchCommands("/m", ALL).map((c) => c.name)).toEqual(["model"]);
+    expect(matchCommands("/e", ALL).map((c) => c.name)).toEqual(["effort", "export"]);
   });
 
   it("keeps a complete name listed until a space follows it", () => {

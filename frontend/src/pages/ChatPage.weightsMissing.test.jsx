@@ -54,10 +54,12 @@ const useModels = (models) => {
   apiClient.get.mockImplementation(async (path) => (path === "/llms/local" ? models : []));
 };
 
-const openModelCommand = async () => {
+// The settings window's model picker, opened.
+const openSettingsPicker = async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Conversation settings" }));
-  fireEvent.click(screen.getByRole("button", { name: /^Model/ }));
-  return screen.findByRole("dialog");
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(within(dialog).getByTestId("conversation-settings-model-picker"));
+  return within(dialog).getByRole("listbox");
 };
 
 beforeEach(() => {
@@ -68,14 +70,14 @@ afterEach(() => {
 });
 
 describe("ChatPage picker and a weights-missing assistant (#376)", () => {
-  it("is not offered by /model", async () => {
+  it("is not offered by the settings window's model picker", async () => {
     useModels([ORPHAN, HEALTHY]);
     renderAt();
     await screen.findByTitle("Beta Model");
 
-    const dialog = await openModelCommand();
-    expect(within(dialog).queryByText("Nimbus Assistant")).toBeNull();
-    expect(within(dialog).getByRole("button", { name: /Beta Model/ })).toBeTruthy();
+    const list = await openSettingsPicker();
+    expect(within(list).queryByText("Nimbus Assistant")).toBeNull();
+    expect(within(list).getByRole("option", { name: /Beta Model/ })).toBeTruthy();
   });
 
   it("skips the orphan and preselects the next selectable model", async () => {

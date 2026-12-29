@@ -4,11 +4,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
 // An ephemeral conversation (#428) on the conversation page: the header shows
-// the badge and offers no export, the first message asks for no title, and
+// the badge and /export refuses it, the first message asks for no title, and
 // the answer streaming when the user leaves is aborted -- without a red
 // bubble or an error record, since the user asked for it.
 
-const { tracedFetchMock, navigateMock, locationMock, logMock } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, locationMock, logMock, exportMock } = vi.hoisted(() => ({
+  exportMock: vi.fn(),
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   locationMock: { pathname: "/erudi/conversations/7", state: null },
@@ -36,15 +37,17 @@ vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div data-testid="answer">{content}</div>,
 }));
 vi.mock("../components/ConversationHeader", () => ({
-  default: ({ ephemeral, onExport }) => (
-    <div>
-      {ephemeral ? <span>HEADER_EPHEMERAL</span> : null}
-      {onExport ? <span>HEADER_EXPORT</span> : null}
-    </div>
-  ),
+  default: ({ ephemeral }) => <div>{ephemeral ? <span>HEADER_EPHEMERAL</span> : null}</div>,
 }));
+vi.mock("../utils/conversationExport", () => ({ exportConversation: exportMock }));
+// The composer, reduced to a send and the /export its "+" menu runs.
 vi.mock("../components/QuestionInput", () => ({
-  default: ({ onSend }) => <button onClick={() => onSend("hi", [], [])}>SEND</button>,
+  default: ({ onSend, onCommand }) => (
+    <>
+      <button onClick={() => onSend("hi", [], [])}>SEND</button>
+      <button onClick={() => onCommand({ name: "export", arg: null })}>EXPORT</button>
+    </>
+  ),
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
@@ -127,6 +130,7 @@ const renderAndSettle = async () => {
 beforeEach(() => {
   Element.prototype.scrollTo = () => {};
   resetEphemeralConversations();
+  exportMock.mockReset();
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
   apiClient.get.mockImplementation(async () => []);
@@ -137,20 +141,28 @@ afterEach(() => {
 });
 
 describe("ConversationPage, ephemeral conversation", () => {
-  it("shows the badge, offers no export and remembers the conversation as ephemeral", async () => {
+  it("shows the badge, refuses /export with a notice and remembers the conversation as ephemeral", async () => {
     tracedFetchMock.mockImplementation(routeFetch({ ephemeral: true }));
     await renderAndSettle();
 
     expect(await screen.findByText("HEADER_EPHEMERAL")).toBeTruthy();
-    expect(screen.queryByText("HEADER_EXPORT")).toBeNull();
+    fireEvent.click(screen.getByText("EXPORT"));
+    expect(
+      await screen.findByText(
+        "An ephemeral conversation is not exported: it is deleted when you leave it."
+      )
+    ).toBeTruthy();
+    expect(exportMock).not.toHaveBeenCalled();
     expect(isEphemeral("7")).toBe(true);
   });
 
   it("keeps a regular conversation exportable and unbadged", async () => {
     tracedFetchMock.mockImplementation(routeFetch({ ephemeral: false }));
+    exportMock.mockResolvedValue({ status: "saved" });
     await renderAndSettle();
 
-    expect(await screen.findByText("HEADER_EXPORT")).toBeTruthy();
+    fireEvent.click(screen.getByText("EXPORT"));
+    await waitFor(() => expect(exportMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByText("HEADER_EPHEMERAL")).toBeNull();
     expect(isEphemeral("7")).toBe(false);
   });
@@ -233,7 +245,6 @@ describe("ConversationPage, ephemeral conversation", () => {
   it("lets a delete abort the streaming answer of a regular conversation, silently", async () => {
     tracedFetchMock.mockImplementation(routeFetch({ ephemeral: false }));
     await renderAndSettle();
-    await screen.findByText("HEADER_EXPORT");
 
     fireEvent.click(screen.getByText("SEND"));
     await waitFor(() => expect(screen.getAllByTestId("answer").at(-1).textContent).toBe("Partial"));

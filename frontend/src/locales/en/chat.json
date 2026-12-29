@@ -74,28 +74,28 @@
   "commands": {
     "listLabel": "Commands",
     "config": {
-      "label": "Config",
       "description": "Adjust this conversation's settings"
     },
     "effort": {
-      "label": "Effort",
       "description": "Set how much the model reasons before answering"
     },
+    "export": {
+      "description": "Save this conversation as a Markdown file"
+    },
     "model": {
-      "label": "Model",
       "description": "Switch to another installed model"
     },
     "compact": {
-      "label": "Compact",
       "description": "Summarize earlier messages now to free up context"
     },
     "context": {
-      "label": "Context",
       "description": "Show how much of the model's context this conversation uses"
     },
     "needsConversation": "{{command}} works once the conversation exists: send a first message.",
-    "pickModelFirst": "This conversation has no model: pick one with Model first.",
-    "waitForAnswer": "Wait for the answer to end to use /{{command}}."
+    "pickModelFirst": "This conversation has no model: pick one first.",
+    "waitForAnswer": "Wait for the answer to end to use /{{command}}.",
+    "exportEphemeral": "An ephemeral conversation is not exported: it is deleted when you leave it.",
+    "waitForCompaction": "Wait for the compaction to end to use /{{command}}."
   },
   "config": {
     "title": "Conversation settings",
@@ -103,6 +103,10 @@
     "subtitleDraft": "The new conversation starts with these values.",
     "help": "Help: {{field}}",
     "saveFailed": "Your change could not be saved.",
+    "model": {
+      "label": "Model",
+      "help": "The installed model that writes the answers. Switching to another one brings its own settings, from the next message."
+    },
     "effort": {
       "label": "Reasoning effort",
       "help": "How much the model may deliberate before answering. Higher levels reason more but take longer; None asks it to answer directly.",
@@ -175,8 +179,6 @@
     "stop": "Stop — keep the answer",
     "placeholder": "Ask a question…",
     "placeholderNew": "Ask me anything...",
-    "attachImage": "Attach image",
-    "attachImageHint": "Attach image (or paste / drag and drop)",
     "addImage": "Add image",
     "addAnotherImage": "Add another image",
     "removeImage": "Remove image",
@@ -195,9 +197,15 @@
       "noVision": "This model cannot read images. Choose a model that supports images to attach one.",
       "noVisionAny": "None of the selected models can read images. Choose a model that supports images to attach one."
     },
-    "attachFile": "Attach file",
-    "attachFileHint": "Attach a document or folder (or drag and drop)",
     "removeFile": "Remove file"
+  },
+  "plusMenu": {
+    "open": "Add files and more",
+    "attach": "Add photos and files",
+    "attachFiles": "Add files",
+    "compact": "Compact the conversation",
+    "context": "Context used",
+    "export": "Export as Markdown"
   },
   "message": {
     "firstReplyHint": "First response may take a bit longer while loading the model into memory...",

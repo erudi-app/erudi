@@ -18,6 +18,11 @@ const FOCUSABLE = [
  * When it opens it takes the focus (its first field), keeps Tab and
  * Shift+Tab inside, closes on Escape, and gives the focus back to the element
  * that held it before. A popup never opens another one on top of itself.
+ *
+ * The panel is at most 85 % of the window's height: the title and the close
+ * button stay in place and the body (`children`, `data-testid="modal-body"`)
+ * scrolls inside it, so a window of many sections stays usable on a small
+ * screen.
  */
 export default function ModalShell({
   isOpen,
@@ -118,7 +123,7 @@ export default function ModalShell({
           >
             <div
               className={[
-                "relative w-full rounded-[26px]",
+                "relative flex w-full max-h-[85vh] flex-col rounded-[26px]",
                 "border border-white/10",
                 "bg-[rgba(22,40,36,0.85)] backdrop-blur-[18px] saturate-[1.4]",
                 "shadow-[0_8px_30px_-4px_rgba(0,0,0,0.45),0_2px_6px_-1px_rgba(0,0,0,0.4),inset_0_1px_0_rgba(255,255,255,0.06)]",
@@ -132,8 +137,8 @@ export default function ModalShell({
                     "linear-gradient(to bottom, rgba(255,255,255,0.18), rgba(255,255,255,0) 40%)",
                 }}
               />
-              <div className="relative z-10 p-6 max-h-[85vh] overflow-y-auto">
-                <div className="flex items-start justify-between gap-4 mb-5">
+              <div className="relative z-10 flex min-h-0 flex-col">
+                <div className="flex shrink-0 items-start justify-between gap-4 px-6 pt-6 pb-5">
                   <div className="min-w-0">
                     <h2
                       id={titleId}
@@ -157,7 +162,12 @@ export default function ModalShell({
                     <X className="w-4 h-4" aria-hidden />
                   </button>
                 </div>
-                {children}
+                <div
+                  data-testid="modal-body"
+                  className="min-h-0 flex-1 overflow-y-auto custom-scroll px-6 pb-6"
+                >
+                  {children}
+                </div>
               </div>
             </div>
           </motion.div>

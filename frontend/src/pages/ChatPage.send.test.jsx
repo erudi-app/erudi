@@ -93,9 +93,9 @@ const routeGet =
     return CONVERSATIONS;
   };
 
-const openCommand = async (label) => {
+// The settings window, opened from the header's icon.
+const openSettings = async () => {
   fireEvent.click(screen.getByRole("button", { name: "Conversation settings" }));
-  fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${label}`) }));
   return screen.findByRole("dialog");
 };
 
@@ -164,20 +164,25 @@ describe("ChatPage send flow", () => {
     expect(navigateMock).toHaveBeenCalledWith("/erudi/conversations/123");
   });
 
-  it("sends the picked model and the values set through the header's commands", async () => {
+  it("sends the picked model and the values set through the settings window", async () => {
     renderPage();
     await screen.findByText("send-question");
 
-    // Pick the second model through the Model command.
-    const models = await openCommand("Model");
-    fireEvent.click(within(models).getByRole("button", { name: /Beta Model/ }));
+    // Pick the second model in the window's Model section; the window stays
+    // open on the new model's values.
+    const config = await openSettings();
+    fireEvent.click(within(config).getByTestId("conversation-settings-model-picker"));
+    fireEvent.click(within(config).getByRole("option", { name: "Beta Model" }));
     await waitFor(() =>
       expect(apiClient.get).toHaveBeenCalledWith("/llms/42/conversation_defaults")
     );
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(
+        within(config).getByTestId("conversation-settings-model-picker").textContent
+      ).toContain("Beta Model")
+    );
 
-    // Tune the sliders and save instructions through the Config command.
-    const config = await openCommand("Config");
+    // Tune the sliders and save instructions.
     await waitFor(() =>
       expect(within(config).getByRole("slider", { name: "Creativity" }).disabled).toBe(false)
     );
@@ -209,7 +214,7 @@ describe("ChatPage send flow", () => {
     renderPage();
     await screen.findByText("send-question");
 
-    const config = await openCommand("Config");
+    const config = await openSettings();
     const toggle = within(config).getByRole("switch", { name: "Web search" });
     await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe("true"));
     await closeDialog(config);
