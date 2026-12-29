@@ -58,6 +58,13 @@ export async function waitForMirror(
   }
 }
 
+/**
+ * How the note the backend adds after a slipped message opens: it quotes the
+ * turn's messages, so what follows is never read for directives. Held to the
+ * backend's by backend/tests/test_inference_mock.py.
+ */
+export const PENDING_NOTE_OPENING = "[You have not answered my earlier messages yet.";
+
 /** The conversation id in a window URL (`#/erudi/conversations/<id>`), else null. */
 export function conversationIdFromUrl(url) {
   const match = CONVERSATION_URL.exec(String(url));
@@ -82,7 +89,7 @@ const textOf = (content) =>
 export function carrierText(body) {
   const messages = Array.isArray(body?.messages) ? body.messages : [];
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const text = textOf(messages[i].content);
+    const [text] = textOf(messages[i].content).split(PENDING_NOTE_OPENING);
     if (messages[i].role === "user" && text.includes("[MOCK:")) return text;
   }
   return null;

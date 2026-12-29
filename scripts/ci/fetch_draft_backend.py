@@ -44,7 +44,10 @@ installers carry it beside the CUDA one, which a runner without a GPU cannot
 start). It writes `N1_BACKEND_EXE` and `ERUDI_QUALITY_LLAMA_SERVER` (the
 sentinel's server) to `--github-env`, and `before_session=failure` to
 `--github-output` when the fetch failed for the network, `success` otherwise:
-the leg's verdict reads INFRA from it, and only from it. With `--binding`, it
+the leg's verdict reads INFRA from it, and only from it. When the release holds
+no installer for the leg (its build job never got a runner, or failed), it also
+writes `not_run=<why>` there, which the calibration record carries: the leg
+played nothing, and the fold counts no crash. With `--binding`, it
 writes beside the leg's status what that status will have judged: the tag,
 the installer and the sha256 of its bytes, the run (`--run-id`, default
 `GITHUB_RUN_ID`) and its attempt (`--run-attempt`, default
@@ -108,11 +111,17 @@ def _load(name: str):
 release_api = _load("release_api")
 
 
+# What the calibration record says of a leg with no installer to test.
+NOT_RUN = "the release holds no installer for this leg"
+
+
 class Failure(Exception):
-    def __init__(self, cls: str, detail: str):
+    def __init__(self, cls: str, detail: str, absent: bool = False):
         super().__init__(detail)
         self.cls = cls
         self.detail = detail
+        # The release holds no installer for the leg.
+        self.absent = absent
 
 
 def version_of(tag: str) -> str:
@@ -218,6 +227,7 @@ def fetch(api, tag: str, leg: str, source: str, out: Path, sleep=None) -> dict:
                 "defect",
                 f"the release {tag} has no {name} (its build leg did not publish it);"
                 f" its assets: {', '.join(names) or 'none'}",
+                absent=not assets,
             )
         (asset,) = assets
         digest = asset.get("digest")
@@ -235,7 +245,7 @@ def fetch(api, tag: str, leg: str, source: str, out: Path, sleep=None) -> dict:
             "api_digest": digest,
         }
     except Failure as exc:
-        manifest["error"] = {"class": exc.cls, "detail": exc.detail}
+        manifest["error"] = {"class": exc.cls, "detail": exc.detail, "absent": exc.absent}
         if dest is not None and dest.exists():
             dest.unlink()
     except ValueError as exc:  # a tag that is not a release tag
@@ -320,7 +330,9 @@ def extract(asset_dir: Path, leg: str, tag: str, out: Path) -> dict:
     error = manifest.get("error")
     if error:
         cls = error.get("class") if error.get("class") in ("infra", "defect") else "defect"
-        raise Failure(cls, f"the fetch failed: {error.get('detail')}")
+        raise Failure(
+            cls, f"the fetch failed: {error.get('detail')}", absent=error.get("absent") is True
+        )
     name = asset_name(leg, tag)
     if manifest.get("leg") != leg or manifest.get("tag") != tag:
         raise Failure(
@@ -383,12 +395,14 @@ def binding(leg: str, tag: str, found: dict, run_id: str, run_attempt: int) -> d
 
 def cmd_extract(args) -> int:
     before = "success"
+    not_run = ""
     code = DONE
     try:
         found = extract(Path(args.asset_dir), args.leg, args.tag, Path(args.out))
     except Failure as exc:
         code = INFRA if exc.cls == "infra" else DEFECT
         before = "failure" if exc.cls == "infra" else "success"
+        not_run = NOT_RUN if exc.absent else ""
         title = "Frozen backend (infra)" if exc.cls == "infra" else "Frozen backend"
         print(f"::error title={title}::{args.leg}: {exc.detail}")
         summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -412,6 +426,8 @@ def cmd_extract(args) -> int:
     if args.github_output:
         with open(args.github_output, "a", encoding="utf-8") as fh:
             fh.write(f"before_session={before}\n")
+            if not_run:
+                fh.write(f"not_run={not_run}\n")
     return code
 
 

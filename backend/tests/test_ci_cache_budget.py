@@ -19,16 +19,15 @@
 - Every key comes from `scripts/ci/actions_cache.py keys`, so writer and
   readers name the same entry; each cache has one path everywhere (the path
   is part of an entry's version: another path never restores it).
-- `actions-cache-cleanup.yml` deletes a closed pull request's entries: the
-  only `pull_request_target` workflow, with no checkout and nothing from the
-  pull request but its number, passed through `env:` and checked.
+- A closed or merged pull request's entries go with the warmer's purge
+  (`actions: write`, `pull-requests: read` to read the state); no workflow runs
+  on `pull_request_target`.
 - On a push to `main`, frontend-ci does not run and backend-ci runs its
   advisory macOS leg only: the Linux and Windows re-tests of a tree the merge
   queue already tested are gone (`test_ci_merge_queue_legs.py`).
 """
 
 import importlib.util
-import json
 import os
 import re
 import shutil
@@ -45,7 +44,6 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 ACTIONS = WORKFLOWS.parent / "actions"
 WARMER = "cache-warmer.yml"
 CUDA_WRITER = "cuda-compile-cache.yml"
-CLEANUP = "actions-cache-cleanup.yml"
 RELEASE_BUILD = "actions/release-build/action.yml"
 WARMED = ("pip", "npm", "e5_gguf", "llama_server")
 CACHES = (*WARMED, "ccache_cuda")
@@ -276,7 +274,12 @@ def test_the_warmer_jobs_ask_for_what_they_use_only():
     # save goes through the runner's own cache token, not this one.
     assert jobs["plan"]["permissions"] == {"contents": "read", "actions": "read"}
     assert jobs["warm"]["permissions"] == {"contents": "read"}
-    assert jobs["purge"]["permissions"] == {"contents": "read", "actions": "write"}
+    # The purge reads a pull request's state before deleting its entries.
+    assert jobs["purge"]["permissions"] == {
+        "contents": "read",
+        "actions": "write",
+        "pull-requests": "read",
+    }
     for job in jobs.values():
         assert isinstance(job["timeout-minutes"], int)
         for step in job["steps"]:
@@ -689,137 +692,14 @@ def test_no_expression_is_expanded_inside_the_cuda_writers_scripts():
         assert "${{" not in step.get("run", ""), step.get("name")
 
 
-# ------------------------------------------------------------ the cleanup
+# -------------------------------------------------------------- pull requests
 
 
-def test_the_cleanup_runs_when_a_pull_request_closes():
-    workflow = _load(CLEANUP)
-    assert _triggers(workflow) == {"pull_request_target": {"types": ["closed"]}}
-    assert workflow["permissions"] == {}
-    (job,) = workflow["jobs"].values()
-    assert job["permissions"] == {"actions": "write"}
-    assert isinstance(job["timeout-minutes"], int)
-
-
-def test_the_cleanup_runs_no_code_of_the_pull_request():
-    (job,) = _load(CLEANUP)["jobs"].values()
-    for step in job["steps"]:
-        # No action at all, a checkout least of all: only `gh api` calls.
-        assert "uses" not in step, step
-        assert "${{" not in step["run"], step["name"]
-    (step,) = job["steps"]
-    assert step["env"]["PR_NUMBER"] == "${{ github.event.pull_request.number }}"
-    assert "grep -Eq '^[1-9][0-9]{0,9}$'" in step["run"]
-    assert 'ref="refs/pull/$PR_NUMBER/merge"' in step["run"]
-    assert "gh api" in step["run"] and "-X DELETE" in step["run"]
-
-
-# A stand-in for `gh api`: a GET prints the listing through the real `jq`
-# with the step's filter (gh applies `--jq` the same way); a DELETE records
-# the id, answering 404 for an id in $FAKE_GONE.
-FAKE_GH = r"""#!/usr/bin/env bash
-set -euo pipefail
-filter=""
-method=GET
-path=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    api|--paginate) shift ;;
-    -X) method="$2"; shift 2 ;;
-    -f|-F) echo "$2" >> "$FAKE_DIR/fields"; shift 2 ;;
-    --jq) filter="$2"; shift 2 ;;
-    *) path="$1"; shift ;;
-  esac
-done
-if [ "$method" = GET ]; then
-  jq -r "$filter" "$FAKE_DIR/listing.json"
-  exit 0
-fi
-id="${path##*/}"
-echo "$id" >> "$FAKE_DIR/deleted"
-if grep -qx "$id" "$FAKE_DIR/gone" 2>/dev/null; then
-  echo "gh: Not Found (HTTP 404)" >&2
-  exit 1
-fi
-"""
-
-needs_bash_and_jq = pytest.mark.skipif(
-    sys.platform == "win32" or not shutil.which("bash") or not shutil.which("jq"),
-    reason="runs the step under bash with jq",
-)
-
-
-def _run_cleanup(tmp_path, listing, pr="42", gone=()):
-    (step,) = next(iter(_load(CLEANUP)["jobs"].values()))["steps"]
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    gh = bin_dir / "gh"
-    gh.write_text(FAKE_GH, encoding="utf-8")
-    gh.chmod(0o755)
-    (tmp_path / "listing.json").write_text(json.dumps(listing), encoding="utf-8")
-    (tmp_path / "gone").write_text("".join(f"{i}\n" for i in gone), encoding="utf-8")
-    summary = tmp_path / "summary.md"
-    env = {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        "FAKE_DIR": str(tmp_path),
-        "RUNNER_TEMP": str(tmp_path),
-        "GITHUB_STEP_SUMMARY": str(summary),
-        "GH_TOKEN": "t",
-        "REPO": "erudi-app/erudi",
-        "PR_NUMBER": pr,
-    }
-    done = subprocess.run(
-        ["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False
-    )
-    deleted = tmp_path / "deleted"
-    ids = deleted.read_text(encoding="utf-8").split() if deleted.exists() else []
-    return done, ids
-
-
-@needs_bash_and_jq
-def test_a_hostile_key_never_makes_the_cleanup_delete_another_entry(tmp_path):
-    # A pull request's own workflow chooses its keys: one carrying a newline
-    # and a main entry's id must not reach a DELETE, nor the log as a
-    # workflow command.
-    hostile = "x\n999 0 y\n::error::injected"
-    listing = {
-        "total_count": 3,
-        "actions_caches": [
-            {"id": 7, "ref": "refs/pull/42/merge", "key": hostile, "size_in_bytes": 1},
-            {"id": 8, "ref": "refs/pull/42/merge", "key": "pip-a", "size_in_bytes": 1},
-            # Another ref in the answer (the server filter is not trusted).
-            {"id": 999, "ref": "refs/heads/main", "key": "pip-main", "size_in_bytes": 1},
-        ],
-    }
-    done, ids = _run_cleanup(tmp_path, listing)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert ids == ["7", "8"]
-    assert "injected" not in done.stdout and "pip-a" not in done.stdout
-    assert "ref=refs/pull/42/merge" in (tmp_path / "fields").read_text(encoding="utf-8")
-
-
-@needs_bash_and_jq
-def test_an_entry_already_gone_is_not_a_cleanup_failure(tmp_path):
-    listing = {
-        "total_count": 1,
-        "actions_caches": [{"id": 5, "ref": "refs/pull/42/merge", "key": "k", "size_in_bytes": 1}],
-    }
-    done, ids = _run_cleanup(tmp_path, listing, gone=(5,))
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert ids == ["5"]
-
-
-@needs_bash_and_jq
-@pytest.mark.parametrize("pr", ["", "0", "42; rm -rf /", "1e3", "-1"])
-def test_a_pull_request_number_that_is_not_one_deletes_nothing(tmp_path, pr):
-    done, ids = _run_cleanup(tmp_path, {"total_count": 0, "actions_caches": []}, pr=pr)
-    assert done.returncode == 1 and ids == []
-
-
-def test_pull_request_target_is_the_cleanups_alone():
+def test_no_workflow_runs_on_pull_request_target():
+    # GitHub restricts the event on public repositories by default: a run on
+    # it ends in `startup_failure`.
     for name, workflow in _workflows().items():
-        if name != CLEANUP:
-            assert "pull_request_target" not in _triggers(workflow), name
+        assert "pull_request_target" not in _triggers(workflow), name
 
 
 # What a `run:` script must never interpolate: the event payload and the

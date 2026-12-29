@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { HelpCircle, Cpu, AlertTriangle } from "lucide-react";
+import { CircleQuestionMark, Cpu, TriangleExclamationPoint } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import useCloseOnEscape from "./useCloseOnEscape";
 import logoErudi from "../../assets/images/logos/logoerudifinal.png";
@@ -117,7 +117,7 @@ export default function WelcomeModal({ isOpen, onClose, hardwareInfo, loading })
             {/* Left Column - Important Notice */}
             <div className="bg-amber-900/30 border border-amber-600/40 rounded-xl p-4 sm:p-6">
               <div className="flex items-start gap-3 sm:gap-4">
-                <AlertTriangle className="w-8 h-8 text-[#E5D07D] mt-1" />
+                <TriangleExclamationPoint className="w-8 h-8 text-[#E5D07D] mt-1" />
                 <div className="flex-1">
                   <h3 className="text-[#E5D07D] font-semibold text-lg mb-3 flex items-center gap-2">
                     {t("landing:welcome.notice.title")}
@@ -196,7 +196,7 @@ export default function WelcomeModal({ isOpen, onClose, hardwareInfo, loading })
                     {tier && (
                       <div className="bg-[#242424]/60 border border-white/10 rounded-lg p-3 sm:p-4 backdrop-blur-[8px] saturate-[1.1]">
                         <div className="flex items-start gap-3">
-                          <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5 text-orange-300 transition-colors cursor-help mt-0.5" />
+                          <CircleQuestionMark className="w-4 h-4 sm:w-5 sm:h-5 text-orange-300 transition-colors cursor-help mt-0.5" />
                           <div className="flex-1 min-w-0">
                             <h4 className="text-orange-300 font-semibold mb-2">
                               {t(`landing:welcome.recommendation.${tier}.title`)}

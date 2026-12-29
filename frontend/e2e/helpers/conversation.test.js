@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  PENDING_NOTE_OPENING,
   carrierText,
   conversationIdFromUrl,
   plainNumbers,
@@ -120,6 +121,12 @@ describe("carrierText", () => {
 
   it("skips a later user message without a directive", () => {
     const body = { messages: [user("q1 [MOCK:tokens=1]"), user("slipped in")] };
+    expect(carrierText(body)).toBe("q1 [MOCK:tokens=1]");
+  });
+
+  it("skips the directives the note after a slipped message quotes", () => {
+    const noted = `slipped in\n\n${PENDING_NOTE_OPENING} ...\n1. q1 [MOCK:tokens=1]]`;
+    const body = { messages: [user("q1 [MOCK:tokens=1]"), user(noted)] };
     expect(carrierText(body)).toBe("q1 [MOCK:tokens=1]");
   });
 

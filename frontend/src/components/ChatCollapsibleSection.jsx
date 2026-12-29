@@ -6,7 +6,7 @@ import {
   Download,
   RefreshCcw,
   Plus,
-  Edit3,
+  PenLine,
   Search,
   X,
 } from "lucide-react";
@@ -341,7 +341,7 @@ export default function ChatCollapsibleSection({
                 {...rowAction(t("chat:export.action"), () => exportRow(conv.id))}
                 className="w-4 h-4 text-gray-400 hover:text-gray-200 cursor-pointer"
               />
-              <Edit3
+              <PenLine
                 {...rowAction(t("chat:history.renameConversation"), () => {
                   setEditingId(conv.id);
                   setTempName(conv.name === DEFAULT_CONVERSATION_NAME ? "" : conv.name);

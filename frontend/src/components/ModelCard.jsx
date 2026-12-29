@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import GradientBox from "./GradientBox";
 import {
-  AlertTriangle,
+  TriangleExclamationPoint,
   BadgeCheck,
   Download,
   Info,
@@ -11,7 +11,7 @@ import {
   MessageSquare,
   Plus,
   Trash2,
-  Link2,
+  LinkHorizontal,
 } from "lucide-react";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { isKbAssistant, hasMissingWeights } from "../utils/modelWeights";
@@ -241,7 +241,7 @@ function ModelCard({
               data-testid="small-model-note"
               className="flex items-start gap-1.5 pt-1 text-[11px] leading-snug text-gray-400"
             >
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px text-amber-500/80" />
+              <TriangleExclamationPoint className="w-3.5 h-3.5 shrink-0 mt-px text-amber-500/80" />
               <span>
                 {t("models:smallModelNote", { threshold: SMALL_MODEL_PARAM_THRESHOLD_B })}
               </span>
@@ -294,7 +294,7 @@ function ModelCard({
                     onClick={() => setRebindOpen((o) => !o)}
                     title={t("models:card.rebindTitle")}
                   >
-                    <Link2 aria-hidden="true" className="w-3.5 h-3.5" />
+                    <LinkHorizontal aria-hidden="true" className="w-3.5 h-3.5" />
                     {t("models:card.rebind")}
                   </button>
                   {rebindOpen && (

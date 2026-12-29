@@ -27,8 +27,10 @@ name: Cache warmer
 # - `purge`, after the legs (even when none ran): main's superseded entries
 #   (a pip, npm or CUDA compile one once its successor exists: until then it
 #   is the readers' fallback), every merge-queue and tag entry (those runs restore,
-#   so anything there is a leftover) and the keys no workflow reads any more.
-#   A pull request's entries go when it closes (actions-cache-cleanup.yml).
+#   so anything there is a leftover), every entry of a closed or merged pull
+#   request (a merged one's normally go in the run its merge starts, else in the
+#   next one, as a closed one's do) and the keys no workflow
+#   reads any more.
 on:
   push:
     branches: [main]
@@ -300,6 +302,7 @@ jobs:
     permissions:
       contents: read
       actions: write # delete cache entries
+      pull-requests: read # is an entry's pull request closed?
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

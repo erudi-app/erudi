@@ -196,7 +196,9 @@ Directives are found by substring in the carrier's text (the text parts of a
 multimodal message), so a knowledge-base block merged into the message or a
 system prompt folded into it changes nothing. The summary a compaction leaves
 in the history (a `user` message holding `Here is a summary of the
-conversation to date:`) is never a carrier. A request with no carrier gets the
+conversation to date:`) is never a carrier, and the note the backend adds
+after a slipped message (from `[You have not answered my earlier messages
+yet.`), which quotes the turn's messages, is never read. A request with no carrier gets the
 default answer.
 
 Three requests are recognised by their shape and never read for directives:
@@ -516,6 +518,9 @@ Besides:
   `TITLE_MARKERS`, `SUMMARY_SIGNAL`, `SUMMARY_POOL_MARKER`,
   `SUMMARY_MESSAGE_PREFIX` (the tests build the prompts with the backend's
   code);
+* a change to how the note after a slipped message opens
+  (`mid_turn.PENDING_NOTE_OPENING`): the constant of that name here and in
+  `frontend/e2e/helpers/conversation.js` (a test holds both to the backend's);
 * a new import in `mock_server.py` or in the embedding double: nothing to do,
   the smoke build collects it.
 
