@@ -33,13 +33,18 @@ test.describe.configure({ mode: "serial" });
 const launch = readE2eEnvironment(process.env);
 const KEPT = "approvals";
 const INTERRUPTED = "[The answer was interrupted.]";
+const WAITING_FOR_APPROVAL = "[Waiting for the user's approval.]";
 const tokens = (n) => Array.from({ length: n }, (_, i) => `tok${i + 1}`).join(" ");
 
 const card = (page) => page.getByTestId("approval-card");
 const lines = (page) => page.getByTestId("approval-line");
 const conversationOf = (api, id) => api.get(`/conversations/${id}`);
 
-/** The stored rows of `id` once the last one answers `question` and no card waits. */
+/**
+ * The stored rows of `id` once the last one answers `question`: no card waits
+ * and the answer row no longer holds the pending line (a resumed answer is
+ * written when its turn ends, after its card's rows have flipped).
+ */
 async function answered(api, id, question) {
   return pollUntil(
     async () => {
@@ -47,7 +52,9 @@ async function answered(api, id, question) {
       const all = conversation.messages;
       const at = all.findIndex((r) => r.sender === "user" && r.content === question);
       const last = all.at(-1);
-      return at >= 0 && last.sender === "llm" && !conversation.pending_approval ? all : null;
+      const settled =
+        last?.sender === "llm" && !String(last.content ?? "").includes(WAITING_FOR_APPROVAL);
+      return at >= 0 && settled && !conversation.pending_approval ? all : null;
     },
     { timeoutMs: 30_000, what: `the stored answer to ${JSON.stringify(question)}` }
   );

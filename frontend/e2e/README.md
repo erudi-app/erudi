@@ -368,11 +368,17 @@ specs may take, set to twice the slowest run measured on the hosted runners
 slowest), rounded up to the half minute, at least two minutes; a new group
 starts from its run on a development machine and is revisited from its first
 job summaries. Today `fresh-install` and `downloads` come from the hosted
-runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`,
-`relaunch` and `assistants` from a development machine (about 21 s, 95 s, 9 s,
-2.7 s then 4.0 s, and 24 s; `relaunch`'s second launch includes a backend
-restart; `gestures` before `images.spec.js` joined it, which is estimated at
-20 s more), to revisit from their first Windows job summaries. A group of two
+runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`
+and `assistants` from a development machine (about 21 s, 95 s, 9 s and 24 s;
+`gestures` before `images.spec.js` joined it, which is estimated at 20 s
+more), to revisit from their first Windows job summaries. `relaunch` took 2.7 s
+then 4.0 s on a development machine before `approvals.spec.js` joined its first
+launch; with it, that launch is estimated at about 40 s from the per-test times
+of a partial Windows run (13.4 s for the seven tests it ran, the approval spec's
+first two at 2.2 s and 4.8 s; about 5 s for each of the five approval tests it
+did not run), so twice it stays under the 150 s that its longest test sets
+(below); its second launch includes a backend restart. Both are to read again
+from its first complete Windows job summary. A group of two
 launches has a budget per launch, measured on its slower launch. A budget also
 covers the group's longest test: Playwright's global timeout (the budget less
 30 s) is at least that test's own `test.setTimeout`, sized to its inner waits
