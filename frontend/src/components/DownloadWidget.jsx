@@ -1,7 +1,15 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { motion, useReducedMotion } from "framer-motion";
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Download, Loader2, X } from "lucide-react";
+import {
+  TriangleExclamationPoint,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  LoaderCircle,
+  X,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { formatFileSize, formatGigabytes, formatPercent } from "../i18n/format";
 import { BYTES_PER_GB } from "../utils/hardwareFit";
@@ -159,13 +167,13 @@ function PhaseGlyph({ phase, fraction, color, chipClass }) {
   }
   let icon;
   if (phase === "queued" || phase === "finalizing") {
-    icon = <Loader2 className="h-4 w-4 motion-safe:animate-spin" />;
+    icon = <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" />;
   } else if (phase === "completed") {
     icon = <Check className="h-4 w-4" />;
   } else if (phase === "cancelled") {
     icon = <X className="h-4 w-4" />;
   } else {
-    icon = <AlertTriangle className="h-4 w-4" />;
+    icon = <TriangleExclamationPoint className="h-4 w-4" />;
   }
   return (
     <div

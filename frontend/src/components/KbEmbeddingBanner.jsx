@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Database, Loader2, AlertTriangle } from "lucide-react";
+import { Database, LoaderCircle, TriangleExclamationPoint } from "lucide-react";
 import apiClient from "../services/api/client";
 import { GATE, gateStateFromStatus, shouldPoll } from "../utils/embeddingGate";
 import { createLogger } from "../utils/logger";
@@ -90,7 +90,7 @@ export default function KbEmbeddingBanner({ active }) {
         role="status"
         className="mb-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs"
       >
-        <Loader2 className="w-4 h-4 flex-shrink-0 animate-spin" />
+        <LoaderCircle className="w-4 h-4 flex-shrink-0 animate-spin" />
         <span>{t("downloads:embeddingGate.bannerDownloading")}</span>
       </div>
     );
@@ -104,7 +104,7 @@ export default function KbEmbeddingBanner({ active }) {
     >
       <span className="flex items-center gap-2">
         {isError ? (
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <TriangleExclamationPoint className="w-4 h-4 flex-shrink-0" />
         ) : (
           <Database className="w-4 h-4 flex-shrink-0" />
         )}

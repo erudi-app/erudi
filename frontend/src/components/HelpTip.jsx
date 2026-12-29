@@ -1,7 +1,7 @@
 import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
-import { HelpCircle } from "lucide-react";
+import { CircleQuestionMark } from "lucide-react";
 import { placeTooltip, TOOLTIP_MARGIN } from "../utils/tooltipPlacement";
 
 // The help text's width when the popup leaves room for it, in px.
@@ -96,7 +96,7 @@ export default function HelpTip({ label, text }) {
         onKeyDown={handleKeyDown}
         className="inline-flex align-middle rounded-full text-gray-400 hover:text-emerald-400 focus:text-emerald-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 transition-colors cursor-help"
       >
-        <HelpCircle className="w-4 h-4" aria-hidden />
+        <CircleQuestionMark className="w-4 h-4" aria-hidden />
       </button>
       {createPortal(
         <div

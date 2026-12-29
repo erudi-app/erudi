@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
-import { Upload, File, X, Plus, Folder, FolderPlus, AlertTriangle } from "lucide-react";
+import { Upload, File, X, Plus, Folder, FolderPlus, TriangleExclamationPoint } from "lucide-react";
 import GradientBox from "./GradientBox";
 import { createLogger } from "../utils/logger";
 import { isSupportedKbFile, KB_ACCEPT_ATTR } from "../utils/kbFormats";
@@ -455,7 +455,7 @@ export default function DragDropArea({ onFilesAdded }) {
           data-testid="kb-file-notice"
           className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[92%] flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 text-xs"
         >
-          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <TriangleExclamationPoint className="w-4 h-4 flex-shrink-0" />
           <span className="truncate">{noticeParts.join(" · ")}</span>
         </div>
       )}

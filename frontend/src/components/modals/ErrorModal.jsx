@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, AlertTriangle } from "lucide-react";
+import { X, TriangleExclamationPoint } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import useCloseOnEscape from "./useCloseOnEscape";
 
@@ -56,7 +56,7 @@ export default function ErrorModal({ errorMessage, onClose }) {
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-lg bg-red-500/20 flex items-center justify-center">
-                      <AlertTriangle className="w-4 h-4 text-red-400" />
+                      <TriangleExclamationPoint className="w-4 h-4 text-red-400" />
                     </div>
                     <h2 className="text-xl font-semibold tracking-tight text-[#F2F7F4]">
                       {t("common:status.error")}

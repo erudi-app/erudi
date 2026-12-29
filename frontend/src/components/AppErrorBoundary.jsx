@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { AlertTriangle, RotateCcw } from "lucide-react";
+import { TriangleExclamationPoint, RotateCcw } from "lucide-react";
 import { withTranslation } from "react-i18next";
 
 import ReportProblem from "./ReportProblem";
@@ -74,7 +74,7 @@ class AppErrorBoundary extends React.Component {
         <div className="w-full max-w-2xl space-y-6 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-8">
           <div className="flex items-start gap-3.5">
             <div className="mt-0.5 rounded-xl border border-[var(--line)] bg-[var(--surface-2)] p-2.5">
-              <AlertTriangle className="w-5 h-5 text-[var(--fit-poor,#f87171)]" />
+              <TriangleExclamationPoint className="w-5 h-5 text-[var(--fit-poor,#f87171)]" />
             </div>
             <div>
               <h1 className="text-[17px] font-semibold text-[var(--ink)] tracking-tight">

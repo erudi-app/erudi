@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { HelpCircle } from "lucide-react";
+import { CircleQuestionMark } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { inferenceTierLabel } from "../utils/inferenceTier";
 import { formatList, formatNumber } from "../i18n/format";
@@ -91,7 +91,7 @@ export default function KnowledgeBasePage() {
     if (status === "fetching") {
       return {
         type: "icon",
-        value: <HelpCircle className="w-3 h-3 sm:w-4 sm:h-4 text-gray-400" />,
+        value: <CircleQuestionMark className="w-3 h-3 sm:w-4 sm:h-4 text-gray-400" />,
       };
     }
 

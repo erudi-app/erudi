@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, HelpCircle, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, CircleQuestionMark, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import Tooltip from "./Tooltip";
 import { formatNumber } from "../i18n/format";
@@ -23,7 +23,7 @@ function TooltipIcon({ id, side = "right", isXs, isSm }) {
   const iconSize = isXs ? "w-3 h-3" : isSm ? "w-3.5 h-3.5" : "w-4 h-4";
   return (
     <Tooltip content={text} side={side} width={widthClass}>
-      <HelpCircle
+      <CircleQuestionMark
         className={`${iconSize} text-gray-400 hover:text-emerald-400 transition-colors cursor-help`}
       />
     </Tooltip>

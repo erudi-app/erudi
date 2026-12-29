@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertTriangle } from "lucide-react";
+import { TriangleExclamationPoint } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { apiClient } from "../../services/api/client";
 import ReportProblem from "../ReportProblem";
@@ -165,7 +165,7 @@ export default function EngineFailureModal({ notice, onDismiss }) {
                   <>
                     <div className="flex items-start gap-3 mb-4">
                       <div className="w-8 h-8 shrink-0 rounded-lg bg-amber-500/20 flex items-center justify-center">
-                        <AlertTriangle className="w-4 h-4 text-amber-400" />
+                        <TriangleExclamationPoint className="w-4 h-4 text-amber-400" />
                       </div>
                       <h2 className="text-xl font-semibold tracking-tight text-[#F2F7F4]">
                         {described.title}
