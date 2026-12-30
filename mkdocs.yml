@@ -66,6 +66,7 @@ nav:
       - Contracts and registries: dev/contracts.md
       - Chat capabilities: dev/chat-capabilities.md
       - Release QA checklist: dev/release-qa-checklist.md
+      - Catalog publication: dev/catalog-publication.md
       - RAG quality evaluation: dev/rag-quality-eval.md
       - Quality gates: dev/quality-gates.md
   - API reference:

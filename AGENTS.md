@@ -292,6 +292,21 @@ on a real model, and its N1 legs run small real models on the CPU engine and the
 MLX engine, from the sources or, after a release run, on the frozen backend of
 the draft's installers.
 
+Not a gate either: **`catalog-publish.yml`** (weekly and on dispatch, `main`
+only) builds the model catalog of both formats on Linux
+(`src/database/catalog_snapshot.py --format mlx|gguf`), holds its ranking to the
+last published one, and publishes it signed (Ed25519) on the fixed prerelease
+`catalog`, which must never become the repository's latest release: the app's
+updater reads that one. The private key is a secret of the environment
+`catalog-publish`, read by one step of the `sign` job, which runs only the
+runner's `openssl`; `publish` is the only job that may write. The public keys and
+the one verifier are `src/core/catalog_trust.py` (`cryptography` and the standard
+library only); a catalog is never read another way. The bundled
+`catalog_snapshot_*.json` are refreshed from it by the maintainer
+(`scripts/dev/pull_catalog.py`, release checklist), never by a bot. See
+`docs/dev/catalog-publication.md`; `backend/tests/test_catalog_workflow.py`,
+`test_catalog_release.py` and `test_catalog_trust.py` hold it.
+
 Not a gate either, and it must never become a required check:
 **`quality.yml`**, the tests on real models and against the real Hub. Its
 `hf-mock-contract` job holds the Hugging Face mock of the end-to-end suite to

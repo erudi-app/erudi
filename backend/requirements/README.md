@@ -26,7 +26,7 @@ requirements/
 │                             #   and of each build entrypoint on its own (lock/win-e5-gguf.txt, …)
 ├── meta/
 │   ├── base.txt              # shared core: FastAPI, SQLAlchemy, pgserver,
-│   │                         #   langchain, jinja2, tokenizers, Pillow
+│   │                         #   langchain, jinja2, tokenizers, Pillow, cryptography
 │   ├── build.txt             # the build tool (PyInstaller); in no entrypoint, locked with each prod one
 │   ├── dev.txt               # pytest / ruff (linter + formatter) / mkdocs, transformers
 │   │                         #   (the suite's reference tokenizers, on every OS)
@@ -128,6 +128,11 @@ freely, within the locked versions of what they share with it.
   imports it and, on macOS, transformers' `apply_chat_template` needs it, but
   transformers does not declare it. A dev venv gets it through mkdocs anyway,
   so only the prod lock shows its absence.
+- **cryptography is declared** in `base.txt`: `src/core/catalog_trust.py` verifies
+  the published catalog's Ed25519 signature with it (`docs/dev/catalog-publication.md`),
+  and the publication's jobs install it, with cffi and pycparser, from the Linux
+  lock. It is a native wheel: bump it to a version published weeks before, never
+  the day's.
 - Fine-tuning deps (peft/accelerate/datasets/bitsandbytes) were removed — the
   feature is unimplemented dead code (see the fine-tuning cleanup issue).
 
