@@ -10,6 +10,7 @@ import RecommendationCarousel from "../components/RecommendationCarousel";
 import ModelInfoModal from "../components/modals/ModelInfoModal";
 import DeleteModelModal from "../components/modals/DeleteModelModal";
 import MessageModal from "../components/modals/MessageModal";
+import UpdateModelModal from "../components/modals/UpdateModelModal";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { RefreshCcw } from "lucide-react";
 import { API_BASE_URL } from "../config/api";
@@ -25,9 +26,12 @@ import {
   runnableFirst,
 } from "../utils/modelsPage";
 import { useCatalogUpdate } from "../shared/hooks/useCatalogUpdate";
+import useModelUpdateQuestion from "../shared/hooks/useModelUpdateQuestion";
+import { isUpdateOver, updateRefusalMessage } from "../utils/modelUpdate";
+import { responseError } from "../utils/apiErrors";
 import { paramCountLabel } from "../utils/paramCount";
 import { isKbAssistant, hasMissingWeights, findBaseModelName } from "../utils/modelWeights";
-import { fetchDeleteDependents, parseConflictDependents } from "../utils/deleteGuard";
+import { fetchDeleteDependents, readDeleteConflict } from "../utils/deleteGuard";
 
 /** A list the page could not read, in its place, with the way to ask again. */
 function FailedRead({ message, onTryAgain }) {
@@ -55,7 +59,7 @@ export default function LandingPage() {
   const log = createLogger("LandingPage");
   const { t } = useTranslation();
 
-  const { open, completionCount } = useDownloadModal();
+  const { open, completionCount, isDownloading, updates = [] } = useDownloadModal();
   const navigate = useNavigate();
   const [hardwareInfo, setHardwareInfo] = useState(null);
   const [machineDetail, setMachineDetail] = useState(null);
@@ -370,6 +374,16 @@ export default function LandingPage() {
     }
   };
 
+  // A refused update: the row that offered it is out of date.
+  const updateQuestion = useModelUpdateQuestion({
+    onRefused: (sentence) => {
+      setErrorMessage(sentence);
+      reloadLocalModels();
+    },
+  });
+  const updateOf = (model) =>
+    updates.find(({ oldId, stage }) => oldId === model.id && !(stage && isUpdateOver(stage)));
+
   const handleInfo = (model) => setSelectedModelInfo(model);
   const handleChat = (model) => navigate(homeWithModelPath(model.name));
   const handleKnowledgeBase = (model) => navigate(knowledgeBaseWithModelPath(model.name));
@@ -408,9 +422,14 @@ export default function LandingPage() {
         // Safety net: the pre-check missed dependents (raced or failed). The
         // 409 payload carries the same dependents shape — reopen the dialog
         // with it instead of surfacing an error.
-        const detail = await parseConflictDependents(response);
-        if (detail) {
+        const detail = await readDeleteConflict(response);
+        if (detail?.assistants?.length > 0) {
           setDeleteConfirmation({ show: true, model: modelToDelete, dependents: detail });
+          return;
+        }
+        const updating = updateRefusalMessage(detail, modelToDelete.name);
+        if (updating) {
+          setErrorMessage(updating);
           return;
         }
         throw new Error(`Failed to delete model: ${response.status}`);
@@ -435,7 +454,13 @@ export default function LandingPage() {
         body: JSON.stringify({ new_base_llm_id: target.id }),
       });
       if (!response.ok) {
-        throw new Error(`Failed to rebind assistant: ${response.status}`);
+        const refused = await responseError(response);
+        const updating = updateRefusalMessage(refused.payload, target.name);
+        if (updating) {
+          setErrorMessage(updating);
+          return;
+        }
+        throw refused;
       }
       setSuccessMessage(
         t("landing:messages.assistantRebound", { assistant: assistant.name, target: target.name })
@@ -515,6 +540,10 @@ export default function LandingPage() {
                         isKbAssistant(model) ? findBaseModelName(model, localModels) : null
                       }
                       rebindTargets={rebindTargets}
+                      updating={updateOf(model)}
+                      asking={updateQuestion.asking}
+                      downloadRunning={isDownloading}
+                      onUpdate={updateQuestion.ask}
                       onRebind={handleRebind}
                     />
                   ))}
@@ -560,6 +589,13 @@ export default function LandingPage() {
         onDownload={handleDownload}
         installed={!!selectedModelInfo && isInstalled(selectedModelInfo)}
       />
+      {updateQuestion.question && (
+        <UpdateModelModal
+          {...updateQuestion.question}
+          onConfirm={updateQuestion.confirm}
+          onCancel={updateQuestion.dismiss}
+        />
+      )}
       <DeleteModelModal
         isOpen={deleteConfirmation.show}
         model={deleteConfirmation.model}

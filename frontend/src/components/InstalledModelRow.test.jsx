@@ -27,6 +27,7 @@ const targets = [
 
 const setup = (model = local, props = {}) => {
   const handlers = {
+    onUpdate: vi.fn(),
     onRebind: vi.fn(),
     onKnowledgeBase: vi.fn(),
     onChat: vi.fn(),
@@ -119,7 +120,7 @@ describe("InstalledModelRow update state", () => {
     ...local,
     update: { state: "available", target: { name: "Gemma 4 12B", ...target } },
   });
-  const state = () => screen.getByTestId("installed-model-state").textContent;
+  const state = () => screen.getByTestId("installed-model-state").querySelector("p").textContent;
 
   it.each([
     [

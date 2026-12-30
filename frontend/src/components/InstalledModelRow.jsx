@@ -8,13 +8,15 @@ import {
   Check,
   Info,
   LinkHorizontal,
+  LoaderCircle,
   MessageSquare,
   Trash2,
   TriangleExclamationPoint,
 } from "lucide-react";
 import GradientBox from "./GradientBox";
-import { formatGigabytes } from "../i18n/format";
+import { formatGigabytes, formatPercent } from "../i18n/format";
 import { BYTES_PER_GB } from "../utils/hardwareFit";
+import { UPDATE_STAGE } from "../utils/modelUpdate";
 import { isKbAssistant, hasMissingWeights } from "../utils/modelWeights";
 import { isTestedModel } from "../utils/testedModels";
 import { isVerySmallModel, SMALL_MODEL_PARAM_THRESHOLD_B } from "../utils/modelCapabilities";
@@ -35,7 +37,7 @@ function NewerVersion({ target }) {
   else if (date) key = "models:update.availableDate";
   else if (size) key = "models:update.availableSize";
   return (
-    <p className="min-w-0 text-xs leading-relaxed text-[var(--ink-dim)]">
+    <p className="min-w-0 flex-1 text-xs leading-relaxed text-[var(--ink-dim)]">
       <ArrowUpRight aria-hidden className="inline w-3.5 h-3.5 mr-1.5 align-[-2px]" />
       <Trans
         i18nKey={key}
@@ -51,6 +53,41 @@ NewerVersion.propTypes = {
     name: PropTypes.string.isRequired,
     release_date: PropTypes.string,
     artifact_size_bytes: PropTypes.number,
+  }).isRequired,
+};
+
+/** Which step the update of the row's model is at. */
+function Updating({ update }) {
+  const { t } = useTranslation();
+  const { stage, progress, moves, oldName } = update;
+  let text = t("models:update.starting");
+  if (stage === UPDATE_STAGE.DOWNLOADING) {
+    text = t("models:update.progress", {
+      percent: formatPercent(progress, { maximumFractionDigits: 0 }),
+    });
+  } else if (stage === UPDATE_STAGE.MOVING) {
+    text = t(moves ? "models:update.moving" : "models:update.finishing");
+  } else if (stage === UPDATE_STAGE.DELETING) {
+    text = t("models:update.deleting", { name: oldName });
+  }
+  // No live region here: the download widget already tells the steps.
+  return (
+    <p data-testid="installed-model-updating" className="text-xs text-emerald-300">
+      <LoaderCircle
+        aria-hidden
+        className="inline w-3.5 h-3.5 mr-1.5 align-[-2px] motion-safe:animate-spin"
+      />
+      {text}
+    </p>
+  );
+}
+
+Updating.propTypes = {
+  update: PropTypes.shape({
+    stage: PropTypes.string,
+    progress: PropTypes.number,
+    moves: PropTypes.bool,
+    oldName: PropTypes.string,
   }).isRequired,
 };
 
@@ -149,11 +186,20 @@ RebindPicker.propTypes = {
  * size and a date. When those weights are gone (#225), Chat is blocked, since
  * it can only fail, and the middle column offers the installed base models it
  * can be re-bound to (`rebindTargets`).
+ *
+ * A model with a newer release has the Update button (`onUpdate`), which waits,
+ * and says why, while another model downloads (`downloadRunning`). While its
+ * own update runs (`updating`, of the download context's `updates`), the row
+ * says which step it is at instead.
  */
 export default function InstalledModelRow({
   model,
   baseModelName = null,
   rebindTargets,
+  updating = null,
+  asking = false,
+  downloadRunning = false,
+  onUpdate,
   onRebind,
   onKnowledgeBase,
   onChat,
@@ -163,15 +209,42 @@ export default function InstalledModelRow({
   const { t } = useTranslation();
   // A detail the page could not read is its word for it in the interface language.
   const isKnown = (value) => Boolean(value) && value !== t("common:status.unknown");
+  const waitId = useId();
   const isAssistant = isKbAssistant(model);
   const weightsMissing = hasMissingWeights(model);
   const published = publishedLabel(model.publishedAt);
+  // Every row has the same buttons: each says which model it acts on.
+  const actionOn = (action) => t("models:card.actionOn", { action, name: model.name });
 
   let state = null;
-  if (isAssistant && weightsMissing) {
+  if (updating) {
+    state = <Updating update={updating} />;
+  } else if (isAssistant && weightsMissing) {
     state = <RebindPicker assistant={model} targets={rebindTargets} onRebind={onRebind} />;
   } else if (model.update?.state === "available") {
-    state = <NewerVersion target={model.update.target} />;
+    state = (
+      <div>
+        <div className="flex items-center gap-4">
+          <NewerVersion target={model.update.target} />
+          <button
+            type="button"
+            data-testid="installed-model-update"
+            className={`shrink-0 rounded-lg px-4 py-2 text-sm font-medium bg-[var(--fit-good)] text-[#07241d] hover:brightness-110 transition disabled:opacity-40 disabled:cursor-not-allowed ${FOCUS_RING}`}
+            onClick={() => onUpdate(model)}
+            disabled={downloadRunning || asking}
+            aria-label={actionOn(t("models:update.action"))}
+            aria-describedby={downloadRunning ? waitId : undefined}
+          >
+            {t("models:update.action")}
+          </button>
+        </div>
+        {downloadRunning && (
+          <p id={waitId} className="mt-1 text-[11px] leading-snug text-[var(--ink-faint)]">
+            {t("models:update.waitForDownload")}
+          </p>
+        )}
+      </div>
+    );
   } else if (model.update?.state === "up_to_date") {
     state = (
       <p className="text-xs text-[var(--ink-faint)]">
@@ -183,8 +256,6 @@ export default function InstalledModelRow({
     state = <p className="text-xs text-[var(--ink-faint)]">{t("models:update.noFit")}</p>;
   }
 
-  // Every row has the same buttons: each says which model it acts on.
-  const actionOn = (action) => t("models:card.actionOn", { action, name: model.name });
   const chatLabel = weightsMissing ? t("models:card.chatBlocked") : t("common:nav.chat");
   const layout = state ? "installed-row installed-row--state" : "installed-row";
 
@@ -323,6 +394,10 @@ InstalledModelRow.propTypes = {
   }).isRequired,
   baseModelName: PropTypes.string,
   rebindTargets: PropTypes.array.isRequired,
+  updating: PropTypes.object,
+  asking: PropTypes.bool,
+  downloadRunning: PropTypes.bool,
+  onUpdate: PropTypes.func.isRequired,
   onRebind: PropTypes.func.isRequired,
   onKnowledgeBase: PropTypes.func.isRequired,
   onChat: PropTypes.func.isRequired,
