@@ -138,10 +138,13 @@ def base_key(base_id: str) -> str:
     return normalize(slug or owner, owner)
 
 
-# Quant preference for picking among several EXACT matches (MLX mostly; for GGUF
-# the single best .gguf file is chosen later by pick_best_gguf, so repo choice
-# falls back to download count, among the repos that ship a loadable file).
-_QUANT_PREF = ("-4bit", "4bit", "-8bit", "8bit", "-6bit", "mxfp4", "bf16", "fp16")
+# Quant preference for picking among several EXACT matches, read in the tokens of
+# the repo's name (MLX mostly; for GGUF the single best .gguf file is chosen later
+# by pick_best_gguf, so repo choice falls back to download count, among the repos
+# that ship a loadable file). A name with none of them comes last: most often the
+# original weights in the engine's format.
+_QUANT_PREF = ({"4bit", "4bits", "q4"}, {"8bit", "8bits", "q8"}, {"6bit", "q6"}, {"mxfp4"})
+_UNCOMPRESSED = {"bf16", "fp16", "16bit"}
 
 # Quanters we trust to faithfully repackage a base model. Preferred over random
 # uploaders when several exact-format quants of the same base exist, so a base's
@@ -151,11 +154,11 @@ TRUSTED_QUANTERS: frozenset = frozenset({"mlx-community", "lmstudio-community"})
 
 
 def _quant_rank(repo_id: str) -> int:
-    low = repo_id.lower()
-    for i, marker in enumerate(_QUANT_PREF):
-        if marker in low:
+    tokens = set(re.split(r"[-_.]", repo_id.split("/")[-1].lower()))
+    for i, markers in enumerate((*_QUANT_PREF, _UNCOMPRESSED)):
+        if tokens & markers:
             return i
-    return len(_QUANT_PREF)
+    return len(_QUANT_PREF) + 1
 
 
 def _trust_rank(repo_id: str, base_owner: str = "") -> int:
@@ -195,9 +198,13 @@ def resolve_quant(
     Searches ``list_models(filter=format_tag, search=<slug>)`` and keeps only
     candidates whose normalized name EQUALS the base key and that are NOT gated
     (see :func:`is_gated` — the app has no token, a gated quant is un-downloadable
-    however official it is). Among those, prefers a trusted source (official org >
-    mlx-community/lmstudio-community > anyone), then the canonical 4-bit quant,
-    breaking ties by download count (#122). No public exact match → None: a base
+    however official it is). Among those, a vetted source (the official org,
+    mlx-community, lmstudio-community) always comes before anyone else (#122).
+    For MLX, where a repo is one quant, the canonical 4-bit one then comes first,
+    whichever vetted source publishes it: an official uncompressed build weighs
+    four times more, and would be judged too big for most computers. Then the
+    official org, then the download count. For GGUF, where a repo holds several
+    quants, the official org comes first. No public exact match → None: a base
     whose only quant is gated simply is not listed.
 
     For ``format_tag == "gguf"`` the ranked candidates are then walked in that
@@ -236,15 +243,14 @@ def resolve_quant(
         )
     if not exact:
         return None
+
+    def rank(m) -> tuple:
+        trust, quant = _trust_rank(m.id, owner), _quant_rank(m.id)
+        source = (trust == 2, quant, trust) if format_tag == "mlx" else (trust, quant)
+        return (*source, -(getattr(m, "downloads", 0) or 0))
+
     # sorted() is stable, so its head is the element min() would pick.
-    ranked = sorted(
-        exact,
-        key=lambda m: (
-            _trust_rank(m.id, owner),
-            _quant_rank(m.id),
-            -(getattr(m, "downloads", 0) or 0),
-        ),
-    )
+    ranked = sorted(exact, key=rank)
     if format_tag != "gguf":
         return ranked[0].id
     for m in ranked:
