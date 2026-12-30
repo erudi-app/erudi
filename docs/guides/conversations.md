@@ -253,7 +253,8 @@ Two values still matter at the edges:
 files, so nothing is uploaded. Each path is read through the same `DocumentReader` the Knowledge
 Base uses (`.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt`, `.md`), and a path that names a directory is
 walked - the folder itself and one level below it, hidden entries skipped - for those extensions.
-Up to 50 files are read per question.
+Up to 50 files are read per question. Each file is first copied into the conversation's own
+folder, and read there.
 
 The extracted text is injected into the user turn ahead of the question, one delimited block per
 file:
@@ -280,6 +281,44 @@ message can still not fit; the turn is then refused with the "this message alone
 [When the prompt no longer fits](#when-the-prompt-no-longer-fits-the-context-window)), never
 "this conversation".
 
+On a turn that carries the [shell](shell.md), a block cut short also says how long the file is and
+the command that reads on, from the page (a PDF) or the line where it stopped, and the block of a
+type the reader does not know says where the file is, for `cat`:
+
+```
+[truncated: file too large to include fully]
+[41 pages in all. Read on with bash: doc "/erudi/attachments/report.pdf" 12-]
+[End of attached file]
+```
+
+#### The copy a conversation keeps
+
+Every document and image a message carries is copied into
+`<home>/conversations/<workdir_id>/attachments` (`src/domains/conversations/attachments.py`) when
+the message is sent, slipped into an answer, edited, or regenerated if it had no copy yet. The
+message names its copy: the markers and the record below hold the copy's path, so a file you move,
+change or delete afterwards takes nothing away from the conversation, on the screen, for a
+regenerate or for the agent. A queued message is copied when it is sent.
+
+- **How.** A clone on APFS, else a copy; never a hard link, which would follow your later edits. It
+  is read-only. An image is written from the bytes the model is sent.
+- **Pasted images** are one file: once the message is written, the one in `pasted-images/` goes,
+  unless another message or a queued one still names it.
+- **Bounds.** 200 MB a file, 1 GB a conversation, and 1 GB must stay free on the disk. Past one of them,
+  or when the disk refuses, the question goes on from the original, whose path the message then
+  keeps, and the notice `attachments_not_kept` says it.
+- **Names.** The original's, composed (NFC), without control characters nor the ones Windows or a
+  quoted word of the shell mind (replaced by `_`), 100 characters at most. The same file sent again is the
+  copy already there; another content under the same name gets a number (`report-2.pdf`).
+- **When it goes.** With the conversation. And when a turn starts, a copy no message or queued
+  message names any more is deleted before the agent runs: the one of a message taken back or edited out. Not
+  at the take-back itself, since the composer gets the message with its copies and may send it again.
+
+When a summary absorbs the messages that carried them, the names of the conversation's attachments (20 at most,
+then their count) are written after it, in the thread's summary message, with their folder: the
+model knows they are still there. They are not part of the summary the interface shows, and the next
+summary does not read them: it gets the ones of its own time.
+
 A file that cannot be read never fails the turn: its block says so in the model's view, and the
 answer opens with an italic notice naming the file and why - unsupported type, missing file, no
 extractable text (Erudi bundles no OCR tier, so images and scanned PDFs land here), or an extractor
@@ -294,6 +333,7 @@ Each notice (`src/agents/answer_notices.py`) is one `answer` event carrying
 | `images_ignored` | — | The turn carries images and the model is not positively vision-capable |
 | `attachments_unreadable` | `files`: `[{"name", "reason"}]`, `reason` a key of `attachment_utils.REASON_TEXT`: `missing`, `unsupported`, `pending_vision`, `empty`, `unreadable`, `failed`, `empty_folder`, `too_many` (no `name`, with `limit`, the file cap); optional `more` | Files the reader could not turn into text |
 | `attachments_truncated` | `files`: the names; optional `more` | Files shortened to fit the budget |
+| `attachments_not_kept` | `files`: the names; optional `more` | Files and images the conversation keeps no copy of |
 
 `files` names at most the first 20 files (`NOTICE_FILES_SHOWN`); `more` counts the others, said
 "and 3 more". The model never sees a notice: it is added to the answer the database stores, not to
@@ -341,8 +381,8 @@ GIF, BMP), the file is opened once (without following a symlink, where the syste
 that handle must be a regular file of at most 20 MB, the composer's own limit
 (`frontend/src/utils/imageLimits.js`), whose first bytes are one of those formats' signatures; the
 MIME type is taken from those bytes. Pasting writes only those five formats. A refused file shows "Image not shown" with the reason where the
-image was; a file that is gone shows the plain image placeholder. Pasted images are written to
-`pasted-images/` in the data folder, and deleted with their conversation (see [Delete](#delete));
+image was; a file that is gone shows the plain image placeholder. A pasted image is written to
+`pasted-images/` in the data folder until its message is sent, then kept with the conversation;
 an image pasted before pasted images moved into the data folder stays where it is.
 
 #### What the model reads of an image
@@ -363,8 +403,8 @@ The model never reads the image the thread shows. Every image a turn sends goes 
   phones write) sends its first picture as a JPEG.
 
 The copy is made from the original every time the image is sent, and never written anywhere: the
-thread, a reload and the composer show the original file, a pasted image's file (written by
-Electron) and a picked one stay byte for byte as they were, and an image is never reduced twice. The
+thread, a reload and the composer show the image as it was sent ([the copy the conversation
+keeps](#the-copy-a-conversation-keeps)), a picked file stays byte for byte as it was, and an image is never reduced twice. The
 copy is deterministic (one resampling filter, Lanczos, and fixed encoder settings): the same original
 gives the same bytes each time, so a regenerate or a message taken back and sent again sends what the
 first send sent, and llama.cpp's image cache, keyed on those bytes, still holds. To make the copy the
@@ -1482,10 +1522,11 @@ that it is read against the conversation as it is left.
 - **Title.** When the message was the first of the conversation, the backend puts the default name
   back (`title_reset`); the next first message is titled again, and the sidebar shows the default
   name after the refresh the take-back triggers.
-- **Pasted images.** The backend deletes the files of the images pasted into the taken-back message
-  (never the ones picked from disk). When it removed the exchange, those images come back with no
-  path and the composer saves them again from their bytes, so sending them again shows them in the
-  thread and after a reload. Images of the queued messages were not touched and keep their paths.
+- **Images and documents.** They come back into the composer with the message, and can be sent
+  again even when the originals are gone: [the conversation's copies](#the-copy-a-conversation-keeps)
+  stay until its next turn starts. The file of an image pasted into the taken-back message is gone
+  once its copy is made, so when the exchange is removed the image comes back with no path and the
+  composer saves it again from its bytes. Images of the queued messages were not touched and keep their paths.
 - **Failure.** A refusal (409) or a lost connection never loses the text: the content still goes
   back into the composer and a notice says that the take-back could not be confirmed (the earlier
   copy may remain in the thread).
@@ -2370,8 +2411,10 @@ Then, by the turn's identity, never by position:
   never reached the table — takes the default name back (`New Conversation`, translated by the
   interface), and `title_reset` is true; the next first message titles it again. A title still
   being generated for the emptied conversation is not saved when it ends.
-- **Pasted images** referenced by the removed question are deleted, under the rule of
-  [Delete](#delete): a picked file, or an image another message still shows, never.
+- **Its attachments**: [the conversation's copies](#the-copy-a-conversation-keeps) of what the
+  removed question carried stay until the next turn starts, for the composer to send again. A
+  pasted image it names in `pasted-images/` (a message put back from the queue) is deleted under
+  the rule of [Delete](#delete).
 - **The prefix cache** (Apple Silicon), when it holds this conversation, is marked stale
   (`forget_prefix`): the next claim resets it under the generation lock. llama.cpp reuses the
   longest common prefix of its slot by itself and needs nothing.
@@ -2663,7 +2706,7 @@ curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182
 
 Permanent. The app's row under Recents aborts the answer the conversation is streaming before it sends
 the DELETE, and sends no second DELETE of a conversation while the first is on its way. It removes, in order, the conversation's row, its messages and its queued messages (they cascade), its
-checkpointer thread, its pasted images (those of its queued messages included), and last its work folder in the agent's home when the agent wrote one: to the Trash, or deleted for good for an ephemeral conversation; one that cannot be disposed of is left to the next start's sweep, with one WARNING ([The agent's shell](shell.md)). It first waits for a turn, a title or a manual
+checkpointer thread, its pasted images (those of its queued messages included), and last its work folder in the agent's home when there is one, the copies of its attachments included: to the Trash, or deleted for good for an ephemeral conversation; one that cannot be disposed of is left to the next start's sweep, with one WARNING ([The agent's shell](shell.md)). It first waits for a turn, a title or a manual
 compaction still writing to the conversation (see [Ephemeral
 conversations](#ephemeral-conversations)), so a delete sent during an answer returns once that
 answer has ended.

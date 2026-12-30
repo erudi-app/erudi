@@ -753,8 +753,10 @@ applied by `ChildE5Embeddings`; skipping them silently degrades retrieval.
 
 `DocumentReader` has a second caller: `backend/src/utils/attachment_utils.py`, which turns the
 documents and folders attached to a single question into delimited text blocks for
-that turn. It stops at the reader — no chunking, no embedding, no storage — so the app keeps exactly
-one document parser.
+that turn. It stops at the reader — no chunking, no embedding — so the app keeps exactly
+one document parser. The files are read from the copies the conversation keeps
+(`domains/conversations/attachments.py`, [guide](guides/conversations.md#the-copy-a-conversation-keeps)),
+which the agent's `doc` command reads again with the same extractors (`shell/documents.py`).
 
 ### Retrieval
 
