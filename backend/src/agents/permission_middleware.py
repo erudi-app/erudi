@@ -161,8 +161,8 @@ class _PermissionMiddleware(AgentMiddleware):
         store: PermissionStore,
         *,
         max_hops: int,
+        offered: frozenset,
         verdicts: Optional[dict] = None,
-        offered: Optional[frozenset] = None,
         pausable: bool = True,
     ):
         super().__init__()
@@ -170,8 +170,8 @@ class _PermissionMiddleware(AgentMiddleware):
         self.store = store
         self.max_hops = max_hops
         self.verdicts: dict = verdicts if verdicts is not None else {}
-        # The names of the tools the turn offers (None: every name counts as
-        # offered); a call of any other name is no permission matter.
+        # The names of the tools the turn offers; a call of any other name is
+        # no permission matter.
         self.offered = offered
         # Whether the turn can pause on a card (a checkpointed turn); a turn
         # that cannot refuses what would ask (fail closed).
@@ -292,7 +292,7 @@ class _PermissionMiddleware(AgentMiddleware):
         return None
 
     def _offered(self, name: str) -> bool:
-        return self.offered is None or name in self.offered
+        return name in self.offered
 
     def _shell_shared(self, calls: list) -> set:
         """The recorded ids an offered shell call shares with another offered
