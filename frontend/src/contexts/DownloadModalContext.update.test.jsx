@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import React from "react";
+import React, { useEffect } from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
 
@@ -48,11 +48,14 @@ const setJob = (status, state, extra = {}) => {
 };
 
 function Consumer() {
-  seen = useDownloadModal();
+  const modal = useDownloadModal();
+  useEffect(() => {
+    seen = modal;
+  });
   return (
     <>
-      <button onClick={() => seen.startUpdate(preview, keepOld).then(...started)}>UPDATE</button>
-      <button onClick={() => seen.open({ id: 2, name: "Other" })}>OPEN</button>
+      <button onClick={() => modal.startUpdate(preview, keepOld).then(...started)}>UPDATE</button>
+      <button onClick={() => modal.open({ id: 2, name: "Other" })}>OPEN</button>
     </>
   );
 }
@@ -106,7 +109,7 @@ beforeEach(() => {
   job = { id: 5, local_model_id: 71, progress: 0, time_left: 0, total_bytes: 0 };
   setJob("pending", "pending");
   tracedFetchMock.mockReset();
-  tracedFetchMock.mockImplementation(async (url, options = {}) => {
+  tracedFetchMock.mockImplementation(async (url) => {
     const path = String(url);
     if (!job) throw new TypeError("Failed to fetch");
     if (path.endsWith("/llms/2/download")) {
