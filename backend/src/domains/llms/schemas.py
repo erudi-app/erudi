@@ -156,10 +156,11 @@ class LLMResponse(LLMBase):
     )
     # Structured catalog facts (src.database.catalog_facts): raw column
     # pass-through, read by the Models page (family, generation, release date,
-    # downloads, likes...). See docs/guides/llms.md, "Catalog facts".
+    # downloads, likes, benchmark values and ranking...). See docs/guides/llms.md,
+    # "Catalog facts" and "Benchmark ranking".
     catalog_facts: Optional[Dict[str, Any]] = Field(
         default=None,
-        description="Family, line, kind, generation, name size, total parameters, mixture of experts, lineup, release date, downloads and likes of the base repository; None = no facts",
+        description="Family, line, kind, generation, name size, total parameters, mixture of experts, lineup, release date, downloads and likes of the base repository, and the benchmark values its official card publishes with its place in the catalog's ranking; None = no facts",
     )
     # Real artifact size: the bytes the downloader fetches (catalog rows, from
     # the snapshot) or the measured on-disk footprint (installed rows). The UI

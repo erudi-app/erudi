@@ -12,8 +12,7 @@ snapshot. ``/v1/settings``, ``/v1/cache/reset``, the keyed ``/health`` and
 Beside the shared assertions, a tool call is parsed into ``tool_calls`` with
 its required argument, two times in three (a capacity of the model).
 
-Runs where a workflow provides the models (the MLX surface of a pull request,
-the tag, a dispatch); skipped otherwise. The inputs and the command that
+Runs where the models are provided; skipped otherwise. The inputs and the command that
 fetches the models: ``_real_servers.py``.
 """
 

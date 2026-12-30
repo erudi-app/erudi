@@ -246,7 +246,7 @@ def test_the_decision_step_reads_the_base_and_the_ref_type(job):
     base = decide["env"]["BASE_SHA"]
     assert "github.event.pull_request.base.sha" in base
     assert "github.event.merge_group.base_sha" in base
-    # A push to main runs no Linux leg (the queue tested that tree).
+    # backend-ci takes no push but a tag's (the queue tested main's tree).
     assert "github.event.before" not in base
     assert "github.ref_type" in str(decide["env"])
 
@@ -280,8 +280,7 @@ def test_the_job_asks_for_no_actions_scope(job):
 
 def test_backend_ci_runs_on_release_tags(workflow):
     triggers = workflow.get("on") or workflow[True]
-    assert triggers["push"]["tags"] == ["v*"]
-    assert triggers["push"]["branches"] == ["main"]
+    assert triggers["push"] == {"tags": ["v*"]}
 
 
 def test_backend_ci_restores_the_server_cache_and_never_writes_it(job):

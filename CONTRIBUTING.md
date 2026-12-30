@@ -273,8 +273,7 @@ Pytest markers (declared in `backend/pytest.ini`):
   skipped automatically off Apple Silicon by `is_mlx_platform()`
   (`backend/tests/_helpers.py`), which mirrors `BaseEngine.get_engine()`.
   In CI they run in the `mlx-integration` job of `quality.yml` (macos-15, not a
-  required check), on pull requests that touch the MLX surface
-  (`scripts/ci/mlx_surface.py`), on release tags and on dispatch
+  required check), on release tags and on dispatch
 - `e2e` — full-stack via FastAPI TestClient + real model
 - `network` — hits the live Hugging Face API; opt-in via `ERUDI_TEST_NETWORK=1`.
   backend-ci skips it; the `hf-mock-contract` job of `quality.yml` runs the
@@ -336,7 +335,9 @@ nothing else.
    when a requirement file changed without the locks being regenerated, or a
    lock was edited by hand (`backend/tests/test_requirements_lock.py`), and when
    a lock does not resolve on its own OS (`scripts/ci/check_backend_lock.py
-   resolution`).
+   resolution`). backend-ci resolves the macOS lock at a release tag or on
+   dispatch only: on a pull request, run it on a Mac
+   (`python scripts/ci/check_backend_lock.py resolution backend/requirements/entrypoints/prod/mac-silicon-prod.txt`).
 
 Dependabot does not open version updates for the backend's Python requirements
 (`.github/dependabot.yml` explains why). A security alert on a backend package
@@ -412,12 +413,16 @@ a tested module under `frontend/src/utils/`.
 Run the same gates CI runs, locally, before you push.
 
 **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, blocking on
-`ubuntu-latest` and `windows-latest`). Its `macos-15` leg runs on your pull request
-too, as an advisory check, but never in the merge queue: GitHub's hosted macOS
-runners are scarce. Before queuing a pull request, the maintainer runs the full
-backend suite on a Mac and notes the run, with its commit, in a comment on the pull
-request. Nothing in CI enforces that run; every merged commit then gets its macOS
-run on `main`. A macOS job that GitHub never gave a runner (cancelled with "The job
+`ubuntu-latest` and `windows-latest`). No pull request takes a macOS runner:
+GitHub's hosted ones are scarce, so the `macos-15` leg runs at release tags and on
+dispatch only (`gh workflow run backend-ci.yml --ref <branch>`, how to run a branch
+on macOS without a Mac).
+Before queuing a pull request, the maintainer runs the full backend suite on a
+Mac and resolves the macOS lock there
+(`python scripts/ci/check_backend_lock.py resolution backend/requirements/entrypoints/prod/mac-silicon-prod.txt`),
+plus `pytest tests/ -m mlx_only` when the change touches the MLX surface (below),
+and notes the run, with its commit, in a comment on the pull request. Nothing in
+CI enforces that run. A macOS job that GitHub never gave a runner (cancelled with "The job
 was not acquired by Runner") is re-run on its own, at most until the fourth attempt
 (`retry-unscheduled-jobs.yml`), with the `annotate` jobs that failed for it; any
 other failure is yours to read. The release's mac leg is the exception: re-run it by
@@ -446,7 +451,7 @@ npm run build
 ```
 
 **Full-app smoke** (`.github/workflows/app-build-smoke.yml`) also blocks the merge,
-through its Windows leg. It builds the complete shippable app on all three platforms, its backend frozen as a
+through its Windows leg. It builds the complete shippable app on Windows and Linux, its backend frozen as a
 smoke (test) build (`BUILD.md`, "Smoke builds and release builds"), then boots the
 bundled backend and asserts it reaches `ready`. An advisory step (`continue-on-error`) then
 launches the packaged app itself on each leg (`scripts/ci/launch_packaged_app.py`:
@@ -466,21 +471,20 @@ reproduce it in one command, but it is the gate most likely to catch a packaging
 or dependency change, so expect it to run for a while after you mark a pull
 request ready for review. Its **Linux leg
 is advisory** — Linux has never had a manual pass on real hardware, so a red Linux
-leg is a warning worth reading rather than a merge blocker. Its **macOS leg is
-advisory too** and never runs in the merge queue; the macOS packaging is checked
-at the release tag. The macOS jobs of the smoke and of backend-ci carry
-`continue-on-error`: a red macOS leg shows on its job and leaves the run green,
-so read the job, not only the run.
+leg is a warning worth reading rather than a merge blocker. Its **macOS leg runs
+on dispatch only** (`gh workflow run app-build-smoke.yml --ref <branch>`); the
+macOS packaging is checked at the release tag.
 
 Every gate runs twice: once on your pull request, then again in the merge queue on
-your branch merged with `main` (the macOS legs only on the pull request). A green pull request can still fail in the queue if
+your branch merged with `main`. A green pull request can still fail in the queue if
 `main` moved underneath it — that is the point of the second pass, not a flake.
 Once merged, the commit is not tested again on Linux or Windows (the queue tested
-that very tree); `main` runs backend-ci's macOS leg and the cache warmer.
+that very tree); `main` runs the cache warmer.
 
 Your runs restore the Actions cache (pip, npm, the e5 GGUF, the contract's
 `llama-server`) and never write it: `cache-warmer.yml` writes `main`'s entries
-after each merge. A pull request that changes `backend/requirements/` or
+after each merge (Linux and Windows; the macOS jobs, of releases and
+dispatches, download). A pull request that changes `backend/requirements/` or
 `frontend/package-lock.json` restores `main`'s previous entry and downloads the
 rest; one that bumps the llama.cpp submodule compiles the contract's server.
 Once merged, a bump of the submodule (or a change to a CUDA build script) also
@@ -488,15 +492,13 @@ starts `cuda-compile-cache.yml`, which compiles the CUDA `llama-server` through
 ccache for the release's CUDA legs (a couple of hours on Windows); nothing waits
 for it.
 
-If your change touches the MLX surface (the MLX engine and its direct
-collaborators, listed in `scripts/ci/mlx_surface.py`), **`quality.yml`** adds a
-macOS check, `mlx-integration (macos-15)`: it runs `pytest tests/ -m mlx_only`
-on a real small model with the real `mlx_vlm` child. It is not required and never
-runs in the merge queue, but read it as you would a red test. A draft pull
-request does not run it. If it shows as cancelled, it did not run (only one
-such macOS job runs at a time across pull requests): re-run it by hand. It also
-runs on every release tag and on demand (`workflow_dispatch`). To run it
-locally on an Apple Silicon Mac: `cd backend && pytest tests/ -m mlx_only`.
+If your change touches the MLX surface (the MLX engine, its child, the engine
+base classes and memory brake it shares, the MLX embedder child, the macOS
+requirements and the `mlx_only` tests), no pull-request check runs it: run it on
+an Apple Silicon Mac with `cd backend && pytest tests/ -m mlx_only`, one local
+model at a time. In CI, `mlx-integration (macos-15)` of **`quality.yml`** runs
+that suite on a real small model with the real `mlx_vlm` child on every release
+tag and on demand (`gh workflow run quality.yml --ref <branch> -f purpose=run`).
 
 If your change touches `huggingface_hub` in `backend/requirements/`, or the
 Hugging Face mock of the end-to-end suite (`tools/inference-mock/hf_mock_server.py`,
@@ -508,11 +510,12 @@ in the same pull request. It also runs on every release tag and on demand.
 Locally: `cd backend && ERUDI_TEST_NETWORK=1 pytest tests/contract/test_hf_mock_contract.py -m network`.
 
 If your change touches the engine surface (how a model is served and read: the
-engines, the model factory and the chat model, the embedder children, the locks,
+engines, the model factory and the chat model, the embedder children, the locks
+(files only the MLX engine runs excepted),
 the llama.cpp submodule and its CPU build scripts, the quality session, plan and
 scenarios; listed in `scripts/ci/n1_surface.py`), **`quality.yml`** also runs
-the N1 gate on small real models: `n1 (ubuntu-cpu)` and `n1 (windows-cpu)`, plus
-`n1 (macos-mlx)` when the MLX surface is touched too. A leg runs long (its job
+the N1 gate on small real models: `n1 (ubuntu-cpu)` and `n1 (windows-cpu)`
+(`n1 (macos-mlx)` runs on dispatch and at a release). A leg runs long (its job
 is bounded at four hours); it is advisory (a red leg is a warning on the pull
 request, never a blocked merge) and never runs in the merge queue. Only one leg
 of each kind runs at a time across all pull requests, so yours may wait, or

@@ -271,7 +271,7 @@ Verified against the frontend source (`frontend/src/App.jsx`, `components/Questi
 uv run --with pytest pytest tests/
 ```
 
-backend-ci runs this suite on every pull request, on macOS, Windows and Linux: from this folder, with the backend's dev venv, after the backend tests.
+backend-ci runs this suite from this folder, with the backend's dev venv, after the backend tests: on Linux and Windows on every pull request, on macOS at a release tag or on dispatch.
 
 The suite is a few dozen deterministic unit tests: no sleep, no real sampling, no app, no model, no network. It guards what a report states: process classification over fixtures (one recorded from a real Erudi 1.1.2 on macOS, modelled ones for macOS, Windows and Linux) including the redaction of the API key in command lines and the rules that discovery never elects a process that is not Erudi's (a reused PID, `launchd`, a developer's own PostgreSQL cluster, an explicit main PID that is not an Erudi binary) and that the quit command never targets another app; the NDJSON parser and turn metrics; the `vm_stat`, `/proc/meminfo`, `pmset` and `nvidia-smi` parsers and the counter rates; storage walking (symlinks, hard links, snapshot delta); the report and compare; the layouts per OS and the shipped flavour and workload files. The one symlink test skips on Windows.
 

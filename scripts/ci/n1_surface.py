@@ -4,8 +4,9 @@ Usage: git diff --name-only <base> <head> | python scripts/ci/n1_surface.py
 
 Prints ``n1=true`` or ``n1=false``. The `n1` legs of
 `.github/workflows/quality.yml` run on a pull request only when this says
-true (`scripts/ci/n1_leg.py legs` reads it; the macOS leg needs the MLX
-surface of `mlx_surface.py` as well).
+true (`scripts/ci/n1_leg.py legs` reads it). A pull request plays the CPU legs
+only, so the files that only the MLX engine runs are off the surface
+(`NOT_ON_SURFACE`); what both engine families share is on it.
 
 The surface is narrow on purpose. A leg holds a hosted runner for hours, and
 the organisation's 20 hosted runners are shared with the required checks and
@@ -44,7 +45,6 @@ N1_SURFACE = (
     "backend/src/agents/chat_model.py",
     "backend/src/ingestion/embedder_child.py",
     "backend/src/ingestion/llama_embedder.py",
-    "backend/src/ingestion/mlx_embedder.py",
     "backend/tests/fixtures/wire_contract.json",
     "backend/tests/quality/engine/*",
     "backend/tests/quality/session/*",
@@ -60,9 +60,17 @@ N1_SURFACE = (
     "scripts/ci/fold_calibration.py",
 )
 
-# Matched by nothing above, named so the rule is written down (and its
-# test checks the file exists).
-NOT_ON_SURFACE = ("backend/tests/quality/calibration.json",)
+# Left off whatever the patterns above match, named so the rule is written
+# down (and its test checks each file exists): the calibration ledger, and the
+# files only the MLX engine runs.
+NOT_ON_SURFACE = (
+    "backend/tests/quality/calibration.json",
+    "backend/src/engines/mlx_engine.py",
+    "backend/src/engines/_mlx_vlm_server_runner.py",
+    "backend/src/engines/metal_oom.py",
+    "backend/src/ingestion/mlx_embedder.py",
+    "backend/requirements/lock/mac-silicon-prod.txt",
+)
 
 
 def touches_n1(paths) -> bool:

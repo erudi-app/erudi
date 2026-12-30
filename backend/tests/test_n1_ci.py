@@ -57,12 +57,12 @@ leg_tool = _load("scripts/ci/n1_leg.py")
         "backend/requirements/lock/linux-cpu-prod.txt",
         "backend/requirements/lock/win-cpu-prod.txt",
         "backend/src/engines/cpu_engine.py",
-        "backend/src/engines/mlx_engine.py",
         "backend/src/agents/model_factory.py",
+        # Shared: the embedder children and the seams log through it.
+        "backend/src/engines/mlx_child_log.py",
         "backend/src/agents/chat_model.py",
         "backend/src/ingestion/embedder_child.py",
         "backend/src/ingestion/llama_embedder.py",
-        "backend/src/ingestion/mlx_embedder.py",
         "backend/tests/quality/scenarios/history.json",
         "backend/tests/quality/engine/checks.py",
         "backend/tests/quality/session/provision.py",
@@ -89,6 +89,12 @@ def test_the_engine_surface_holds(path):
 @pytest.mark.parametrize(
     "path",
     [
+        # MLX only: no leg of a pull request runs them.
+        "backend/src/engines/mlx_engine.py",
+        "backend/src/engines/_mlx_vlm_server_runner.py",
+        "backend/src/engines/metal_oom.py",
+        "backend/src/ingestion/mlx_embedder.py",
+        "backend/requirements/lock/mac-silicon-prod.txt",
         "backend/requirements/meta/base.txt",  # a requirement change regenerates a lock
         "backend/run.py",
         "backend/src/agents/runner.py",
@@ -192,17 +198,9 @@ def test_a_pull_request_on_the_cpu_engine_runs_the_cpu_legs(tmp_path, capsys):
     )
 
 
-def test_a_pull_request_on_the_mlx_engine_runs_the_macos_leg_too(tmp_path, capsys):
+def test_a_pull_request_on_the_mlx_engine_alone_runs_no_leg(tmp_path, capsys):
+    # The CPU legs cannot execute it, and no pull request takes a macOS runner.
     changed = _changed(tmp_path, "backend/src/engines/mlx_engine.py")
-    legs, calibration = _legs(capsys, "--event", "pull_request", "--changed", changed)
-    assert legs == ["ubuntu-cpu", "windows-cpu", "macos-mlx"]
-    assert calibration == ""
-
-
-def test_an_mlx_test_alone_runs_no_leg(tmp_path, capsys):
-    # On the MLX surface (mlx-integration runs it), off the engine surface:
-    # no macOS runner is taken for a gate the change cannot move.
-    changed = _changed(tmp_path, "backend/tests/test_mlx_engine_server.py")
     assert _legs(capsys, "--event", "pull_request", "--changed", changed) == ([], "")
 
 
@@ -676,7 +674,7 @@ STAGE_SUFFIX = "inputs.stage && format('-{0}', inputs.stage) || ''"
 
 def test_on_pull_requests_each_leg_runs_once_at_a_time_across_all_of_them():
     # At most one running and one pending job per leg across every pull
-    # request: the legs never hold more than three of the organisation's
+    # request: the legs never hold more than two of the organisation's
     # hosted runners for pull requests, whatever the number of pull requests.
     group = _job("n1")["concurrency"]["group"]
     assert "github.event_name == 'pull_request'" in group
@@ -684,23 +682,12 @@ def test_on_pull_requests_each_leg_runs_once_at_a_time_across_all_of_them():
     assert _job("n1")["concurrency"]["cancel-in-progress"] is False
 
 
-def test_the_macos_leg_shares_the_macos_group_with_mlx_integration():
-    group = _job("n1")["concurrency"]["group"]
-    assert "matrix.leg == 'macos-mlx'" in group
-    assert "'quality-macos'" in group
-    assert "'quality-macos'" in _job("mlx-integration")["concurrency"]["group"]
-
-
 def test_a_run_that_is_not_a_pull_request_gets_groups_of_its_own_per_stage():
     # Two release stages called from one release run share its run id: the
     # stage keeps their groups apart.
     data, _ = _workflow()
     assert STAGE_SUFFIX in data["concurrency"]["group"]
-    for job in ("n1", "mlx-integration"):
-        group = _job(job)["concurrency"]["group"]
-        assert "github.run_id" in group and STAGE_SUFFIX in group, job
     n1 = _job("n1")["concurrency"]["group"]
-    assert "format('quality-macos-{0}{1}', github.run_id, " + STAGE_SUFFIX + ")" in n1
     assert "format('quality-n1-{0}-{1}{2}', matrix.leg, github.run_id, " + STAGE_SUFFIX + ")" in n1
 
 

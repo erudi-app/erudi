@@ -479,12 +479,18 @@ JSON: `backend/src/database/catalog_snapshot_mlx.json` and
 cd backend
 python -m src.database.catalog_snapshot                     # active engine (mlx on Mac)
 ERUDI_FORCE_CPU=1 python -m src.database.catalog_snapshot   # gguf
+python -m src.database.catalog_snapshot --ranking-only mlx  # or gguf: rank again only
 ```
 
 Each curated base row carries its structured facts (`catalog_facts`: family, line, kind,
 generation, total parameters, architecture, release date, downloads, likes), built by
 `src/database/catalog_facts.py` during the same run; installed models read their Update state from
 them on `GET /erudi/llms/local` (see [LLMs](guides/llms.md#catalog-facts)).
+The same run reads the official card of every general base row of the retained families and
+ranks them by a league of duels on the benchmarks the cards publish
+(`src/database/catalog_ranking.py`, stored as `catalog_facts.benchmarks` and
+`catalog_facts.ranking`); it compares that ranking with the snapshot on disk and writes nothing
+when it regressed, unless the maintainer accepts it with a reason (see [Benchmark ranking](guides/llms.md#benchmark-ranking)).
 
 ## Code conventions
 

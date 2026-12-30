@@ -3,3 +3,7 @@
 # a CRLF checkout of the patch itself would make every context line mismatch
 # on the Windows runners, so it is never EOL-converted.
 *.patch -text
+
+# Recorded model cards are byte-exact as the Hub served them (some use CRLF):
+# the benchmark reader tests read them, and a conversion would change them.
+backend/tests/fixtures/benchmark_cards/*.md -text

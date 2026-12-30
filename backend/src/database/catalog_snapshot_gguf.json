@@ -4,7 +4,7 @@
   "link": "unsloth/Llama-3.1-8B-Instruct-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-3.1-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-07-18 08:56:00+00:00\nDownloads: 3265744 \nLikes: 8584\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.9 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0e9e39f249a16976918f6564b8830bc894c89659\nLast Modified: 2024-09-25 17:00:57+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-3.1-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-07-18 08:56:00+00:00\nDownloads: 3265744 \nLikes: 8585\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.9 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0e9e39f249a16976918f6564b8830bc894c89659\nLast Modified: 2024-09-25 17:00:57+00:00",
   "param_size": 8.03,
   "supports_tools": null,
   "is_base": true,
@@ -40,7 +40,18 @@
    "lineup": "llama:general:dense",
    "release_date": "2024-07-18T08:56:00+00:00",
    "downloads": 3265744,
-   "likes": 8584
+   "likes": 8585,
+   "benchmarks": {
+    "card_sha256": "ed0e2e86f7a40c38b793b0a04dfd993b2c1dfb34906804f96b999f0bbd8d70e6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "IFEval": 80.4
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -84,7 +95,25 @@
    "lineup": null,
    "release_date": "2024-09-18T15:12:47+00:00",
    "downloads": 1413276,
-   "likes": 2162
+   "likes": 2162,
+   "benchmarks": {
+    "card_sha256": "18564977261167ff9f76d8ee3a94c8d1cc59c0e143ba054f1187744086004a93",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "IFEval": 59.5,
+     "MGSM": 24.5,
+     "MMLU": 49.3
+    }
+   },
+   "ranking": {
+    "position": 54,
+    "rating": -451,
+    "points": 4.0,
+    "rounds": 40
+   }
   }
  },
  {
@@ -128,7 +157,18 @@
    "lineup": null,
    "release_date": "2024-07-16T16:07:46+00:00",
    "downloads": 483636,
-   "likes": 1040
+   "likes": 1040,
+   "benchmarks": {
+    "card_sha256": "e1b45a44fce53173b0138f6f542f00c88daec8894ff65dcb0e12f4025c066287",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "IFEval": 87.5
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -136,7 +176,7 @@
   "link": "lmstudio-community/Llama-3.2-3B-Instruct-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-3.2-3B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:19:20+00:00\nDownloads: 443395 \nLikes: 3300\nLibrary: transformers\nPipeline: text-generation\nSize: ~2.0 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0cb88a4f764b7a12671c53f0838cd831a0843b95\nLast Modified: 2024-10-24 15:07:29+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-3.2-3B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:19:20+00:00\nDownloads: 443395 \nLikes: 3303\nLibrary: transformers\nPipeline: text-generation\nSize: ~2.0 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0cb88a4f764b7a12671c53f0838cd831a0843b95\nLast Modified: 2024-10-24 15:07:29+00:00",
   "param_size": 3.21,
   "supports_tools": null,
   "is_base": true,
@@ -172,7 +212,25 @@
    "lineup": null,
    "release_date": "2024-09-18T15:19:20+00:00",
    "downloads": 443395,
-   "likes": 3300
+   "likes": 3303,
+   "benchmarks": {
+    "card_sha256": "8cea167f3aa4dbeea16d32caf6e446184e7e9aa9ebae7de6e3259ea049874570",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "IFEval": 77.4,
+     "MGSM": 58.2,
+     "MMLU": 63.4
+    }
+   },
+   "ranking": {
+    "position": 52,
+    "rating": 71,
+    "points": 15.0,
+    "rounds": 40
+   }
   }
  },
  {
@@ -180,7 +238,7 @@
   "link": "lmstudio-community/Meta-Llama-3-8B-Instruct-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8458\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.9 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
+  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8470\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.9 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
   "param_size": 8.03,
   "supports_tools": null,
   "is_base": true,
@@ -215,7 +273,19 @@
    "lineup": null,
    "release_date": "2024-04-17T09:35:12+00:00",
    "downloads": 416951,
-   "likes": 8458
+   "likes": 8470,
+   "benchmarks": {
+    "card_sha256": "8ca60bb111f7a6ac8922daf085c050d3c30755a7a21ee52e53982ad82eae3b49",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "HumanEval": 62.2,
+     "MMLU": 68.4
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -259,7 +329,18 @@
    "lineup": null,
    "release_date": "2024-11-26T16:08:47+00:00",
    "downloads": 290201,
-   "likes": 3217
+   "likes": 3217,
+   "benchmarks": {
+    "card_sha256": "83bfcf4ac40ab3f4d30577e669599e94955b26d6926861410e75e43a07772dad",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "IFEval": 92.1
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -302,7 +383,9 @@
    "lineup": null,
    "release_date": "2024-09-20T16:04:40+00:00",
    "downloads": 265104,
-   "likes": 168
+   "likes": 168,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -345,7 +428,16 @@
    "lineup": null,
    "release_date": "2023-07-13T15:11:20+00:00",
    "downloads": 114255,
-   "likes": 1140
+   "likes": 1140,
+   "benchmarks": {
+    "card_sha256": "d14e030cadd24441fc879ad5a3ca1f94f5a0ecca2e22d83414b99cf834f8a9c2",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -388,7 +480,16 @@
    "lineup": "llama:general:dense",
    "release_date": "2023-07-13T16:45:23+00:00",
    "downloads": 70497,
-   "likes": 4948
+   "likes": 4948,
+   "benchmarks": {
+    "card_sha256": "4f594894ae7523e7ebe1c1039e22dd42c80ea2c5ac7d57325ba27fa07ba3e7ed",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -431,7 +532,9 @@
    "lineup": null,
    "release_date": "2024-07-22T08:10:45+00:00",
    "downloads": 26799,
-   "likes": 387
+   "likes": 387,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -474,7 +577,19 @@
    "lineup": null,
    "release_date": "2024-04-17T09:34:54+00:00",
    "downloads": 23669,
-   "likes": 1535
+   "likes": 1535,
+   "benchmarks": {
+    "card_sha256": "0e3d8f7434fdc81990f0310a73d0e562bdf2420df4a3c2c85dad532d5bfd3b6c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "HumanEval": 81.7,
+     "MMLU": 82.0
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -511,7 +626,9 @@
    "lineup": "llama-guard:guard:dense",
    "release_date": "2023-12-05T22:29:49+00:00",
    "downloads": 2843,
-   "likes": 252
+   "likes": 252,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -554,7 +671,16 @@
    "lineup": "llama:general:moe",
    "release_date": "2025-04-02T13:34:17+00:00",
    "downloads": 83575,
-   "likes": 1425
+   "likes": 1425,
+   "benchmarks": {
+    "card_sha256": "19659e477d9e582b5cdd9a2bac1658d5e5e7a2722b2efdd4248c06398c87882f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -598,7 +724,9 @@
    "lineup": null,
    "release_date": "2024-09-18T16:47:28+00:00",
    "downloads": 44351,
-   "likes": 1703
+   "likes": 1703,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -641,7 +769,16 @@
    "lineup": "llama:general:moe",
    "release_date": "2025-04-01T22:17:20+00:00",
    "downloads": 14655,
-   "likes": 541
+   "likes": 541,
+   "benchmarks": {
+    "card_sha256": "cae8c581b1787780d095f0f827cee3469014f642cb7d054c0cc7aed5d156d5e3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -690,7 +827,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-04-27T03:42:45+00:00",
    "downloads": 10495915,
-   "likes": 613
+   "likes": 613,
+   "benchmarks": {
+    "card_sha256": "7ef503e68996a4e32007fedc7d8e198846e9b1f36620d38a79b89934100b1250",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -698,7 +844,7 @@
   "link": "Qwen/Qwen3-0.6B-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3-0.6B\nAuthor: Qwen\nCreated: 2025-04-27 03:40:08+00:00\nDownloads: 9164667 \nLikes: 1919\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.6 GB\nParameters: 0.6B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2505.09388, base_model:Qwen/Qwen3-0.6B-Base, base_model:finetune:Qwen/Qwen3-0.6B-Base, license:apache-2.0, text-generation-inference...\nSHA: c1899de289a04d12100db370d81485cdf75e47ca\nLast Modified: 2025-07-26 03:46:27+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3-0.6B\nAuthor: Qwen\nCreated: 2025-04-27 03:40:08+00:00\nDownloads: 9164667 \nLikes: 1920\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.6 GB\nParameters: 0.6B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2505.09388, base_model:Qwen/Qwen3-0.6B-Base, base_model:finetune:Qwen/Qwen3-0.6B-Base, license:apache-2.0, text-generation-inference...\nSHA: c1899de289a04d12100db370d81485cdf75e47ca\nLast Modified: 2025-07-26 03:46:27+00:00",
   "param_size": 0.75,
   "supports_tools": null,
   "is_base": true,
@@ -739,7 +885,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-04-27T03:40:08+00:00",
    "downloads": 9164667,
-   "likes": 1919
+   "likes": 1920,
+   "benchmarks": {
+    "card_sha256": "1ab64a26fcb3b461423b89a433a8c858f1bf8d4086f979cbb3ff878d47cf20e9",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -790,7 +945,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2024-09-16T11:55:40+00:00",
    "downloads": 4915177,
-   "likes": 1644
+   "likes": 1644,
+   "benchmarks": {
+    "card_sha256": "f366f33bbf6bcadbb7d87f0a21a7b65584a56b8d58b0743c77c88bee625b93a6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -798,7 +962,7 @@
   "link": "Qwen/Qwen3-8B-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3-8B\nAuthor: Qwen\nCreated: 2025-04-27 03:42:21+00:00\nDownloads: 4455960 \nLikes: 1611\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.0 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2309.00071, arxiv:2505.09388, base_model:Qwen/Qwen3-8B-Base, base_model:finetune:Qwen/Qwen3-8B-Base, license:apache-2.0...\nSHA: b968826d9c46dd6066d109eabc6255188de91218\nLast Modified: 2025-07-26 03:49:13+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3-8B\nAuthor: Qwen\nCreated: 2025-04-27 03:42:21+00:00\nDownloads: 4455960 \nLikes: 1612\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.0 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2309.00071, arxiv:2505.09388, base_model:Qwen/Qwen3-8B-Base, base_model:finetune:Qwen/Qwen3-8B-Base, license:apache-2.0...\nSHA: b968826d9c46dd6066d109eabc6255188de91218\nLast Modified: 2025-07-26 03:49:13+00:00",
   "param_size": 8.19,
   "supports_tools": null,
   "is_base": true,
@@ -839,7 +1003,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-04-27T03:42:21+00:00",
    "downloads": 4455960,
-   "likes": 1611
+   "likes": 1612,
+   "benchmarks": {
+    "card_sha256": "0f36caaff9c2516411a7738db384606263ba653c1e63e61d72f511606164d5a6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -888,7 +1061,35 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-08-05T10:58:03+00:00",
    "downloads": 4254933,
-   "likes": 1135
+   "likes": 1135,
+   "benchmarks": {
+    "card_sha256": "8e3dd0c3b5b11897cc71092ccfe517bb7a9783479baa3665aad73c8d1a2041cd",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
+    "values": {
+     "AIME 2025": 47.4,
+     "Aider Polyglot": 12.9,
+     "Arena-Hard v2": 43.4,
+     "BFCL v3": 61.9,
+     "Creative Writing v3": 83.5,
+     "IFEval": 83.4,
+     "INCLUDE": 60.1,
+     "MMLU-Pro": 69.6,
+     "MMLU-ProX": 61.6,
+     "MMLU-Redux": 84.2,
+     "PolyMATH": 31.1,
+     "SuperGPQA": 42.8,
+     "ZebraLogic": 80.2
+    }
+   },
+   "ranking": {
+    "position": 41,
+    "rating": 568,
+    "points": 40.6667,
+    "rounds": 114
+   }
   }
  },
  {
@@ -937,7 +1138,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-04-27T03:52:59+00:00",
    "downloads": 3639849,
-   "likes": 789
+   "likes": 789,
+   "benchmarks": {
+    "card_sha256": "0af37735eef45eb3b406f3d74952e6cbcbc180904dc68b73a31a690719a235da",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -988,7 +1198,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2024-09-16T11:52:46+00:00",
    "downloads": 3556066,
-   "likes": 826
+   "likes": 826,
+   "benchmarks": {
+    "card_sha256": "b19c806a904db6dc878a0462e70b551f6b7ac78dfbb88c2eb966ca2b9109ae15",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -1037,7 +1256,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-04-27T03:41:29+00:00",
    "downloads": 3147983,
-   "likes": 816
+   "likes": 816,
+   "benchmarks": {
+    "card_sha256": "71add1cd091c309b1cb1a6b943f2476eb2b004124b3bd1d32dcd0b24cc1abc47",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -1088,7 +1316,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2024-09-17T14:10:29+00:00",
    "downloads": 3051359,
-   "likes": 952
+   "likes": 952,
+   "benchmarks": {
+    "card_sha256": "2e1bcd8bd964728a820be709fa0f7b9dd54817a94fd2254c535df70c5e67fada",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -1137,7 +1374,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-04-27T03:41:05+00:00",
    "downloads": 2180617,
-   "likes": 652
+   "likes": 652,
+   "benchmarks": {
+    "card_sha256": "257e52c419dac2258852643f18af6c974f21f8c6c1b6f371b6cca6201cf29091",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -1188,7 +1434,16 @@
    "lineup": "qwen:general:dense",
    "release_date": "2024-09-17T14:08:52+00:00",
    "downloads": 2040480,
-   "likes": 633
+   "likes": 633,
+   "benchmarks": {
+    "card_sha256": "2c74693e6ae36ba878124d465195b4dad0f71035b54ece1c9fd1553cc497ef8c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -1238,7 +1493,9 @@
    "lineup": "qwen:coder:moe",
    "release_date": "2025-07-31T07:04:55+00:00",
    "downloads": 1304816,
-   "likes": 1393
+   "likes": 1393,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -1281,7 +1538,9 @@
    "lineup": "qwen:pretrained:dense",
    "release_date": "2025-04-28T05:03:58+00:00",
    "downloads": 1093516,
-   "likes": 150
+   "likes": 150,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -1330,7 +1589,9 @@
    "lineup": "qwen:coder:moe",
    "release_date": "2026-01-30T15:08:18+00:00",
    "downloads": 333147,
-   "likes": 1797
+   "likes": 1797,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -1373,7 +1634,9 @@
    "lineup": "qwen:guard:dense",
    "release_date": "2025-09-23T11:35:17+00:00",
    "downloads": 168943,
-   "likes": 99
+   "likes": 99,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -1422,7 +1685,34 @@
    "lineup": "qwen:general:moe",
    "release_date": "2025-09-09T15:40:56+00:00",
    "downloads": 111602,
-   "likes": 1022
+   "likes": 1022,
+   "benchmarks": {
+    "card_sha256": "58d0065d590e5f3ff2f87f82a41d65db26bb333735bd309fd9989626a79ff486",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 69.5,
+     "Aider Polyglot": 49.8,
+     "Arena-Hard v2": 82.7,
+     "BFCL v3": 70.3,
+     "Creative Writing v3": 85.3,
+     "IFEval": 87.6,
+     "INCLUDE": 78.9,
+     "MMLU-Pro": 80.6,
+     "MMLU-ProX": 76.7,
+     "MMLU-Redux": 90.9,
+     "PolyMATH": 45.9,
+     "SuperGPQA": 58.8
+    }
+   },
+   "ranking": {
+    "position": 27,
+    "rating": 982,
+    "points": 73.3333,
+    "rounds": 114
+   }
   }
  },
  {
@@ -1471,7 +1761,34 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-08-05T11:02:27+00:00",
    "downloads": 159460,
-   "likes": 626
+   "likes": 626,
+   "benchmarks": {
+    "card_sha256": "6a608c737decd22569edf9609499d142021a65e942999890704a880bc804d163",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
+    "values": {
+     "AIME 2025": 81.3,
+     "Arena-Hard v2": 34.9,
+     "BFCL v3": 71.2,
+     "Creative Writing v3": 75.6,
+     "IFEval": 87.4,
+     "INCLUDE": 64.4,
+     "MMLU-Pro": 74.0,
+     "MMLU-ProX": 64.2,
+     "MMLU-Redux": 86.1,
+     "OJBench": 17.9,
+     "PolyMATH": 46.2,
+     "SuperGPQA": 47.8
+    }
+   },
+   "ranking": {
+    "position": 35,
+    "rating": 827,
+    "points": 58.3333,
+    "rounds": 111
+   }
   }
  },
  {
@@ -1520,7 +1837,35 @@
    "lineup": "qwen:general:moe",
    "release_date": "2025-07-28T07:31:27+00:00",
    "downloads": 504206,
-   "likes": 849
+   "likes": 849,
+   "benchmarks": {
+    "card_sha256": "5d25d4b43cdfaf83e3d71df8f3436703ab26d92c07305053be667f577a49bb9e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
+    "values": {
+     "AIME 2025": 61.3,
+     "Aider Polyglot": 35.6,
+     "Arena-Hard v2": 69.0,
+     "BFCL v3": 65.1,
+     "Creative Writing v3": 86.0,
+     "IFEval": 84.7,
+     "INCLUDE": 71.9,
+     "MMLU-Pro": 78.4,
+     "MMLU-ProX": 72.0,
+     "MMLU-Redux": 89.3,
+     "PolyMATH": 43.1,
+     "SuperGPQA": 53.4,
+     "ZebraLogic": 90.0
+    }
+   },
+   "ranking": {
+    "position": 34,
+    "rating": 832,
+    "points": 60.25,
+    "rounds": 114
+   }
   }
  },
  {
@@ -1572,7 +1917,48 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-02-27T14:45:03+00:00",
    "downloads": 3383839,
-   "likes": 1465
+   "likes": 1465,
+   "benchmarks": {
+    "card_sha256": "1406be1b6b8fd8a6545870da516912804756593628a1d0fb0a7965211e82a7bb",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 57.0,
+     "BFCL v4": 50.3,
+     "C-Eval": 85.1,
+     "DeepPlanning": 17.6,
+     "GPQA Diamond": 76.2,
+     "Global PIQA": 78.9,
+     "HMMT Feb 25": 74.0,
+     "HMMT Nov 25": 76.8,
+     "IFBench": 59.2,
+     "IFEval": 89.8,
+     "INCLUDE": 71.0,
+     "LiveCodeBench v6": 55.8,
+     "LongBench v2": 50.0,
+     "MAXIFE": 78.0,
+     "MMLU-Pro": 79.1,
+     "MMLU-ProX": 71.5,
+     "MMLU-Redux": 88.8,
+     "MMMLU": 76.1,
+     "MultiChallenge": 49.0,
+     "NOVA-63": 54.3,
+     "OJBench": 24.1,
+     "PolyMATH": 51.1,
+     "SuperGPQA": 52.9,
+     "Tau2-Bench": 79.9,
+     "VITA-Bench": 22.0,
+     "WMT24++": 66.6
+    }
+   },
+   "ranking": {
+    "position": 32,
+    "rating": 902,
+    "points": 71.0,
+    "rounds": 158
+   }
   }
  },
  {
@@ -1580,7 +1966,7 @@
   "link": "lmstudio-community/Qwen3.8-27B-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3.8-27B\nAuthor: Qwen\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 3102551 \nLikes: 21691\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.7 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, eval-results, endpoints_compatible, deploy:azure, deploy:sagemaker...\nSHA: 37561816e66b5b9153b1b64c10968c18c1e6f4a0\nLast Modified: 2026-11-07 04:42:17+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3.8-27B\nAuthor: Qwen\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 3102551 \nLikes: 21692\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.7 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, eval-results, endpoints_compatible, deploy:azure, deploy:sagemaker...\nSHA: 37561816e66b5b9153b1b64c10968c18c1e6f4a0\nLast Modified: 2026-11-07 04:42:17+00:00",
   "param_size": 27.78,
   "supports_tools": null,
   "is_base": true,
@@ -1622,7 +2008,28 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-08-05T08:22:59+00:00",
    "downloads": 3102551,
-   "likes": 21691
+   "likes": 21692,
+   "benchmarks": {
+    "card_sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "GPQA Diamond": 89.2,
+     "HLE": 30.8,
+     "IFBench": 79.5,
+     "LiveCodeBench v6": 90.3,
+     "SWE-bench Pro": 61.7,
+     "Terminal-Bench 2.1": 73.0
+    }
+   },
+   "ranking": {
+    "position": 6,
+    "rating": 2317,
+    "points": 63.5,
+    "rounds": 72
+   }
   }
  },
  {
@@ -1672,7 +2079,41 @@
    "lineup": "qwen:general:moe",
    "release_date": "2026-04-15T05:59:19+00:00",
    "downloads": 2912151,
-   "likes": 3285
+   "likes": 3285,
+   "benchmarks": {
+    "card_sha256": "c4ddaa065649ff6352648f64747a16eda31726f3e34add94ce04abb461c77b75",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 92.7,
+     "C-Eval": 90.0,
+     "DeepPlanning": 25.9,
+     "HLE": 21.4,
+     "HMMT Feb 25": 90.7,
+     "HMMT Feb 26": 83.6,
+     "HMMT Nov 25": 89.1,
+     "IMO-AnswerBench": 78.9,
+     "LiveCodeBench v6": 80.4,
+     "MCP-Atlas": 62.8,
+     "MMLU-Pro": 85.2,
+     "MMLU-Redux": 93.3,
+     "SWE-bench Multilingual": 67.2,
+     "SWE-bench Pro": 49.5,
+     "SWE-bench Verified": 73.4,
+     "SuperGPQA": 64.7,
+     "Tau3-Bench": 67.2,
+     "Terminal-Bench 2.0": 51.5,
+     "VITA-Bench": 35.6
+    }
+   },
+   "ranking": {
+    "position": 13,
+    "rating": 1515,
+    "points": 68.4917,
+    "rounds": 100
+   }
   }
  },
  {
@@ -1680,7 +2121,7 @@
   "link": "lmstudio-community/Qwen3.5-9B-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3.5-9B\nAuthor: Qwen\nCreated: 2026-02-27 12:58:26+00:00\nDownloads: 2881528 \nLikes: 2633\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~6.5 GB\nParameters: 9B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, base_model:Qwen/Qwen3.5-9B-Base, base_model:finetune:Qwen/Qwen3.5-9B-Base, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: c202236235762e1c871ad0ccb60c8ee5ba337b9a\nLast Modified: 2026-03-02 00:51:43+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3.5-9B\nAuthor: Qwen\nCreated: 2026-02-27 12:58:26+00:00\nDownloads: 2881528 \nLikes: 2634\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~6.5 GB\nParameters: 9B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, base_model:Qwen/Qwen3.5-9B-Base, base_model:finetune:Qwen/Qwen3.5-9B-Base, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: c202236235762e1c871ad0ccb60c8ee5ba337b9a\nLast Modified: 2026-03-02 00:51:43+00:00",
   "param_size": 9.65,
   "supports_tools": null,
   "is_base": true,
@@ -1724,7 +2165,48 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-02-27T12:58:26+00:00",
    "downloads": 2881528,
-   "likes": 2633
+   "likes": 2634,
+   "benchmarks": {
+    "card_sha256": "c5f5a8c2dddab69cfbf05279235aa5fddb137939a06539c4c7637aa900fef6d0",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 63.0,
+     "BFCL v4": 66.1,
+     "C-Eval": 88.2,
+     "DeepPlanning": 18.0,
+     "GPQA Diamond": 81.7,
+     "Global PIQA": 83.2,
+     "HMMT Feb 25": 83.2,
+     "HMMT Nov 25": 82.9,
+     "IFBench": 64.5,
+     "IFEval": 91.5,
+     "INCLUDE": 75.6,
+     "LiveCodeBench v6": 65.6,
+     "LongBench v2": 55.2,
+     "MAXIFE": 83.4,
+     "MMLU-Pro": 82.5,
+     "MMLU-ProX": 76.3,
+     "MMLU-Redux": 91.1,
+     "MMMLU": 81.2,
+     "MultiChallenge": 54.5,
+     "NOVA-63": 55.9,
+     "OJBench": 29.2,
+     "PolyMATH": 57.3,
+     "SuperGPQA": 58.2,
+     "Tau2-Bench": 79.1,
+     "VITA-Bench": 29.8,
+     "WMT24++": 72.6
+    }
+   },
+   "ranking": {
+    "position": 23,
+    "rating": 1116,
+    "points": 94.0833,
+    "rounds": 158
+   }
   }
  },
  {
@@ -1776,7 +2258,43 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-02-28T23:56:16+00:00",
    "downloads": 2382427,
-   "likes": 559
+   "likes": 559,
+   "benchmarks": {
+    "card_sha256": "c0e83a849c776e6fa843d011f023132d942a0f0140d903205bf1c363adad2275",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 25.6,
+     "BFCL v4": 43.6,
+     "C-Eval": 73.2,
+     "Global PIQA": 69.3,
+     "HMMT Feb 25": 22.9,
+     "HMMT Nov 25": 19.6,
+     "IFBench": 41.3,
+     "IFEval": 78.6,
+     "INCLUDE": 55.4,
+     "LongBench v2": 38.7,
+     "MAXIFE": 60.6,
+     "MMLU-Pro": 66.5,
+     "MMLU-ProX": 52.3,
+     "MMLU-Redux": 79.6,
+     "MMMLU": 63.1,
+     "MultiChallenge": 33.7,
+     "NOVA-63": 46.4,
+     "PolyMATH": 26.1,
+     "SuperGPQA": 37.5,
+     "Tau2-Bench": 48.8,
+     "WMT24++": 45.8
+    }
+   },
+   "ranking": {
+    "position": 43,
+    "rating": 350,
+    "points": 27.5,
+    "rounds": 126
+   }
   }
  },
  {
@@ -1826,7 +2344,9 @@
    "lineup": "qwen:vision:dense",
    "release_date": "2025-10-11T07:23:39+00:00",
    "downloads": 2206894,
-   "likes": 1270
+   "likes": 1270,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -1875,7 +2395,9 @@
    "lineup": "qwen:vision:dense",
    "release_date": "2025-01-26T09:26:37+00:00",
    "downloads": 2120606,
-   "likes": 1766
+   "likes": 1766,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -1924,7 +2446,9 @@
    "lineup": "qwen:vision:dense",
    "release_date": "2025-01-26T09:25:35+00:00",
    "downloads": 1991230,
-   "likes": 754
+   "likes": 754,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -1974,7 +2498,28 @@
    "lineup": "qwen:general:moe",
    "release_date": "2026-08-24T08:24:59+00:00",
    "downloads": 149272,
-   "likes": 7582
+   "likes": 7582,
+   "benchmarks": {
+    "card_sha256": "5c151489c5de6ba51318e5e03d9ffb80622f118b37e7af550a6c174c5a9fe104",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "GPQA Diamond": 91.7,
+     "HLE": 35.9,
+     "IFBench": 81.3,
+     "LiveCodeBench v6": 91.9,
+     "SWE-bench Multilingual": 81.0,
+     "SWE-bench Pro": 62.5
+    }
+   },
+   "ranking": {
+    "position": 2,
+    "rating": 2730,
+    "points": 72.5,
+    "rounds": 74
+   }
   }
  },
  {
@@ -2024,7 +2569,38 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-04-21T07:50:43+00:00",
    "downloads": 916193,
-   "likes": 2343
+   "likes": 2343,
+   "benchmarks": {
+    "card_sha256": "5497f016ac0abbc4be8349cf6d7d893f159dca0ff845b9d5cb4303b2b3ce04b8",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 94.1,
+     "C-Eval": 91.4,
+     "GPQA Diamond": 87.8,
+     "HLE": 24.0,
+     "HMMT Feb 25": 93.8,
+     "HMMT Feb 26": 84.3,
+     "HMMT Nov 25": 90.7,
+     "IMO-AnswerBench": 80.8,
+     "LiveCodeBench v6": 83.9,
+     "MMLU-Pro": 86.2,
+     "MMLU-Redux": 93.5,
+     "SWE-bench Multilingual": 71.3,
+     "SWE-bench Pro": 53.5,
+     "SWE-bench Verified": 77.2,
+     "SuperGPQA": 66.0,
+     "Terminal-Bench 2.0": 59.3
+    }
+   },
+   "ranking": {
+    "position": 10,
+    "rating": 1770,
+    "points": 73.0167,
+    "rounds": 95
+   }
   }
  },
  {
@@ -2068,7 +2644,9 @@
    "lineup": "qwen:pretrained:dense",
    "release_date": "2026-02-28T23:57:45+00:00",
    "downloads": 300473,
-   "likes": 147
+   "likes": 147,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -2112,7 +2690,9 @@
    "lineup": "qwen:pretrained:dense",
    "release_date": "2026-02-28T23:57:23+00:00",
    "downloads": 206697,
-   "likes": 107
+   "likes": 107,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -2164,7 +2744,41 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-02-28T23:57:01+00:00",
    "downloads": 1694047,
-   "likes": 913
+   "likes": 913,
+   "benchmarks": {
+    "card_sha256": "87a163af54f32fa608a0f8d3ac67945c53dd2b4a7c96740b3d7fdc28e8458864",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 4.7,
+     "BFCL v4": 25.3,
+     "C-Eval": 50.5,
+     "Global PIQA": 59.4,
+     "IFBench": 21.0,
+     "IFEval": 44.0,
+     "INCLUDE": 40.6,
+     "LongBench v2": 26.1,
+     "MAXIFE": 39.2,
+     "MMLU-Pro": 42.3,
+     "MMLU-ProX": 34.6,
+     "MMLU-Redux": 59.5,
+     "MMMLU": 44.3,
+     "MultiChallenge": 18.9,
+     "NOVA-63": 42.4,
+     "PolyMATH": 8.2,
+     "SuperGPQA": 21.3,
+     "Tau2-Bench": 11.6,
+     "WMT24++": 27.2
+    }
+   },
+   "ranking": {
+    "position": 55,
+    "rating": -679,
+    "points": 2.0,
+    "rounds": 117
+   }
   }
  },
  {
@@ -2172,7 +2786,7 @@
   "link": "TheBloke/Mistral-7B-Instruct-v0.2-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/Mistral-7B-Instruct-v0.2\nAuthor: mistralai\nCreated: 2023-12-11 13:18:44+00:00\nDownloads: 803997 \nLikes: 3213\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.4 GB\nParameters: 7B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, pytorch, safetensors, mistral, text-generation, finetuned, mistral-common, conversational, arxiv:2310.06825, license:apache-2.0...\nSHA: f34bdf28eac2f42ef39caa783a0790ca99ba9bc8\nLast Modified: 2026-11-24 08:18:12+00:00",
+  "model_metadata": "Model ID: mistralai/Mistral-7B-Instruct-v0.2\nAuthor: mistralai\nCreated: 2023-12-11 13:18:44+00:00\nDownloads: 803997 \nLikes: 3214\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.4 GB\nParameters: 7B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, pytorch, safetensors, mistral, text-generation, finetuned, mistral-common, conversational, arxiv:2310.06825, license:apache-2.0...\nSHA: f34bdf28eac2f42ef39caa783a0790ca99ba9bc8\nLast Modified: 2026-11-24 08:18:12+00:00",
   "param_size": 7.24,
   "supports_tools": null,
   "is_base": true,
@@ -2208,7 +2822,16 @@
    "lineup": "mistral:general:dense",
    "release_date": "2023-12-11T13:18:44+00:00",
    "downloads": 803997,
-   "likes": 3213
+   "likes": 3214,
+   "benchmarks": {
+    "card_sha256": "aa431f0f615eae0a34b895020db5ad43ae287b460d1300b5ee225a3f50ff2343",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2252,7 +2875,16 @@
    "lineup": "mistral:general:dense",
    "release_date": "2023-09-27T14:31:52+00:00",
    "downloads": 134736,
-   "likes": 1879
+   "likes": 1879,
+   "benchmarks": {
+    "card_sha256": "b48ba429779e88b6362b3e5ac7aa4dce3434bc7b2b0ee8cf34ceb0889c121c0f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2300,7 +2932,16 @@
    "lineup": "mistral-large:general:moe",
    "release_date": "2026-09-30T18:35:13+00:00",
    "downloads": 793090,
-   "likes": 1699
+   "likes": 1699,
+   "benchmarks": {
+    "card_sha256": "498bf4121e75f5582ee276f8ad6c6d96eea78885c878819dd1551c2dd84dc92c",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2308,7 +2949,7 @@
   "link": "lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3182\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~58.6 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
+  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3192\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~58.6 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
   "param_size": 95.0,
   "supports_tools": null,
   "is_base": true,
@@ -2342,7 +2983,9 @@
    "lineup": null,
    "release_date": "2026-12-16T13:29:19+00:00",
    "downloads": 57587,
-   "likes": 3182
+   "likes": 3192,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -2350,7 +2993,7 @@
   "link": "lmstudio-community/NemoChonk-Flash-422B-A24B-Preview-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/NemoChonk-Flash-422B-A24B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:27:53+00:00\nDownloads: 13604 \nLikes: 1164\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~243.1 GB\nParameters: 422B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 5941d164b2d55751022d52304750b9878eafac29\nLast Modified: 2026-12-18 17:04:41+00:00",
+  "model_metadata": "Model ID: mistralai/NemoChonk-Flash-422B-A24B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:27:53+00:00\nDownloads: 13604 \nLikes: 1167\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~243.1 GB\nParameters: 422B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 5941d164b2d55751022d52304750b9878eafac29\nLast Modified: 2026-12-18 17:04:41+00:00",
   "param_size": 422.0,
   "supports_tools": null,
   "is_base": true,
@@ -2384,7 +3027,9 @@
    "lineup": null,
    "release_date": "2026-12-16T13:27:53+00:00",
    "downloads": 13604,
-   "likes": 1164
+   "likes": 1167,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -2427,7 +3072,16 @@
    "lineup": null,
    "release_date": "2024-06-24T08:05:41+00:00",
    "downloads": 451653,
-   "likes": 957
+   "likes": 957,
+   "benchmarks": {
+    "card_sha256": "8a652ed735e12e4d8241edad2d974aa64ff6e13e8327ec17c9922d9577e9b216",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2470,7 +3124,16 @@
    "lineup": null,
    "release_date": "2024-07-16T10:51:39+00:00",
    "downloads": 268867,
-   "likes": 1655
+   "likes": 1655,
+   "benchmarks": {
+    "card_sha256": "bb52a3f239a1e7b24907644c29e51ff3159fcff5488333d75b1056ddfdd74950",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2513,7 +3176,16 @@
    "lineup": null,
    "release_date": "2025-03-10T12:09:00+00:00",
    "downloads": 178462,
-   "likes": 1468
+   "likes": 1468,
+   "benchmarks": {
+    "card_sha256": "60be259533fe3acba21d109a51673815a4c29aefdb7769862695086fcedbeb7a",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2550,7 +3222,9 @@
    "lineup": null,
    "release_date": "2025-05-19T20:53:04+00:00",
    "downloads": 86306,
-   "likes": 535
+   "likes": 535,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -2593,7 +3267,16 @@
    "lineup": null,
    "release_date": "2025-07-30T18:06:27+00:00",
    "downloads": 45175,
-   "likes": 784
+   "likes": 784,
+   "benchmarks": {
+    "card_sha256": "9568b09f2a80d09746687bc077aefe9a070948c68d5f1af07007b2da9a70a065",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2636,7 +3319,16 @@
    "lineup": null,
    "release_date": "2024-06-24T08:05:04+00:00",
    "downloads": 16556,
-   "likes": 576
+   "likes": 576,
+   "benchmarks": {
+    "card_sha256": "b390bcc415cba64e6f7805b2d5c01c28f51e3481aa00b2f0f45e7a71f6d72dd5",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2673,7 +3365,16 @@
    "lineup": "gemma:general:dense",
    "release_date": "2024-02-13T01:07:30+00:00",
    "downloads": 14982,
-   "likes": 1267
+   "likes": 1267,
+   "benchmarks": {
+    "card_sha256": "ab62820035e79054d014f87434b850a68f4a32a8c4797751e1bb6157a8683242",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2710,7 +3411,9 @@
    "lineup": null,
    "release_date": "2025-10-08T17:33:31+00:00",
    "downloads": 10909,
-   "likes": 1179
+   "likes": 1179,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -2747,7 +3450,16 @@
    "lineup": null,
    "release_date": "2024-02-08T13:23:59+00:00",
    "downloads": 9091,
-   "likes": 998
+   "likes": 998,
+   "benchmarks": {
+    "card_sha256": "6f7c5fbb837667ce853f01e9ae6fdc3898ee1bae23c9c4887c154dd725159191",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2791,7 +3503,16 @@
    "lineup": null,
    "release_date": "2024-03-26T22:40:00+00:00",
    "downloads": 5475,
-   "likes": 277
+   "likes": 277,
+   "benchmarks": {
+    "card_sha256": "7caba3481cb4bf59c4cd44d5f5c3f39792431456b94a933f40de640678b1fe02",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2835,7 +3556,16 @@
    "lineup": null,
    "release_date": "2024-03-26T22:40:36+00:00",
    "downloads": 4087,
-   "likes": 177
+   "likes": 177,
+   "benchmarks": {
+    "card_sha256": "250489ed8ab22927ee730a48ef53a2d95e1a0ebe64c9a4b734df5ab5c429375b",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2878,7 +3608,16 @@
    "lineup": null,
    "release_date": "2024-09-25T13:30:02+00:00",
    "downloads": 2232,
-   "likes": 220
+   "likes": 220,
+   "benchmarks": {
+    "card_sha256": "363228f1b06d6be26a1b688b09e1d902726568c634a94d6b4a2ae08d660ce8c5",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -2927,7 +3666,32 @@
    "lineup": "gemma:general:dense",
    "release_date": "2026-03-11T18:22:36+00:00",
    "downloads": 4074223,
-   "likes": 4554
+   "likes": 4554,
+   "benchmarks": {
+    "card_sha256": "e209f5c435b1e66055bd6d7c29185103ae8d2027a03a96b359335154f206b82b",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 89.2,
+     "BigBench Extra Hard": 74.4,
+     "Codeforces Elo": 2150.0,
+     "GPQA Diamond": 84.3,
+     "HLE": 19.5,
+     "LiveCodeBench v6": 80.0,
+     "MMLU-Pro": 85.2,
+     "MMMLU": 88.4,
+     "MRCR v2 128k": 66.4,
+     "Tau2-Bench": 76.9
+    }
+   },
+   "ranking": {
+    "position": 15,
+    "rating": 1365,
+    "points": 76.5833,
+    "rounds": 111
+   }
   }
  },
  {
@@ -2976,7 +3740,32 @@
    "lineup": "gemma:general:moe",
    "release_date": "2026-03-11T21:25:57+00:00",
    "downloads": 2619313,
-   "likes": 1974
+   "likes": 1974,
+   "benchmarks": {
+    "card_sha256": "4f463225c4fe49ec120115b0f9bb6713ff1556293a909903ffdae3df7bf974da",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 88.3,
+     "BigBench Extra Hard": 64.8,
+     "Codeforces Elo": 1718.0,
+     "GPQA Diamond": 82.3,
+     "HLE": 8.7,
+     "LiveCodeBench v6": 77.1,
+     "MMLU-Pro": 82.6,
+     "MMMLU": 86.3,
+     "MRCR v2 128k": 44.1,
+     "Tau2-Bench": 68.2
+    }
+   },
+   "ranking": {
+    "position": 21,
+    "rating": 1134,
+    "points": 62.0,
+    "rounds": 111
+   }
   }
  },
  {
@@ -3019,7 +3808,16 @@
    "lineup": null,
    "release_date": "2025-02-20T21:20:07+00:00",
    "downloads": 672955,
-   "likes": 1838
+   "likes": 1838,
+   "benchmarks": {
+    "card_sha256": "eb6df732fd79f239d46a2bbc75302795cf293acd5b75fcc01995344da02aa0bf",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -3062,7 +3860,16 @@
    "lineup": null,
    "release_date": "2025-03-01T19:10:19+00:00",
    "downloads": 273650,
-   "likes": 2103
+   "likes": 2103,
+   "benchmarks": {
+    "card_sha256": "c41e39b345afbed23425d72d2f0675363531f0dfac5eb3515db939fc2340bac6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -3099,7 +3906,9 @@
    "lineup": null,
    "release_date": "2025-05-19T20:52:44+00:00",
    "downloads": 223186,
-   "likes": 1236
+   "likes": 1236,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3142,7 +3951,16 @@
    "lineup": null,
    "release_date": "2025-03-01T19:11:34+00:00",
    "downloads": 160508,
-   "likes": 983
+   "likes": 983,
+   "benchmarks": {
+    "card_sha256": "bcd00f0d73a59772e5cac6a98519e8f5eca15f1354cd3889c916e45ba16d8c2e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -3186,7 +4004,9 @@
    "lineup": null,
    "release_date": "2026-01-07T23:07:01+00:00",
    "downloads": 133899,
-   "likes": 1301
+   "likes": 1301,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3234,7 +4054,9 @@
    "lineup": "medgemma:medical:moe",
    "release_date": "2026-12-01T10:30:53+00:00",
    "downloads": 23404,
-   "likes": 1086
+   "likes": 1086,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3283,7 +4105,32 @@
    "lineup": "gemma:general:dense",
    "release_date": "2026-05-23T01:17:15+00:00",
    "downloads": 1308239,
-   "likes": 1859
+   "likes": 1859,
+   "benchmarks": {
+    "card_sha256": "04a06469e3d83b941eaa776a3647b8690b5a7cc5c833af2381e5345bb1bb45c0",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 77.5,
+     "BigBench Extra Hard": 53.0,
+     "Codeforces Elo": 1659.0,
+     "GPQA Diamond": 78.8,
+     "HLE": 5.2,
+     "LiveCodeBench v6": 72.0,
+     "MMLU-Pro": 77.2,
+     "MMMLU": 83.4,
+     "MRCR v2 128k": 43.4,
+     "Tau2-Bench": 69.0
+    }
+   },
+   "ranking": {
+    "position": 30,
+    "rating": 943,
+    "points": 48.5,
+    "rounds": 111
+   }
   }
  },
  {
@@ -3332,7 +4179,31 @@
    "lineup": "gemma:general:dense",
    "release_date": "2026-03-02T19:58:09+00:00",
    "downloads": 2125227,
-   "likes": 1253
+   "likes": 1253,
+   "benchmarks": {
+    "card_sha256": "3e0608a6be80e3eb040a5aa6c76707809503deb85be6360184a118fb6156526c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 37.5,
+     "BigBench Extra Hard": 21.9,
+     "Codeforces Elo": 633.0,
+     "GPQA Diamond": 43.4,
+     "LiveCodeBench v6": 44.0,
+     "MMLU-Pro": 60.0,
+     "MMMLU": 67.4,
+     "MRCR v2 128k": 19.1,
+     "Tau2-Bench": 24.5
+    }
+   },
+   "ranking": {
+    "position": 44,
+    "rating": 332,
+    "points": 16.5,
+    "rounds": 109
+   }
   }
  },
  {
@@ -3340,7 +4211,7 @@
   "link": "lmstudio-community/gemma-4-E4B-it-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-E4B-it\nAuthor: google\nCreated: 2026-03-02 19:57:40+00:00\nDownloads: 2975288 \nLikes: 2201\nLibrary: transformers\nPipeline: any-to-any\nSize: ~6.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E4B, base_model:finetune:google/gemma-4-E4B, license:apache-2.0, eval-results...\nSHA: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c\nLast Modified: 2026-11-03 16:13:15+00:00",
+  "model_metadata": "Model ID: google/gemma-4-E4B-it\nAuthor: google\nCreated: 2026-03-02 19:57:40+00:00\nDownloads: 2975288 \nLikes: 2203\nLibrary: transformers\nPipeline: any-to-any\nSize: ~6.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E4B, base_model:finetune:google/gemma-4-E4B, license:apache-2.0, eval-results...\nSHA: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c\nLast Modified: 2026-11-03 16:13:15+00:00",
   "param_size": 8.0,
   "supports_tools": null,
   "is_base": true,
@@ -3381,7 +4252,31 @@
    "lineup": "gemma:general:dense",
    "release_date": "2026-03-02T19:57:40+00:00",
    "downloads": 2975288,
-   "likes": 2201
+   "likes": 2203,
+   "benchmarks": {
+    "card_sha256": "b21e4f69614ccd77baa2f3797d05311040dee07b989cb9f0d25111aa4b605b2c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 42.5,
+     "BigBench Extra Hard": 33.1,
+     "Codeforces Elo": 940.0,
+     "GPQA Diamond": 58.6,
+     "LiveCodeBench v6": 52.0,
+     "MMLU-Pro": 69.4,
+     "MMMLU": 76.6,
+     "MRCR v2 128k": 25.4,
+     "Tau2-Bench": 42.2
+    }
+   },
+   "ranking": {
+    "position": 40,
+    "rating": 578,
+    "points": 27.0,
+    "rounds": 109
+   }
   }
  },
  {
@@ -3429,7 +4324,32 @@
    "lineup": "deepseek-r:general:moe",
    "release_date": "2025-01-20T03:46:07+00:00",
    "downloads": 2419622,
-   "likes": 13762
+   "likes": 13762,
+   "benchmarks": {
+    "card_sha256": "d26d26ddb518fee60c6c6bf7a708bd751b1619d93a4944f188143693d956c77f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2024": 79.8,
+     "Aider Polyglot": 53.3,
+     "C-Eval": 91.8,
+     "Codeforces Elo": 2029.0,
+     "GPQA Diamond": 71.5,
+     "IFEval": 83.3,
+     "MATH-500": 97.3,
+     "MMLU": 90.8,
+     "MMLU-Pro": 84.0,
+     "MMLU-Redux": 92.9
+    }
+   },
+   "ranking": {
+    "position": 26,
+    "rating": 1009,
+    "points": 56.3333,
+    "rounds": 90
+   }
   }
  },
  {
@@ -3472,7 +4392,32 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2024-12-25T12:52:23+00:00",
    "downloads": 1045835,
-   "likes": 4090
+   "likes": 4090,
+   "benchmarks": {
+    "card_sha256": "3739763a851074c810f1565f9823956f3a095231f8c591dd3c254581bdd3cf08",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2024": 39.2,
+     "Aider Polyglot": 49.6,
+     "C-Eval": 86.5,
+     "GPQA Diamond": 59.1,
+     "IFEval": 86.1,
+     "LongBench v2": 48.7,
+     "MATH-500": 90.2,
+     "MMLU": 88.5,
+     "MMLU-Pro": 75.9,
+     "MMLU-Redux": 89.1
+    }
+   },
+   "ranking": {
+    "position": 39,
+    "rating": 741,
+    "points": 41.5,
+    "rounds": 91
+   }
   }
  },
  {
@@ -3520,7 +4465,9 @@
    "lineup": "deepseek-r:distill:dense",
    "release_date": "2025-01-20T09:19:00+00:00",
    "downloads": 661240,
-   "likes": 1660
+   "likes": 1660,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3568,7 +4515,9 @@
    "lineup": "deepseek-r:distill:dense",
    "release_date": "2025-01-20T09:04:18+00:00",
    "downloads": 513676,
-   "likes": 1646
+   "likes": 1646,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3616,7 +4565,9 @@
    "lineup": "deepseek-r:distill:dense",
    "release_date": "2025-01-20T09:16:14+00:00",
    "downloads": 255396,
-   "likes": 943
+   "likes": 943,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3664,7 +4615,16 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2024-05-15T05:34:09+00:00",
    "downloads": 156814,
-   "likes": 146
+   "likes": 146,
+   "benchmarks": {
+    "card_sha256": "08cb188f66c8255377c757b02849256779735a68af67b843bbcbcd8fc5a91efe",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -3707,7 +4667,9 @@
    "lineup": "deepseek-r:distill:dense",
    "release_date": "2025-05-29T11:07:47+00:00",
    "downloads": 105054,
-   "likes": 1105
+   "likes": 1105,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3755,7 +4717,29 @@
    "lineup": "deepseek-r:general:moe",
    "release_date": "2025-05-28T09:46:42+00:00",
    "downloads": 103540,
-   "likes": 2463
+   "likes": 2463,
+   "benchmarks": {
+    "card_sha256": "d5de0a81ec6fba4ccc3e16f8f971f7a1b4ba4081e5b7159be8ef262593e4a82a",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
+    "values": {
+     "AIME 2024": 91.4,
+     "AIME 2025": 87.5,
+     "Aider Polyglot": 71.6,
+     "GPQA Diamond": 81.0,
+     "HLE": 17.7,
+     "MMLU-Pro": 85.0,
+     "MMLU-Redux": 93.4
+    }
+   },
+   "ranking": {
+    "position": 17,
+    "rating": 1296,
+    "points": 54.1667,
+    "rounds": 79
+   }
   }
  },
  {
@@ -3798,7 +4782,16 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2025-03-24T09:28:22+00:00",
    "downloads": 70480,
-   "likes": 3155
+   "likes": 3155,
+   "benchmarks": {
+    "card_sha256": "598c401e426453f87161fb90a7c28a62e395b023a683c43d0793bf0d45753ba9",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -3846,7 +4839,9 @@
    "lineup": "deepseek-r:distill:dense",
    "release_date": "2025-01-20T09:09:42+00:00",
    "downloads": 69210,
-   "likes": 894
+   "likes": 894,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3894,7 +4889,9 @@
    "lineup": "deepseek-coder:coder:moe",
    "release_date": "2024-06-14T06:23:33+00:00",
    "downloads": 62190,
-   "likes": 693
+   "likes": 693,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3942,7 +4939,9 @@
    "lineup": "deepseek-r:distill:dense",
    "release_date": "2025-01-20T09:18:27+00:00",
    "downloads": 54948,
-   "likes": 732
+   "likes": 732,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -3990,7 +4989,16 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2024-04-28T09:53:56+00:00",
    "downloads": 52088,
-   "likes": 461
+   "likes": 461,
+   "benchmarks": {
+    "card_sha256": "c2570e681c2b9a43043d4981eedd38324f949c7ef6dcb91a55a8fb934cf1d16f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -4034,7 +5042,20 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-09-10T02:17:58+00:00",
    "downloads": 813637,
-   "likes": 5277
+   "likes": 5277,
+   "benchmarks": {
+    "card_sha256": "347c9db4e5506acb531cbc3b724407ab88e9af8781679152f0823d7bac16d251",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "Codeforces Elo": 3471.0,
+     "GPQA Diamond": 90.9,
+     "Terminal-Bench 2.1": 90.6
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -4078,7 +5099,16 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-10-17T02:40:38+00:00",
    "downloads": 388215,
-   "likes": 6118
+   "likes": 6118,
+   "benchmarks": {
+    "card_sha256": "b72b796e4f4c739eca5d0ad360a7679b39118ca7eb64891f7151a527b292c42a",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -4086,7 +5116,7 @@
   "link": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5570\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~507.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
+  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5581\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~507.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
   "param_size": 763.21,
   "supports_tools": null,
   "is_base": true,
@@ -4122,7 +5152,16 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-12-12T15:40:56+00:00",
    "downloads": 256332,
-   "likes": 5570
+   "likes": 5581,
+   "benchmarks": {
+    "card_sha256": "7bbd2351cfab0b658fa449b00d7a8c6b776484cf4dcd7cafc08924a972945263",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -4159,7 +5198,9 @@
    "lineup": null,
    "release_date": "2025-02-19T01:00:58+00:00",
    "downloads": 316614,
-   "likes": 897
+   "likes": 897,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4167,7 +5208,7 @@
   "link": "microsoft/phi-4-gguf",
   "type": "phi",
   "quantized": true,
-  "model_metadata": "Model ID: microsoft/phi-4\nAuthor: microsoft\nCreated: 2024-12-11 11:47:29+00:00\nDownloads: 285876 \nLikes: 2347\nLibrary: transformers\nPipeline: text-generation\nSize: ~8.4 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, phi3, text-generation, phi, nlp, math, code, chat, conversational...\nSHA: 2db69c1c3e91a05d2c64a3185acfbaf36f744e25\nLast Modified: 2026-07-14 14:22:25+00:00",
+  "model_metadata": "Model ID: microsoft/phi-4\nAuthor: microsoft\nCreated: 2024-12-11 11:47:29+00:00\nDownloads: 285876 \nLikes: 2348\nLibrary: transformers\nPipeline: text-generation\nSize: ~8.4 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, phi3, text-generation, phi, nlp, math, code, chat, conversational...\nSHA: 2db69c1c3e91a05d2c64a3185acfbaf36f744e25\nLast Modified: 2026-07-14 14:22:25+00:00",
   "param_size": 14.66,
   "supports_tools": null,
   "is_base": true,
@@ -4196,7 +5237,9 @@
    "lineup": null,
    "release_date": "2024-12-11T11:47:29+00:00",
    "downloads": 285876,
-   "likes": 2347
+   "likes": 2348,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4233,7 +5276,9 @@
    "lineup": null,
    "release_date": "2024-04-22T16:18:17+00:00",
    "downloads": 249428,
-   "likes": 1483
+   "likes": 1483,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4270,7 +5315,9 @@
    "lineup": null,
    "release_date": "2024-08-16T20:48:26+00:00",
    "downloads": 130708,
-   "likes": 1034
+   "likes": 1034,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4307,7 +5354,9 @@
    "lineup": null,
    "release_date": "2024-04-22T16:26:23+00:00",
    "downloads": 103000,
-   "likes": 1705
+   "likes": 1705,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4344,7 +5393,9 @@
    "lineup": null,
    "release_date": "2025-06-23T00:22:56+00:00",
    "downloads": 48836,
-   "likes": 46
+   "likes": 46,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4381,7 +5432,9 @@
    "lineup": null,
    "release_date": "2025-04-29T19:15:55+00:00",
    "downloads": 44252,
-   "likes": 252
+   "likes": 252,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4418,7 +5471,9 @@
    "lineup": null,
    "release_date": "2026-11-18T17:05:50+00:00",
    "downloads": 29997,
-   "likes": 177
+   "likes": 177,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4461,7 +5516,9 @@
    "lineup": null,
    "release_date": "2025-04-09T21:11:28+00:00",
    "downloads": 21503,
-   "likes": 232
+   "likes": 232,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4498,7 +5555,9 @@
    "lineup": null,
    "release_date": "2024-08-17T21:34:19+00:00",
    "downloads": 13481,
-   "likes": 580
+   "likes": 580,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4535,7 +5594,9 @@
    "lineup": null,
    "release_date": "2024-05-07T15:27:19+00:00",
    "downloads": 10944,
-   "likes": 225
+   "likes": 225,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4577,7 +5638,9 @@
    "lineup": null,
    "release_date": "2025-04-15T04:25:13+00:00",
    "downloads": 9977,
-   "likes": 1532
+   "likes": 1532,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4614,7 +5677,9 @@
    "lineup": null,
    "release_date": "2024-05-07T15:27:32+00:00",
    "downloads": 7664,
-   "likes": 390
+   "likes": 390,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4651,7 +5716,9 @@
    "lineup": null,
    "release_date": "2024-08-16T23:48:22+00:00",
    "downloads": 180410,
-   "likes": 737
+   "likes": 737,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4693,7 +5760,9 @@
    "lineup": null,
    "release_date": "2026-01-23T18:37:34+00:00",
    "downloads": 11708,
-   "likes": 181
+   "likes": 181,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4730,7 +5799,9 @@
    "lineup": null,
    "release_date": "2026-12-04T07:06:55+00:00",
    "downloads": 8178,
-   "likes": 31
+   "likes": 31,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4767,7 +5838,9 @@
    "lineup": null,
    "release_date": "2024-05-14T15:53:59+00:00",
    "downloads": 5169,
-   "likes": 132
+   "likes": 132,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4804,7 +5877,9 @@
    "lineup": null,
    "release_date": "2026-12-04T07:06:52+00:00",
    "downloads": 5074,
-   "likes": 93
+   "likes": 93,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4846,7 +5921,9 @@
    "lineup": null,
    "release_date": "2025-10-30T18:56:59+00:00",
    "downloads": 4803,
-   "likes": 615
+   "likes": 615,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4883,7 +5960,9 @@
    "lineup": null,
    "release_date": "2026-05-12T16:31:18+00:00",
    "downloads": 4445,
-   "likes": 61
+   "likes": 61,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4920,7 +5999,9 @@
    "lineup": null,
    "release_date": "2026-07-25T08:29:09+00:00",
    "downloads": 4116,
-   "likes": 396
+   "likes": 396,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -4928,7 +6009,7 @@
   "link": "lmstudio-community/gpt-oss-20b-GGUF",
   "type": "gpt-oss",
   "quantized": true,
-  "model_metadata": "Model ID: openai/gpt-oss-20b\nAuthor: openai\nCreated: 2025-08-04 22:33:29+00:00\nDownloads: 4702337 \nLikes: 5397\nLibrary: transformers\nPipeline: text-generation\nSize: ~12.1 GB\nParameters: 20B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gpt_oss, text-generation, vllm, conversational, arxiv:2508.10925, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 6cee5e81ee83917806bbde320786a8fb61efebee\nLast Modified: 2025-08-26 17:25:47+00:00",
+  "model_metadata": "Model ID: openai/gpt-oss-20b\nAuthor: openai\nCreated: 2025-08-04 22:33:29+00:00\nDownloads: 4702337 \nLikes: 5398\nLibrary: transformers\nPipeline: text-generation\nSize: ~12.1 GB\nParameters: 20B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gpt_oss, text-generation, vllm, conversational, arxiv:2508.10925, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 6cee5e81ee83917806bbde320786a8fb61efebee\nLast Modified: 2025-08-26 17:25:47+00:00",
   "param_size": 20.91,
   "supports_tools": null,
   "is_base": true,
@@ -4957,7 +6038,16 @@
    "lineup": "gpt-oss:general:moe",
    "release_date": "2025-08-04T22:33:29+00:00",
    "downloads": 4702337,
-   "likes": 5397
+   "likes": 5398,
+   "benchmarks": {
+    "card_sha256": "03c2fcf292549176757b85c911e7dcf527aef3e4241d64b6caec94af3ecf3ac2",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -4994,7 +6084,16 @@
    "lineup": "gpt-oss:general:moe",
    "release_date": "2025-08-04T22:33:06+00:00",
    "downloads": 1302413,
-   "likes": 5553
+   "likes": 5553,
+   "benchmarks": {
+    "card_sha256": "92b0408cf5dce04e4c5e4e5f2be0361da710d3650baefd7d7519badd1c687919",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -5031,7 +6130,9 @@
    "lineup": "gpt-oss:guard:moe",
    "release_date": "2025-09-18T18:51:08+00:00",
    "downloads": 45745,
-   "likes": 290
+   "likes": 290,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -5068,7 +6169,9 @@
    "lineup": "gpt-oss:guard:moe",
    "release_date": "2025-09-18T18:50:45+00:00",
    "downloads": 19301,
-   "likes": 121
+   "likes": 121,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -5117,7 +6220,40 @@
    "lineup": "granite:general:dense",
    "release_date": "2026-08-07T16:29:09+00:00",
    "downloads": 70372,
-   "likes": 146
+   "likes": 146,
+   "benchmarks": {
+    "card_sha256": "01396b1a8596586986fea22cfaa86d0255d19113d71fe09e0b69cc2bfa4307da",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 86.67,
+     "Arena-Hard v2": 65.19,
+     "BFCL v4": 52.39,
+     "BirdBench": 41.07,
+     "GDPval": 1189.0,
+     "HMMT Feb 25": 78.33,
+     "IFBench": 79.33,
+     "LiveCodeBench v6": 73.24,
+     "MMLU-Pro": 74.04,
+     "ProfBench": 41.2,
+     "RULER 128K": 71.41,
+     "RULER 64K": 80.99,
+     "SWE-bench Multilingual": 30.78,
+     "SWE-bench Pro": 19.11,
+     "SWE-bench Verified": 47.67,
+     "SciCode": 36.09,
+     "Tau3-Bench": 58.06,
+     "Terminal-Bench 2.1": 20.56
+    }
+   },
+   "ranking": {
+    "position": 29,
+    "rating": 961,
+    "points": 53.4167,
+    "rounds": 126
+   }
   }
  },
  {
@@ -5160,7 +6296,34 @@
    "lineup": "granite:general:dense",
    "release_date": "2025-09-16T19:46:14+00:00",
    "downloads": 70021,
-   "likes": 149
+   "likes": 149,
+   "benchmarks": {
+    "card_sha256": "126c44c04a83c9fc86257dddca4ffd5f0cf02592005b873418cd942258697fb3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AGIEval": 59.0,
+     "BFCL v3": 57.56,
+     "HumanEval": 81.0,
+     "HumanEval+": 75.0,
+     "IFEval": 81.71,
+     "INCLUDE": 50.51,
+     "MBPP": 73.0,
+     "MBPP+": 64.0,
+     "MGSM": 44.48,
+     "MMLU": 67.43,
+     "MMLU-Pro": 43.48,
+     "MMMLU": 55.19
+    }
+   },
+   "ranking": {
+    "position": 50,
+    "rating": 101,
+    "points": 26.2083,
+    "rounds": 102
+   }
   }
  },
  {
@@ -5204,7 +6367,28 @@
    "lineup": "granite:general:dense",
    "release_date": "2025-04-09T11:41:39+00:00",
    "downloads": 52444,
-   "likes": 163
+   "likes": 163,
+   "benchmarks": {
+    "card_sha256": "827b04e8019ae72397d7303e8b30f315d4b8f5d1cd18f9f4e3f0d7808f069a35",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2024": 8.12,
+     "HumanEval": 89.73,
+     "HumanEval+": 86.09,
+     "IFEval": 74.82,
+     "MATH-500": 69.02,
+     "MMLU": 65.54
+    }
+   },
+   "ranking": {
+    "position": 49,
+    "rating": 145,
+    "points": 19.0,
+    "rounds": 49
+   }
   }
  },
  {
@@ -5248,7 +6432,34 @@
    "lineup": "granite:general:dense",
    "release_date": "2026-04-06T13:18:12+00:00",
    "downloads": 51837,
-   "likes": 118
+   "likes": 118,
+   "benchmarks": {
+    "card_sha256": "7868b8ead19d157ad23ec827f252f6709a380d1b2cedc35c0e7a533b91550f1f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AGIEval": 65.16,
+     "BFCL v3": 60.8,
+     "HumanEval": 81.71,
+     "HumanEval+": 76.83,
+     "INCLUDE": 52.05,
+     "MBPP": 71.16,
+     "MBPP+": 62.17,
+     "MGSM": 70.0,
+     "MMLU": 67.02,
+     "MMLU-Pro": 49.83,
+     "MMMLU": 57.61,
+     "SimpleQA": 3.68
+    }
+   },
+   "ranking": {
+    "position": 46,
+    "rating": 177,
+    "points": 22.9167,
+    "rounds": 82
+   }
   }
  },
  {
@@ -5291,7 +6502,34 @@
    "lineup": "granite:general:moe",
    "release_date": "2025-09-16T19:51:16+00:00",
    "downloads": 50228,
-   "likes": 223
+   "likes": 223,
+   "benchmarks": {
+    "card_sha256": "9a2b7bc35ca60174c314e16e61260214f329eaf2372dccdc27814fe719990d95",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AGIEval": 62.15,
+     "BFCL v3": 57.65,
+     "HumanEval": 83.0,
+     "HumanEval+": 76.0,
+     "IFEval": 78.1,
+     "INCLUDE": 53.12,
+     "MBPP": 80.0,
+     "MBPP+": 69.0,
+     "MGSM": 45.36,
+     "MMLU": 68.65,
+     "MMLU-Pro": 44.94,
+     "MMMLU": 61.87
+    }
+   },
+   "ranking": {
+    "position": 47,
+    "rating": 156,
+    "points": 29.4167,
+    "rounds": 102
+   }
   }
  },
  {
@@ -5340,7 +6578,34 @@
    "lineup": "granite:general:dense",
    "release_date": "2026-08-07T16:26:43+00:00",
    "downloads": 40177,
-   "likes": 149
+   "likes": 149,
+   "benchmarks": {
+    "card_sha256": "8f22ddce440f0c15ecb58fc9f8501b882baf5f2b7ab0d13872fe77d88c1ad792",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 78.33,
+     "Arena-Hard v2": 34.96,
+     "BFCL v4": 52.41,
+     "HMMT Feb 25": 66.67,
+     "IFBench": 74.33,
+     "LiveCodeBench v6": 69.71,
+     "MMLU-Pro": 67.84,
+     "ProfBench": 32.1,
+     "RULER 128K": 55.3,
+     "RULER 64K": 67.52,
+     "SciCode": 24.11,
+     "Tau3-Bench": 45.78
+    }
+   },
+   "ranking": {
+    "position": 38,
+    "rating": 804,
+    "points": 38.5,
+    "rounds": 122
+   }
   }
  },
  {
@@ -5384,7 +6649,34 @@
    "lineup": "granite:general:dense",
    "release_date": "2026-04-06T13:18:47+00:00",
    "downloads": 34783,
-   "likes": 257
+   "likes": 257,
+   "benchmarks": {
+    "card_sha256": "218ca03fa60c23052fd4eba9fce500649360caa1eef30757e4aa2ce4b3390691",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AGIEval": 72.43,
+     "BFCL v3": 68.27,
+     "HumanEval": 85.37,
+     "HumanEval+": 79.88,
+     "INCLUDE": 58.89,
+     "MBPP": 87.3,
+     "MBPP+": 73.81,
+     "MGSM": 82.32,
+     "MMLU": 73.84,
+     "MMLU-Pro": 55.99,
+     "MMMLU": 64.84,
+     "SimpleQA": 4.82
+    }
+   },
+   "ranking": {
+    "position": 42,
+    "rating": 438,
+    "points": 35.0,
+    "rounds": 82
+   }
   }
  },
  {
@@ -5428,7 +6720,28 @@
    "lineup": "granite:general:dense",
    "release_date": "2025-04-09T11:40:55+00:00",
    "downloads": 31649,
-   "likes": 88
+   "likes": 88,
+   "benchmarks": {
+    "card_sha256": "dd7a9d401b703f4d6136b70b575a8070b88d173f61804dad48fccc7949afe610",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2024": 3.28,
+     "HumanEval": 80.51,
+     "HumanEval+": 75.68,
+     "IFEval": 65.8,
+     "MATH-500": 58.09,
+     "MMLU": 55.88
+    }
+   },
+   "ranking": {
+    "position": 53,
+    "rating": -169,
+    "points": 8.5,
+    "rounds": 49
+   }
   }
  },
  {
@@ -5472,7 +6785,26 @@
    "lineup": "granite:general:dense",
    "release_date": "2025-02-17T22:52:53+00:00",
    "downloads": 28977,
-   "likes": 91
+   "likes": 91,
+   "benchmarks": {
+    "card_sha256": "09c8cb37a86a7754d1522e55284f865bc6a04b8512e48996229453af4b6bb02f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "HumanEval": 89.35,
+     "HumanEval+": 85.72,
+     "IFEval": 74.31,
+     "MMLU": 66.79
+    }
+   },
+   "ranking": {
+    "position": 48,
+    "rating": 155,
+    "points": 18.0,
+    "rounds": 41
+   }
   }
  },
  {
@@ -5521,7 +6853,40 @@
    "lineup": "granite:general:dense",
    "release_date": "2026-08-07T16:29:50+00:00",
    "downloads": 27460,
-   "likes": 160
+   "likes": 160,
+   "benchmarks": {
+    "card_sha256": "10d0e2b083c888814dc92a6308ca34d1c6fe01f344b54ff54905a8cbe5a80b06",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 89.17,
+     "Arena-Hard v2": 67.93,
+     "BFCL v4": 61.39,
+     "BirdBench": 41.85,
+     "GDPval": 1225.0,
+     "HMMT Feb 25": 89.17,
+     "IFBench": 77.17,
+     "LiveCodeBench v6": 75.77,
+     "MMLU-Pro": 77.6,
+     "ProfBench": 42.9,
+     "RULER 128K": 81.38,
+     "RULER 64K": 89.96,
+     "SWE-bench Multilingual": 41.89,
+     "SWE-bench Pro": 33.29,
+     "SWE-bench Verified": 57.0,
+     "SciCode": 38.76,
+     "Tau3-Bench": 62.0,
+     "Terminal-Bench 2.1": 29.24
+    }
+   },
+   "ranking": {
+    "position": 22,
+    "rating": 1117,
+    "points": 69.1667,
+    "rounds": 126
+   }
   }
  },
  {
@@ -5565,7 +6930,16 @@
    "lineup": "granite:general:moe",
    "release_date": "2024-12-06T20:01:03+00:00",
    "downloads": 25490,
-   "likes": 26
+   "likes": 26,
+   "benchmarks": {
+    "card_sha256": "94866d3eae184357d34878f77aa830ffc09f4da9504ca72cadca64f4b8f94931",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -5608,7 +6982,34 @@
    "lineup": "granite:general:dense",
    "release_date": "2025-09-16T19:47:09+00:00",
    "downloads": 24087,
-   "likes": 277
+   "likes": 277,
+   "benchmarks": {
+    "card_sha256": "76e0f4a3b2ac930a03ec6bde09deacb464f66aa8adebeb0ad4926c201624cd29",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AGIEval": 64.29,
+     "BFCL v3": 59.98,
+     "HumanEval": 80.0,
+     "HumanEval+": 72.0,
+     "IFEval": 79.12,
+     "INCLUDE": 51.62,
+     "MBPP": 72.0,
+     "MBPP+": 64.0,
+     "MGSM": 28.56,
+     "MMLU": 65.98,
+     "MMLU-Pro": 44.5,
+     "MMMLU": 55.14
+    }
+   },
+   "ranking": {
+    "position": 51,
+    "rating": 78,
+    "points": 24.9583,
+    "rounds": 102
+   }
   }
  },
  {
@@ -5652,7 +7053,20 @@
    "lineup": "granite:general:dense",
    "release_date": "2024-12-06T19:56:54+00:00",
    "downloads": 23564,
-   "likes": 169
+   "likes": 169,
+   "benchmarks": {
+    "card_sha256": "0d5ebfafcdfa5344c23b6ea35b63c17f96fec4909d72dafe5b132a2480302a19",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "IFEval": 72.08,
+     "MMLU": 65.34,
+     "MMLU-Pro": 28.19
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -5695,7 +7109,34 @@
    "lineup": "granite:general:dense",
    "release_date": "2025-10-07T20:25:05+00:00",
    "downloads": 18314,
-   "likes": 77
+   "likes": 77,
+   "benchmarks": {
+    "card_sha256": "e8269d1f030879d2e452dafef025c6f31d66243c101fabf2d588df75e29fddb2",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AGIEval": 26.22,
+     "BFCL v3": 39.32,
+     "HumanEval": 39.0,
+     "HumanEval+": 37.0,
+     "IFEval": 49.17,
+     "INCLUDE": 27.74,
+     "MBPP": 48.0,
+     "MBPP+": 38.0,
+     "MGSM": 14.72,
+     "MMLU": 35.01,
+     "MMLU-Pro": 12.13,
+     "MMMLU": 28.23
+    }
+   },
+   "ranking": {
+    "position": 56,
+    "rating": -813,
+    "points": 1.0,
+    "rounds": 102
+   }
   }
  },
  {
@@ -5739,7 +7180,9 @@
    "lineup": "granite:vision:dense",
    "release_date": "2026-04-16T13:58:07+00:00",
    "downloads": 19718,
-   "likes": 117
+   "likes": 117,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -5782,7 +7225,9 @@
    "lineup": "granite:vision:dense",
    "release_date": "2026-10-14T15:47:02+00:00",
    "downloads": 5973,
-   "likes": 94
+   "likes": 94,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -5826,7 +7271,9 @@
    "lineup": "granite:vision:dense",
    "release_date": "2025-02-17T22:50:24+00:00",
    "downloads": 3078,
-   "likes": 126
+   "likes": 126,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -5869,7 +7316,9 @@
    "lineup": "granite:vision:dense",
    "release_date": "2026-03-03T18:03:28+00:00",
    "downloads": 2796,
-   "likes": 114
+   "likes": 114,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -5913,7 +7362,9 @@
    "lineup": "granite:task:dense",
    "release_date": "2026-01-29T18:48:08+00:00",
    "downloads": 2341,
-   "likes": 17
+   "likes": 17,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -5961,7 +7412,28 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-06-16T07:39:20+00:00",
    "downloads": 853515,
-   "likes": 5104
+   "likes": 5104,
+   "benchmarks": {
+    "card_sha256": "7ba22185651d8f69fbf6227ee718eb680fd834ec8e79ba78df6fa54896614b3d",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 99.2,
+     "GPQA Diamond": 91.2,
+     "HLE": 40.5,
+     "IMO-AnswerBench": 91.0,
+     "SWE-bench Pro": 62.1,
+     "Terminal-Bench 2.1": 81.0
+    }
+   },
+   "ranking": {
+    "position": 3,
+    "rating": 2630,
+    "points": 53.5,
+    "rounds": 57
+   }
   }
  },
  {
@@ -5969,7 +7441,7 @@
   "link": "unsloth/GLM-5.3-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: zai-org/GLM-5.3\nAuthor: zai-org\nCreated: 2026-08-25 06:42:50+00:00\nDownloads: 693540 \nLikes: 2679\nLibrary: transformers\nPipeline: text-generation\nSize: ~467.3 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, arxiv:2602.15763, license:other, eval-results...\nSHA: ba32f8c19c8738e2c57c71798c601d477a7bf844\nLast Modified: 2026-10-14 12:22:48+00:00",
+  "model_metadata": "Model ID: zai-org/GLM-5.3\nAuthor: zai-org\nCreated: 2026-08-25 06:42:50+00:00\nDownloads: 693540 \nLikes: 2680\nLibrary: transformers\nPipeline: text-generation\nSize: ~467.3 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, arxiv:2602.15763, license:other, eval-results...\nSHA: ba32f8c19c8738e2c57c71798c601d477a7bf844\nLast Modified: 2026-10-14 12:22:48+00:00",
   "param_size": 753.33,
   "supports_tools": null,
   "is_base": true,
@@ -6009,7 +7481,18 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-08-25T06:42:50+00:00",
    "downloads": 693540,
-   "likes": 2679
+   "likes": 2680,
+   "benchmarks": {
+    "card_sha256": "ed1c0a4563c437a32f8953d637a1db9bd831de1b24bd3062a5ace9e04340b1cf",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "Terminal-Bench 2.1": 88.2
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -6056,7 +7539,28 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-01-19T06:28:10+00:00",
    "downloads": 524402,
-   "likes": 1869
+   "likes": 1869,
+   "benchmarks": {
+    "card_sha256": "7bfcbced42741ceb3fff8809f8d6c84ada9696850e257c4e53e6c2fe9ef4f9bf",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 91.6,
+     "BrowseComp": 42.8,
+     "HLE": 14.4,
+     "LiveCodeBench v6": 64.0,
+     "SWE-bench Verified": 59.2,
+     "Tau2-Bench": 79.5
+    }
+   },
+   "ranking": {
+    "position": 20,
+    "rating": 1182,
+    "points": 41.0,
+    "rounds": 89
+   }
   }
  },
  {
@@ -6100,7 +7604,16 @@
    "lineup": "glm:general:moe",
    "release_date": "2025-07-20T03:25:36+00:00",
    "downloads": 195433,
-   "likes": 1407
+   "likes": 1407,
+   "benchmarks": {
+    "card_sha256": "b88456f5d679312860924870b8c557e578d18c7e3612b4f9d1ea22be38ea95c3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -6147,7 +7660,30 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-02-11T04:55:46+00:00",
    "downloads": 94931,
-   "likes": 2022
+   "likes": 2022,
+   "benchmarks": {
+    "card_sha256": "4f8859aa1e0585e25f4fc61b5c17b2c488c767f37f41231818bc065a865ceae7",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "BrowseComp": 62.0,
+     "BrowseComp-ZH": 72.7,
+     "GPQA Diamond": 86.0,
+     "HLE": 30.5,
+     "IMO-AnswerBench": 82.5,
+     "SWE-bench Multilingual": 73.3,
+     "SWE-bench Verified": 77.8,
+     "Tau2-Bench": 89.7
+    }
+   },
+   "ranking": {
+    "position": 8,
+    "rating": 1983,
+    "points": 61.5,
+    "rounds": 78
+   }
   }
  },
  {
@@ -6191,7 +7727,16 @@
    "lineup": "glm:general:moe",
    "release_date": "2025-07-20T03:25:55+00:00",
    "downloads": 85139,
-   "likes": 647
+   "likes": 647,
+   "benchmarks": {
+    "card_sha256": "fdcdf454bbb54db5cf1a1dd83152feb6555c4962678cae5c7658bf9cd0261e8b",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -6239,7 +7784,30 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-04-03T09:28:47+00:00",
    "downloads": 76986,
-   "likes": 1853
+   "likes": 1853,
+   "benchmarks": {
+    "card_sha256": "2cb148b732f596716f8c9366edf072e35746de6d06fe69c92301ddb492557077",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 95.3,
+     "BrowseComp": 68.0,
+     "GPQA Diamond": 86.2,
+     "HLE": 31.0,
+     "IMO-AnswerBench": 83.8,
+     "SWE-bench Pro": 58.4,
+     "Tau3-Bench": 70.6,
+     "Terminal-Bench 2.0": 63.5
+    }
+   },
+   "ranking": {
+    "position": 7,
+    "rating": 2103,
+    "points": 59.0,
+    "rounds": 74
+   }
   }
  },
  {
@@ -6286,7 +7854,34 @@
    "lineup": "glm:general:moe",
    "release_date": "2025-12-22T07:45:52+00:00",
    "downloads": 31778,
-   "likes": 1961
+   "likes": 1961,
+   "benchmarks": {
+    "card_sha256": "ad072cbe81374f18149a107f2e1cbed93f27a6b220409a6bb34ba97a4d36757e",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 95.7,
+     "BrowseComp": 52.0,
+     "BrowseComp-ZH": 66.6,
+     "GPQA Diamond": 85.7,
+     "HLE": 24.8,
+     "IMO-AnswerBench": 82.0,
+     "LiveCodeBench v6": 84.9,
+     "MMLU-Pro": 84.3,
+     "SWE-bench Multilingual": 66.7,
+     "SWE-bench Verified": 73.8,
+     "Tau2-Bench": 87.4,
+     "Terminal-Bench 2.0": 41.0
+    }
+   },
+   "ranking": {
+    "position": 11,
+    "rating": 1672,
+    "points": 92.5,
+    "rounds": 123
+   }
   }
  },
  {
@@ -6329,7 +7924,16 @@
    "lineup": "glm:general:dense",
    "release_date": "2025-04-07T11:57:02+00:00",
    "downloads": 20077,
-   "likes": 111
+   "likes": 111,
+   "benchmarks": {
+    "card_sha256": "ee4acfb2911d66b487f5d49373910e08d8f1c776c7adbfab2aebeafbb9350b7f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -6372,7 +7976,19 @@
    "lineup": "glm:general:dense",
    "release_date": "2025-04-07T12:53:41+00:00",
    "downloads": 12624,
-   "likes": 488
+   "likes": 488,
+   "benchmarks": {
+    "card_sha256": "81cdefdfc0ac0467463b76e2d6d67c1dcb489d60a2871683effd771530490048",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "BFCL v3": 69.6,
+     "IFEval": 87.6
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -6419,7 +8035,16 @@
    "lineup": "glm:general:moe",
    "release_date": "2025-09-29T18:22:51+00:00",
    "downloads": 10450,
-   "likes": 1230
+   "likes": 1230,
+   "benchmarks": {
+    "card_sha256": "d96ae299bba652f051a0c2c3ac037abbeb06ad7804b17844d62662c70a0d276f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -6462,7 +8087,16 @@
    "lineup": "glm-z:general:dense",
    "release_date": "2025-04-08T06:57:28+00:00",
    "downloads": 4293,
-   "likes": 197
+   "likes": 197,
+   "benchmarks": {
+    "card_sha256": "3bd4e37aaf511462ed205dc1f8b05abc0579185c289b3986b1b16132bdd99b7e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -6470,7 +8104,7 @@
   "link": "bartowski/GLM-5.3-Flash-BF16-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3359\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~202.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
+  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3360\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~202.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
   "param_size": 321.32,
   "supports_tools": null,
   "is_base": true,
@@ -6510,7 +8144,16 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-08-25T06:43:14+00:00",
    "downloads": 2122332,
-   "likes": 3359
+   "likes": 3360,
+   "benchmarks": {
+    "card_sha256": "e6c5d41400e28f5a89418a0d15b09b9c113314a7553d40d7d4a8a72fcdb87d02",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -6560,7 +8203,9 @@
    "lineup": "glm:vision:dense",
    "release_date": "2025-12-07T06:30:04+00:00",
    "downloads": 74605,
-   "likes": 634
+   "likes": 634,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6610,7 +8255,9 @@
    "lineup": "glm:vision:dense",
    "release_date": "2025-06-28T14:24:10+00:00",
    "downloads": 32333,
-   "likes": 790
+   "likes": 790,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6660,7 +8307,9 @@
    "lineup": "glm:vision:moe",
    "release_date": "2025-08-10T13:55:30+00:00",
    "downloads": 15759,
-   "likes": 728
+   "likes": 728,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6710,7 +8359,9 @@
    "lineup": "glm:vision:moe",
    "release_date": "2025-12-07T07:20:45+00:00",
    "downloads": 7518,
-   "likes": 399
+   "likes": 399,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6747,7 +8398,9 @@
    "lineup": "autoglm:agent:dense",
    "release_date": "2025-12-09T04:16:21+00:00",
    "downloads": 2640,
-   "likes": 243
+   "likes": 243,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6784,7 +8437,9 @@
    "lineup": "autoglm:agent:dense",
    "release_date": "2025-12-08T08:20:34+00:00",
    "downloads": 2638,
-   "likes": 446
+   "likes": 446,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6821,7 +8476,9 @@
    "lineup": null,
    "release_date": "2024-03-11T15:50:54+00:00",
    "downloads": 33319,
-   "likes": 1130
+   "likes": 1130,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6858,7 +8515,9 @@
    "lineup": null,
    "release_date": "2026-02-13T09:13:01+00:00",
    "downloads": 25405,
-   "likes": 216
+   "likes": 216,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6895,7 +8554,9 @@
    "lineup": null,
    "release_date": "2024-10-23T06:34:13+00:00",
    "downloads": 10815,
-   "likes": 473
+   "likes": 473,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6935,7 +8596,9 @@
    "lineup": null,
    "release_date": "2026-06-05T02:38:01+00:00",
    "downloads": 9710,
-   "likes": 598
+   "likes": 598,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -6972,7 +8635,9 @@
    "lineup": null,
    "release_date": "2024-10-23T06:42:44+00:00",
    "downloads": 4974,
-   "likes": 302
+   "likes": 302,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7009,7 +8674,9 @@
    "lineup": null,
    "release_date": "2025-03-11T09:10:05+00:00",
    "downloads": 2126,
-   "likes": 396
+   "likes": 396,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7052,7 +8719,9 @@
    "lineup": null,
    "release_date": "2026-08-10T13:20:37+00:00",
    "downloads": 17378,
-   "likes": 157
+   "likes": 157,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7100,7 +8769,31 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-03-10T18:32:14+00:00",
    "downloads": 645736,
-   "likes": 433
+   "likes": 433,
+   "benchmarks": {
+    "card_sha256": "cade76c064eda90d4f53e12614f45816ae6cfe43dacc8a9410abcc2fc7a17e59",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 58.31,
+     "AIME 2025": 90.21,
+     "Arena-Hard v2": 73.88,
+     "BirdBench": 41.8,
+     "BrowseComp": 31.28,
+     "HLE": 18.26,
+     "HMMT Feb 25": 93.67,
+     "IFBench": 72.56,
+     "MMLU-Pro": 83.73
+    }
+   },
+   "ranking": {
+    "position": 19,
+    "rating": 1236,
+    "points": 69.0,
+    "rounds": 113
+   }
   }
  },
  {
@@ -7148,7 +8841,29 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2025-12-04T03:37:11+00:00",
    "downloads": 264592,
-   "likes": 836
+   "likes": 836,
+   "benchmarks": {
+    "card_sha256": "faec6eef185d9993d92a0f03c6ad872381bf252b21699bf5b3ecb52fdeac112b",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 35.9,
+     "AIME 2025": 89.1,
+     "Arena-Hard v2": 67.7,
+     "BFCL v4": 53.8,
+     "HLE": 10.6,
+     "IFBench": 71.5,
+     "MMLU-Pro": 78.3
+    }
+   },
+   "ranking": {
+    "position": 25,
+    "rating": 1023,
+    "points": 51.0,
+    "rounds": 101
+   }
   }
  },
  {
@@ -7196,7 +8911,16 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-06-03T14:50:04+00:00",
    "downloads": 185032,
-   "likes": 449
+   "likes": 449,
+   "benchmarks": {
+    "card_sha256": "8ac2780e2662ac579b68f2a228f566839f8b1608ac39ee6bde29f2580a08dcec",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -7233,7 +8957,16 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2024-09-10T16:09:36+00:00",
    "downloads": 160677,
-   "likes": 189
+   "likes": 189,
+   "benchmarks": {
+    "card_sha256": "f78adafa4ba52c4abc447cc0cfdddb5b3c5329539b6cd1b16d2199312a5b9883",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -7276,7 +9009,27 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2025-08-12T22:43:32+00:00",
    "downloads": 136261,
-   "likes": 536
+   "likes": 536,
+   "benchmarks": {
+    "card_sha256": "626593b2bdc0f473e2870d0f5e478d63348e53137c4e22f3fca3557234541042",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 72.1,
+     "BFCL v3": 66.9,
+     "HLE": 6.5,
+     "MATH-500": 97.8,
+     "RULER 128K": 78.9
+    }
+   },
+   "ranking": {
+    "position": 33,
+    "rating": 846,
+    "points": 21.5,
+    "rounds": 62
+   }
   }
  },
  {
@@ -7325,7 +9078,30 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-08-01T06:55:21+00:00",
    "downloads": 115640,
-   "likes": 287
+   "likes": 287,
+   "benchmarks": {
+    "card_sha256": "5d9d96d2f2b154d72625d39628a011e39e0477ffb99e45967eefe4cfd269b928",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 52.0,
+     "BrowseComp": 36.97,
+     "GPQA Diamond": 75.44,
+     "MMLU-Pro": 81.94,
+     "SWE-bench Multilingual": 39.33,
+     "SWE-bench Verified": 51.56,
+     "SciCode": 32.6,
+     "Terminal-Bench 2.1": 24.58
+    }
+   },
+   "ranking": {
+    "position": 28,
+    "rating": 969,
+    "points": 28.25,
+    "rounds": 89
+   }
   }
  },
  {
@@ -7372,7 +9148,26 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2026-03-07T01:23:35+00:00",
    "downloads": 72745,
-   "likes": 143
+   "likes": 143,
+   "benchmarks": {
+    "card_sha256": "06f349f02b364c5ff6d92562be82ddd190e00b7e161a749c297766d372068c18",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 78.5,
+     "BFCL v3": 61.1,
+     "MATH-500": 95.4,
+     "RULER 128K": 91.1
+    }
+   },
+   "ranking": {
+    "position": 36,
+    "rating": 818,
+    "points": 18.5,
+    "rounds": 41
+   }
   }
  },
  {
@@ -7420,7 +9215,16 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2025-03-16T03:13:15+00:00",
    "downloads": 44773,
-   "likes": 225
+   "likes": 225,
+   "benchmarks": {
+    "card_sha256": "67603057bc8471e5c1972801a22ab9959f6ec2da9d6902f5d59b406568ceb3b4",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -7470,7 +9274,27 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2026-10-05T04:25:48+00:00",
    "downloads": 26035,
-   "likes": 100
+   "likes": 100,
+   "benchmarks": {
+    "card_sha256": "5b6689e7b829b0e79a78802b9581c6c01529a23f87b39925e0b57f3eaeacbfac",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {
+     "BFCL v3": 68.51,
+     "IFBench": 63.79,
+     "MultiChallenge": 53.1,
+     "RULER 64K": 86.99,
+     "Tau2-Bench": 55.1
+    }
+   },
+   "ranking": {
+    "position": 37,
+    "rating": 817,
+    "points": 19.0,
+    "rounds": 44
+   }
   }
  },
  {
@@ -7478,7 +9302,7 @@
   "link": "bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1338\nLibrary: transformers\nPipeline: text-generation\nSize: ~24.7 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
+  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1343\nLibrary: transformers\nPipeline: text-generation\nSize: ~24.7 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
   "param_size": 31.58,
   "supports_tools": null,
   "is_base": true,
@@ -7507,7 +9331,16 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-12-18T05:31:50+00:00",
    "downloads": 25566,
-   "likes": 1338
+   "likes": 1343,
+   "benchmarks": {
+    "card_sha256": "14d7eb68ad7e524a0a10151ae0022aa77c7b35f1bf03569889edd4a3d3d70c78",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -7554,7 +9387,16 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2025-03-16T01:39:48+00:00",
    "downloads": 24262,
-   "likes": 330
+   "likes": 330,
+   "benchmarks": {
+    "card_sha256": "e62d8e0f3805175ee12500c10b5163b10d2907b6627aa7a1edfb0632533ac8e1",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -7591,7 +9433,9 @@
    "lineup": null,
    "release_date": "2024-04-28T21:32:50+00:00",
    "downloads": 10476,
-   "likes": 554
+   "likes": 554,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7599,7 +9443,7 @@
   "link": "apolo13x/Cosmos-Reason2-2B-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/Cosmos-Reason2-2B\nAuthor: nvidia\nCreated: 2025-12-12 17:50:45+00:00\nDownloads: 385880 \nLikes: 518\nLibrary: cosmos\nPipeline: image-text-to-text\nSize: ~2.1 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: auto\nTags: cosmos, safetensors, qwen3_vl, nvidia, conversational, image-text-to-text, arxiv:2503.06800, arxiv:2406.10721, arxiv:2603.18178, arxiv:2312.14115...\nSHA: 9ce19a195e423419c349abfc86fd07178b230561\nLast Modified: 2026-04-30 03:14:52+00:00",
+  "model_metadata": "Model ID: nvidia/Cosmos-Reason2-2B\nAuthor: nvidia\nCreated: 2025-12-12 17:50:45+00:00\nDownloads: 385880 \nLikes: 519\nLibrary: cosmos\nPipeline: image-text-to-text\nSize: ~2.1 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: auto\nTags: cosmos, safetensors, qwen3_vl, nvidia, conversational, image-text-to-text, arxiv:2503.06800, arxiv:2406.10721, arxiv:2603.18178, arxiv:2312.14115...\nSHA: 9ce19a195e423419c349abfc86fd07178b230561\nLast Modified: 2026-04-30 03:14:52+00:00",
   "param_size": 2.44,
   "supports_tools": null,
   "is_base": true,
@@ -7628,7 +9472,9 @@
    "lineup": null,
    "release_date": "2025-12-12T17:50:45+00:00",
    "downloads": 385880,
-   "likes": 518
+   "likes": 519,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7665,7 +9511,9 @@
    "lineup": null,
    "release_date": "2025-12-12T17:50:27+00:00",
    "downloads": 45275,
-   "likes": 298
+   "likes": 298,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7709,7 +9557,9 @@
    "lineup": "nemotron:vision:dense",
    "release_date": "2026-09-03T06:29:29+00:00",
    "downloads": 23359,
-   "likes": 285
+   "likes": 285,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7751,7 +9601,9 @@
    "lineup": null,
    "release_date": "2025-04-18T17:52:36+00:00",
    "downloads": 17933,
-   "likes": 248
+   "likes": 248,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7794,7 +9646,9 @@
    "lineup": "nemotron:vision:dense",
    "release_date": "2025-10-21T18:11:05+00:00",
    "downloads": 15481,
-   "likes": 90
+   "likes": 90,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7836,7 +9690,9 @@
    "lineup": null,
    "release_date": "2023-11-22T09:52:12+00:00",
    "downloads": 22178,
-   "likes": 359
+   "likes": 359,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7878,7 +9734,9 @@
    "lineup": null,
    "release_date": "2023-11-22T09:52:53+00:00",
    "downloads": 22024,
-   "likes": 72
+   "likes": 72,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7915,7 +9773,9 @@
    "lineup": null,
    "release_date": "2024-05-10T05:38:24+00:00",
    "downloads": 14971,
-   "likes": 149
+   "likes": 149,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7952,7 +9812,9 @@
    "lineup": null,
    "release_date": "2024-05-10T06:47:21+00:00",
    "downloads": 14092,
-   "likes": 278
+   "likes": 278,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -7989,7 +9851,9 @@
    "lineup": null,
    "release_date": "2024-08-21T02:11:52+00:00",
    "downloads": 10984,
-   "likes": 219
+   "likes": 219,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8026,7 +9890,9 @@
    "lineup": null,
    "release_date": "2024-05-15T10:45:56+00:00",
    "downloads": 10441,
-   "likes": 37
+   "likes": 37,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8063,7 +9929,9 @@
    "lineup": null,
    "release_date": "2024-05-15T10:45:46+00:00",
    "downloads": 9728,
-   "likes": 27
+   "likes": 27,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8100,7 +9968,9 @@
    "lineup": null,
    "release_date": "2024-05-11T10:36:37+00:00",
    "downloads": 4011,
-   "likes": 42
+   "likes": 42,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8137,7 +10007,9 @@
    "lineup": null,
    "release_date": "2024-08-21T02:11:15+00:00",
    "downloads": 3134,
-   "likes": 42
+   "likes": 42,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8174,7 +10046,9 @@
    "lineup": null,
    "release_date": "2024-01-10T06:39:35+00:00",
    "downloads": 37978,
-   "likes": 83
+   "likes": 83,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8211,7 +10085,9 @@
    "lineup": null,
    "release_date": "2025-01-13T12:25:43+00:00",
    "downloads": 25525,
-   "likes": 237
+   "likes": 237,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8248,7 +10124,9 @@
    "lineup": null,
    "release_date": "2026-12-03T10:10:04+00:00",
    "downloads": 23466,
-   "likes": 59
+   "likes": 59,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8285,7 +10163,9 @@
    "lineup": null,
    "release_date": "2024-01-10T06:40:04+00:00",
    "downloads": 18770,
-   "likes": 88
+   "likes": 88,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8322,7 +10202,9 @@
    "lineup": null,
    "release_date": "2024-06-27T13:01:58+00:00",
    "downloads": 10829,
-   "likes": 200
+   "likes": 200,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8359,7 +10241,9 @@
    "lineup": null,
    "release_date": "2024-07-30T11:49:12+00:00",
    "downloads": 2738,
-   "likes": 26
+   "likes": 26,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8396,7 +10280,9 @@
    "lineup": null,
    "release_date": "2024-01-30T13:52:47+00:00",
    "downloads": 2281,
-   "likes": 36
+   "likes": 36,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8433,7 +10319,9 @@
    "lineup": null,
    "release_date": "2025-07-24T06:05:13+00:00",
    "downloads": 20136,
-   "likes": 253
+   "likes": 253,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8470,7 +10358,9 @@
    "lineup": null,
    "release_date": "2026-09-26T05:36:37+00:00",
    "downloads": 7174,
-   "likes": 97
+   "likes": 97,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8507,7 +10397,9 @@
    "lineup": null,
    "release_date": "2025-08-18T06:32:48+00:00",
    "downloads": 5561,
-   "likes": 114
+   "likes": 114,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8550,7 +10442,9 @@
    "lineup": null,
    "release_date": "2025-12-24T11:39:36+00:00",
    "downloads": 4087,
-   "likes": 15
+   "likes": 15,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8587,7 +10481,9 @@
    "lineup": null,
    "release_date": "2026-09-26T05:35:57+00:00",
    "downloads": 3559,
-   "likes": 43
+   "likes": 43,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8630,7 +10526,9 @@
    "lineup": null,
    "release_date": "2026-12-15T08:53:15+00:00",
    "downloads": 2502,
-   "likes": 8
+   "likes": 8,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8667,7 +10565,9 @@
    "lineup": null,
    "release_date": "2024-12-14T05:43:18+00:00",
    "downloads": 32439,
-   "likes": 46
+   "likes": 46,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8704,7 +10604,9 @@
    "lineup": null,
    "release_date": "2023-04-25T06:21:01+00:00",
    "downloads": 29375,
-   "likes": 1034
+   "likes": 1034,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8741,7 +10643,9 @@
    "lineup": null,
    "release_date": "2024-12-14T06:03:53+00:00",
    "downloads": 28509,
-   "likes": 28
+   "likes": 28,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8778,7 +10682,9 @@
    "lineup": null,
    "release_date": "2024-11-29T10:12:15+00:00",
    "downloads": 19838,
-   "likes": 81
+   "likes": 81,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8815,7 +10721,9 @@
    "lineup": null,
    "release_date": "2026-01-12T13:05:20+00:00",
    "downloads": 15043,
-   "likes": 51
+   "likes": 51,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8852,7 +10760,9 @@
    "lineup": null,
    "release_date": "2024-12-14T05:17:25+00:00",
    "downloads": 6990,
-   "likes": 117
+   "likes": 117,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8889,7 +10799,9 @@
    "lineup": null,
    "release_date": "2025-05-01T15:44:30+00:00",
    "downloads": 6629,
-   "likes": 37
+   "likes": 37,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8926,7 +10838,9 @@
    "lineup": null,
    "release_date": "2024-05-09T08:11:59+00:00",
    "downloads": 5063,
-   "likes": 219
+   "likes": 219,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -8963,7 +10877,9 @@
    "lineup": null,
    "release_date": "2025-05-01T15:43:03+00:00",
    "downloads": 4529,
-   "likes": 35
+   "likes": 35,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9000,7 +10916,9 @@
    "lineup": null,
    "release_date": "2025-05-01T15:44:45+00:00",
    "downloads": 4319,
-   "likes": 54
+   "likes": 54,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9037,7 +10955,9 @@
    "lineup": null,
    "release_date": "2025-05-01T15:43:57+00:00",
    "downloads": 3847,
-   "likes": 41
+   "likes": 41,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9074,7 +10994,9 @@
    "lineup": null,
    "release_date": "2025-05-01T15:43:29+00:00",
    "downloads": 3585,
-   "likes": 16
+   "likes": 16,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9111,7 +11033,9 @@
    "lineup": null,
    "release_date": "2025-05-01T15:44:14+00:00",
    "downloads": 3490,
-   "likes": 18
+   "likes": 18,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9148,7 +11072,9 @@
    "lineup": null,
    "release_date": "2025-04-29T18:57:17+00:00",
    "downloads": 245155,
-   "likes": 59
+   "likes": 59,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9185,7 +11111,9 @@
    "lineup": null,
    "release_date": "2025-01-27T18:54:09+00:00",
    "downloads": 158491,
-   "likes": 69
+   "likes": 69,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9227,7 +11155,9 @@
    "lineup": null,
    "release_date": "2025-11-19T20:49:53+00:00",
    "downloads": 93427,
-   "likes": 166
+   "likes": 166,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9269,7 +11199,9 @@
    "lineup": null,
    "release_date": "2025-11-18T01:22:27+00:00",
    "downloads": 73272,
-   "likes": 117
+   "likes": 117,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9310,7 +11242,9 @@
    "lineup": null,
    "release_date": "2025-11-18T04:20:27+00:00",
    "downloads": 70502,
-   "likes": 7
+   "likes": 7,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9351,7 +11285,9 @@
    "lineup": null,
    "release_date": "2025-11-17T23:35:35+00:00",
    "downloads": 38586,
-   "likes": 7
+   "likes": 7,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9388,7 +11324,9 @@
    "lineup": null,
    "release_date": "2024-12-18T14:58:41+00:00",
    "downloads": 33524,
-   "likes": 52
+   "likes": 52,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9430,7 +11368,9 @@
    "lineup": null,
    "release_date": "2025-12-10T22:00:09+00:00",
    "downloads": 30087,
-   "likes": 92
+   "likes": 92,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9471,7 +11411,9 @@
    "lineup": null,
    "release_date": "2025-11-19T00:17:10+00:00",
    "downloads": 17057,
-   "likes": 3
+   "likes": 3,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9508,7 +11450,9 @@
    "lineup": null,
    "release_date": "2025-03-12T20:28:55+00:00",
    "downloads": 16956,
-   "likes": 151
+   "likes": 151,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9549,7 +11493,9 @@
    "lineup": null,
    "release_date": "2025-10-14T20:14:36+00:00",
    "downloads": 16315,
-   "likes": 15
+   "likes": 15,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9586,7 +11532,9 @@
    "lineup": null,
    "release_date": "2025-04-24T21:04:53+00:00",
    "downloads": 15513,
-   "likes": 6
+   "likes": 6,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9627,7 +11575,9 @@
    "lineup": null,
    "release_date": "2025-11-19T20:48:33+00:00",
    "downloads": 14665,
-   "likes": 179
+   "likes": 179,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9664,7 +11614,9 @@
    "lineup": null,
    "release_date": "2024-08-13T22:47:03+00:00",
    "downloads": 12932,
-   "likes": 99
+   "likes": 99,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9701,7 +11653,9 @@
    "lineup": null,
    "release_date": "2025-12-14T22:59:12+00:00",
    "downloads": 74939,
-   "likes": 205
+   "likes": 205,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9738,7 +11692,9 @@
    "lineup": null,
    "release_date": "2026-11-24T19:35:50+00:00",
    "downloads": 30330,
-   "likes": 113
+   "likes": 113,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9775,7 +11731,9 @@
    "lineup": null,
    "release_date": "2025-12-14T22:55:51+00:00",
    "downloads": 18498,
-   "likes": 56
+   "likes": 56,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9812,7 +11770,9 @@
    "lineup": null,
    "release_date": "2025-12-14T23:29:19+00:00",
    "downloads": 11524,
-   "likes": 26
+   "likes": 26,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9849,7 +11809,9 @@
    "lineup": null,
    "release_date": "2026-11-30T19:54:05+00:00",
    "downloads": 3440,
-   "likes": 13
+   "likes": 13,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9891,7 +11853,9 @@
    "lineup": null,
    "release_date": "2025-07-08T10:11:45+00:00",
    "downloads": 184818,
-   "likes": 1112
+   "likes": 1112,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9928,7 +11892,9 @@
    "lineup": null,
    "release_date": "2025-02-21T12:36:45+00:00",
    "downloads": 2166,
-   "likes": 10
+   "likes": 10,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -9965,7 +11931,9 @@
    "lineup": null,
    "release_date": "2025-02-08T19:18:45+00:00",
    "downloads": 64482,
-   "likes": 348
+   "likes": 348,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10002,7 +11970,9 @@
    "lineup": null,
    "release_date": "2025-01-10T16:53:18+00:00",
    "downloads": 2494,
-   "likes": 24
+   "likes": 24,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10039,7 +12009,9 @@
    "lineup": null,
    "release_date": "2025-01-13T13:48:57+00:00",
    "downloads": 2065,
-   "likes": 13
+   "likes": 13,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10081,7 +12053,9 @@
    "lineup": null,
    "release_date": "2026-09-06T11:12:19+00:00",
    "downloads": 1437820,
-   "likes": 1389
+   "likes": 1389,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10123,7 +12097,9 @@
    "lineup": null,
    "release_date": "2026-05-21T07:27:59+00:00",
    "downloads": 266024,
-   "likes": 980
+   "likes": 980,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10165,7 +12141,9 @@
    "lineup": null,
    "release_date": "2026-11-18T12:49:58+00:00",
    "downloads": 206791,
-   "likes": 1440
+   "likes": 1440,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10207,7 +12185,9 @@
    "lineup": null,
    "release_date": "2025-06-05T06:08:26+00:00",
    "downloads": 24185,
-   "likes": 79
+   "likes": 79,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10249,7 +12229,9 @@
    "lineup": null,
    "release_date": "2024-01-29T11:50:39+00:00",
    "downloads": 18931,
-   "likes": 128
+   "likes": 128,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10291,7 +12273,9 @@
    "lineup": null,
    "release_date": "2026-08-27T09:28:30+00:00",
    "downloads": 10782,
-   "likes": 33
+   "likes": 33,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10333,7 +12317,9 @@
    "lineup": null,
    "release_date": "2024-09-03T12:47:22+00:00",
    "downloads": 7376,
-   "likes": 357
+   "likes": 357,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10375,7 +12361,9 @@
    "lineup": null,
    "release_date": "2025-06-05T06:09:40+00:00",
    "downloads": 7361,
-   "likes": 37
+   "likes": 37,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10417,7 +12405,9 @@
    "lineup": null,
    "release_date": "2026-11-18T12:58:46+00:00",
    "downloads": 7132,
-   "likes": 12
+   "likes": 12,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10459,7 +12449,9 @@
    "lineup": null,
    "release_date": "2025-09-02T07:14:25+00:00",
    "downloads": 7128,
-   "likes": 226
+   "likes": 226,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10501,7 +12493,9 @@
    "lineup": null,
    "release_date": "2025-06-05T06:07:52+00:00",
    "downloads": 6713,
-   "likes": 203
+   "likes": 203,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10543,7 +12537,9 @@
    "lineup": null,
    "release_date": "2026-05-21T07:27:50+00:00",
    "downloads": 6372,
-   "likes": 46
+   "likes": 46,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10586,7 +12582,9 @@
    "lineup": null,
    "release_date": "2026-10-07T07:07:30+00:00",
    "downloads": 711825,
-   "likes": 641
+   "likes": 641,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10631,7 +12629,9 @@
    "lineup": null,
    "release_date": "2026-10-06T17:40:13+00:00",
    "downloads": 544103,
-   "likes": 234
+   "likes": 234,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10675,7 +12675,9 @@
    "lineup": null,
    "release_date": "2026-04-13T09:12:47+00:00",
    "downloads": 135078,
-   "likes": 879
+   "likes": 879,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10718,7 +12720,9 @@
    "lineup": null,
    "release_date": "2025-08-24T10:39:55+00:00",
    "downloads": 75916,
-   "likes": 718
+   "likes": 718,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10755,7 +12759,9 @@
    "lineup": null,
    "release_date": "2025-07-12T11:08:49+00:00",
    "downloads": 25999,
-   "likes": 265
+   "likes": 265,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10799,7 +12805,9 @@
    "lineup": null,
    "release_date": "2026-05-08T12:05:34+00:00",
    "downloads": 21440,
-   "likes": 35
+   "likes": 35,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10836,7 +12844,9 @@
    "lineup": null,
    "release_date": "2024-08-04T06:24:29+00:00",
    "downloads": 16123,
-   "likes": 963
+   "likes": 963,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10873,7 +12883,9 @@
    "lineup": null,
    "release_date": "2024-05-19T09:02:28+00:00",
    "downloads": 12649,
-   "likes": 1366
+   "likes": 1366,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10915,7 +12927,9 @@
    "lineup": null,
    "release_date": "2024-07-28T06:00:57+00:00",
    "downloads": 333129,
-   "likes": 563
+   "likes": 563,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10952,7 +12966,9 @@
    "lineup": null,
    "release_date": "2024-01-11T06:14:47+00:00",
    "downloads": 186242,
-   "likes": 463
+   "likes": 463,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -10994,7 +13010,9 @@
    "lineup": null,
    "release_date": "2024-07-24T09:20:13+00:00",
    "downloads": 93605,
-   "likes": 40
+   "likes": 40,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11031,7 +13049,9 @@
    "lineup": null,
    "release_date": "2024-05-05T09:14:29+00:00",
    "downloads": 10240,
-   "likes": 205
+   "likes": 205,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11068,7 +13088,9 @@
    "lineup": null,
    "release_date": "2024-01-01T20:54:48+00:00",
    "downloads": 9906,
-   "likes": 210
+   "likes": 210,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11105,7 +13127,9 @@
    "lineup": null,
    "release_date": "2023-12-23T19:47:48+00:00",
    "downloads": 9485,
-   "likes": 269
+   "likes": 269,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11148,7 +13172,9 @@
    "lineup": null,
    "release_date": "2026-11-06T19:31:28+00:00",
    "downloads": 5310,
-   "likes": 644
+   "likes": 644,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11190,7 +13216,9 @@
    "lineup": null,
    "release_date": "2024-12-03T23:47:18+00:00",
    "downloads": 4377,
-   "likes": 186
+   "likes": 186,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11232,7 +13260,9 @@
    "lineup": null,
    "release_date": "2024-07-29T14:27:57+00:00",
    "downloads": 4066,
-   "likes": 148
+   "likes": 148,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11269,7 +13299,9 @@
    "lineup": null,
    "release_date": "2025-08-30T20:12:05+00:00",
    "downloads": 3851,
-   "likes": 221
+   "likes": 221,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11306,7 +13338,9 @@
    "lineup": null,
    "release_date": "2025-11-17T19:48:42+00:00",
    "downloads": 3701,
-   "likes": 340
+   "likes": 340,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11348,7 +13382,9 @@
    "lineup": null,
    "release_date": "2025-08-18T15:39:17+00:00",
    "downloads": 3681,
-   "likes": 238
+   "likes": 238,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11394,7 +13430,40 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2025-07-11T00:55:12+00:00",
    "downloads": 143094,
-   "likes": 2373
+   "likes": 2373,
+   "benchmarks": {
+    "card_sha256": "72e2785dbd9ada9355ea3a812d2a9da606f1ae07feea7a0f7e18b8111deb8837",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2024": 69.6,
+     "AIME 2025": 49.5,
+     "Aider Polyglot": 60.0,
+     "GPQA Diamond": 75.1,
+     "HLE": 4.7,
+     "IFEval": 89.8,
+     "LiveBench": 76.4,
+     "LiveCodeBench v6": 53.7,
+     "MATH-500": 97.4,
+     "MMLU": 89.5,
+     "MMLU-Pro": 81.1,
+     "MMLU-Redux": 92.7,
+     "MultiChallenge": 54.1,
+     "OJBench": 27.1,
+     "SWE-bench Multilingual": 47.3,
+     "SWE-bench Verified": 65.8,
+     "SuperGPQA": 57.2,
+     "ZebraLogic": 89.0
+    }
+   },
+   "ranking": {
+    "position": 31,
+    "rating": 928,
+    "points": 63.25,
+    "rounds": 131
+   }
   }
  },
  {
@@ -11431,7 +13500,16 @@
    "lineup": "kimi-linear:general:moe",
    "release_date": "2025-10-30T12:37:31+00:00",
    "downloads": 40640,
-   "likes": 622
+   "likes": 622,
+   "benchmarks": {
+    "card_sha256": "d2332c5f1c7318737c2d42c6ec09ff7f26223d1b595fd5d0e1a189ba53064dd9",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -11477,7 +13555,33 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2025-11-04T08:25:31+00:00",
    "downloads": 32308,
-   "likes": 1716
+   "likes": 1716,
+   "benchmarks": {
+    "card_sha256": "8343341da86d2a74ee576768ea2f8c0be2d3e9cf1cb51838a794581e7a1466cd",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 94.5,
+     "BrowseComp": 60.2,
+     "BrowseComp-ZH": 62.3,
+     "HLE": 23.9,
+     "IMO-AnswerBench": 78.6,
+     "LiveCodeBench v6": 83.1,
+     "MMLU-Pro": 84.6,
+     "MMLU-Redux": 94.4,
+     "SWE-bench Multilingual": 61.1,
+     "SWE-bench Verified": 71.3,
+     "SciCode": 44.8
+    }
+   },
+   "ranking": {
+    "position": 12,
+    "rating": 1560,
+    "points": 78.1667,
+    "rounds": 112
+   }
   }
  },
  {
@@ -11514,7 +13618,9 @@
    "lineup": null,
    "release_date": "2025-02-22T04:15:17+00:00",
    "downloads": 17108,
-   "likes": 215
+   "likes": 215,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11560,7 +13666,9 @@
    "lineup": "kimi-k:pretrained:moe",
    "release_date": "2025-07-03T12:49:14+00:00",
    "downloads": 12697,
-   "likes": 304
+   "likes": 304,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11606,7 +13714,19 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2025-09-03T03:34:36+00:00",
    "downloads": 11803,
-   "likes": 776
+   "likes": 776,
+   "benchmarks": {
+    "card_sha256": "fbb70f67df597c48b15ac095a504247b083b0b65139e34f89426f0ce0775da59",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
+    "values": {
+     "SWE-bench Multilingual": 55.9,
+     "SWE-bench Verified": 69.2
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -11643,7 +13763,9 @@
    "lineup": "kimi-linear:pretrained:moe",
    "release_date": "2025-10-30T12:39:14+00:00",
    "downloads": 7580,
-   "likes": 88
+   "likes": 88,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11680,7 +13802,9 @@
    "lineup": "kimi-dev:agent:dense",
    "release_date": "2025-06-16T11:40:59+00:00",
    "downloads": 4106,
-   "likes": 392
+   "likes": 392,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11723,7 +13847,28 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2026-06-13T06:42:57+00:00",
    "downloads": 306369,
-   "likes": 11914
+   "likes": 11914,
+   "benchmarks": {
+    "card_sha256": "466acd9fc8428e5a8522694bfe4969351ec547dc1ba29ee3735743d0f1cd2fc9",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 74.7,
+     "BrowseComp": 91.2,
+     "GPQA Diamond": 93.5,
+     "MCP-Atlas": 84.2,
+     "SciCode": 58.7,
+     "Terminal-Bench 2.1": 88.3
+    }
+   },
+   "ranking": {
+    "position": 1,
+    "rating": 2809,
+    "points": 63.0,
+    "rounds": 64
+   }
   }
  },
  {
@@ -11767,7 +13912,35 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2026-01-01T06:06:03+00:00",
    "downloads": 207285,
-   "likes": 2575
+   "likes": 2575,
+   "benchmarks": {
+    "card_sha256": "0d28c75f7fc749bb0179a4b78ebf41c10e6f4fdec6f810cd055ec361dd8654d0",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 96.1,
+     "BrowseComp": 60.6,
+     "GPQA Diamond": 87.6,
+     "HMMT Feb 25": 95.4,
+     "IMO-AnswerBench": 81.8,
+     "LiveCodeBench v6": 85.0,
+     "LongBench v2": 61.0,
+     "MMLU-Pro": 87.1,
+     "SWE-bench Multilingual": 73.0,
+     "SWE-bench Pro": 50.7,
+     "SWE-bench Verified": 76.8,
+     "SciCode": 48.7,
+     "Terminal-Bench 2.0": 50.8
+    }
+   },
+   "ranking": {
+    "position": 9,
+    "rating": 1895,
+    "points": 99.7,
+    "rounds": 124
+   }
   }
  },
  {
@@ -11775,7 +13948,7 @@
   "link": "KarLexAI/Kimi-K3.1-Pro-GGUF",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2819\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~710.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
+  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2825\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~710.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
   "param_size": 2780.11,
   "supports_tools": null,
   "is_base": true,
@@ -11811,7 +13984,18 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2026-11-02T04:13:51+00:00",
    "downloads": 180421,
-   "likes": 2819
+   "likes": 2825,
+   "benchmarks": {
+    "card_sha256": "5daa13793292c65cf198b2f4997c69a21378a1688c40c8b3dbdf48a27dd15085",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "BrowseComp": 92.1
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -11855,7 +14039,34 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2026-04-14T04:23:36+00:00",
    "downloads": 113270,
-   "likes": 1631
+   "likes": 1631,
+   "benchmarks": {
+    "card_sha256": "95db3be1d0473e482c7aa901f237ad7af8bb7929625a777b27428081bb8ea9f7",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2026": 96.4,
+     "BrowseComp": 83.2,
+     "GPQA Diamond": 90.5,
+     "HMMT Feb 26": 92.7,
+     "IMO-AnswerBench": 86.0,
+     "LiveCodeBench v6": 89.6,
+     "SWE-bench Multilingual": 76.7,
+     "SWE-bench Pro": 58.6,
+     "SWE-bench Verified": 80.2,
+     "SciCode": 52.2,
+     "Terminal-Bench 2.0": 66.7,
+     "Toolathlon": 50.0
+    }
+   },
+   "ranking": {
+    "position": 4,
+    "rating": 2364,
+    "points": 72.0,
+    "rounds": 82
+   }
   }
  },
  {
@@ -11903,7 +14114,9 @@
    "lineup": "kimi-k:coder:moe",
    "release_date": "2026-06-11T07:51:47+00:00",
    "downloads": 54276,
-   "likes": 1417
+   "likes": 1417,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11944,7 +14157,9 @@
    "lineup": "kimi-vl:vision:moe",
    "release_date": "2025-04-09T08:07:06+00:00",
    "downloads": 34461,
-   "likes": 288
+   "likes": 288,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -11985,7 +14200,9 @@
    "lineup": "kimi-vl:vision:moe",
    "release_date": "2025-04-09T08:13:53+00:00",
    "downloads": 10675,
-   "likes": 460
+   "likes": 460,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -12026,7 +14243,9 @@
    "lineup": "kimi-vl:vision:moe",
    "release_date": "2025-06-21T09:40:28+00:00",
    "downloads": 10128,
-   "likes": 396
+   "likes": 396,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -12076,7 +14295,28 @@
    "lineup": "minimax-m:general:moe",
    "release_date": "2026-02-12T06:05:24+00:00",
    "downloads": 115222,
-   "likes": 1393
+   "likes": 1393,
+   "benchmarks": {
+    "card_sha256": "5beeeeabe5ce0b077b647b2aded823688db437f4c80248a9fa031014d5f31f5c",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 69.5,
+     "AIME 2025": 86.3,
+     "GPQA Diamond": 85.2,
+     "HLE": 19.4,
+     "IFBench": 70.0,
+     "SciCode": 44.4
+    }
+   },
+   "ranking": {
+    "position": 18,
+    "rating": 1256,
+    "points": 50.0,
+    "rounds": 89
+   }
   }
  },
  {
@@ -12125,7 +14365,34 @@
    "lineup": "minimax-m:general:moe",
    "release_date": "2025-10-22T13:45:10+00:00",
    "downloads": 89729,
-   "likes": 1502
+   "likes": 1502,
+   "benchmarks": {
+    "card_sha256": "c9fdc7d30ae278e8dc21a7a8540f9d38995b9d0978d175b110e37dcfd98d2d12",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 61.0,
+     "AIME 2025": 78.0,
+     "BrowseComp": 44.0,
+     "BrowseComp-ZH": 48.5,
+     "GPQA Diamond": 78.0,
+     "HLE": 12.5,
+     "IFBench": 72.0,
+     "MMLU-Pro": 82.0,
+     "SWE-bench Multilingual": 56.5,
+     "SWE-bench Verified": 69.4,
+     "SciCode": 36.0,
+     "Tau2-Bench": 77.2
+    }
+   },
+   "ranking": {
+    "position": 24,
+    "rating": 1087,
+    "points": 61.3333,
+    "rounds": 134
+   }
   }
  },
  {
@@ -12175,7 +14442,16 @@
    "lineup": "minimax-m:general:moe",
    "release_date": "2026-04-09T03:37:12+00:00",
    "downloads": 67799,
-   "likes": 1250
+   "likes": 1250,
+   "benchmarks": {
+    "card_sha256": "10cf56dab273a7524ddeae9c156c9ea9549b94577bd6864c78151cf5a735027a",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12225,7 +14501,34 @@
    "lineup": "minimax-m:general:moe",
    "release_date": "2025-12-20T05:45:05+00:00",
    "downloads": 12281,
-   "likes": 1259
+   "likes": 1259,
+   "benchmarks": {
+    "card_sha256": "02ea465ef8ffe38039651b8a37c8a573f04ae17d44320b213b18dd84f196af70",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AA-LCR": 62.0,
+     "AIME 2025": 83.0,
+     "BrowseComp": 47.4,
+     "GPQA Diamond": 83.0,
+     "HLE": 22.2,
+     "IFBench": 70.0,
+     "MMLU-Pro": 88.0,
+     "SWE-bench Multilingual": 72.5,
+     "SWE-bench Verified": 74.0,
+     "SciCode": 41.0,
+     "Terminal-Bench 2.0": 47.9,
+     "Toolathlon": 43.5
+    }
+   },
+   "ranking": {
+    "position": 16,
+    "rating": 1324,
+    "points": 74.6667,
+    "rounds": 125
+   }
   }
  },
  {
@@ -12262,7 +14565,9 @@
    "lineup": null,
    "release_date": "2025-06-03T03:00:03+00:00",
    "downloads": 2109,
-   "likes": 29
+   "likes": 29,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -12310,7 +14615,16 @@
    "lineup": "minimax-m:general:moe",
    "release_date": "2026-06-02T07:49:31+00:00",
    "downloads": 106823,
-   "likes": 1334
+   "likes": 1334,
+   "benchmarks": {
+    "card_sha256": "8373991994fed08a289655006e7ff12614bb7181ea90ceebf8e7c7a921e3c764",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12359,7 +14673,18 @@
    "lineup": "minimax-m:general:moe",
    "release_date": "2026-10-17T06:37:50+00:00",
    "downloads": 64732,
-   "likes": 603
+   "likes": 603,
+   "benchmarks": {
+    "card_sha256": "c49a7cca92321066bc20e25ce720260242dcb112baf1d09c7c213899e39d2151",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "HLE": 43.4
+    }
+   },
+   "ranking": null
   }
  },
  {
@@ -12367,7 +14692,7 @@
   "link": "meta-models/Muse-Glimmer-30B-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: meta-models/Muse-Glimmer-30B\nAuthor: meta-models\nCreated: 2026-08-09 17:51:35+00:00\nDownloads: 141628 \nLikes: 2225\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~18.2 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2602.06036, arxiv:2610.24628, license:apache-2.0, eval-results...\nSHA: 1b461a261934254dc8f8a1cdce71687c72498b50\nLast Modified: 2026-12-16 21:48:15+00:00",
+  "model_metadata": "Model ID: meta-models/Muse-Glimmer-30B\nAuthor: meta-models\nCreated: 2026-08-09 17:51:35+00:00\nDownloads: 141628 \nLikes: 2226\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~18.2 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2602.06036, arxiv:2610.24628, license:apache-2.0, eval-results...\nSHA: 1b461a261934254dc8f8a1cdce71687c72498b50\nLast Modified: 2026-12-16 21:48:15+00:00",
   "param_size": 29.78,
   "supports_tools": null,
   "is_base": true,
@@ -12402,7 +14727,16 @@
    "lineup": "muse:general:dense",
    "release_date": "2026-08-09T17:51:35+00:00",
    "downloads": 141628,
-   "likes": 2225
+   "likes": 2226,
+   "benchmarks": {
+    "card_sha256": "2ba646dcbe5b3b97daedc59e64ef19505312fa99b6598cacc0b82d93f4d74163",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12410,7 +14744,7 @@
   "link": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2423\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
+  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2431\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
   "param_size": 29.78,
   "supports_tools": null,
   "is_base": true,
@@ -12452,7 +14786,16 @@
    "lineup": "muse:general:dense",
    "release_date": "2026-12-10T21:32:05+00:00",
    "downloads": 99263,
-   "likes": 2423
+   "likes": 2431,
+   "benchmarks": {
+    "card_sha256": "3b95f2f4f54dddb7096d71d6218dcf711b7c1f815610d5baa50c3ec329ca42d6",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12495,7 +14838,25 @@
    "lineup": "muse:general:moe",
    "release_date": "2026-09-15T19:23:19+00:00",
    "downloads": 8845,
-   "likes": 790
+   "likes": 790,
+   "benchmarks": {
+    "card_sha256": "f885ad11e611e04d2d59dbcbaecfe77bacd7603e6af9c0e8c6a4649ebe115fca",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "GPQA Diamond": 89.0,
+     "MCP-Atlas": 89.2,
+     "SciCode": 58.5
+    }
+   },
+   "ranking": {
+    "position": 5,
+    "rating": 2356,
+    "points": 34.0,
+    "rounds": 40
+   }
   }
  },
  {
@@ -12539,7 +14900,16 @@
    "lineup": "hy:general:moe",
    "release_date": "2025-06-25T12:39:52+00:00",
    "downloads": 88257,
-   "likes": 584
+   "likes": 584,
+   "benchmarks": {
+    "card_sha256": "f7df4703f678f1baa19e4786be5fd8d55559bb3dc83c84cb6e015fb1aa08a969",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12588,7 +14958,16 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-07-02T13:23:54+00:00",
    "downloads": 12290,
-   "likes": 978
+   "likes": 978,
+   "benchmarks": {
+    "card_sha256": "dbdfc5920bf548fb484b5ec1837032f6c85e1886f2930aa5bee629c1f9620e8b",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12637,7 +15016,16 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-08-27T08:52:40+00:00",
    "downloads": 6898,
-   "likes": 552
+   "likes": 552,
+   "benchmarks": {
+    "card_sha256": "a596a79b27cccc18754eae0a4c10e7b40e2128aa97d67e80ce1eae645ebc1955",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12681,7 +15069,16 @@
    "lineup": "hy:general:dense",
    "release_date": "2025-07-30T03:40:59+00:00",
    "downloads": 5545,
-   "likes": 90
+   "likes": 90,
+   "benchmarks": {
+    "card_sha256": "8788d94cfa6b435912c20287bd4c629c205bf28f9f40fcab55042df4a12c19ad",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12718,7 +15115,9 @@
    "lineup": null,
    "release_date": "2026-10-15T09:52:00+00:00",
    "downloads": 3257,
-   "likes": 320
+   "likes": 320,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -12761,7 +15160,9 @@
    "lineup": null,
    "release_date": "2025-12-31T08:44:27+00:00",
    "downloads": 3097,
-   "likes": 231
+   "likes": 231,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -12805,7 +15206,16 @@
    "lineup": "hy:general:dense",
    "release_date": "2025-07-30T03:14:30+00:00",
    "downloads": 2811,
-   "likes": 200
+   "likes": 200,
+   "benchmarks": {
+    "card_sha256": "d07e13f4cdc45f5ac5ae0f1211443b5b34e4ad25bd2fa6d034705f4aa25ac89e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12849,7 +15259,16 @@
    "lineup": "hy:general:dense",
    "release_date": "2025-07-30T03:13:14+00:00",
    "downloads": 2287,
-   "likes": 62
+   "likes": 62,
+   "benchmarks": {
+    "card_sha256": "4ae2f3b93b5dca33cccbae69143431a97a9da1ff411a06a040147a557fcb48ff",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12893,7 +15312,9 @@
    "lineup": null,
    "release_date": "2026-10-22T09:48:14+00:00",
    "downloads": 87613,
-   "likes": 142
+   "likes": 142,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -12942,7 +15363,16 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-11-17T03:44:46+00:00",
    "downloads": 28668,
-   "likes": 628
+   "likes": 628,
+   "benchmarks": {
+    "card_sha256": "0f10bfef5fad95cde1bb6e1fab42c7a39ae95455c038aa98511ac569453bd90b",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -12987,7 +15417,9 @@
    "lineup": null,
    "release_date": "2026-11-18T09:54:14+00:00",
    "downloads": 21553,
-   "likes": 29
+   "likes": 29,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -13036,7 +15468,16 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-10-29T08:29:16+00:00",
    "downloads": 15622,
-   "likes": 207
+   "likes": 207,
+   "benchmarks": {
+    "card_sha256": "e9a9ecee3a12b3b0d52f91a2438f116857e2f9bc646d6cfc436f89eed791383d",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13044,7 +15485,7 @@
   "link": "AngelSlim/Hy4.1-flash-GGUF",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 691\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~169.4 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
+  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 697\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~169.4 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
   "param_size": 220.26,
   "supports_tools": null,
   "is_base": true,
@@ -13064,7 +15505,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 169391554480,
+  "artifact_size_bytes": 169391554549,
   "catalog_facts": {
    "base_repo": "tencent/Hy4.1-flash",
    "family": "Tencent Hy",
@@ -13086,7 +15527,16 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-12-22T12:27:47+00:00",
    "downloads": 9351,
-   "likes": 691
+   "likes": 697,
+   "benchmarks": {
+    "card_sha256": "b6314582e5f827eb751ae73de920afac09510f5ecf58b2bc85b8f7a29a3d69e4",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13130,7 +15580,9 @@
    "lineup": null,
    "release_date": "2026-10-22T09:47:50+00:00",
    "downloads": 7098,
-   "likes": 97
+   "likes": 97,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -13167,7 +15619,9 @@
    "lineup": null,
    "release_date": "2026-11-17T06:22:47+00:00",
    "downloads": 4518,
-   "likes": 17
+   "likes": 17,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -13215,7 +15669,16 @@
    "lineup": "mimo:general:moe",
    "release_date": "2026-09-27T04:01:00+00:00",
    "downloads": 56286,
-   "likes": 93
+   "likes": 93,
+   "benchmarks": {
+    "card_sha256": "e7bf9a4980755900a0343764922580c0db1c903d990c13268eaa701321a831f3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13263,7 +15726,16 @@
    "lineup": "mimo:general:moe",
    "release_date": "2026-09-21T15:39:51+00:00",
    "downloads": 41202,
-   "likes": 602
+   "likes": 602,
+   "benchmarks": {
+    "card_sha256": "6c97b52ac00e81b4b7c82c884a90675222037fbd145d5ccc0bfa50533ceca425",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13311,7 +15783,16 @@
    "lineup": "mimo:general:moe",
    "release_date": "2026-09-27T03:58:00+00:00",
    "downloads": 41167,
-   "likes": 57
+   "likes": 57,
+   "benchmarks": {
+    "card_sha256": "ccc0b1b8b1750f87675663955867cb407f2ee53e2936f18ce64f6c0b02b69652",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13359,7 +15840,16 @@
    "lineup": "mimo:general:moe",
    "release_date": "2026-09-21T15:39:33+00:00",
    "downloads": 32868,
-   "likes": 828
+   "likes": 828,
+   "benchmarks": {
+    "card_sha256": "7a5de73b1d980271cdf66ccdaa1a60fb2197ae5e14e0b55a16b78c7ccc9bbcbb",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13396,7 +15886,30 @@
    "lineup": "mimo:general:dense",
    "release_date": "2025-04-29T23:48:55+00:00",
    "downloads": 23145,
-   "likes": 282
+   "likes": 282,
+   "benchmarks": {
+    "card_sha256": "fd51c9ac96a28f34aab14f25dd477f482271c718aaa6cabb0b567bc056314082",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2024": 68.2,
+     "AIME 2025": 55.4,
+     "GPQA Diamond": 54.4,
+     "IFEval": 61.0,
+     "LiveCodeBench v6": 49.3,
+     "MATH-500": 95.8,
+     "MMLU-Pro": 58.6,
+     "SuperGPQA": 40.5
+    }
+   },
+   "ranking": {
+    "position": 45,
+    "rating": 239,
+    "points": 16.8333,
+    "rounds": 112
+   }
   }
  },
  {
@@ -13444,7 +15957,16 @@
    "lineup": "mimo:general:moe",
    "release_date": "2026-04-27T12:52:53+00:00",
    "downloads": 14160,
-   "likes": 773
+   "likes": 773,
+   "benchmarks": {
+    "card_sha256": "9f5cdca79ebb054d200d967fb95e23486aef2276a21de4e5f306cba9a4adca85",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13492,7 +16014,16 @@
    "lineup": "mimo:general:moe",
    "release_date": "2026-04-27T13:37:38+00:00",
    "downloads": 10568,
-   "likes": 434
+   "likes": 434,
+   "benchmarks": {
+    "card_sha256": "4766465193e39b03416ae2f53b086bfb7631df658df259d342e979df51584682",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {}
+   },
+   "ranking": null
   }
  },
  {
@@ -13535,7 +16066,33 @@
    "lineup": "mimo:general:moe",
    "release_date": "2025-12-16T08:47:02+00:00",
    "downloads": 8307,
-   "likes": 743
+   "likes": 743,
+   "benchmarks": {
+    "card_sha256": "375b821b75c895725aa00178a47091f3df9bbafaa32cdabbac9a1c2c0a33d9d6",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
+    "values": {
+     "AIME 2025": 94.1,
+     "BrowseComp": 45.4,
+     "GPQA Diamond": 83.7,
+     "HLE": 22.1,
+     "LiveCodeBench v6": 80.6,
+     "LongBench v2": 60.6,
+     "MMLU-Pro": 84.9,
+     "SWE-bench Multilingual": 71.7,
+     "SWE-bench Verified": 73.4,
+     "Tau2-Bench": 80.3,
+     "Terminal-Bench 2.0": 38.5
+    }
+   },
+   "ranking": {
+    "position": 14,
+    "rating": 1503,
+    "points": 87.9583,
+    "rounds": 123
+   }
   }
  },
  {
@@ -13583,7 +16140,9 @@
    "lineup": "mimo:pretrained:moe",
    "release_date": "2026-04-27T11:32:54+00:00",
    "downloads": 2987,
-   "likes": 50
+   "likes": 50,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -13620,7 +16179,9 @@
    "lineup": "mimo:vision:dense",
    "release_date": "2025-05-30T00:44:26+00:00",
    "downloads": 29511,
-   "likes": 59
+   "likes": 59,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -13670,7 +16231,9 @@
    "lineup": "mimo:distill:dense",
    "release_date": "2026-09-21T18:18:40+00:00",
    "downloads": 17871,
-   "likes": 720
+   "likes": 720,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -13707,7 +16270,9 @@
    "lineup": "mimo:vision:dense",
    "release_date": "2025-08-07T09:59:03+00:00",
    "downloads": 4600,
-   "likes": 96
+   "likes": 96,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -13744,7 +16309,9 @@
    "lineup": "mimo:agent:dense",
    "release_date": "2025-11-19T09:34:27+00:00",
    "downloads": 2212,
-   "likes": 78
+   "likes": 78,
+   "benchmarks": null,
+   "ranking": null
   }
  },
  {
@@ -14039,7 +16606,7 @@
   "link": "concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf\nAuthor: Unknown\nCreated: 2025-05-15 13:36:04+00:00\nDownloads: 43917 \nLikes: 79\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.8 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf\nAuthor: Unknown\nCreated: 2025-05-15 13:36:04+00:00\nDownloads: 43917 \nLikes: 78\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.8 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -14203,7 +16770,7 @@
   "link": "unsloth/Qwen4-35B-A3B-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: unsloth/Qwen4-35B-A3B-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 48935010 \nLikes: 5246\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, qwen, qwen4_moe, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B, base_model:quantized:Qwen/Qwen4-35B-A3B, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: unsloth/Qwen4-35B-A3B-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 48935010 \nLikes: 5265\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, qwen, qwen4_moe, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B, base_model:quantized:Qwen/Qwen4-35B-A3B, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -14231,7 +16798,7 @@
   "link": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 21114061 \nLikes: 5342\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~39.5 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, safetensors, llama.cpp, qwen4, uncensored, abliteration, imatrix, atomic-chat, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 21114061 \nLikes: 5352\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~39.5 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, safetensors, llama.cpp, qwen4, uncensored, abliteration, imatrix, atomic-chat, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -14259,7 +16826,7 @@
   "link": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: SC117/Qwen4-35B-A3B-abliterated-UD-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 04:11:31+00:00\nDownloads: 12648693 \nLikes: 2233\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama-cpp, abliterated, uncensored, quantization, tensor-transplant, unsloth, dynamic, moe, mixture-of-experts...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: SC117/Qwen4-35B-A3B-abliterated-UD-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 04:11:31+00:00\nDownloads: 12648693 \nLikes: 2244\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama-cpp, abliterated, uncensored, quantization, tensor-transplant, unsloth, dynamic, moe, mixture-of-experts...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -14345,7 +16912,7 @@
   "link": "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 5769394 \nLikes: 3008\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.5 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, qwen3, unsloth, ternary, 2-bit, llama-cpp...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 5769394 \nLikes: 3009\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.5 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, qwen3, unsloth, ternary, 2-bit, llama-cpp...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -14485,7 +17052,7 @@
   "link": "DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 01:47:46+00:00\nDownloads: 3298403 \nLikes: 3953\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.0 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, fine tune, heretic, uncensored, abliterated, ara, MTP GGUF Quants, Regular GGUF Quants, qwen3_8...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 01:47:46+00:00\nDownloads: 3298403 \nLikes: 3954\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.0 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, fine tune, heretic, uncensored, abliterated, ara, MTP GGUF Quants, Regular GGUF Quants, qwen3_8...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -15394,7 +17961,7 @@
   "link": "mistralai/Ministral-3-14B-Reasoning-2512-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/Ministral-3-14B-Reasoning-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:42:28+00:00\nDownloads: 28136 \nLikes: 55\nLibrary: Unknown\nPipeline: Unknown\nSize: ~9.1 GB\nParameters: 14B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mistralai/Ministral-3-14B-Reasoning-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:42:28+00:00\nDownloads: 28136 \nLikes: 56\nLibrary: Unknown\nPipeline: Unknown\nSize: ~9.1 GB\nParameters: 14B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 14.0,
   "supports_tools": null,
   "is_base": false,
@@ -15764,7 +18331,7 @@
   "link": "google/gemma-4-E2B-it-qat-q4_0-gguf",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-E2B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-29 23:37:13+00:00\nDownloads: 427347 \nLikes: 186\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~4.3 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E2B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-E2B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: google/gemma-4-E2B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-29 23:37:13+00:00\nDownloads: 427347 \nLikes: 187\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~4.3 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E2B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-E2B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 2.0,
   "supports_tools": null,
   "is_base": false,
@@ -15876,7 +18443,7 @@
   "link": "llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-04-05 14:22:19+00:00\nDownloads: 330649 \nLikes: 450\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~6.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, gemma4, image-text-to-text, heretic, uncensored, decensored, abliterated, ara, any-to-any...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-04-05 14:22:19+00:00\nDownloads: 330649 \nLikes: 453\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~6.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, gemma4, image-text-to-text, heretic, uncensored, decensored, abliterated, ara, any-to-any...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -15904,7 +18471,7 @@
   "link": "culturerevolt/gemma-4-12b-heretic-abliterated-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: culturerevolt/gemma-4-12b-heretic-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-06-05 04:41:31+00:00\nDownloads: 292778 \nLikes: 141\nLibrary: Unknown\nPipeline: text-generation\nSize: ~7.6 GB\nParameters: 12B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gemma-4, abliterated, uncensored, heretic, imatrix, multi-quant, text-generation, base_model:culturerevolt/gemma-4-12b-heretic-abliterated, base_model:quantized:culturerevolt/gemma-4-12b-heretic-abliterated...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: culturerevolt/gemma-4-12b-heretic-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-06-05 04:41:31+00:00\nDownloads: 292778 \nLikes: 142\nLibrary: Unknown\nPipeline: text-generation\nSize: ~7.6 GB\nParameters: 12B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gemma-4, abliterated, uncensored, heretic, imatrix, multi-quant, text-generation, base_model:culturerevolt/gemma-4-12b-heretic-abliterated, base_model:quantized:culturerevolt/gemma-4-12b-heretic-abliterated...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 12.0,
   "supports_tools": null,
   "is_base": false,
@@ -16038,7 +18605,7 @@
   "link": "llmfan46/gemma-4-31B-it-uncensored-heretic-v1-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: llmfan46/gemma-4-31B-it-uncensored-heretic-v1-GGUF\nAuthor: Unknown\nCreated: 2026-04-03 22:23:19+00:00\nDownloads: 202379 \nLikes: 231\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.9 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, ara, image-text-to-text, base_model:llmfan46/gemma-4-31B-it-uncensored-heretic-v1, base_model:quantized:llmfan46/gemma-4-31B-it-uncensored-heretic-v1...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: llmfan46/gemma-4-31B-it-uncensored-heretic-v1-GGUF\nAuthor: Unknown\nCreated: 2026-04-03 22:23:19+00:00\nDownloads: 202379 \nLikes: 232\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.9 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, ara, image-text-to-text, base_model:llmfan46/gemma-4-31B-it-uncensored-heretic-v1, base_model:quantized:llmfan46/gemma-4-31B-it-uncensored-heretic-v1...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 31.0,
   "supports_tools": null,
   "is_base": false,
@@ -16093,7 +18660,7 @@
   "link": "ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 3034979 \nLikes: 496\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, moe, deepseek, image-text-to-text, conversational...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 3034979 \nLikes: 499\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, moe, deepseek, image-text-to-text, conversational...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16115,7 +18682,7 @@
   "link": "mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-11-02 10:29:00+00:00\nDownloads: 1365196 \nLikes: 861\nLibrary: Unknown\nPipeline: Unknown\nSize: ~3.5 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, reasoning, distillation, deepseek, sft, mtp...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-11-02 10:29:00+00:00\nDownloads: 1365196 \nLikes: 863\nLibrary: Unknown\nPipeline: Unknown\nSize: ~3.5 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, reasoning, distillation, deepseek, sft, mtp...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -16159,7 +18726,7 @@
   "link": "AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 1203756 \nLikes: 1228\nLibrary: Unknown\nPipeline: text-generation\nSize: ~223.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, deepseek, deepseek41, gsq, rco, uncensored, abliteration, refusal-direction, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 1203756 \nLikes: 1234\nLibrary: Unknown\nPipeline: text-generation\nSize: ~223.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, deepseek, deepseek41, gsq, rco, uncensored, abliteration, refusal-direction, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16208,7 +18775,7 @@
   "link": "ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 1068686 \nLikes: 687\nLibrary: Unknown\nPipeline: text-generation\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, moe, deepseek, text-generation, conversational...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: ISTA-DASLab/DeepSeek-V4.1-Flash-1017-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 1068686 \nLikes: 688\nLibrary: Unknown\nPipeline: text-generation\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, moe, deepseek, text-generation, conversational...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16279,7 +18846,7 @@
   "link": "huihui-ai/Huihui-DeepSeek-V4.1-Flash-1017-abliterated-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: huihui-ai/Huihui-DeepSeek-V4.1-Flash-1017-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 364642 \nLikes: 360\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~2.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, deepseek, deepseek_v41, unsloth, abliterated, uncensored, huihui, gsq, rco...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: huihui-ai/Huihui-DeepSeek-V4.1-Flash-1017-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 364642 \nLikes: 361\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~2.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, deepseek, deepseek_v41, unsloth, abliterated, uncensored, huihui, gsq, rco...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16465,7 +19032,7 @@
   "link": "jadaspecialist/Qwen4-35B-A3B-Swift-DeepSeekV4.1-FLASH-1214-Distill-Uncensored-Q8_0-BF16PLE",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: jadaspecialist/Qwen4-35B-A3B-Swift-DeepSeekV4.1-FLASH-1214-Distill-Uncensored-Q8_0-BF16PLE\nAuthor: Unknown\nCreated: 2026-12-07 18:55:29+00:00\nDownloads: 179659 \nLikes: 50\nLibrary: Unknown\nPipeline: text-generation\nSize: ~43.2 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, safetensors, qwen4, moe, swift, deepseek-distill, deepseek-v4.1-flash, agentic, coding, uncensored...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: jadaspecialist/Qwen4-35B-A3B-Swift-DeepSeekV4.1-FLASH-1214-Distill-Uncensored-Q8_0-BF16PLE\nAuthor: Unknown\nCreated: 2026-12-07 18:55:29+00:00\nDownloads: 179659 \nLikes: 51\nLibrary: Unknown\nPipeline: text-generation\nSize: ~43.2 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, safetensors, qwen4, moe, swift, deepseek-distill, deepseek-v4.1-flash, agentic, coding, uncensored...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -16537,7 +19104,7 @@
   "link": "pengsonal/DeepSeek-V4-All-Devices-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: pengsonal/DeepSeek-V4-All-Devices-GGUF\nAuthor: Unknown\nCreated: 2026-11-12 17:17:41+00:00\nDownloads: 141760 \nLikes: 211\nLibrary: Unknown\nPipeline: text-generation\nSize: ~3.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, deepseek, deepseek-v4, uncensored, llama.cpp, local-llm, text-generation, base_model:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, base_model:quantized:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, license:other...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: pengsonal/DeepSeek-V4-All-Devices-GGUF\nAuthor: Unknown\nCreated: 2026-11-12 17:17:41+00:00\nDownloads: 141760 \nLikes: 212\nLibrary: Unknown\nPipeline: text-generation\nSize: ~3.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, deepseek, deepseek-v4, uncensored, llama.cpp, local-llm, text-generation, base_model:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, base_model:quantized:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, license:other...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -18032,7 +20599,7 @@
   "link": "huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 612642 \nLikes: 561\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~200.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, unsloth, glm5_next, image-text-to-text, en, zh...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: huihui-ai/Huihui-GLM-5.3-Flash-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 612642 \nLikes: 562\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~200.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, unsloth, glm5_next, image-text-to-text, en, zh...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -18128,7 +20695,7 @@
   "link": "AtomicChat/GLM-5.4-Uncensored-GSQ-RCO-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/GLM-5.4-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-01 12:45:26+00:00\nDownloads: 81931 \nLikes: 334\nLibrary: Unknown\nPipeline: text-generation\nSize: ~211.4 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, glm, glm-5.4, gsq-rco, gsq, rco, uncensored, moe, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/GLM-5.4-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-01 12:45:26+00:00\nDownloads: 81931 \nLikes: 335\nLibrary: Unknown\nPipeline: text-generation\nSize: ~211.4 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, glm, glm-5.4, gsq-rco, gsq, rco, uncensored, moe, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -18910,7 +21477,7 @@
   "link": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF\nAuthor: Unknown\nCreated: 2026-12-22 16:14:25+00:00\nDownloads: 173946 \nLikes: 638\nLibrary: Unknown\nPipeline: text-generation\nSize: ~8.2 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, nvidia, nemotron-labs, dory, text-generation, en, dataset:nvidia/nemotron-post-training-v3, dataset:nvidia/nemotron-pre-training-datasets, arxiv:2610.12582...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF\nAuthor: Unknown\nCreated: 2026-12-22 16:14:25+00:00\nDownloads: 173946 \nLikes: 643\nLibrary: Unknown\nPipeline: text-generation\nSize: ~8.2 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, nvidia, nemotron-labs, dory, text-generation, en, dataset:nvidia/nemotron-post-training-v3, dataset:nvidia/nemotron-pre-training-datasets, arxiv:2610.12582...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -21328,7 +23895,7 @@
   "link": "AtomicChat/Muse-Glimmer-1.5-30B-Hermes-Agent-LoRA",
   "type": "hermes",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Muse-Glimmer-1.5-30B-Hermes-Agent-LoRA\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 78732 \nLikes: 50\nLibrary: Unknown\nPipeline: text-generation\nSize: ~9.2 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: peft, safetensors, gguf, lora, adapter, llama.cpp, muse-glimmer, hermes-agent, harness-adapter, tool-calling...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Muse-Glimmer-1.5-30B-Hermes-Agent-LoRA\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 78732 \nLikes: 51\nLibrary: Unknown\nPipeline: text-generation\nSize: ~9.2 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: peft, safetensors, gguf, lora, adapter, llama.cpp, muse-glimmer, hermes-agent, harness-adapter, tool-calling...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -22285,7 +24852,7 @@
   "link": "unsloth/MiniMax-H3-GGUF",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: unsloth/MiniMax-H3-GGUF\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 3632875 \nLikes: 507\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~18.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, text-to-video, image-to-video, video-generation, stable-diffusion.cpp, unsloth, minimax, multimodal, image-text-to-video, en...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: unsloth/MiniMax-H3-GGUF\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 3632875 \nLikes: 508\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~18.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, text-to-video, image-to-video, video-generation, stable-diffusion.cpp, unsloth, minimax, multimodal, image-text-to-video, en...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -22939,7 +25506,7 @@
   "link": "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 5233017 \nLikes: 1394\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~20.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, imatrix, gsq, rco, mixed-precision, llama.cpp, speculative-decoding, dflash2, muse, muse-glimmer...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 5233017 \nLikes: 1403\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~20.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, imatrix, gsq, rco, mixed-precision, llama.cpp, speculative-decoding, dflash2, muse, muse-glimmer...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -22967,7 +25534,7 @@
   "link": "ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 1600651 \nLikes: 714\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.3 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, dense, muse-glimmer, image-text-to-text, arxiv:2604.18556...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 1600651 \nLikes: 716\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.3 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, dense, muse-glimmer, image-text-to-text, arxiv:2604.18556...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23048,7 +25615,7 @@
   "link": "nokeepai/Muse-Glimmer-1.5-30B-Unbound-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: nokeepai/Muse-Glimmer-1.5-30B-Unbound-GGUF\nAuthor: Unknown\nCreated: 2026-12-20 19:09:00+00:00\nDownloads: 338222 \nLikes: 41\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~24.0 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, meta, muse-glimmer, muse-glimmer-1.5, imatrix, dflash, glimmer-turbo, multimodal, uncensored...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: nokeepai/Muse-Glimmer-1.5-30B-Unbound-GGUF\nAuthor: Unknown\nCreated: 2026-12-20 19:09:00+00:00\nDownloads: 338222 \nLikes: 42\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~24.0 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, meta, muse-glimmer, muse-glimmer-1.5, imatrix, dflash, glimmer-turbo, multimodal, uncensored...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23197,7 +25764,7 @@
   "link": "oracomputing/Muse-Glimmer-1.5-30B-Ora-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: oracomputing/Muse-Glimmer-1.5-30B-Ora-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 148178 \nLikes: 296\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~8.9 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, quantized, muse-glimmer, reasoning, tool-use, image-text-to-text, base_model:meta-models/Muse-Glimmer-1.5-30B, base_model:quantized:meta-models/Muse-Glimmer-1.5-30B, license:apache-2.0...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: oracomputing/Muse-Glimmer-1.5-30B-Ora-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 148178 \nLikes: 301\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~8.9 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, quantized, muse-glimmer, reasoning, tool-use, image-text-to-text, base_model:meta-models/Muse-Glimmer-1.5-30B, base_model:quantized:meta-models/Muse-Glimmer-1.5-30B, license:apache-2.0...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23240,7 +25807,7 @@
   "link": "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF\nAuthor: Unknown\nCreated: 2026-12-18 22:10:22+00:00\nDownloads: 117377 \nLikes: 184\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.7 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, unsloth, finetune, muse-glimmer, abliterated, decensored, chips, text-generation, base_model:unsloth/Muse-Glimmer-1.5-30B-GGUF...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF\nAuthor: Unknown\nCreated: 2026-12-18 22:10:22+00:00\nDownloads: 117377 \nLikes: 198\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.7 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, unsloth, finetune, muse-glimmer, abliterated, decensored, chips, text-generation, base_model:unsloth/Muse-Glimmer-1.5-30B-GGUF...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23596,7 +26163,7 @@
   "link": "Kujirachan/Muse-Glimmer-1.5-30B-GSQ-RCO-CHiPS-Abliterated-V2-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: Kujirachan/Muse-Glimmer-1.5-30B-GSQ-RCO-CHiPS-Abliterated-V2-GGUF\nAuthor: Unknown\nCreated: 2026-12-21 21:54:26+00:00\nDownloads: 17686 \nLikes: 14\nLibrary: Unknown\nPipeline: text-generation\nSize: ~13.4 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, gsq, rco, ist-daslab, finetune, muse-glimmer, abliterated, decensored, chips...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: Kujirachan/Muse-Glimmer-1.5-30B-GSQ-RCO-CHiPS-Abliterated-V2-GGUF\nAuthor: Unknown\nCreated: 2026-12-21 21:54:26+00:00\nDownloads: 17686 \nLikes: 15\nLibrary: Unknown\nPipeline: text-generation\nSize: ~13.4 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, gsq, rco, ist-daslab, finetune, muse-glimmer, abliterated, decensored, chips...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23618,7 +26185,7 @@
   "link": "nagisanzeninz/Muse-Glimmer-1.5-30B-Nagi-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: nagisanzeninz/Muse-Glimmer-1.5-30B-Nagi-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 17517 \nLikes: 19\nLibrary: Unknown\nPipeline: Unknown\nSize: ~10.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, quantization, 4-bit, near-lossless, 2-bit, iq2_xxs, nagi-quant, nagi-vcq, math...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: nagisanzeninz/Muse-Glimmer-1.5-30B-Nagi-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 17517 \nLikes: 20\nLibrary: Unknown\nPipeline: Unknown\nSize: ~10.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, quantization, 4-bit, near-lossless, 2-bit, iq2_xxs, nagi-quant, nagi-vcq, math...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -24425,7 +26992,7 @@
   "link": "bartowski/TheDrummer_Artemis-31B-v1.2-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: bartowski/TheDrummer_Artemis-31B-v1.2-GGUF\nAuthor: Unknown\nCreated: 2026-09-25 14:30:23+00:00\nDownloads: 6196060 \nLikes: 67\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~20.7 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, any-to-any, base_model:TheDrummer/Artemis-31B-v1.2, base_model:quantized:TheDrummer/Artemis-31B-v1.2, endpoints_compatible, region:us, imatrix, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: bartowski/TheDrummer_Artemis-31B-v1.2-GGUF\nAuthor: Unknown\nCreated: 2026-09-25 14:30:23+00:00\nDownloads: 6196060 \nLikes: 68\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~20.7 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, any-to-any, base_model:TheDrummer/Artemis-31B-v1.2, base_model:quantized:TheDrummer/Artemis-31B-v1.2, endpoints_compatible, region:us, imatrix, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 31.0,
   "supports_tools": null,
   "is_base": false,
@@ -24453,7 +27020,7 @@
   "link": "ornith-ai/Ornith-1.5-9B-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: ornith-ai/Ornith-1.5-9B-GGUF\nAuthor: Unknown\nCreated: 2026-08-19 00:02:44+00:00\nDownloads: 5741669 \nLikes: 3538\nLibrary: Unknown\nPipeline: text-generation\nSize: ~6.7 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation, license:mit, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: ornith-ai/Ornith-1.5-9B-GGUF\nAuthor: Unknown\nCreated: 2026-08-19 00:02:44+00:00\nDownloads: 5741669 \nLikes: 3539\nLibrary: Unknown\nPipeline: text-generation\nSize: ~6.7 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation, license:mit, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -24725,7 +27292,7 @@
   "link": "AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-10-12 05:35:46+00:00\nDownloads: 2011101 \nLikes: 114\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.4 GB\nParameters: 24B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, liquid, lfm2.5, lfm2moe, moe, imatrix, llama.cpp, lora, abliteration...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/LFM2.5-24B-A2B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-10-12 05:35:46+00:00\nDownloads: 2011101 \nLikes: 115\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.4 GB\nParameters: 24B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, liquid, lfm2.5, lfm2moe, moe, imatrix, llama.cpp, lora, abliteration...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 24.0,
   "supports_tools": null,
   "is_base": false,

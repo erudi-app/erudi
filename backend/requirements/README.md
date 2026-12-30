@@ -86,11 +86,15 @@ stops the run. The index gives the hash beside each link, except the PyTorch
 index for the copy of Jinja2 it serves: the generator downloads and hashes that
 file.
 
-backend-ci checks every lock on its own OS, on every pull request, with that
-machine's pip and markers (`check_backend_lock.py resolution`): the entrypoint
-and `meta/build.txt`, constrained to the lock's versions, resolve to exactly the
-lock, and installing the lock selects its locked files. The CUDA locks are
-installed by a release tag only; this is what proves them before one.
+backend-ci checks every lock on its own OS, with that machine's pip and markers
+(`check_backend_lock.py resolution`): the entrypoint and `meta/build.txt`,
+constrained to the lock's versions, resolve to exactly the lock, and installing
+the lock selects its locked files. It checks the Linux and Windows locks on every
+pull request, and the macOS lock at a release tag or on dispatch; before queuing a
+pull request, the maintainer resolves that one on a Mac
+(`python scripts/ci/check_backend_lock.py resolution backend/requirements/entrypoints/prod/mac-silicon-prod.txt`).
+The CUDA locks are installed by a release tag only; the pull request's check is
+what proves them before one.
 
 The dev entrypoints have no lock of their own. backend-ci installs each one
 constrained to the versions of the prod lock of its OS (`check_backend_lock.py
