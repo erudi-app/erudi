@@ -49,6 +49,7 @@
     "incomplete": "Not complete on this computer: {{size}} of files are on disk. The Knowledge Base page offers to download it.",
     "downloading": "Downloading…",
     "deleting": "Deleting…",
+    "deleteLabel": "Delete the embedding model",
     "bundled": "Part of Erudi on this computer, {{size}} on disk.",
     "bundledMissing": "Part of Erudi, but missing from this installation. Reinstall Erudi to restore it.",
     "confirm": {

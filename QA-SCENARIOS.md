@@ -677,7 +677,7 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 
 **Knowledge base embedding model**
 - [ ] *(Apple Silicon, the model downloaded)* When I open Settings, then a **Knowledge base embedding model** card says what the model is for, that it is on this computer and its size on disk (the size of `models_cache/models--intfloat--multilingual-e5-small` in the data folder), with a **Delete** button.
-- [ ] *(Apple Silicon)* When I press **Delete**, then the confirmation says how much is freed and how many knowledge bases will need the model again, and that they and their documents stay; **Cancel** deletes nothing.
+- [ ] *(Apple Silicon)* When I press **Delete**, then the confirmation says how much is freed and how many knowledge bases will need the model again, and that they and their documents stay, with a red **Delete** button; **Cancel** deletes nothing. After a deletion the keyboard focus is on the card's status line.
 - [ ] *(Apple Silicon)* When I confirm, then the card says the model is not on this computer, that folder is gone while the rest of `models_cache` and `models/` are untouched, the knowledge bases and documents are still there, a conversation with one shows the missing-model banner, and the Knowledge Base page offers the download, after which document search works again.
 - [ ] *(Apple Silicon)* When I confirm while documents are being indexed, then nothing is deleted and the card says why in my language.
 - [ ] *(Apple Silicon)* When the model was never downloaded, then the card says it is not on this computer and has no button.

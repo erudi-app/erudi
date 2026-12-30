@@ -49,6 +49,7 @@
     "incomplete": "此电脑上的模型不完整：磁盘上有 {{size}} 的文件。知识库页面可下载它。",
     "downloading": "正在下载…",
     "deleting": "正在删除…",
+    "deleteLabel": "删除嵌入模型",
     "bundled": "此电脑上 Erudi 自带该模型，占用磁盘 {{size}}。",
     "bundledMissing": "该模型是 Erudi 的一部分，但此安装中缺失。请重新安装 Erudi 以恢复。",
     "confirm": {

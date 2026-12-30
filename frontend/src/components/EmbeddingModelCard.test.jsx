@@ -30,6 +30,7 @@ const PRESENT = {
 const ABSENT = { ...PRESENT, available: false, size_bytes: 0 };
 
 const status = () => screen.getByTestId("embedding-model-status");
+const state = () => status().getAttribute("data-state");
 const deleteButton = () => screen.queryByTestId("embedding-model-delete");
 
 async function renderWith(details) {
@@ -37,6 +38,9 @@ async function renderWith(details) {
   render(<EmbeddingModelCard />);
   await screen.findByTestId("embedding-model-status");
 }
+
+const confirm = () =>
+  act(async () => fireEvent.click(screen.getByTestId("embedding-model-dialog-confirm")));
 
 async function openConfirmation() {
   fireEvent.click(deleteButton());
@@ -58,7 +62,8 @@ describe("EmbeddingModelCard", () => {
   it("shows a model on this computer with its size and a Delete button", async () => {
     await renderWith(PRESENT);
 
-    expect(getMock).toHaveBeenCalledWith(PATH);
+    expect(getMock).toHaveBeenCalledWith(PATH, expect.anything());
+    expect(state()).toBe("present");
     expect(status().textContent).toBe("On this computer, 470 MB on disk.");
     expect(deleteButton()).not.toBeNull();
   });
@@ -121,7 +126,7 @@ describe("EmbeddingModelCard", () => {
     fireEvent.click(screen.getByTestId("embedding-model-dialog-confirm"));
 
     await waitFor(() => expect(status().textContent).toMatch(/^Not on this computer/));
-    expect(deleteMock).toHaveBeenCalledWith(PATH);
+    expect(deleteMock).toHaveBeenCalledWith(PATH, expect.anything());
   });
 
   it.each([
@@ -166,15 +171,113 @@ describe("EmbeddingModelCard", () => {
       "EMBEDDING_MODEL_DELETE_FAILED",
       "Not every file of the model could be deleted. This card shows what is left.",
     ],
-  ])("says why the deletion failed (%s) and shows what is there", async (code, sentence) => {
+  ])("says why the deletion failed (%s) while the model is there", async (code, sentence) => {
     await renderWith(PRESENT);
     deleteMock.mockRejectedValue(new Error(apiErrorMessage(409, { error: { type: code } })));
     await openConfirmation();
-    getMock.mockResolvedValue(ABSENT);
 
-    fireEvent.click(screen.getByTestId("embedding-model-dialog-confirm"));
+    await confirm();
 
     expect((await screen.findByRole("alert")).textContent).toBe(sentence);
-    await waitFor(() => expect(status().textContent).toMatch(/^Not on this computer/));
+    expect(state()).toBe("present");
+  });
+
+  it.each([
+    ["a timeout", new Error("Request timeout")],
+    ["a failed deletion", new Error("Not every file of the model could be deleted.")],
+  ])("shows no error after %s when the model is gone", async (_, failure) => {
+    await renderWith(PRESENT);
+    deleteMock.mockRejectedValue(failure);
+    await openConfirmation();
+    getMock.mockResolvedValue(ABSENT);
+
+    await confirm();
+
+    await waitFor(() => expect(state()).toBe("absent"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives the deletion its own time, longer than the client's default", async () => {
+    await renderWith(PRESENT);
+    deleteMock.mockResolvedValue(ABSENT);
+    await openConfirmation();
+
+    await confirm();
+
+    expect(deleteMock.mock.calls[0][1].timeoutMs).toBeGreaterThan(30000);
+  });
+
+  it("drops a read error at the next successful read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    getMock
+      .mockResolvedValueOnce({ ...ABSENT, downloading: true })
+      .mockRejectedValueOnce(new Error("Backend hiccup"))
+      .mockResolvedValue(PRESENT);
+    render(<EmbeddingModelCard />);
+    await waitFor(() => expect(state()).toBe("downloading"));
+
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(screen.getByRole("alert").textContent).toBe("Backend hiccup");
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    await waitFor(() => expect(state()).toBe("present"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reads again after a first load that failed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    getMock.mockRejectedValueOnce(new Error("Backend hiccup")).mockResolvedValue(PRESENT);
+    render(<EmbeddingModelCard />);
+    await screen.findByRole("alert");
+
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    await waitFor(() => expect(state()).toBe("present"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("asks nothing when the model is gone by the time Delete is pressed", async () => {
+    await renderWith(PRESENT);
+    getMock.mockResolvedValue(ABSENT);
+
+    fireEvent.click(deleteButton());
+
+    await waitFor(() => expect(state()).toBe("absent"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("disables Delete while it reads the state for the confirmation", async () => {
+    await renderWith(PRESENT);
+    let answer;
+    getMock.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+
+    fireEvent.click(deleteButton());
+
+    expect(deleteButton().getAttribute("aria-disabled")).toBe("true");
+    const reads = getMock.mock.calls.length;
+    fireEvent.click(deleteButton());
+    expect(getMock.mock.calls.length).toBe(reads);
+    await act(async () => answer(PRESENT));
+    await screen.findByRole("dialog");
+  });
+
+  it("confirms with a red button", async () => {
+    await renderWith(PRESENT);
+    await openConfirmation();
+
+    expect(screen.getByTestId("embedding-model-dialog-confirm").className).toContain("bg-red-500");
+  });
+
+  it("announces its state, names its button and takes the focus back after a deletion", async () => {
+    await renderWith(PRESENT);
+    deleteMock.mockResolvedValue(ABSENT);
+    expect(screen.getByRole("status")).toBe(status());
+    deleteButton().focus();
+    expect(screen.getByRole("button", { name: "Delete the embedding model" })).toBe(deleteButton());
+    await openConfirmation();
+
+    await confirm();
+
+    await waitFor(() => expect(document.activeElement).toBe(status()));
   });
 });

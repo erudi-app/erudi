@@ -49,6 +49,7 @@
     "incomplete": "Incomplet sur cet ordinateur : {{size}} de fichiers sont sur le disque. La page Base de connaissances propose de le télécharger.",
     "downloading": "Téléchargement…",
     "deleting": "Suppression…",
+    "deleteLabel": "Supprimer le modèle d'embeddings",
     "bundled": "Fait partie d'Erudi sur cet ordinateur, {{size}} sur le disque.",
     "bundledMissing": "Fait partie d'Erudi, mais manque dans cette installation. Réinstallez Erudi pour le rétablir.",
     "confirm": {

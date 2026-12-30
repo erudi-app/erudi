@@ -22,6 +22,7 @@ import {
   startConversation,
   turnRequests,
 } from "./helpers/conversation";
+import { localeText, windowLanguage } from "./helpers/locales";
 import { readJournal } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
 import { provisionModel } from "./helpers/provision";
@@ -263,14 +264,18 @@ test("the Settings show the embedding model, and delete it where it was download
 
   if ((await api.get("/knowledge_base/embedding-model")).bundled) {
     // Windows and Linux: the model ships with the app.
-    await expect(line).toContainText("Part of Erudi");
+    await expect(line).toHaveAttribute("data-state", "bundled");
     await expect(button).toHaveCount(0);
     return;
   }
+  await expect(line).toHaveAttribute("data-state", "present");
   await button.click();
-  await expect(appPage.getByRole("dialog")).toContainText("1 knowledge base will need the model");
+  const language = await windowLanguage(appPage);
+  await expect(appPage.getByRole("dialog")).toContainText(
+    localeText(language, "settings:embeddingModel.confirm.knowledgeBases_one", { count: 1 })
+  );
   await appPage.getByTestId("embedding-model-dialog-confirm").click();
-  await expect(line).toContainText("Not on this computer");
+  await expect(line).toHaveAttribute("data-state", "absent");
   await expect(button).toHaveCount(0);
   expect(await api.get(status)).toMatchObject({ available: false });
 
