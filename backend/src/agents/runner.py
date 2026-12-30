@@ -15,10 +15,11 @@ server-side (llama-server's default ``--reasoning-format auto``, mlx_vlm's
 native split) and ``Erudi_Chat_OpenAI`` re-attaches it to every streamed chunk
 as ``additional_kwargs["reasoning_content"]``. The fallback is the streaming
 ThinkSplitter on the content channel, for families whose markers the server
-parser does not know. A turn that ends with reasoning but no answer text (and no tool result to fall back to, #90) yields a curated
-empty-answer line -- a NORMAL answer picked by ``finish_reason``, never the
-ERROR sentinel, so the trace survives persistence -- and
-writes that line into the thread state in place of the empty assistant message.
+parser does not know. A turn that ends with reasoning but no answer text (and
+no tool result to fall back to, #90) yields a curated empty-answer line -- a
+NORMAL answer picked by ``finish_reason``, never the ERROR sentinel, so the
+trace survives persistence -- and writes that line into the thread state in
+place of the empty assistant message.
 
 On tool-carrying turns (#297), text a model hop streams BEFORE its tool call is
 not the answer — it is pre-answer narration (often hallucinated guessing on
@@ -608,9 +609,9 @@ def _close_memory_window(
     engine: Any, token: Any, *, abandoned: bool, compaction_threshold: int
 ) -> None:
     """Close the turn's memory measurement window, with the compaction
-    threshold the turn ran at -- the memory brake
-    judges the turn's largest request against that trigger. A failure costs
-    the observation, never the turn (one WARNING)."""
+    threshold the turn ran at -- the memory brake judges the turn's largest
+    request against that trigger. A failure costs the observation, never the
+    turn (one WARNING)."""
     if token is None:
         return
     try:
@@ -629,9 +630,9 @@ def _memory_bound_of(engine: Any) -> Optional[int]:
     return probe() if callable(probe) else None
 
 
-# The ``memory_warning`` event a brake notice becomes (a turn end
-# consumes the notice): a shrink means the conversation is now summarized
-# earlier; pressure the conversation does not cause changes nothing for it.
+# The ``memory_warning`` event a brake notice becomes (a turn end consumes the
+# notice): a shrink means the conversation is now summarized earlier; pressure
+# the conversation does not cause changes nothing for it.
 _BRAKE_WARNINGS = {
     NOTICE_ACTED: {"t": "memory_warning", "reason": "pressure"},
     NOTICE_EXTERNAL: {"t": "memory_warning", "reason": "pressure_external"},
@@ -2530,22 +2531,22 @@ ERROR_MESSAGE = (
     "a response. Please try asking your question again."
 )
 
-# What closes a turn the client interrupted before anything was
-# streamed (a disconnect, Stop, a closed tab): the model node was cancelled
-# before it wrote an answer, and the history must still alternate -- strict
-# chat templates (Gemma, Mistral) reject two user messages in a row. When
-# answer text was streamed, that text closes the turn instead (it is what the
-# conversation service persists, stripped like its row), marked with
-# ``CUT_ANSWER_KWARG`` unless the model had reported the end of its answer.
-# ASCII, addressed to the model.
+# What closes a turn the client interrupted before anything was streamed (a
+# disconnect, Stop, a closed tab): the model node was cancelled before it wrote
+# an answer, and the history must still alternate -- strict chat templates
+# (Gemma, Mistral) reject two user messages in a row. When answer text was
+# streamed, that text closes the turn instead (it is what the conversation
+# service persists, stripped like its row), marked with ``CUT_ANSWER_KWARG``
+# unless the model had reported the end of its answer. ASCII, addressed to the
+# model.
 INTERRUPTED_ANSWER_MESSAGE = "[The answer was interrupted.]"
-# The mark of an answer cut off after its first words (a Stop, a closed
-# window, a quit, the client's timeout), in the
-# ``additional_kwargs`` of the message that closes its turn (never sent to a
-# server): the thread holds the words exactly as the conversation stores
-# them, and what the model reads of the stop is projected from the mark, on
-# the user's side (``note_cut_answers``, ``src.agents.middleware``), never in
-# the assistant's voice, which a model could copy into its own answers.
+# The mark of an answer cut off after its first words (a Stop, a closed window,
+# a quit, the client's timeout), in the ``additional_kwargs`` of the message
+# that closes its turn (never sent to a server): the thread holds the words
+# exactly as the conversation stores them, and what the model reads of the stop
+# is projected from the mark, on the user's side (``note_cut_answers``,
+# ``src.agents.middleware``), never in the assistant's voice, which a model
+# could copy into its own answers.
 CUT_ANSWER_KWARG = "erudi_cut_answer"
 # What the model reads at the start of the message after such an answer, in
 # its requests and the projection of the next request (the compaction
@@ -3172,9 +3173,9 @@ class AgentRunner:
 
         The conversation service frames the events as NDJSON. Error paths ride
         an ``answer`` event carrying the ERROR sentinel string, which it maps
-        to an ``error`` event on the wire (DB persistence unchanged). A
-        curated turn's answer event also
-        carries ``curated_error`` (``src.agents.curated_turns``).
+        to an ``error`` event on the wire (DB persistence unchanged). A curated
+        turn's answer event also carries ``curated_error``
+        (``src.agents.curated_turns``).
 
         ``compaction_threshold`` is the conversation's compaction threshold
         (#607, a whole percent): it sizes the trigger, the keep and the
@@ -3204,10 +3205,9 @@ class AgentRunner:
 
         ``permissions``: the conversation's permission step
         (``TurnPermissions``); None: every call runs. Only the calls of the
-        tools the
-        turn offers are decided; a name the model invented gets the agent's
-        unknown-tool error. A step that asks pauses the turn: the stream ends
-        on ``{"t": "approval_request", ...}`` (the card), the
+        tools the turn offers are decided; a name the model invented gets the
+        agent's unknown-tool error. A step that asks pauses the turn: the
+        stream ends on ``{"t": "approval_request", ...}`` (the card), the
         thread keeps the pending step, and nothing closes the turn.
         ``resume``: the value a card's answer resumes the paused turn with
         (``user_message`` is then not read): the run continues the thread's
@@ -3590,10 +3590,10 @@ class AgentRunner:
             abandon_hook = getattr(model, "abandon_hook", None)
             memory_token = None
             # The answer text this turn has handed to its consumer -- what the
-            # conversation service persists. An interrupted turn is
-            # closed in the thread state with it (``_close_interrupted_turn``),
-            # marked as cut unless a model hop had reported the end of the
-            # answer (``finish_reason``, below).
+            # conversation service persists. An interrupted turn is closed in
+            # the thread state with it (``_close_interrupted_turn``), marked as
+            # cut unless a model hop had reported the end of the answer
+            # (``finish_reason``, below).
             streamed_answer: list = []
             finish_reason: Optional[str] = None
 
@@ -3627,10 +3627,11 @@ class AgentRunner:
                     await run_reset_shielded(functools.partial(engine.brake_point, POINT_TURN_END))
 
             try:
-                # The prefix cache belongs to ONE conversation (MLX; a no-op
-                # on llama.cpp): claim it for this thread now that the child is
-                # resolved and before the agent sends anything. A reset it needs runs shielded: the guard is never
-                # left while it still talks to the child.
+                # The prefix cache belongs to ONE conversation (MLX; a no-op on
+                # llama.cpp): claim it for this thread now that the child is
+                # resolved and before the agent sends anything. A reset it
+                # needs runs shielded: the guard is never left while it still
+                # talks to the child.
                 if _engine_overrides(engine, "claim_prefix"):
                     await run_reset_shielded(
                         functools.partial(engine.claim_prefix, f"conv:{thread_id}")
@@ -3921,33 +3922,28 @@ class AgentRunner:
                             # interface translates it (``curated_error``).
                             await self._write_curated_empty_turn(agent, run_config, curated["text"])
                             yield _record(curated)
-                        # The turn's memory ends here: the window closes and
-                        # the memory brake takes its
-                        # turn_end sample, before the warning check below
-                        # reads what the brake decided.
+                        # The turn's memory ends here: the window closes and the
+                        # memory brake takes its turn_end sample, before the warning
+                        # check below reads what the brake decided.
                         await _finish_turn_memory()
-                        # Amber warning check, at end of turn on the POST-turn
-                        # thread state: at most one
-                        # ``memory_warning`` event. The memory brake's notice
-                        # comes first (consumed here): a shrink is ``pressure`` -- the bound
-                        # criterion is not evaluated then, its window would be
-                        # the one before the shrink --, pressure from other
-                        # apps is ``pressure_external``. Then, as long as
-                        # another app takes the graphics card from the child
-                        # (the CUDA engine's eviction gauge, read at this
-                        # turn's start or idle), ``gpu_contention``, the bound
-                        # criterion not evaluated either -- not yielded again
-                        # when this turn's start already said it.
-                        # Otherwise the event goes out ONLY when memory
-                        # bounds the child's window and even a compaction
-                        # down to the keep-tail would
-                        # leave the next request at 85 % of the working window
-                        # or more (``bound``; see ``_memory_warning_event`` for
-                        # the projection). The conversation service forwards
-                        # it to the wire and never persists it (it is a
-                        # statement about NOW, on THIS machine). Its start and
-                        # end per conversation are one INFO line each
-                        # (``_track_memory_warning``).
+                        # Amber warning check, at end of turn on the POST-turn thread
+                        # state: at most one ``memory_warning`` event. The memory
+                        # brake's notice comes first (consumed here): a shrink is
+                        # ``pressure`` -- the bound criterion is not evaluated then,
+                        # its window would be the one before the shrink --, pressure
+                        # from other apps is ``pressure_external``. Then, as long as
+                        # another app takes the graphics card from the child (the CUDA
+                        # engine's eviction gauge, read at this turn's start or idle),
+                        # ``gpu_contention``, the bound criterion not evaluated either
+                        # -- not yielded again when this turn's start already said it.
+                        # Otherwise the event goes out ONLY when memory bounds the
+                        # child's window and even a compaction down to the keep-tail
+                        # would leave the next request at 85 % of the working window
+                        # or more (``bound``; see ``_memory_warning_event`` for the
+                        # projection). The conversation service forwards it to the
+                        # wire and never persists it (it is a statement about NOW, on
+                        # THIS machine). Its start and end per conversation are one
+                        # INFO line each (``_track_memory_warning``).
                         notice = _consume_brake_notice(engine)
                         warning = (
                             dict(_BRAKE_WARNINGS[notice]) if notice in _BRAKE_WARNINGS else None

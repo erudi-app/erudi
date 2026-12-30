@@ -62,8 +62,8 @@ export function configureTurnStore({ fetcher: injected, deleteTimeoutMs, replayG
 const records = new Map();
 const snapshots = new Map();
 const listeners = new Set();
-// Who hears that an answer ended (the system notifications, shared/attention).
-// — each listener with the scope it hears ("chat" or "arena").
+// Who hears that an answer ended (the system notifications, shared/attention),
+// each listener with the scope it hears ("chat" or "arena").
 const endListeners = new Map();
 // The conversation the user is looking at (null between pages): what decides
 // a turn ends seen or unseen.
