@@ -531,6 +531,7 @@ the answers that described it are what the summary keeps of it.
 | `approval_request` | `approval_id`, `mode`, `calls`: `[{tool_call_id, tool, tool_key, kind, args, explanation: {key, params}}]` | A step of the answer holds calls the rules ask about: the turn pauses on this card, and `done` follows. Persisted in the trace (pinned). See [Permissions of the tools](permissions.md) |
 | `approval_decision` | `approval_id`, `decision` (`allowed`, `refused`, `interrupted`), `by` (`user`, `stop`, `model_change`, `mode_change`, `compaction`, `new_message`, `quit`, `superseded`), `scope` (`once`, `conversation`, `always`, or `null`), `reason` | How a card was answered: the first event of a resumed turn after `turn`, or appended to the paused answer's trace when a gesture or the next start settled it. Persisted in the trace (pinned) |
 | `tool_result` | `name`, `text` | What that tool returned |
+| `mcp_unavailable` | `servers`: `[{server, state}]` | The MCP servers this conversation has on that are not connected: the answer goes on without their tools ([External tools](mcp.md#when-a-server-does-not-answer)). Kept in the trace, shown as one line above the answer |
 | `compaction` | `phase`; with `phase: "done"`: `summarized`, `reason`, `summary`, `kept_from` | Earlier messages are summarized (see [compaction](#what-the-thread-shows-of-a-compaction)). `phase: "start"`: the summary call is about to run; never persisted. `phase: "done"`: the history was rewritten — `summarized` = the user messages and answers summarized (tool calls, tool results and the previous summary not counted), `reason` = `"memory"` (the computer's memory bounds the window) or `"length"`, `summary` = the summary text, `kept_from` (automatic compactions only) = the `client_turn_id` of the first user message the compaction **kept** — the [summarized-zone boundary](#edit-a-message): that message and everything after it stay editable, regenerable and retractable. Omitted when no kept user message has an id; a marker stored by 1.4.x, and a `/compact` separator, carry none and freeze everything above the marker row. A summary that could not be written or was rejected rewrites nothing and sends no `done`. Persisted in the turn's trace. Several per turn are possible: one before each model call that needs it |
 | `user_injected` | `items`: `[{queue_id, user_message_id, content, notices}]` | Messages sent while this answer is written slipped into it at a tool boundary (see [Messages that slip into the answer](#messages-that-slip-into-the-answer)): each one is a user row already committed (`user_message_id`, `content` its stored content, markers included), with the `{kind, params}` of what the model did not get from it (`notices`, stored in its row's trace too). One event per boundary that took some. Not the model speaking. Never persisted: the rows are the record |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the settings window's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
@@ -1705,7 +1706,7 @@ the interface (the Settings page and the header explain defaults in their own wo
 are fixed English identifiers in every interface language
 (`frontend/src/utils/slashCommands.js`); their descriptions and popups are translated. A message
 runs a command only when it is exactly one of `/config`, `/config global`, `/context`, `/compact`,
-`/effort`, `/export`, `/memory`, `/model` or `/permissions` (surrounding spaces aside); anything else is an
+`/effort`, `/export`, `/mcp`, `/memory`, `/model` or `/permissions` (surrounding spaces aside); anything else is an
 ordinary message sent to the model — an unknown name (`/foo`), an argument a command does not take
 (`/effort high`, `/compact now`), or text before the command. A command never reaches the model, clears the composer and keeps the files
 attached to it for the next message.
@@ -1764,6 +1765,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
 - **`/export`** exports the conversation as Markdown (see [Export as Markdown](#export-as-markdown)).
   On an ephemeral conversation it exports nothing and a notice says it is deleted when it is left;
   while a compaction runs it says to wait for it.
+- **`/mcp`** opens the window of the external tools: each MCP server, how it stands and its switch
+  for this conversation, with **Sign in** for one that asks for it ([External tools](mcp.md)). In
+  the Arena its switches are every panel's.
 - **`/memory`** opens the memory window: this conversation's notes and the global memory, in two
   tabs ([The agent's memory](memory.md)). It is not offered in the Arena; on an ephemeral
   conversation its first tab says there are no notes.
@@ -1853,7 +1857,7 @@ preselects that model; a reference the page does not know reads the installed mo
 model installed while the page was open).
 
 The home page carries the same settings window and commands as a conversation, editing the draft
-the conversation is created from. `/compact`, `/context`, `/export`, `/memory` and `/permissions` are neither in its drop-up
+the conversation is created from. `/compact`, `/context`, `/export`, `/mcp`, `/memory` and `/permissions` are neither in its drop-up
 nor in its "+" menu, which holds **Add photos and files** alone and opens below the message box;
 typed exactly, they send nothing
 and a notice says they work once the conversation exists. Picking a model reads its resolved values with `GET
@@ -2311,6 +2315,7 @@ panel renders and never stores:
              "reduced_by_memory": false, "cut_by_estimate": false, "reduced_by_brake": false,
              "model_loaded": true},
   "kb_excerpts_excluded": false,
+  "mcp_tools_left_out": [],
   "over_window": false
 }
 ```
@@ -2326,7 +2331,9 @@ instructions (its stored value), its starred messages, its reasoning-effort sect
 its mode carries. An assistant that searches its knowledge base on every question is counted in
 that mode — its knowledge-base instructions, no tools — without the excerpts a question retrieves
 (`kb_excerpts_excluded: true`); an assistant that searches through a tool counts the tool and the
-results of its earlier searches that no compaction has absorbed yet.
+results of its earlier searches that no compaction has absorbed yet. The tools of the MCP servers it has
+on count too, and `mcp_tools_left_out` names those the requests have no room for
+([External tools](mcp.md#what-the-model-reads)).
 
 `used` is `system_prompt + tools + messages + summary`. The denominator `W` is the working window
 when this conversation's model is the loaded one — the allocated window, folded with the memory

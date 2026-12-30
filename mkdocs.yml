@@ -58,6 +58,7 @@ nav:
       - Permissions of the tools: guides/permissions.md
       - The agent's shell: guides/shell.md
       - The agent's memory: guides/memory.md
+      - External tools (MCP): guides/mcp.md
       - Models: guides/llms.md
       - Knowledge base: guides/knowledge_base.md
       - Hardware detection: guides/hardware.md
@@ -83,6 +84,7 @@ nav:
       - Hardware: reference/hardware.md
       - User settings: reference/user_settings.md
       - Permissions: reference/permissions.md
+      - MCP: reference/mcp.md
       - Memory: reference/memory.md
       - Startup: reference/startup.md
       - Entities: reference/entities.md

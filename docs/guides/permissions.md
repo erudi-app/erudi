@@ -28,6 +28,7 @@ waits for your approval on a card, or it is refused. Two settings decide.
 | Shell: a note of this conversation added or forgotten | `memory.conversation` | Allow |
 | Shell: something remembered, or forgotten, for every conversation | `memory.global` | Ask |
 | Calculator | `calculator` | Allow |
+| A tool of an MCP server | `mcp:<server id>/<tool>` | what its server declares: Allow when it only reads or destroys nothing, else Ask ([External tools](mcp.md#permissions)) |
 
 The shell's five keys are decided from what a command **does**, measured on a copy of the
 work folder before anything is applied, never from its text ([The agent's shell](shell.md)),
