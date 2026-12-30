@@ -167,7 +167,12 @@ class Provider_Service:
             self.db.commit()
             self.db.refresh(provider)
 
-        await run_in_threadpool(write)
+        try:
+            await run_in_threadpool(write)
+        except Exception:
+            if key is not None:
+                await keys.forget(Provider(key_ref=key_ref).secret_name)
+            raise
         if old_secret is not None and old_secret != provider.secret_name:
             await keys.forget(old_secret)
         if changed:

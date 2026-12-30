@@ -144,6 +144,20 @@ def test_the_key_does_not_follow_the_address_elsewhere(client, provider, memory_
     assert len(memory_keyring.entries) == 1
 
 
+def test_a_change_that_is_not_written_keeps_the_old_key_alone(
+    client, provider, memory_keyring, monkeypatch
+):
+    added = add(client, provider.openai_url).json()
+    before = dict(memory_keyring.entries)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(repository.Provider_Repository, "take_list", fail)
+    assert client.patch(f"/erudi/providers/{added['id']}", json={"key": KEY}).status_code == 500
+    assert memory_keyring.entries == before
+
+
 def test_another_path_of_the_same_origin_keeps_the_key(client, provider):
     added = add(client, provider.openai_url).json()
     base = provider.openai_url.removesuffix("/v1")
