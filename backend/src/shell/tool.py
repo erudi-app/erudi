@@ -376,8 +376,11 @@ class ShellTurn:
         effects = measured.effects.measured
         if effects is not None and effects.any:
             self._changed_steps.add(message_id)
+            agents = _still_the_agents(
+                await self.store.created_paths(self.conversation_id), measured.R0
+            )
             add, remove, moves = await asyncio.to_thread(
-                created_changes, effects, measured.R0, measured.plan.new_paths
+                created_changes, effects, measured.R0, measured.plan.new_paths, agents
             )
             identities = await asyncio.to_thread(_identities, self.workdir, add)
             await self.store.update_created_paths(self.conversation_id, identities, remove, moves)

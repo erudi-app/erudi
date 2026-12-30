@@ -97,8 +97,8 @@ async def test_a_shell_card_is_answered_applied_and_its_rules_written(
     assert sorted(p.name for p in fake_trash.originals) == ["old.txt", "report.md"]
     rules = PermissionRepository(test_db_session).global_rules()
     assert rules == {"files.delete": "allow", "files.overwrite": "allow"}
-    # report.md now holds the agent's content: Auto may overwrite it later.
-    assert "report.md" in PermissionRepository(test_db_session).created_paths(conversation.id)
+    # report.md was the user's: rewritten, it stays theirs (Auto still asks).
+    assert "report.md" not in PermissionRepository(test_db_session).created_paths(conversation.id)
 
 
 async def test_the_created_paths_follow_moves_and_deletions(test_db_session, mock_llm):

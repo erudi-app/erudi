@@ -68,8 +68,10 @@ default and so never reaches Auto):
   object of yours that a command moved into a folder the agent made, renamed onto one of
   its paths or put in place of one. A path whose object a command deletes or replaces
   leaves, with what it held; a move takes the agent's paths along, and an object of yours
-  moved stays yours. A path counts only while its object is still the agent's version: a
-  file you re-saved or replaced there is yours again. Each path is judged on its own, and a
+  moved stays yours, and so does a file of yours that a command rewrites (new content at a
+  path that was yours: an edit you approved never makes the file the agent's). A path counts
+  only while its object is still the agent's version: a file you re-saved or replaced there
+  is yours again. Each path is judged on its own, and a
   deleted folder is judged with every path it held, so a folder the agent made and then
   filled with something of yours asks before it goes to the Trash;
 - **the files you named** are read from what you typed in the conversation (its stored

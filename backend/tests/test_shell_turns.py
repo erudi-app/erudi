@@ -1102,3 +1102,53 @@ async def test_the_fallback_never_proves_what_a_brace_or_a_glob_expands(monkeypa
 
     assert events[-1]["t"] == "approval_request"
     assert a1.read_text() == "months of work"
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "sed -i 's/work/play/' thesis.txt",
+        "echo more >> thesis.txt",
+        "cp thesis.txt t && mv t thesis.txt",
+    ],
+)
+async def test_a_file_of_the_user_s_an_approved_edit_rewrote_stays_theirs(monkeypatch, home, edit):
+    # S1 (round 3): a rewrite of the user's path is new content, but never
+    # the agent's: the later delete still asks in Auto.
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash(edit, "c1")]),
+        AIMessage("edited"),
+        AIMessage(content="", tool_calls=[_bash("rm thesis.txt", "c2")]),
+        AIMessage("Done."),
+    )
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    store = _Store(mode=MODE_AUTO)
+    shell = Shell(home, store)
+    thesis = shell.user_file("thesis.txt", "months of work")
+    card = (await _turn(runner, shell))[-1]
+    assert card["t"] == "approval_request"
+    store.answer(card["approval_id"], "approved")
+    await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
+    assert "thesis.txt" not in store.created
+
+    events = await _turn(runner, shell)
+
+    assert events[-1]["t"] == "approval_request"
+    assert thesis.exists()
+
+
+async def test_a_file_the_agent_created_and_rewrote_stays_the_agent_s(monkeypatch, home):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("echo a > notes.txt", "c1")]),
+        AIMessage(content="", tool_calls=[_bash("echo b >> notes.txt", "c2")]),
+        AIMessage("Done."),
+    )
+    store = _Store(mode=MODE_AUTO)
+    shell = Shell(home, store)
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert "approval_request" not in [e["t"] for e in events]
+    assert "notes.txt" in store.created

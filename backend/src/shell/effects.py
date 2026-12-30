@@ -127,7 +127,7 @@ def folder_file_counts(effects: Effects, R0: dict) -> tuple:
     return tuple(out)
 
 
-def created_changes(effects: Effects, R0: dict, new_paths) -> tuple:
+def created_changes(effects: Effects, R0: dict, new_paths, agents=frozenset()) -> tuple:
     """How a command applied changes the files the agent created in this
     conversation (Auto mode's scope): the paths that now hold new content
     (``add``: ``new_paths``, the objects the command itself wrote, which
@@ -136,6 +136,9 @@ def created_changes(effects: Effects, R0: dict, new_paths) -> tuple:
     place of one), the paths whose object is gone (``remove``: deleted,
     replaced or unlinked, with what they held), and the moves (``moves``: a
     created path follows its object, an original only ever its own scope).
+    A new object at a path the folder already held joins only when that
+    path was the agent's (``agents``, the created paths still the agent's
+    version): a file of the user's that a command rewrites stays theirs.
     O(n log n)."""
     gone = {
         *effects.deleted,
@@ -147,7 +150,8 @@ def created_changes(effects: Effects, R0: dict, new_paths) -> tuple:
     remove = set(gone)
     for root in gone:
         remove.update(_descendants(r0, root))
-    return frozenset(new_paths), frozenset(remove), tuple(effects.moved)
+    add = frozenset(q for q in new_paths if q not in R0 or q in agents)
+    return add, frozenset(remove), tuple(effects.moved)
 
 
 def _ancestors(path: str):

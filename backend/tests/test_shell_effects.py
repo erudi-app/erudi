@@ -191,8 +191,10 @@ def test_the_created_paths_follow_what_a_command_did():
         moved=[("p", "over")],
     )
     # ``new_paths`` is ``diff``'s: what holds new content, never an original.
-    add, remove, moves = created_changes(effects, R0, {"new", "new/a", "edited"})
+    add, remove, moves = created_changes(effects, R0, {"new", "new/a", "edited"}, {"edited"})
     assert add == {"new", "new/a", "edited"}
+    # A rewrite of a path that was the user's keeps it the user's.
+    assert created_changes(effects, R0, {"new", "new/a", "edited"})[0] == {"new", "new/a"}
     # A replaced path's previous object is gone, with what it held; the
     # original moved there keeps only its own scope.
     assert remove == {"gone", "gone/x", "edited", "over", "over/y"}
