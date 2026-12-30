@@ -318,6 +318,7 @@
         "description": "character varying",
         "generation_hints": "json",
         "id": "integer not null default nextval('public.llms_id_seq'::regclass)",
+        "in_picker": "boolean",
         "is_attached_to_kb": "boolean not null",
         "kb_id": "integer",
         "link": "character varying",
@@ -325,19 +326,25 @@
         "model_metadata": "character varying",
         "name": "character varying not null",
         "param_size": "double precision",
+        "provider_id": "integer",
+        "provider_model": "character varying",
         "quantized": "boolean not null",
         "supports_tools": "boolean",
         "supports_tools_wire": "boolean",
         "type": "character varying not null"
       },
       "constraints": {
+        "ck_llms_cloud": "CHECK (((local = 3) = ((provider_id IS NOT NULL) AND (provider_model IS NOT NULL) AND (in_picker IS NOT NULL))))",
         "llms_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE SET NULL",
-        "llms_pkey": "PRIMARY KEY (id)"
+        "llms_pkey": "PRIMARY KEY (id)",
+        "llms_provider_id_fkey": "FOREIGN KEY (provider_id) REFERENCES public.providers(id) ON DELETE CASCADE",
+        "uq_llms_provider_model": "UNIQUE (provider_id, provider_model)"
       },
       "indexes": {
         "ix_llms_id": "CREATE INDEX ix_llms_id ON public.llms USING btree (id)",
         "ix_llms_name": "CREATE INDEX ix_llms_name ON public.llms USING btree (name)",
-        "llms_pkey": "CREATE UNIQUE INDEX llms_pkey ON public.llms USING btree (id)"
+        "llms_pkey": "CREATE UNIQUE INDEX llms_pkey ON public.llms USING btree (id)",
+        "uq_llms_provider_model": "CREATE UNIQUE INDEX uq_llms_provider_model ON public.llms USING btree (provider_id, provider_model)"
       },
       "triggers": {}
     },
@@ -405,6 +412,25 @@
       },
       "triggers": {}
     },
+    "public.providers": {
+      "kind": "table",
+      "columns": {
+        "base_url": "character varying(500) not null",
+        "created_at": "timestamp without time zone not null default now()",
+        "id": "integer not null default nextval('public.providers_id_seq'::regclass)",
+        "key_ref": "character varying(32)",
+        "name": "character varying(80) not null",
+        "protocol": "character varying(12) not null"
+      },
+      "constraints": {
+        "ck_providers_protocol": "CHECK (((protocol)::text = ANY ((ARRAY['openai'::character varying, 'anthropic'::character varying])::text[])))",
+        "providers_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "providers_pkey": "CREATE UNIQUE INDEX providers_pkey ON public.providers USING btree (id)"
+      },
+      "triggers": {}
+    },
     "public.startup_variables": {
       "kind": "table",
       "columns": {
@@ -469,6 +495,7 @@
         "auto_install_updates": "boolean not null default false",
         "auto_update_enabled": "boolean not null default true",
         "catalog_refresh_enabled": "boolean not null default true",
+        "cloud_memory_enabled": "boolean not null default false",
         "default_compaction_threshold": "smallint not null default '80'::smallint",
         "default_reasoning_effort": "character varying(8) not null default 'medium'::character varying",
         "id": "integer not null default nextval('public.user_settings_id_seq'::regclass)",

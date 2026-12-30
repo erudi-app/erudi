@@ -4,6 +4,7 @@ This entity represents the complete lifecycle of an LLM model in Erudi:
 - **Remote models**: Browsable from HuggingFace (local=0).
 - **Downloading**: Temporary placeholder during download (local=2).
 - **Local models**: Downloaded and ready for inference (local=1).
+- **Cloud models**: Served by a provider of the user's (local=3, #901).
 - **KB-attached**: Specialized assistants with Knowledge Base (is_attached_to_kb=True).
 
 Relationships:
@@ -23,9 +24,30 @@ Example:
     )
 """
 
-from sqlalchemy import Column, Integer, BigInteger, String, ForeignKey, Float, Boolean, JSON
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Column,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from src.database.core import Base
+from src.entities.Provider import Provider
 from sqlalchemy.orm import relationship, validates
+
+# ``Llm.local`` of a provider's model (#901).
+CLOUD = 3
+
+
+def is_cloud(llm) -> bool:
+    """Whether ``llm`` (a row, or any object standing for one) is a provider's
+    model: nothing of it is on this computer."""
+    return getattr(llm, "local", None) == CLOUD
 
 
 class Llm(Base):
@@ -38,7 +60,8 @@ class Llm(Base):
     Attributes:
         id: Primary key (auto-increment).
         name: Human-readable model name (e.g., "Llama-3-8B-Instruct").
-        local: Download state - 0=remote (HuggingFace), 1=local (ready), 2=downloading.
+        local: Download state - 0=remote (HuggingFace), 1=local (ready), 2=downloading,
+            3=cloud (a provider's model: no file on this computer, ever).
         link: HuggingFace repo ID (if remote) or local filesystem path (if local).
         type: Model family (e.g., "llama", "qwen", "mistral", "gemma").
         description: Optional user annotation or HuggingFace description.
@@ -51,7 +74,9 @@ class Llm(Base):
         kb: Relationship to KnowledgeBase entity (one-to-one).
 
     Constraints:
-        - local must be 0 (remote), 1 (local), or 2 (downloading).
+        - local must be 0 (remote), 1 (local), 2 (downloading) or 3 (cloud).
+        - a cloud row, and only it, has a provider, the provider's id for the
+          model and its place in the picker (``ck_llms_cloud``).
         - param_size must be positive when known (None allowed for unknown).
         - name must not be empty.
 
@@ -62,6 +87,14 @@ class Llm(Base):
     """
 
     __tablename__ = "llms"
+    __table_args__ = (
+        UniqueConstraint("provider_id", "provider_model", name="uq_llms_provider_model"),
+        CheckConstraint(
+            "(local = 3) = (provider_id IS NOT NULL AND provider_model IS NOT NULL "
+            "AND in_picker IS NOT NULL)",
+            name="ck_llms_cloud",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, index=True, nullable=False)
@@ -87,6 +120,8 @@ class Llm(Base):
     # config.json and whether the chat template knows enable_thinking. Captured
     # at snapshot time (base repo = Model_Config.link / first base_model:* tag),
     # copied to the local row at download, refreshed post-download best-effort.
+    # A cloud model's row holds here what its provider says of it
+    # (``src.cloud.listing``): context_length under the same key.
     # NEVER the resolved defaults: src.database.generation_hints resolves
     # ``curated > hf > fallback`` at read time, so a curated change applies to
     # downloaded rows without a backfill. NULL = no hints = today's constants.
@@ -127,6 +162,13 @@ class Llm(Base):
     is_attached_to_kb = Column(Boolean, default=False, nullable=False)
     kb_id = Column(Integer, ForeignKey("knowledge_base.id", ondelete="SET NULL"), nullable=True)
 
+    # A cloud model (#901): its provider, the id the provider knows it by, and
+    # whether the model picker shows it (the switch of the Providers card).
+    provider_id = Column(Integer, ForeignKey("providers.id", ondelete="CASCADE"), nullable=True)
+    provider_model = Column(String, nullable=True)
+    in_picker = Column(Boolean, nullable=True)
+
+    provider = relationship(Provider)
     kb = relationship("KnowledgeBase", back_populates="llm", uselist=False)
     # No delete cascade: conversations survive model deletion (#225). The
     # conversations.llm_id FK is ON DELETE SET NULL; passive_deletes lets
@@ -154,7 +196,7 @@ class Llm(Base):
 
     @validates("local")
     def validate_local(self, key, value):
-        """Ensure local is 0 (remote), 1 (ready), or 2 (downloading).
+        """Ensure local is 0 (remote), 1 (ready), 2 (downloading) or 3 (cloud).
 
         Args:
             key: Column name being validated ('local').
@@ -164,11 +206,12 @@ class Llm(Base):
             int: The validated local state value.
 
         Raises:
-            ValueError: If value is not 0, 1, or 2.
+            ValueError: If value is not 0, 1, 2 or 3.
         """
-        if value not in [0, 1, 2]:
+        if value not in (0, 1, 2, CLOUD):
             raise ValueError(
-                f"Invalid local state: {value}. Must be 0 (remote), 1 (ready), or 2 (downloading)"
+                f"Invalid local state: {value}. "
+                f"Must be 0 (remote), 1 (ready), 2 (downloading) or {CLOUD} (cloud)"
             )
         return value
 

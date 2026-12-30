@@ -38,7 +38,8 @@ class User_Settings_Repository:
             auto_update_enabled=True, auto_download_updates=False,
             auto_install_updates=False, inference_backend="auto",
             idle_unload_minutes=5, system_notifications_enabled=True,
-            catalog_refresh_enabled=True, agent_memory_enabled=True).
+            catalog_refresh_enabled=True, agent_memory_enabled=True,
+            cloud_memory_enabled=False).
         """
         settings = self.db.query(UserSettings).first()
         if not settings:
@@ -253,6 +254,23 @@ class User_Settings_Repository:
         """
         logger.info(f"Updating UserSettings.agent_memory_enabled = {value}")
         settings.agent_memory_enabled = value
+        self.db.flush()
+        self.db.refresh(settings)
+        return settings
+
+    def set_cloud_memory_enabled(self, settings: UserSettings, value: bool) -> UserSettings:
+        """Update the global memory's switch for cloud models (flushed, not committed).
+
+        Args:
+            settings: The singleton entity to update.
+            value: New Boolean value (False: a cloud model neither reads nor
+                writes the global memory).
+
+        Returns:
+            UserSettings: Updated entity.
+        """
+        logger.info(f"Updating UserSettings.cloud_memory_enabled = {value}")
+        settings.cloud_memory_enabled = value
         self.db.flush()
         self.db.refresh(settings)
         return settings
