@@ -26,7 +26,6 @@ vi.mock("react-router-dom", () => ({
 import ErrorModal from "./ErrorModal";
 import ConfirmationModal from "./ConfirmationModal";
 import DeleteModelModal from "./DeleteModelModal";
-import CustomizePromptModal from "./CustomizePromptModal";
 import MessageModal from "./MessageModal";
 import WelcomeModal from "./WelcomeModal";
 import ModelInfoModal from "./ModelInfoModal";
@@ -60,10 +59,6 @@ const cases = [
         dependents={{ assistants: [], total_conversation_count: 0 }}
       />
     ),
-  ],
-  [
-    "CustomizePromptModal",
-    (close) => <CustomizePromptModal isOpen onClose={close} customPrompt="" onSave={() => {}} />,
   ],
   ["MessageModal", (close) => <MessageModal isOpen title="T" message="M" onClose={close} />],
   ["WelcomeModal", (close) => <WelcomeModal isOpen onClose={close} hardwareInfo={null} loading />],

@@ -408,7 +408,6 @@ async def test_thinking_tool_calls_and_answers_keep_their_order(monkeypatch):
             system_prompt="s",
             params=_PARAMS,
             thread_id="e3",
-            summarize=True,
             compaction_threshold=80,
             tools=[calculator],
         )
@@ -445,28 +444,6 @@ async def test_a_transient_summary_failure_streams_start_and_no_done(monkeypatch
     assert not any(e.get("phase") == "done" for e in events)
     assert events[-1]["t"] == "answer"
     assert events[-1]["text"].startswith(ERROR_SENTINEL)
-
-
-async def test_an_arena_projection_carries_only_answer_text(monkeypatch):
-    _WindowEngine.window = 10_000
-    _models(monkeypatch, ["the answer"], _ScriptedSummaryModel(messages=iter([])))
-    cp = InMemorySaver()
-    await _seed(cp, "e5", _seed_messages())
-
-    out = [
-        t
-        async for t in AgentRunner(checkpointer=cp).astream_text(
-            llm=_Llm(),
-            user_message="next",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id="e5",
-            summarize=True,
-            compaction_threshold=80,
-        )
-    ]
-
-    assert "".join(e["text"] for e in out if e["t"] == "answer") == "the answer"
 
 
 class _ReloadEngine(_WindowEngine):

@@ -133,7 +133,6 @@ async def _turn(cp, thread_id, source, question="q", tools=(calculator,)):
             system_prompt="s",
             params=_PARAMS,
             thread_id=thread_id,
-            summarize=True,
             compaction_threshold=80,
             tools=list(tools),
             turn_id="turn-q",

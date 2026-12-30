@@ -137,7 +137,11 @@
       "internal": "Something went wrong in Erudi. Try again; if it keeps happening, report it from the Diagnostics page.",
       "modelLoading": "The model could not be loaded.",
       "insufficientMemory": "There is not enough memory for the model. Close other applications or choose a smaller model.",
-      "engineFailure": "The model stopped working. Try again; if it keeps happening, report it from the Diagnostics page."
+      "engineFailure": "The model stopped working. Try again; if it keeps happening, report it from the Diagnostics page.",
+      "embeddingIndexing": "Documents are being indexed. Delete the model once indexing has finished.",
+      "embeddingDownloading": "The model is being downloaded. Delete it once the download has finished.",
+      "embeddingBundled": "This model is part of Erudi and cannot be deleted.",
+      "embeddingDeleteFailed": "Not every file of the model could be deleted. This card shows what is left."
     }
   },
   "engine": {

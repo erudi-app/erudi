@@ -97,6 +97,17 @@ class KB_Repository:
         """
         return db.query(KnowledgeBase).filter(KnowledgeBase.id == kb_id).first()
 
+    def count_knowledge_bases(self, db: Session) -> int:
+        """How many Knowledge Bases exist (one per assistant)."""
+        return db.query(func.count(KnowledgeBase.id)).scalar()
+
+    def has_unfinished_kb_job(self, db: Session) -> bool:
+        """Whether any Knowledge Base has a pending or running job."""
+        return (
+            db.query(KBJobModel.id).filter(KBJobModel.status.in_(["pending", "running"])).first()
+            is not None
+        )
+
     def delete_knowledge_base(self, db: Session, kb: KnowledgeBase) -> None:
         """Delete KnowledgeBase (cascades to KnowledgeDocument rows and Llm).
 

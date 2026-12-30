@@ -295,7 +295,7 @@ WARNING with the exception's class name, and the sample is lost.
 resolves its model, and only when the loaded child is the one that turn will use
 (`loaded_child_for(llm_id)`, a check with no side effect); a shrink there applies to
 that very turn. `turn_end` runs once per turn right after the memory window closes —
-conversation and Arena turns alike, and the turns that recover from an error too. `idle`
+the turns that recover from an error too. `idle`
 runs from `_pressure_monitor`, a background task started next to the idle-cleanup
 monitor: every 60 s (`BRAKE_IDLE_INTERVAL_S`), under the generation lock, only with a
 loaded live child. Every sample runs through `run_reset_shielded`, like a prefix-cache
@@ -312,7 +312,7 @@ written when the memory window closes: the measured size, else the estimate of t
 in flight for a turn that was abandoned or recovered from an error before any usage
 arrived; a turn with neither keeps the previous value; a missing footprint SPI changes
 nothing) with the compaction threshold of the conversation that sent it
-(`last_request_threshold`, written with it: none for an Arena turn or a child no turn has
+(`last_request_threshold`, written with it: none for a child no turn has
 measured yet, which means the default 80 %; an idle sample judges the last measured pair),
 and the child's share of the memory total. An unreadable pressure level turns
 the brake off, with one WARNING per backend process.
@@ -322,7 +322,7 @@ opens at the first non-calm sample and ends after 2 calm samples in a row.
 
 | Action | When | What it does |
 |---|---|---|
-| Shrink | One per episode under warning, one more once critical; never two without a turn between them; only when the last turn's largest request reaches the compaction trigger of the shrunk window, at the threshold of the conversation that sent it (80 % for an Arena turn; the next turn compacts and frees its KV) | The brake's cap becomes `max(4096, 0.75 × working window)`, and the child enforces `min(ceiling, cap)` (`PATCH /v1/settings`) |
+| Shrink | One per episode under warning, one more once critical; never two without a turn between them; only when the last turn's largest request reaches the compaction trigger of the shrunk window, at the threshold of the conversation that sent it (the next turn then compacts and frees its KV) | The brake's cap becomes `max(4096, 0.75 × working window)`, and the child enforces `min(ceiling, cap)` (`PATCH /v1/settings`) |
 | Release | Idle under critical pressure, idle under warning once the user has been away 180 s (`WARNING_RELEASE_IDLE_S`: a reader keeps the prefix cache), `turn_end` under critical pressure; never `turn_start`; only when it would give back 256 MiB or more beyond what the last release left | `POST /v1/cache/reset`, then a non-streamed 1-token request; both barriers it may send are bounded by 30 s. The prefix owner is kept |
 | Unload | Idle only: critical at two consecutive idle samples with no turn between them (a calm or warning idle sample in between starts over), only for a child holding 5 % or more of the memory total; or, under warning as under critical, a release whose request got no answer within its bound — 30 s for a barrier, 5 s for the prefix-cache reset (`release_timed_out`). Either way at most once per episode and never within 600 s of a brake reload | The idle reap's path, under the lock the monitor holds |
 | Grow | Outside an episode, every 3 calm samples | One step back up (`cap / 0.75`), never back to 90 % of the window that hurt while it is remembered (forgotten after 10 calm samples); the cap is dropped once growth reaches the window without brake |
@@ -969,6 +969,8 @@ head-on. The roster is `_IN_CHILD_PATCHES`:
 | `_patch_gemma3_tied_lm_head_quant` | quantized tied-embedding Gemma3 checkpoints load (#273) | no upstream fix |
 | `_patch_turn_end_stop_tokens` | generation stops on the tokenizer's eos and on the named end-of-turn tokens it knows (`<end_of_turn>`, `<\|im_end\|>`, `<\|eot_id\|>`, `<\|END_RESPONSE\|>`, `<\|end\|>`); upstream stops on the config eos alone, so Llama 3, Yi, the Phi family, tiny-aya and Gemma stream that token and, for some, invented turns (#249, #721) | eos half: 0.7.0 (Neywa-Labs/mlx-vlm PR #2112); named tokens: not fixed in 0.8.0 |
 | `_patch_json_tool_call_tolerance` | a tool call written with the doubled braces the Qwen2.5 template shows (`{{"name": ...}}`) parses; any other malformed call is still dropped (#721) | not fixed in 0.8.0 |
+| `_patch_tool_call_escapes` | a tool call whose only fault is a backslash JSON does not know (a shell command's `\(`, `\$` or `\;`) parses, in the three parsers that read strict JSON (`_JSON_TOOL_PARSERS`: Qwen and Hermes, Mistral, Command). Command's own parser drops the backslash of every `\\|` before it reads the JSON, which loses a well-escaped `grep 'a\\|b'` and changes another: its JSON is read first | not checked on 0.8.0 |
+| `_patch_unread_tool_calls` | a tool call cut before its end (no closing tag) or not readable reaches the client as one call with unreadable arguments, instead of an empty answer: the client never runs it, and tells the model | not checked on 0.8.0 |
 | `_patch_granite_decode_embedding_multiplier` | Granite, dense (`granite`: granite-3.3, 4.1) and MoE (`granitemoe`, reached by search or by link), applies its embedding multiplier while decoding too, not only at prefill (#721) | not fixed in 0.8.0 |
 | `_patch_internlm2_output_head_sanitize` | InternLM2 checkpoints load their `output.*` head (#721) | not fixed in 0.8.0 |
 
@@ -998,7 +1000,7 @@ spawn. It holds **one conversation at a time**; the ownership lives on the engin
 
 | Hook | Called by | MLX behaviour |
 |---|---|---|
-| `claim_prefix(owner)` | the runner, every conversation (`conv:<id>`) or Arena (`arena`) turn, after the model is resolved | Same owner: nothing. A freshly spawned child (`<fresh>`, empty pool): records the owner without a reset. Anything else: reset, then record the owner. |
+| `claim_prefix(owner)` | the runner, every turn (`conv:<id>`), after the model is resolved | Same owner: nothing. A freshly spawned child (`<fresh>`, empty pool): records the owner without a reset. Anything else: reset, then record the owner. |
 | `on_history_rewritten()` | the compaction middleware, when it rewrote the history | Reset; the owner is kept. |
 | `forget_prefix(owner)` | the runner, when a take-back removed a turn from the thread (`AgentRunner.aremove_turn`), outside the generation lock | When `owner` holds the cache: the owner becomes `<dirty>`, so the next claim resets it under the lock (a reset now could overlap another holder's request). No request to the child. |
 | `note_stream_abandoned(handle)` | the `abandon_hook` the model factory binds to the handle at build time, called by the chat client when a stream did not end normally and by the runner when a turn, a title or a `/compact` ended abnormally | Sets `abandoned` on the handle the stream was built against, with the time of this abandon. |
@@ -1026,7 +1028,7 @@ and that completed ran after the cancelled one, so it clears the flag
 proves nothing (it may have been admitted ahead of the cancelled one) and leaves the flag; a
 Stop before the first token therefore still puts the barrier before the next reset. A failed barrier or reset is one
 WARNING and leaves the owner `<dirty>`, so the next claim retries; it never fails a turn.
-Each performed reset logs `Prefix cache reset: reason=<conversation_change|arena|compaction>`.
+Each performed reset logs `Prefix cache reset: reason=<conversation_change|compaction>`.
 
 The reset is blocking HTTP, so it runs in a worker thread through `run_reset_shielded`
 (`base_engine.py`), which waits for the thread whatever cancellation arrives: an

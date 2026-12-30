@@ -34,6 +34,7 @@ from pydantic import Field
 
 from src.agents import runner as runner_module
 from src.agents import tools as tools_module
+from src.agents.curated_turns import curated_text
 from src.agents.middleware import KB_FIRST_ARTIFACT, _KbBeforeWebMiddleware
 from src.agents.reasoning_effort import NO_REASONING_PLAN
 from src.agents.runner import AgentRunner, GenParams
@@ -41,8 +42,6 @@ from src.agents.tools import (
     KB_NO_EXCERPTS_FACT,
     KB_SEARCH_FAILED_TEXT,
     KB_THEN_WEB_ARBITRATION,
-    KB_THEN_WEB_DOCUMENTS_HEADER,
-    KB_THEN_WEB_WEB_HEADER,
     WEB_SEARCH_ERROR_PREFIX,
     TurnToolContext,
     calculator,
@@ -515,6 +514,7 @@ async def _run_turn(monkeypatch, policy, question, tools, thread_id):
             thread_id=thread_id,
             tools=tools,
             context=TurnToolContext(kb_id=1, kb_token_budget=500, web_token_budget=1000),
+            compaction_threshold=80,
         )
     ]
     state = await checkpointer.aget({"configurable": {"thread_id": thread_id}})
@@ -581,26 +581,15 @@ async def test_web_search_without_a_knowledge_base_is_untouched(monkeypatch, cap
     assert not [r for r in caplog.records if _GUARD_LOG in r.message]
 
 
-async def test_an_empty_answer_shows_the_results_without_their_frame(monkeypatch):
-    # #90: a model that closes its turn with no text after a tool gets the
-    # tool's result as its answer. For a result the guard framed, the user
-    # sees what the documents and the web returned, never the headers or the
-    # instructions written for the model.
+async def test_an_empty_answer_never_shows_the_guarded_result(monkeypatch):
+    # #90: a model that closes its turn with no text after a tool, and again
+    # when asked once more, gets the curated line: the user never reads the
+    # headers and instructions written for the model, nor its excerpts raw.
     _script_sources(monkeypatch)
     q = next(q for q in _QUESTIONS if q["id"] == "both-notice-law")
     _, events, _ = await _run_turn(monkeypatch, _web_first(""), q["question"], _BOTH_TOOLS, "e")
     answer = "".join(e["text"] for e in events if e["t"] == "answer")
-    assert q["kb_fact"] in answer
-    assert q["web_result"]["body"] in answer
-    assert q["web_result"]["href"] in answer
-    for frame in (
-        KB_THEN_WEB_DOCUMENTS_HEADER,
-        KB_THEN_WEB_WEB_HEADER,
-        KB_THEN_WEB_ARBITRATION,
-        "Réponds en français.",
-        "Extraits de documents :",
-    ):
-        assert frame not in answer
+    assert answer == curated_text("empty_answer_after_tools")
 
 
 async def test_a_compaction_between_the_guarded_result_and_the_answer(monkeypatch, caplog):
@@ -641,7 +630,6 @@ async def test_a_compaction_between_the_guarded_result_and_the_answer(monkeypatc
                 system_prompt="sys",
                 params=_PARAMS,
                 thread_id="c",
-                summarize=True,
                 compaction_threshold=80,
                 tools=_BOTH_TOOLS,
                 context=TurnToolContext(kb_id=1, kb_token_budget=500, web_token_budget=8000),

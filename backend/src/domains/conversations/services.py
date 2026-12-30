@@ -68,7 +68,7 @@ from src.domains.conversations.approvals import (
     APPROVAL_REQUEST_EVENT,
 )
 from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
-from src.agents.permissions import kb_retrieval_refused
+from src.agents.permissions import kb_retrieval_refused, shell_refused
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.store import DbPermissionStore
 from src.domains.conversations.mid_turn import ConversationMidTurn
@@ -286,7 +286,7 @@ def build_stream_error_event(answer_event: dict) -> dict:
     dialog). Both are omitted for every other failure, so the untyped path
     keeps exactly the shape it had. A curated turn carries ``curated_error``
     (its kind and numbers, ``src.agents.curated_turns``), from which the
-    renderer translates it. Shared by the conversation and the Arena streams.
+    renderer translates it.
     """
     error_event: dict = {"t": "error", "text": answer_event["text"]}
     for key in ("code", "raw", "detail", "request_id", CURATED_ERROR_EVENT):
@@ -523,8 +523,8 @@ class ConversationService:
         Args:
             db: SQLAlchemy session for repository operations.
             checkpointer: LangGraph checkpointer (app-wide ``AsyncPostgresSaver``)
-                for stateful conversations. ``None`` runs the agent statelessly
-                (used by tests that don't exercise persistence).
+                that holds the threads. ``None`` answers no turn (tests that
+                run none).
         """
         logger.debug("Initializing ConversationService")
         self.conversation_repo = ConversationRepository(db)
@@ -1865,8 +1865,7 @@ class ConversationService:
     def _retrieve_kb_excerpts(self, llm: Llm, query: str) -> list[KbExcerpt]:
         """Adaptive KB excerpts for this question, or [] (no KB / disabled / error).
 
-        Same contract as the arena's retrieval, with one difference: a
-        retrieval failure degrades to no-context instead of erroring — a
+        A retrieval failure degrades to no-context instead of erroring — a
         broken vector store must not sink an ongoing conversation.
         """
         if not llm.is_attached_to_kb:
@@ -2587,9 +2586,14 @@ class ConversationService:
             # A Refuse rule on the knowledge base also stops its systematic
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
-            shell_turn = await run_in_threadpool(
-                _shell_turn_for, conversation, resumed=resume is not None
-            )
+            # A resumed turn keeps its shell: the command its card waited on is
+            # answered, by the rule if every one now refuses.
+            if resume is not None or not await run_in_threadpool(
+                self._shell_refused, conversation_id
+            ):
+                shell_turn = await run_in_threadpool(
+                    _shell_turn_for, conversation, resumed=resume is not None
+                )
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -2683,7 +2687,6 @@ class ConversationService:
                     system_prompt=plan.system_prompt,
                     params=params,
                     thread_id=str(conversation_id),
-                    summarize=True,
                     kb_context_block=plan.kb_context_block,
                     kb_language_line=plan.kb_language_line,
                     tools=plan.tools,
@@ -3319,6 +3322,10 @@ class ConversationService:
         repo = PermissionRepository(self.db)
         return kb_retrieval_refused(repo.conversation_rules(conversation_id), repo.global_rules())
 
+    def _shell_refused(self, conversation_id: int) -> bool:
+        repo = PermissionRepository(self.db)
+        return shell_refused(repo.conversation_rules(conversation_id), repo.global_rules())
+
     def _continue_assistant_message(
         self, conversation_id: int, answer_id: int, content: str, trace: Optional[list]
     ) -> Optional[int]:
@@ -3512,6 +3519,7 @@ class ConversationService:
         effort_plan = await run_in_threadpool(
             plan_reasoning_effort, llm, conversation.reasoning_effort
         )
+        shell_offered = not await run_in_threadpool(self._shell_refused, conversation_id)
         plan = await run_in_threadpool(
             plan_turn,
             llm,
@@ -3525,7 +3533,7 @@ class ConversationService:
             context_count=True,
             # Counted as a turn carries it (the schema only): on the event
             # loop, so without a look at the folder.
-            shell=_shell_turn_for(conversation, resumed=True),
+            shell=_shell_turn_for(conversation, resumed=True) if shell_offered else None,
         )
         usage = await self.runner.acontext_usage(
             llm=llm,

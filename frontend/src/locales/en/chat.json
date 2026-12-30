@@ -34,21 +34,6 @@
       "saveFailed": "the file could not be saved"
     }
   },
-  "header": {
-    "chatWith": "Chat with",
-    "selectModel": "Select model",
-    "selectModelPlaceholder": "Select model...",
-    "toggleSettings": "Toggle settings",
-    "creativity": "Creativity",
-    "diversity": "Diversity",
-    "customizePrompt": "Customize Prompt",
-    "apply": "Apply",
-    "tooltips": {
-      "temperature": "Controls creativity. Lower = focused, higher = creative.",
-      "topP": "Controls word variety. Lower = predictable, higher = diverse.",
-      "prompt": "Customize system instructions that guide AI behavior."
-    }
-  },
   "conversationHeader": {
     "chattingWith": "You are chatting with <model/>",
     "attentionLine": "<gap/><model/>",
@@ -359,12 +344,6 @@
     "noFolderYet": "No file in this conversation's folder yet.",
     "folderGone": "This conversation's folder is not at its place any more."
   },
-  "prompt": {
-    "title": "Customize System Prompt",
-    "description": "Define custom instructions that guide how the AI responds. This will be applied to all messages in this conversation.",
-    "placeholder": "Enter your custom system prompt here...",
-    "saveChanges": "Save Changes"
-  },
   "download": {
     "confirmTitle": "Are you sure you want to download <model>{{name}}</model>?",
     "confirmBody": "It will be installed locally on your system."
@@ -401,7 +380,9 @@
     "loop_limit": "I couldn't reach a final answer for this request (the model kept retrying without making progress). Please try rephrasing your question.",
     "metal_out_of_memory": "The graphics memory of this computer ran out while the model was answering: this model is probably too large for it right now. Close other apps that use a lot of memory, or switch to a smaller model, then try again.",
     "empty_answer_length": "Generation stopped during reasoning, before an answer was written. Send a follow-up asking for the final answer directly, or lower the reasoning effort.",
-    "empty_answer_stop": "The model finished its turn without writing an answer. Send a follow-up asking it to continue."
+    "empty_answer_stop": "The model finished its turn without writing an answer. Send a follow-up asking it to continue.",
+    "empty_answer_after_tools": "The model called its tools, then finished its turn without writing an answer. Anything they changed is kept. Send a follow-up asking what it did or found.",
+    "tool_call_cut": "The model's last tool call was cut before its end or could not be read, so it was not run. Anything done before it is kept. Ask for the rest in smaller steps."
   },
   "notices": {
     "images_ignored": "This model doesn't support images — your image was ignored.",

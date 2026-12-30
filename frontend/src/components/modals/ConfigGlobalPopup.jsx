@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import ModalShell from "./ModalShell";
-import { NO_VALUE } from "./ConfigPopup";
+import { NO_VALUE } from "../DiffersMark";
 import { formatNumber } from "../../i18n/format";
 import { formatCompactionThreshold } from "../../utils/compactionThreshold";
 import { createLogger } from "../../utils/logger";

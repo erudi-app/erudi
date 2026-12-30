@@ -137,7 +137,11 @@
       "internal": "Erudi 出现了问题。请重试；如果问题反复出现，请在“诊断信息”页面报告。",
       "modelLoading": "无法加载模型。",
       "insufficientMemory": "内存不足以运行此模型。请关闭其他应用程序或选择更小的模型。",
-      "engineFailure": "模型已停止工作。请重试；如果问题反复出现，请在“诊断信息”页面报告。"
+      "engineFailure": "模型已停止工作。请重试；如果问题反复出现，请在“诊断信息”页面报告。",
+      "embeddingIndexing": "正在为文档建立索引。请在索引完成后再删除模型。",
+      "embeddingDownloading": "模型正在下载。请在下载完成后再删除。",
+      "embeddingBundled": "该模型是 Erudi 的一部分，无法删除。",
+      "embeddingDeleteFailed": "模型的部分文件无法删除。此卡片显示剩余内容。"
     }
   },
   "engine": {

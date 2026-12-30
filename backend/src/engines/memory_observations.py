@@ -1,6 +1,6 @@
 """The measured memory of the MLX child, turn by turn, kept on disk.
 
-Every conversation or Arena turn on Apple Silicon records one observation:
+Every conversation turn on Apple Silicon records one observation:
 the child's real peak above its base footprint next to what the memory prior
 predicted (``src.engines.memory_budget``). Nothing here changes the prior: the
 file is the material a later calibration will be designed on, collected by QA

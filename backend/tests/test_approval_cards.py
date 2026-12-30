@@ -718,9 +718,9 @@ async def test_a_turn_that_pauses_while_the_queue_settle_waits_keeps_the_queue(
                 system_prompt="s",
                 params=agent_runner.GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
                 thread_id=str(cid),
-                summarize=False,
                 tools=[calculator],
                 permissions=TurnPermissions(cid, DbPermissionStore()),
+                compaction_threshold=80,
             )
         ]
     finally:

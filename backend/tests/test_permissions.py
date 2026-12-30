@@ -249,19 +249,6 @@ def test_the_decisions_and_modes_as_stored():
     assert PERMISSION_MODES == ("ask", "auto", "never_ask")
 
 
-def test_only_the_tools_a_global_refuse_rule_names_are_not_offered():
-    from src.agents.permissions import refused_tool_names
-
-    names = ["calculator", "search_knowledge_base", "web_search", "mystery"]
-    assert refused_tool_names(names, {}) == frozenset()
-    assert refused_tool_names(names, {"knowledge_base": "refuse", "calculator": "ask"}) == (
-        frozenset({"search_knowledge_base"})
-    )
-    assert refused_tool_names(names, {"mystery": "refuse", "web_search": "refuse"}) == frozenset(
-        {"mystery", "web_search"}
-    )
-
-
 @pytest.mark.parametrize(
     "tool, kind", [("web_search", "tool"), ("calculator", "tool"), ("mystery", "tool")]
 )

@@ -124,7 +124,7 @@ def test_the_rest_of_the_backend_runs_n1_on_demand_only(path):
         # The capability registry's contract files live beside N1, not in it.
         "backend/tests/quality/api_surface.json",
         "backend/tests/quality/coverage.json",
-        "backend/src/domains/arena/services.py",
+        "backend/src/domains/hardware/services.py",
         "backend/src/seams/__init__.py",
         "backend/tests/test_engines.py",
         "scripts/dev/backend/build-llamacpp-cuda-linux.sh",

@@ -60,7 +60,7 @@ from src.entities.Conversation import TEMPERATURE_MAX, TEMPERATURE_MIN, TOP_P_MA
 
 # The conversation values a request may carry, with the bounds the entity
 # enforces (``src.entities.Conversation``), one bound per value on every path:
-# conversation creation, update and turn query, the Arena query and the
+# conversation creation, update and turn query, and the
 # per-model defaults (``src.domains.llms.schemas.ConversationDefaultsUpdate``).
 Temperature = Annotated[float, Field(ge=TEMPERATURE_MIN, le=TEMPERATURE_MAX)]
 TopP = Annotated[float, Field(ge=TOP_P_MIN, le=TOP_P_MAX)]

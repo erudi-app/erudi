@@ -7,7 +7,6 @@ banner) owns the state:
 
 - the agentic tool answers "could not be searched right now" to the model;
 - the conversation's systematic retrieval degrades to no excerpts;
-- the Arena's retrieval degrades the same way instead of KB_CORRUPTED;
 - an ingestion is refused UP FRONT with the 409 message, before any file is
   parsed and marked failed one by one.
 """
@@ -64,21 +63,6 @@ class TestConversationRetrieval:
         llm = SimpleNamespace(id=1, is_attached_to_kb=True, kb_id=3, param_size=4.0)
         with caplog.at_level(logging.INFO):
             excerpts = service._retrieve_kb_excerpts(llm, "q")
-        assert excerpts == []
-        assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
-        assert any("embedding model" in r.getMessage() for r in caplog.records)
-
-
-class TestArenaRetrieval:
-    def test_missing_model_degrades_instead_of_kb_corrupted(self, monkeypatch, caplog):
-        from src.domains.arena.services import ArenaService
-
-        service = ArenaService.__new__(ArenaService)
-        monkeypatch.setattr("src.domains.arena.services.retrieve_kb_excerpts", _raise_missing)
-        llm = SimpleNamespace(id=1, is_attached_to_kb=True, kb_id=3, param_size=4.0)
-        strategy = {"use_kb_context": True, "kb_token_budget": 100}
-        with caplog.at_level(logging.INFO):
-            excerpts = service._retrieve_kb_excerpts(llm, "q", strategy)
         assert excerpts == []
         assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
         assert any("embedding model" in r.getMessage() for r in caplog.records)

@@ -185,7 +185,7 @@ class LLMResponse(LLMBase):
     @property
     def sampling_defaults(self) -> SamplingDefaultsResponse:
         """Per-model sampling defaults resolved at read time (#388): the values a
-        new conversation / arena panel seeds its sliders from. Pure function over
+        new conversation seeds its sliders from. Pure function over
         this row (captured generation_config, else the neutral constants), no DB
         column."""
         from src.database.generation_hints import resolve_sampling_defaults
@@ -458,13 +458,13 @@ class LoadedModelResponse(BaseModel):
 
 
 class GenerationHolderResponse(BaseModel):
-    """Who holds the generation lock: ``kind`` is conversation, arena, title,
+    """Who holds the generation lock: ``kind`` is conversation, title,
     compact, unload or maintenance; ``conversation_id`` only when it belongs
     to a conversation. ``load`` is no holder: a model load a stopped request
     left running in the background while nobody holds the lock, with the
     ``conversation_id`` of that request."""
 
-    kind: Literal["conversation", "arena", "title", "compact", "unload", "maintenance", "load"]
+    kind: Literal["conversation", "title", "compact", "unload", "maintenance", "load"]
     conversation_id: Optional[int] = None
 
 

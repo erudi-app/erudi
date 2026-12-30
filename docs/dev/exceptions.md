@@ -58,7 +58,6 @@ All classes below live in `backend/src/core/exceptions.py`.
 | `FileSystemException` | `(message, trace=None)` | 500 | `FILESYSTEM_ERROR` |
 | `ModelLoadingException` | `(message, trace=None)` | 500 | `MODEL_LOADING_ERROR` |
 | `GenerationException` | `(message, trace=None)` | 500 | `GENERATION_ERROR` |
-| `KnowledgeBaseCorruptedException` | `(kb_id, reason, trace=None)` | 500 | `KB_CORRUPTED` |
 | `TokenizationException` | `(message, trace=None)` | 500 | `TOKENIZATION_ERROR` |
 | `ConfigurationException` | `(message, trace=None)` | 500 | `CONFIGURATION_ERROR` |
 | `EngineException` | `(message, trace=None)` | 500 | `LLM_ENGINE_FAILURE` |

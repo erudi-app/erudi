@@ -311,7 +311,6 @@ async def _kb_turn(runner, question, thread_id="memory"):
         system_prompt="s",
         params=_PARAMS,
         thread_id=thread_id,
-        summarize=True,
         tools=[search_knowledge_base],
         context=TurnToolContext(kb_id=7, kb_token_budget=1000),
         compaction_threshold=80,

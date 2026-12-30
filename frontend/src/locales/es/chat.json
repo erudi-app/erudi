@@ -34,21 +34,6 @@
       "saveFailed": "no se pudo guardar el archivo"
     }
   },
-  "header": {
-    "chatWith": "Chatear con",
-    "selectModel": "Seleccionar modelo",
-    "selectModelPlaceholder": "Seleccionar modelo...",
-    "toggleSettings": "Mostrar u ocultar ajustes",
-    "creativity": "Creatividad",
-    "diversity": "Diversidad",
-    "customizePrompt": "Personalizar instrucciones",
-    "apply": "Aplicar",
-    "tooltips": {
-      "temperature": "Controla la creatividad. Más bajo = preciso, más alto = creativo.",
-      "topP": "Controla la variedad de palabras. Más bajo = predecible, más alto = variado.",
-      "prompt": "Personaliza las instrucciones del sistema que guían el comportamiento de la IA."
-    }
-  },
   "conversationHeader": {
     "chattingWith": "Estás chateando con <model/>",
     "attentionLine": "<gap/><model/>",
@@ -359,12 +344,6 @@
     "noFolderYet": "La carpeta de esta conversación aún no contiene archivos.",
     "folderGone": "La carpeta de esta conversación ya no está en su sitio."
   },
-  "prompt": {
-    "title": "Personalizar instrucciones del sistema",
-    "description": "Define instrucciones personalizadas que guíen cómo responde la IA. Se aplicarán a todos los mensajes de esta conversación.",
-    "placeholder": "Escribe aquí tus instrucciones del sistema personalizadas...",
-    "saveChanges": "Guardar cambios"
-  },
   "download": {
     "confirmTitle": "¿Seguro que quieres descargar <model>{{name}}</model>?",
     "confirmBody": "Se instalará localmente en tu sistema."
@@ -401,7 +380,9 @@
     "loop_limit": "No pude llegar a una respuesta final para esta solicitud (el modelo siguió reintentando sin avanzar). Intenta reformular tu pregunta.",
     "metal_out_of_memory": "La memoria gráfica de este ordenador se agotó mientras el modelo respondía: este modelo probablemente es demasiado grande para él en este momento. Cierra otras aplicaciones que consuman mucha memoria o cambia a un modelo más pequeño, y vuelve a intentarlo.",
     "empty_answer_length": "La generación se detuvo durante el razonamiento, antes de escribir una respuesta. Envía un mensaje pidiendo directamente la respuesta final, o baja el esfuerzo de razonamiento.",
-    "empty_answer_stop": "El modelo terminó su turno sin escribir una respuesta. Envía un mensaje pidiéndole que continúe."
+    "empty_answer_stop": "El modelo terminó su turno sin escribir una respuesta. Envía un mensaje pidiéndole que continúe.",
+    "empty_answer_after_tools": "El modelo llamó a sus herramientas y luego terminó su turno sin escribir una respuesta. Lo que hayan modificado se conserva. Envía un mensaje preguntándole qué hizo o encontró.",
+    "tool_call_cut": "La última llamada a una herramienta del modelo se cortó antes de terminar o no se pudo leer, así que no se ejecutó. Lo hecho antes se conserva. Pide el resto en pasos más pequeños."
   },
   "notices": {
     "images_ignored": "Este modelo no admite imágenes: se ignoró tu imagen.",

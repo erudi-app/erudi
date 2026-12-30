@@ -2,22 +2,56 @@
   "panel": {
     "delete": "Delete this panel",
     "deleteLast": "Cannot delete the last panel",
-    "modelNotFound": "[Model not found]",
-    "error": "[Error]",
-    "attachmentAlt": "attachment {{index}}"
+    "label": "Panel {{position}}: {{model}}"
   },
   "controls": {
     "addPanel": "Add chat panel",
-    "maxPanels": "Maximum {{max}} panels"
+    "maxPanels": "Maximum {{max}} panels",
+    "newComparison": "New comparison"
   },
   "composer": {
     "stop": "Stop — keep the answers"
   },
   "queue": {
     "queuedHere": "Queued: it will be asked when these answers end.",
-    "queuedBehind": "Waiting: a conversation is answering. Yours starts right after.",
-    "editHint": "Click to edit",
-    "regenerate": "Regenerate the answer of {{model}}",
-    "cancelHint": "Click to cancel"
-  }
+    "queuedBehind": "Waiting: a conversation is answering. Yours starts right after."
+  },
+  "commands": {
+    "config": {
+      "description": "Adjust the settings of every panel",
+      "unavailable": "Each panel saves its own values: open a panel's settings to make them the defaults of its model."
+    },
+    "context": {
+      "description": "Show the context each panel uses"
+    },
+    "compact": {
+      "description": "Summarize the earlier messages of every panel"
+    },
+    "effort": {
+      "description": "Set the reasoning effort of every panel"
+    },
+    "model": {
+      "description": "Give every panel the same model"
+    },
+    "permissions": {
+      "description": "Set the permissions of every panel"
+    },
+    "export": {
+      "unavailable": "A comparison is not exported: it is deleted with its panels."
+    }
+  },
+  "everyPanel": {
+    "title": "Settings for every panel",
+    "settings": "Changes are saved as you make them, in every panel, and apply from the next message. A dash means that the panels have different values.",
+    "model": "Every panel answers with the model you pick, which brings its own saved values, otherwise its recommended creativity and diversity.",
+    "instructionsDiffer": "The panels have different instructions. What you write here replaces them all.",
+    "compact": "In every panel, the earlier messages are replaced, for the model, by a summary: the same one it writes on its own when the conversation fills its context. The latest exchange is kept word for word and everything stays on screen. Details the summary leaves out are no longer seen by the model.",
+    "permissions": "Permissions of every panel",
+    "rules": "Rules set in each panel",
+    "noRules": "No rule of this panel's own.",
+    "differ": "Different values",
+    "modelsDiffer": "Different models",
+    "webSearchPartial": "Applies only to the panels whose model can use tools."
+  },
+  "cleared": "The engine restarted: the previous comparison was deleted."
 }

@@ -62,8 +62,7 @@ class UserSettingsResponse(BaseModel):
     Attributes:
         web_search_enabled: Global default for the web_search agent tool.
             New conversations on a model without a saved value copy it at
-            creation; the per-conversation toggle owns it afterwards. Arena
-            panels follow it.
+            creation; the per-conversation toggle owns it afterwards.
         language: Interface language code the frontend renders in.
         auto_update_enabled: "Check for updates": whether the Electron main
             process asks the update feed for a new version on its own and shows
@@ -75,7 +74,7 @@ class UserSettingsResponse(BaseModel):
         inference_backend: "auto" to let hardware detection pick the engine,
             "cpu" to run models on the CPU build regardless of the GPU.
         default_reasoning_effort: Global default for how much a model may
-            deliberate before answering. New conversations and arena panels
+            deliberate before answering. New conversations
             on a model without a saved level start at it.
         default_compaction_threshold: Global default for the share of the
             working window, in percent, at which a conversation compacts. New

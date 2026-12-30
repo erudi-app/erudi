@@ -534,7 +534,6 @@ async def test_messages_slipped_in_after_a_tool_result_render_on_every_template(
             system_prompt="s",
             params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
             thread_id="strict",
-            summarize=True,
             compaction_threshold=80,
             tools=[calculator],
             mid_turn=_TwoSlipped(),
