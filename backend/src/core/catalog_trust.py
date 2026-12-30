@@ -14,7 +14,8 @@ The weekly job publishes the catalog to the GitHub release ``catalog``
 then the manifest's JSON; the payload's size, then its sha256, then its content.
 
 ``sequence`` is the Unix time the catalog was built at. It only grows, so a caller that
-passes the highest one it has accepted refuses a replayed older catalog.
+passes the highest one it has accepted refuses a replayed older catalog. One far ahead of the
+reader's clock is refused: accepted once, it would make every honest catalog after it older.
 
 ``cryptography`` and the standard library only: the publication's scripts import this module
 without the rest of the backend.
@@ -25,9 +26,11 @@ import binascii
 import hashlib
 import json
 import re
+import time
 import zlib
 from dataclasses import dataclass, fields
-from typing import Any, Dict, List
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -50,9 +53,12 @@ CONTEXT = b"erudi-catalog-manifest-v1\n"
 MAX_MANIFEST_BYTES = 4096
 MAX_PAYLOAD_BYTES = 5 * 1024 * 1024
 MAX_CATALOG_BYTES = 64 * 1024 * 1024  # the payload, decompressed
+MAX_SEQUENCE = 253402300799  # the last second of the year 9999
+# How far ahead of the reader's clock a catalog may be: a computer whose clock is late by a
+# day or two still refreshes.
+MAX_AHEAD_S = 48 * 3600
 
 _SIGNATURE_LINE = re.compile(rb"ed25519 ([A-Za-z0-9+/]{86}==)")
-_GENERATED_AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -74,6 +80,10 @@ class Manifest:
 
 def payload_name(sequence: int) -> str:
     return f"catalog-{sequence}.json.gz"
+
+
+def generated_at(sequence: int) -> str:
+    return datetime.fromtimestamp(sequence, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def signed_manifest(manifest: bytes, signature: bytes) -> bytes:
@@ -129,13 +139,14 @@ def _parse_manifest(raw: bytes) -> Manifest:
     well_formed = {
         "schema": count(manifest.schema, 2**31),
         "min_app_schema": count(manifest.min_app_schema, 2**31),
-        "sequence": count(manifest.sequence, 2**63 - 1),
-        "generated_at": text(manifest.generated_at, _GENERATED_AT),
+        "sequence": count(manifest.sequence, MAX_SEQUENCE),
         "payload": manifest.payload == payload_name(manifest.sequence),
         "sha256": text(manifest.sha256, _SHA256),
         "size": count(manifest.size, MAX_PAYLOAD_BYTES),
     }
     wrong = [name for name, right in well_formed.items() if not right]
+    if not wrong and manifest.generated_at != generated_at(manifest.sequence):
+        wrong = ["generated_at"]
     if not wrong and manifest.min_app_schema > manifest.schema:
         wrong = ["min_app_schema"]
     if wrong:
@@ -143,7 +154,9 @@ def _parse_manifest(raw: bytes) -> Manifest:
     return manifest
 
 
-def open_manifest(signed: bytes, minimum_sequence: int = 0) -> Manifest:
+def open_manifest(
+    signed: bytes, minimum_sequence: int = 0, now: Callable[[], float] = time.time
+) -> Manifest:
     """The manifest of a published ``catalog-manifest.signed``, authenticated.
 
     ``minimum_sequence`` is the highest sequence the caller has accepted: a lower one is a
@@ -155,6 +168,11 @@ def open_manifest(signed: bytes, minimum_sequence: int = 0) -> Manifest:
         raise CatalogRefused(
             f"the catalog needs an app that reads schema {manifest.min_app_schema}, "
             f"this one reads {CATALOG_SCHEMA}"
+        )
+    if manifest.sequence > now() + MAX_AHEAD_S:
+        raise CatalogRefused(
+            f"the catalog comes from the future ({manifest.generated_at}): "
+            "it, or this computer's clock, is wrong"
         )
     if manifest.sequence < minimum_sequence:
         raise CatalogRefused(
@@ -176,17 +194,62 @@ def _decompress(data: bytes) -> bytes:
     return content
 
 
-def _is_catalog(rows: Any) -> bool:
-    return (
-        isinstance(rows, list)
-        and bool(rows)
-        and all(
-            isinstance(row, dict)
-            and isinstance(row.get("name"), str)
-            and isinstance(row.get("link"), str)
-            for row in rows
-        )
-    )
+_TEXT, _WHOLE, _NUMBER, _FLAG = (str,), (int,), (int, float), (bool,)
+_NONE = (type(None),)
+# What the app reads of a row (``src.database.catalog_snapshot.dict_to_llm``) and of its facts
+# (``src.database.catalog_facts``), by exact type: a flag is not a number here. The fields
+# of the first table must be there.
+_ROW = {"name": _TEXT, "link": _TEXT, "type": _TEXT, "is_base": _FLAG}
+_ROW_OPTIONAL = {
+    "quantized": _FLAG,
+    "model_metadata": _TEXT + _NONE,
+    "param_size": _NUMBER + _NONE,
+    "supports_tools": _FLAG + _NONE,
+    "conversational": _FLAG + _NONE,
+    "category": _TEXT + _NONE,
+    "generation_hints": (dict,) + _NONE,
+    "artifact_size_bytes": _WHOLE + _NONE,
+    "catalog_facts": (dict,) + _NONE,
+}
+_FACTS = {"base_repo": _TEXT}
+_FACTS_OPTIONAL = {
+    **dict.fromkeys(("family", "line", "kind", "lineup", "release_date"), _TEXT + _NONE),
+    **dict.fromkeys(("size_b", "params_total_b"), _NUMBER + _NONE),
+    **dict.fromkeys(("moe", "multimodal", "thinking"), _FLAG + _NONE),
+    **dict.fromkeys(("downloads", "likes"), _WHOLE + _NONE),
+    **dict.fromkeys(("generation", "benchmarks", "ranking"), (dict,) + _NONE),
+}
+
+
+def _wrong_field(content: Any, required: Dict[str, tuple], optional: Dict[str, tuple]) -> str:
+    """The first field that is not what the app reads, or ""."""
+    if type(content) is not dict:
+        return "not an object"
+    for name, types in required.items():
+        if type(content.get(name)) not in types or content[name] == "":
+            return name
+    return next((n for n, t in optional.items() if n in content and type(content[n]) not in t), "")
+
+
+def _wrong_rows(rows: Any) -> str:
+    """Why a format's rows are not a catalog, or ""."""
+    if type(rows) is not list or not rows:
+        return "no rows"
+    links = set()
+    for number, row in enumerate(rows):
+        wrong = _wrong_field(row, _ROW, _ROW_OPTIONAL)
+        if not wrong and row.get("catalog_facts") is not None:
+            wrong = _wrong_field(row["catalog_facts"], _FACTS, _FACTS_OPTIONAL)
+        if not wrong and row["link"] in links:
+            wrong = "a repeated link"
+        if wrong:
+            return f"row {number}, {wrong}"
+        links.add(row["link"])
+    return ""
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a number")
 
 
 def open_payload(manifest: Manifest, data: bytes) -> Dict[str, List[Dict[str, Any]]]:
@@ -196,10 +259,11 @@ def open_payload(manifest: Manifest, data: bytes) -> Dict[str, List[Dict[str, An
     if hashlib.sha256(data).hexdigest() != manifest.sha256:
         raise CatalogRefused("the payload's sha256 is not the manifest's")
     try:
-        content = json.loads(_decompress(data))
+        content = json.loads(_decompress(data), parse_constant=_no_constant)
         formats = {name: content["formats"][name] for name in FORMATS}
     except (ValueError, KeyError, TypeError, RecursionError) as e:
         raise CatalogRefused("the payload is not a catalog") from e
-    if not all(_is_catalog(rows) for rows in formats.values()):
-        raise CatalogRefused("the payload is not a catalog")
+    for name, rows in formats.items():
+        if wrong := _wrong_rows(rows):
+            raise CatalogRefused(f"the payload is not a catalog: {name}, {wrong}")
     return formats

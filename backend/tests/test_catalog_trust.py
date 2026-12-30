@@ -10,18 +10,23 @@ import dataclasses
 import gzip
 import hashlib
 import json
+import zlib
+from pathlib import Path
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from src.core import catalog_trust as trust
 
 pytestmark = pytest.mark.unit
 
 ROWS = {
-    "mlx": [{"name": "Qwen3 8B", "link": "mlx-community/Qwen3-8B-4bit"}],
-    "gguf": [{"name": "Qwen3 8B", "link": "Qwen/Qwen3-8B-GGUF"}],
+    fmt: [{"name": "Qwen3 8B", "link": link, "type": "qwen", "is_base": True}]
+    for fmt, link in (("mlx", "mlx-community/Qwen3-8B-4bit"), ("gguf", "Qwen/Qwen3-8B-GGUF"))
 }
+ROW = ROWS["gguf"][0]
+T0 = 1_790_000_000
 
 
 class Signer:
@@ -37,12 +42,19 @@ def payload(rows=ROWS) -> bytes:
     return gzip.compress(json.dumps({"formats": rows}).encode(), mtime=0)
 
 
+def _time(sequence) -> str:
+    try:
+        return trust.generated_at(sequence)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "2026-09-21T14:13:20Z"
+
+
 def fields(data: bytes, **changes) -> dict:
-    sequence = changes.get("sequence", 1_800_000_000)
+    sequence = changes.get("sequence", T0)
     return {
         "schema": 1,
         "sequence": sequence,
-        "generated_at": "2027-01-15T08:00:00Z",
+        "generated_at": _time(sequence),
         "min_app_schema": 1,
         "payload": f"catalog-{sequence}.json.gz",
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -77,7 +89,41 @@ def test_the_committed_keys_are_real_ed25519_keys_two_at_most():
     assert isinstance(keys, tuple) and len(keys) <= 2 and len(set(keys)) == len(keys)
     for key in keys:
         raw = base64.b64decode(key, validate=True)
-        assert len(raw) == 32 and len(set(raw)) > 8, "not a generated public key"
+        assert len(raw) == 32 and _without_sign(raw) not in SMALL_ORDER, "not a generated key"
+
+
+def _without_sign(raw: bytes) -> bytes:
+    return raw[:31] + bytes([raw[31] & 0x7F])
+
+
+# The encodings of the points of small order, their sign bit aside (the list libsodium
+# refuses): anybody signs for these "keys".
+SMALL_ORDER = {
+    bytes.fromhex(point)
+    for point in (
+        "00" * 32,
+        "01" + "00" * 31,
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "ec" + "ff" * 30 + "7f",
+        "ed" + "ff" * 30 + "7f",
+        "ee" + "ff" * 30 + "7f",
+    )
+}
+
+
+def test_the_refused_points_are_the_ones_anybody_can_sign_for():
+    forged = bytes([1]) + bytes(63)
+    for point in SMALL_ORDER - {b"\xed" + b"\xff" * 30 + b"\x7f", b"\xee" + b"\xff" * 30 + b"\x7f"}:
+        key = Ed25519PublicKey.from_public_bytes(point)
+        for attempt in range(400):
+            try:
+                key.verify(forged, b"%d" % attempt)
+                break
+            except InvalidSignature:
+                continue
+        else:
+            pytest.fail(f"no forgery for {point.hex()}")
 
 
 def test_without_a_committed_key_nothing_is_trusted(monkeypatch):
@@ -138,7 +184,7 @@ def test_a_signature_made_for_something_else_is_refused(signer):
 
 def test_the_signature_of_another_manifest_is_refused(signer):
     first = signer.sign(manifest_bytes(payload()))
-    second = signer.sign(manifest_bytes(payload(), sequence=1_800_000_001))
+    second = signer.sign(manifest_bytes(payload(), sequence=T0 + 1))
     swapped = first.partition(b"\n")[0] + b"\n" + second.partition(b"\n")[2]
     refused("signature", trust.open_manifest, swapped)
 
@@ -172,6 +218,16 @@ def test_a_replayed_manifest_is_refused(signer):
     refused("older", trust.open_manifest, signed, minimum_sequence=11)
 
 
+def test_a_catalog_far_in_the_future_would_refuse_every_later_one(signer):
+    """Whoever steals the key could otherwise lock an app out of the honest catalogs."""
+    signed = signer.sign(manifest_bytes(payload()))
+    two_days = 48 * 3600
+    assert trust.open_manifest(signed, now=lambda: T0 - two_days).sequence == T0
+    refused("future", trust.open_manifest, signed, now=lambda: T0 - two_days - 1)
+    last = signer.sign(manifest_bytes(payload(), sequence=trust.MAX_SEQUENCE))
+    refused("future", trust.open_manifest, last)  # by the computer's own clock
+
+
 def test_a_catalog_written_for_a_newer_app_is_refused(signer):
     data = payload()
     newer = signer.sign(manifest_bytes(data, schema=2, min_app_schema=2))
@@ -194,8 +250,11 @@ def test_a_catalog_written_for_a_newer_app_is_refused(signer):
         {"sequence": True},
         {"sequence": 1.5},
         {"sequence": 2**63},
+        {"sequence": trust.MAX_SEQUENCE + 1},
         {"generated_at": "yesterday"},
         {"generated_at": None},
+        {"generated_at": "9999-99-99T99:99:99Z"},
+        {"generated_at": "2026-09-21T14:13:21Z"},  # not the sequence's
         {"payload": "catalog-1.json.gz"},  # another sequence's
         {"payload": "../../secret"},
         {"payload": "https://example.org/x"},
@@ -234,18 +293,39 @@ def test_an_altered_payload_is_refused_before_it_is_decompressed(signer, monkeyp
     refused("sha256", trust.open_payload, manifest, bytes([data[0] ^ 1]) + data[1:])
 
 
-def test_a_payload_that_expands_beyond_the_cap_is_refused(signer, monkeypatch):
+def test_a_payload_is_never_decompressed_beyond_the_cap(signer, monkeypatch):
+    """The bound is asked of zlib: checked afterwards, the memory is already taken."""
     monkeypatch.setattr(trust, "MAX_CATALOG_BYTES", 10_000)
     bomb = gzip.compress(b" " * 5_000_000, mtime=0)
-    refused("larger than", trust.open_payload, opened(signer, bomb), bomb)
+    produced = []
+    real = zlib.decompressobj
+
+    class Spy:
+        def __init__(self, **kwargs):
+            self._stream = real(**kwargs)
+
+        def decompress(self, *args):
+            produced.append(self._stream.decompress(*args))
+            return produced[-1]
+
+        def __getattr__(self, name):
+            return getattr(self._stream, name)
+
+    monkeypatch.setattr(trust.zlib, "decompressobj", Spy)
+    refused("larger than 10000 bytes", trust.open_payload, opened(signer, bomb), bomb)
+    assert [len(p) for p in produced] == [10_001]
+
+
+@pytest.mark.parametrize("data", [payload()[:-4], payload() + b"more", payload() + payload()])
+def test_a_payload_is_one_whole_gzip_stream(signer, data):
+    """Each holds a valid catalog: only the stream is wrong."""
+    refused("not one whole gzip stream", trust.open_payload, opened(signer, data), data)
 
 
 @pytest.mark.parametrize(
     "data",
     [
         b"plain text",
-        gzip.compress(b"{}")[:-4],
-        gzip.compress(b"{}") + b"more",
         gzip.compress(b"not json"),
         gzip.compress(b"\xff"),
         gzip.compress(b"[" * 200_000),
@@ -255,12 +335,48 @@ def test_a_payload_that_expands_beyond_the_cap_is_refused(signer, monkeypatch):
         payload({**ROWS, "gguf": []}),
         payload({**ROWS, "gguf": {"name": "x"}}),
         payload({**ROWS, "gguf": ["x"]}),
-        payload({**ROWS, "gguf": [{"name": "x"}]}),
-        payload({**ROWS, "gguf": [{"name": "x", "link": 3}]}),
+        payload({**ROWS, "gguf": [ROW, ROW]}),  # one repository twice
     ],
 )
 def test_a_signed_payload_that_is_no_catalog_is_refused(signer, data):
     refused("payload", trust.open_payload, opened(signer, data), data)
+
+
+@pytest.mark.parametrize(
+    "field, wrong",
+    [
+        ("name", ""),
+        ("name", None),
+        ("link", 3),
+        ("link", ""),
+        ("type", None),
+        ("is_base", 1),
+        ("quantized", "yes"),
+        ("model_metadata", {}),
+        ("param_size", "8"),
+        ("param_size", True),
+        ("param_size", float("nan")),
+        ("param_size", float("inf")),
+        ("category", 1),
+        ("generation_hints", []),
+        ("artifact_size_bytes", 1.5),
+        ("catalog_facts", "x"),
+        ("catalog_facts", {}),
+        ("catalog_facts", {"base_repo": "a/b", "release_date": 2026}),
+        ("catalog_facts", {"base_repo": "a/b", "ranking": [1]}),
+        ("catalog_facts", {"base_repo": "a/b", "downloads": "many"}),
+        ("catalog_facts", {"base_repo": "a/b", "moe": 1}),
+    ],
+)
+def test_a_field_the_app_reads_has_its_type(signer, field, wrong):
+    data = payload({**ROWS, "gguf": [{**ROW, field: wrong}]})
+    refused("not a catalog", trust.open_payload, opened(signer, data), data)
+
+
+def test_the_bundled_catalogs_have_these_types():
+    for fmt in trust.FORMATS:
+        path = Path(__file__).resolve().parents[1] / f"src/database/catalog_snapshot_{fmt}.json"
+        assert trust._wrong_rows(json.loads(path.read_text(encoding="utf-8"))) == ""
 
 
 def test_a_format_this_app_does_not_know_is_kept_aside(signer):
