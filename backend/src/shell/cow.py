@@ -93,6 +93,24 @@ class ApplyError(Exception):
     the apply folder for ``recover``."""
 
 
+class RollbackIncomplete(ApplyError):
+    """An apply failed before the Trash phase and could not be undone
+    whole: its journal stays, and ``recover`` finishes the command at the
+    next start."""
+
+
+class TrashIncomplete(ApplyError):
+    """An apply failed in its Trash phase: every rename and creation is
+    done; ``pending`` (the paths the command removed that are not in the
+    Trash yet) waits at its place or in ``folder``, the apply folder, until
+    ``recover`` sends it to the Trash at the next start."""
+
+    def __init__(self, message: str, *, pending: list, folder: str):
+        super().__init__(message)
+        self.pending = pending
+        self.folder = folder
+
+
 class ReservedName(Exception):
     """The command created a name Erudi reserves at the folder's root."""
 
@@ -1026,7 +1044,7 @@ def execute(
                     done.append(op)
                 if on_op is not None:  # test hook: crash, intruder, file in use
                     on_op(acted, op)
-    except Exception:
+    except Exception as failure:
         if not resume and op is not None and op["phase"] < 3:
             try:
                 for d in reversed(done):  # nothing went to the Trash yet: put everything back
@@ -1035,10 +1053,17 @@ def execute(
             except (
                 Exception
             ) as exc:  # a path retaken meanwhile: the journal stays, recover() finishes
-                raise ApplyError(
+                raise RollbackIncomplete(
                     f"rollback incomplete ({exc}); the folder's objects are all under "
                     f"{APPLY_PREFIX}{token} or in place"
                 ) from exc
+        if not resume and op is not None and op["phase"] == 3:
+            pending = [o["origin"] for o in ops[i:] if o["op"] == "trash"]
+            raise TrashIncomplete(
+                f"{len(pending)} item(s) could not go to the Trash ({failure})",
+                pending=pending,
+                folder=APPLY_PREFIX + token,
+            ) from failure
         raise
     _cleanup(real, token)
     return acted

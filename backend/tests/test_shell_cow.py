@@ -640,6 +640,35 @@ async def test_the_plan_names_only_new_content(mode, tmp_path, script, new):
     assert set(plan.new_paths) == new
 
 
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_failure_in_the_trash_phase_says_what_was_applied(mode, tmp_path):
+    # S3 (round 2): the renames and creations are done when the Trash fails;
+    # the error says so, with what waits in the apply folder for recover.
+    run = Run(tmp_path, mode)
+    plan = await run.measure("rm a.txt b.txt && echo n > new.txt && mv c.txt z.txt")
+    trash_ops = [o for o in plan.ops if o["op"] == "trash"]
+    assert len(trash_ops) == 2
+
+    calls = []
+
+    def failing(path):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError(5, "the Trash refused (simulated)")
+        run.trash(path)
+
+    with pytest.raises(cow.TrashIncomplete) as caught:
+        run.apply(trash=failing)
+    assert (run.real / "new.txt").read_text() == "n\n"
+    assert (run.real / "z.txt").exists() and not (run.real / "c.txt").exists()
+    assert caught.value.pending == [trash_ops[1]["origin"]]
+    assert caught.value.folder == cow.APPLY_PREFIX + plan.token
+    (line,) = cow.recover(run.real, run.trash)
+    assert line.startswith(f"{caught.value.folder}: rolled forward")
+    assert not (run.real / trash_ops[1]["origin"]).exists()
+    assert len(run.trash.items) == 2
+
+
 def test_the_conflict_check_of_many_deleted_folders_is_not_quadratic(tmp_path):
     # S7 (round 2): one pass over the sorted paths, not one per folder.
     import time as _time

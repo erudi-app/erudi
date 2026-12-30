@@ -111,6 +111,15 @@ APPLY_FAILED = (
     "Not applied: the command's changes could not be written to the folder "
     "({reason}). Nothing that was there is lost."
 )
+APPLIED_TRASH_PENDING = (
+    "Applied, except that {count} item(s) the command removed could not go to the Trash "
+    "({reason}): {paths}. Erudi sends them to the Trash at the next start; until then "
+    "they stay in the work folder, at their place or in {folder}."
+)
+APPLY_UNFINISHED = (
+    "Not applied whole: the command's changes could not be written to the folder, nor "
+    "undone ({reason}). Erudi finishes applying them at the next start."
+)
 
 
 def _message_of(state: Any, call_id: str) -> str:
@@ -320,11 +329,35 @@ class ShellTurn:
             raise
 
     async def _apply_and_record(self, measured: Measured, message_id: str) -> str:
+        note = ""
         try:
             await self.session.apply(measured, _trash)
         except cow.Conflict:
             self._log(measured, "not applied, the folder changed")
             return f"{measured.output()}\n{NOT_APPLIED_CONFLICT}"
+        except cow.TrashIncomplete as exc:
+            # Every rename and creation is done: the command is applied, and
+            # what it removed waits in the apply folder for the next start.
+            logger.warning(
+                f"Shell command of conversation {self.conversation_id} applied, "
+                f"Trash incomplete: {exc}",
+                exc_info=True,
+            )
+            note = "\n" + APPLIED_TRASH_PENDING.format(
+                count=len(exc.pending),
+                reason=type(exc.__cause__ or exc).__name__,
+                paths=", ".join(exc.pending),
+                folder=exc.folder,
+            )
+        except cow.RollbackIncomplete as exc:
+            # Part of it reached the folder, and recover finishes it.
+            logger.warning(
+                f"Shell command of conversation {self.conversation_id} not applied whole: {exc}",
+                exc_info=True,
+            )
+            measured.applied = True
+            self._changed_steps.add(message_id)
+            return f"{measured.output()}\n{APPLY_UNFINISHED.format(reason=type(exc).__name__)}"
         except (cow.ApplyError, OSError) as exc:
             logger.warning(
                 f"Shell command of conversation {self.conversation_id} not applied: {exc}",
@@ -340,8 +373,8 @@ class ShellTurn:
             )
             identities = await asyncio.to_thread(_identities, self.workdir, add)
             await self.store.update_created_paths(self.conversation_id, identities, remove, moves)
-        self._log(measured, "applied")
-        return measured.output()
+        self._log(measured, "applied" if not note else "applied, Trash incomplete")
+        return measured.output() + note
 
     def _log(self, measured: Measured, outcome: str) -> None:
         effects = measured.effects

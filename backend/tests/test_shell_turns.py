@@ -881,3 +881,32 @@ async def test_nothing_of_the_user_s_goes_to_the_trash_without_a_card(
     assert not any(
         precious in Path(t).read_text() for _o, t in fake_trash.items if Path(t).is_file()
     )
+
+
+async def test_a_trash_failure_after_the_renames_reports_what_was_applied(monkeypatch, home):
+    # S3 (round 2): the creations are in the folder when the Trash fails; the
+    # model is told what was applied and what waits, and the created set
+    # follows what was applied.
+    from src.utils import trash as trash_mod
+
+    def refusing(path):
+        raise OSError(5, "the Trash refused (simulated)")
+
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("echo n > new.txt && rm old.txt", "c1")]),
+        AIMessage("Done."),
+    )
+    checkpointer = InMemorySaver()
+    store = _Store(mode=MODE_NEVER_ASK)
+    shell = Shell(home, store)
+    shell.user_file("old.txt")
+    trash_mod.set_trash_override(refusing)
+
+    await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    (result,) = await _tool_results(checkpointer)
+    assert "Applied, except that 1 item(s)" in result.content and "old.txt" in result.content
+    assert "Nothing that was there is lost" not in result.content
+    assert (shell.folder / "new.txt").read_text() == "n\n"
+    assert set(store.created) == {"new.txt"}
