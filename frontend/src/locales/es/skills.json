@@ -1,0 +1,71 @@
+{
+  "title": "Skills",
+  "description": "Métodos reutilizables que el agente sigue cuando una tarea lo pide, en todas las conversaciones. Empieza un mensaje con /nombre para usar uno tú mismo.",
+  "import": "Importar un skill",
+  "importFolder": "Desde una carpeta…",
+  "importZip": "Desde un archivo zip…",
+  "importing": "Importando…",
+  "openFolder": "Abrir la carpeta",
+  "switchLabel": "Usar {{name}}",
+  "deleteLabel": "Eliminar {{name}}",
+  "origin": {
+    "built_in": "Integrado en Erudi",
+    "imported": "Importado",
+    "conversation": "Creado en una conversación",
+    "added": "Añadido a la carpeta"
+  },
+  "files_one": "{{count}} archivo",
+  "files_other": "{{count}} archivos",
+  "scripts_one": "{{count}} script",
+  "scripts_other": "{{count}} scripts",
+  "problems": {
+    "no_skill_md": "No se usa: esta carpeta no tiene un archivo SKILL.md.",
+    "no_description": "No se usa: su SKILL.md no dice para qué sirve el skill.",
+    "name": "No se usa: el nombre de la carpeta debe tener letras, cifras, guiones, puntos o guiones bajos, sin espacios.",
+    "reserved_name": "No se usa: este nombre es el de un comando del cuadro de mensaje. Cambia el nombre de la carpeta.",
+    "link": "No se usa: es un enlace. Copia la carpeta misma o impórtala.",
+    "too_large": "No se usa: su SKILL.md supera los 256 KB.",
+    "unreadable": "No se usa: no se pueden leer sus archivos.",
+    "unknown": "No se usa: esta carpeta no es un skill."
+  },
+  "refused": {
+    "no_skill_md": "No es un skill: no tiene un archivo SKILL.md.",
+    "several": "Contiene varios skills. Impórtalos uno por uno.",
+    "no_description": "Su SKILL.md no dice para qué sirve el skill.",
+    "name": "El nombre de este skill no se puede usar. Corrígelo en su SKILL.md.",
+    "reserved_name": "Este skill tiene el nombre de un comando del cuadro de mensaje. Cambia su nombre en su SKILL.md.",
+    "path": "Uno de sus archivos tiene un nombre o una ruta que no se puede usar en todos los ordenadores.",
+    "duplicate": "Dos de sus archivos tienen el mismo nombre.",
+    "link": "Contiene un enlace a otro lugar, que Erudi no sigue.",
+    "too_many_files": "Contiene más de 500 archivos.",
+    "too_large": "Supera los 20 MB, o su SKILL.md supera los 256 KB.",
+    "encrypted": "Este archivo zip está protegido con una contraseña.",
+    "damaged": "Este archivo no es un zip que se pueda leer.",
+    "unreadable": "No se puede leer.",
+    "no_trash": "La Papelera de este disco está desactivada: no se ha cambiado nada. Puedes eliminar tú mismo la carpeta del skill.",
+    "in_use": "No se pudo modificar la carpeta de los skills: puede que un archivo esté abierto en otro programa, o que el disco esté lleno o sea de solo lectura.",
+    "failed": "No se pudo importar el skill."
+  },
+  "replace": {
+    "title": "¿Reemplazar este skill?",
+    "body": "Ya hay instalado un skill llamado {{name}}. Irá a la Papelera de este ordenador y el nuevo ocupará su lugar.",
+    "confirm": "Reemplazar"
+  },
+  "delete": {
+    "title": "¿Eliminar este skill?",
+    "body": "{{name}} irá a la Papelera de este ordenador, de donde aún podrás recuperarlo.",
+    "confirm": "Eliminar"
+  },
+  "errors": {
+    "load": "No se pudieron leer los skills.",
+    "switch": "No se pudo guardar tu cambio.",
+    "delete": "No se pudo eliminar el skill.",
+    "folder": "No se pudo abrir la carpeta."
+  },
+  "menu": "Skills",
+  "card": {
+    "files": "Archivos",
+    "more_one": "y {{count}} más",
+    "more_other": "y {{count}} más"
+  }
+}

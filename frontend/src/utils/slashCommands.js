@@ -104,6 +104,18 @@ export function parseSlashCommand(text, commands) {
 }
 
 /**
+ * The skills that can be named in a message, from `GET /skills/`, as the
+ * drop-up lists them: the ones in use. A message that starts with `/<name>` goes
+ * to the model as it is typed; the backend puts the skill before it. No skill
+ * has the name of a command (backend/src/skills/names.py).
+ */
+export function skillCommands(skills) {
+  return (Array.isArray(skills) ? skills : [])
+    .filter((skill) => skill.enabled && !skill.problem)
+    .map(({ name, description }) => ({ name, description, skill: true }));
+}
+
+/**
  * The commands the drop-up lists while the composer holds `text`: those whose
  * `/<name>` starts with it, as long as `text` is a slash followed by no
  * whitespace (a space after a complete name closes the list).

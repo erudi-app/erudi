@@ -43,6 +43,12 @@
         "hint": "what it remembers or forgets for every conversation; reading it is a switch of the Memory card"
       }
     },
+    "skill": {
+      "install": {
+        "label": "Install a skill",
+        "hint": "a method the agent then follows in every conversation: always asked, or refused"
+      }
+    },
     "calculator": {
       "label": "Calculator",
       "hint": "do a calculation"
@@ -138,12 +144,16 @@
       "notes": "Notes “{{title}}”, for this conversation only.",
       "notes_many_one": "Notes {{count}} thing, for this conversation only.",
       "notes_many_other": "Notes {{count}} things, for this conversation only.",
+      "installs_skill": "Installs the skill “{{name}}”: the agent will follow it in every conversation, until you switch it off or delete it.",
+      "replaces_skill": "Replaces the installed skill “{{name}}”, whose current version will go to the Trash: the agent will follow the new one in every conversation.",
+      "overrides_skill": "Installs the skill “{{name}}”, which the agent will follow instead of the one built into Erudi.",
       "changes": "Changes files {{where}}."
     }
   },
   "card": {
     "titleTool": "Allow this tool?",
     "titleCommand": "Allow this command?",
+    "titleSkill": "Install this skill?",
     "refuseWithReason": "Refuse and say why…",
     "reasonLabel": "Why you refuse",
     "reasonPlaceholder": "The model reads your reason.",

@@ -303,3 +303,53 @@ describe("the discreet notes", () => {
     expect(container.textContent).toBe("");
   });
 });
+
+describe("a skill a command would install", () => {
+  const install = (skill, keys = ["skill.install"]) => ({
+    tool_call_id: "c1",
+    tool: "bash",
+    tool_key: "skill.install",
+    kind: "command",
+    args: { command: "install-skill report" },
+    explanation: {
+      key: "shell",
+      params: { where: "conversation" },
+      sentences: [{ key: "installs_skill", params: { name: skill.name } }],
+      skills: [skill],
+      ...(keys.length > 1 ? { tool_keys: keys } : {}),
+    },
+  });
+  const REPORT = {
+    name: "report",
+    description: "Write the report.",
+    files: [
+      { path: "SKILL.md", size: 2_400 },
+      { path: "scripts/run.sh", size: 120 },
+    ],
+    more: 3,
+  };
+
+  it.each([[["skill.install"]], [["files.delete", "skill.install"]]])(
+    "is shown whole, and allowed once only (%s)",
+    (keys) => {
+      const onDecide = vi.fn();
+      render(
+        <PermissionEvents
+          trace={[request("a1", [install(REPORT, keys)])]}
+          pendingApprovalId="a1"
+          onDecide={onDecide}
+        />
+      );
+      const card = screen.getByTestId("approval-card");
+      expect(card.textContent).toContain("Install this skill?");
+      const skill = screen.getByTestId("approval-card-skill").textContent;
+      for (const text of ["report", "Write the report.", "SKILL.md", "scripts/run.sh", "3 more"]) {
+        expect(skill).toContain(text);
+      }
+      expect(screen.queryByTestId("approval-allow-always")).toBeNull();
+      expect(screen.queryByTestId("approval-allow-conversation")).toBeNull();
+      fireEvent.click(screen.getByTestId("approval-allow-once"));
+      expect(onDecide.mock.calls[0]).toContain("allow_once");
+    }
+  );
+});

@@ -43,6 +43,12 @@
         "hint": "ce qu'il retient ou oublie pour toutes les conversations ; sa lecture se règle dans la carte Mémoire"
       }
     },
+    "skill": {
+      "install": {
+        "label": "Installer un skill",
+        "hint": "une méthode que l'agent applique ensuite dans toutes les conversations : toujours demandé, ou refusé"
+      }
+    },
     "calculator": {
       "label": "Calculatrice",
       "hint": "faire un calcul"
@@ -138,12 +144,16 @@
       "notes": "Note « {{title}} », pour cette conversation seulement.",
       "notes_many_one": "Note {{count}} élément, pour cette conversation seulement.",
       "notes_many_other": "Note {{count}} éléments, pour cette conversation seulement.",
+      "installs_skill": "Installe le skill « {{name}} » : l'agent l'appliquera dans toutes les conversations, jusqu'à ce que vous l'éteigniez ou le supprimiez.",
+      "replaces_skill": "Remplace le skill installé « {{name}} », dont la version actuelle ira dans la Corbeille : l'agent appliquera la nouvelle dans toutes les conversations.",
+      "overrides_skill": "Installe le skill « {{name}} », que l'agent appliquera à la place de celui intégré à Erudi.",
       "changes": "Modifie des fichiers {{where}}."
     }
   },
   "card": {
     "titleTool": "Autoriser cet outil ?",
     "titleCommand": "Autoriser cette commande ?",
+    "titleSkill": "Installer ce skill ?",
     "refuseWithReason": "Refuser et dire pourquoi…",
     "reasonLabel": "Pourquoi vous refusez",
     "reasonPlaceholder": "Le modèle lit votre raison.",

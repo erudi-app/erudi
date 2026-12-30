@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import path from "node:path";
-import { createMemoryFolderOpener } from "./openMemoryFolder";
+import { createMemoryFolderOpener, createSkillsFolderOpener } from "./openHomeFolder";
 
 const HOME = path.resolve("/home/me/.erudi");
 const MEMORY = path.join(HOME, "memory");
@@ -54,5 +54,29 @@ describe("the memory's folder", () => {
     expect(await open()).toBe(false);
     expect(deps.shell.openPath).not.toHaveBeenCalled();
     expect(deps.logWarn).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the skills folder", () => {
+  const skills = (target) => {
+    const deps = {
+      ask: async () => ({ path: target }),
+      dataLocations: { erudiHome: HOME, platform: process.platform },
+      stat: () => ({ isDirectory: () => true }),
+      shell: { openPath: vi.fn(async () => "") },
+      logWarn: vi.fn(),
+    };
+    return { deps, open: createSkillsFolderOpener(deps) };
+  };
+
+  it("opens, and no other folder of the home does", async () => {
+    const own = skills(path.join(HOME, "skills"));
+    expect(await own.open()).toBe(true);
+    expect(own.deps.shell.openPath).toHaveBeenCalledWith(path.join(HOME, "skills"));
+    for (const target of [MEMORY, HOME, path.join(HOME, "skills", "report")]) {
+      const other = skills(target);
+      expect(await other.open()).toBe(false);
+      expect(other.deps.shell.openPath).not.toHaveBeenCalled();
+    }
   });
 });
