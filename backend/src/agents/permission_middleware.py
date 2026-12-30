@@ -12,8 +12,12 @@ before it runs (``src.agents.permissions.decide``), in two places:
   finds the rows of the step and takes each call's fate from its row (the
   card's route flips them before it resumes), and calls ``interrupt()`` again
   only while a row is still ``pending``. A row that says ``approved`` runs
-  its call, any other status refuses it, and a call without a row is refused
-  (fail closed).
+  its call unless a Refuse rule now covers it (the rules are read again),
+  any other status refuses it, and a call of an offered tool without a row
+  is refused (fail closed).
+* Only the calls of the tools the turn offers (``offered``) are decided: a
+  call to any other name gets no row and no card, and goes to the tools
+  node's unknown-tool error.
 * ``awrap_tool_call`` (around each call the tools node runs): a refused call
   never reaches its tool; it gets an error result in the tools node, so the
   results keep the order of the calls.
@@ -24,10 +28,11 @@ LangGraph's recursion budget starts again with every run: past
 ``max_hops`` it raises ``ToolHopLimitException``, which the runner ends like
 its recursion limit.
 
-The middleware only exists on a checkpointed conversation turn (it takes the
-conversation's id, which the Arena never has), and it refuses to run without
-a checkpointer: ``interrupt()`` without one ends the graph silently, with no
-answer.
+The middleware takes the conversation's id (the Arena never builds it). A
+pausing step (``pausable``, a checkpointed turn) refuses to run without a
+checkpointer: ``interrupt()`` without one ends the graph silently, with no
+answer. A turn that cannot pause builds it with ``pausable=False``: what
+would ask is refused, never run.
 """
 
 from __future__ import annotations
