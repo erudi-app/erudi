@@ -324,20 +324,19 @@ async def test_a_resumed_run_reads_where_its_card_stood(user, home, monkeypatch,
 
 async def test_what_the_user_changes_between_two_commands_is_seen(large, user, play, monkeypatch):
     """The folder above is composed again for each command."""
-    execute = ShellSession._execute
+    release = ShellSession.release
     steps = [
         lambda: (user / "loose.txt").write_text("saved since\n"),
         lambda: (user / "made").mkdir() or (user / "made" / "n.txt").write_text("new folder\n"),
         lambda: (user / "docs").rename(user / "papers"),
     ]
 
-    async def then(self, command, bash):
-        result = await execute(self, command, bash)
+    async def then(self):
+        await release(self)
         if steps:
             steps.pop(0)()
-        return result
 
-    monkeypatch.setattr(ShellSession, "_execute", then)
+    monkeypatch.setattr(ShellSession, "release", then)
     _events, results = await play(
         large, "cat loose.txt", "cat loose.txt", "cat made/n.txt", "ls; echo z > papers/z.txt"
     )
@@ -359,6 +358,20 @@ async def test_erudis_folder_is_known_by_its_identity_too(large, user, play):
     composed = compose.compose(user, own, base)
     assert "LIBRARY" not in dict(composed.mounts)
     assert not [p for p in base.rglob("*") if "erudi" in p.name.casefold()]
+
+
+def test_a_home_of_the_agents_that_is_a_link_is_not_shown(user, tmp_path):
+    (user / ".erudi").rename(user / "docs" / "agent")
+    try:
+        os.symlink(user / "docs" / "agent", user / ".erudi", target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic link here")
+    base = tmp_path / "base"
+    base.mkdir()
+    own = folders.erudi_parts(user) | {".erudi", "docs/agent"}
+    composed = compose.compose(user, own, base)
+    assert not os.path.lexists(base / ".erudi")
+    assert "docs" in composed.levels and "docs/agent" not in dict(composed.mounts)
 
 
 @pytest.mark.skipif(
@@ -487,18 +500,17 @@ async def test_a_folder_put_in_place_of_the_other_is_the_one_worked_in(
     folder = folders.canonical(tmp_path) / "project"
     folder.mkdir()
     (folder / "a.txt").write_text("old\n")
-    execute, done = ShellSession._execute, []
+    release, done = ShellSession.release, []
 
-    async def then(self, command, bash):
-        result = await execute(self, command, bash)
-        done.append(command)
+    async def then(self):
+        await release(self)
+        done.append(1)
         if len(done) == 2:
             folder.rename(tmp_path / "former")
             folder.mkdir()
             (folder / "a.txt").write_text("new\n")
-        return result
 
-    monkeypatch.setattr(ShellSession, "_execute", then)
+    monkeypatch.setattr(ShellSession, "release", then)
     shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK))
     _events, results = await play(
         shell, "cat a.txt", "echo one > one.txt", "cat a.txt", "echo two > two.txt"
