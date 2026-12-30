@@ -1172,17 +1172,18 @@ class CompactionSeparatorException(AppBaseException):
 
 
 class SecretStoreUnavailableException(AppBaseException):
-    """This system has no credential store Erudi can keep a key in (409).
+    """The credential store that holds the secrets is not there (409).
 
-    Linux without a Secret Service (GNOME Keyring, KWallet, KeePassXC) on the
-    session bus. Nothing is written elsewhere instead.
+    On Linux, secrets were kept in a Secret Service (GNOME Keyring, KWallet,
+    KeePassXC) that is no longer on the session bus. Nothing is written
+    elsewhere instead.
     """
 
     def __init__(self, trace: Optional[str] = None):
         super().__init__(
             message=(
-                "This computer has no credential store Erudi can use. On Linux, install and "
-                "unlock one that provides the Secret Service, such as GNOME Keyring or KWallet."
+                "The credential store that holds Erudi's keys is not running on this computer. "
+                "On Linux, start the one you use, such as GNOME Keyring or KWallet."
             ),
             status_code=status.HTTP_409_CONFLICT,
             erudi_code="SECRET_STORE_UNAVAILABLE",

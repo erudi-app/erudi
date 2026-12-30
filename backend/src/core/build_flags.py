@@ -57,7 +57,7 @@ MOCK_MLX_EMBEDDER = "ERUDI_MOCK_MLX_EMBEDDER"
 MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
 #: ``catalog_refresh.arm_catalog_seam``: the address the published model catalog is read from.
 MOCK_CATALOG_URL = "ERUDI_MOCK_CATALOG_URL"
-#: ``secret_store._backend``: the JSON file that replaces the system's credential store.
+#: ``secret_store._choose``: the JSON file that replaces the system's credential store.
 MOCK_KEYRING = "ERUDI_MOCK_KEYRING"
 SEAM_VARIABLES: tuple[str, ...] = (
     MOCK_INFERENCE_ARGV,

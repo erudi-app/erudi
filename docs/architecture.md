@@ -698,20 +698,27 @@ One database, three tenants:
 
 API keys and OAuth tokens live in the system's credential store: the macOS Keychain, the
 Windows Credential Manager, the Secret Service on Linux (GNOME Keyring, KWallet, KeePassXC).
-`src/core/secret_store.py` is the only module that reaches it (`available`, `get`, `set`,
-`delete`, `delete_all`, all `async`); the database keeps at most the name of a secret, and no
+`src/core/secret_store.py` is the only module that reaches it (`get`, `set`, `delete`,
+`delete_all`, `location`, all `async`); the database keeps at most the name of a secret, and no
 secret reaches a log line or a command line.
 
 - An entry belongs to one data folder: its service name carries a digest of the folder's path,
   so an installed app and a dev backend on the same session never share a secret. A data folder
   moved to another path starts without its secrets.
 - `secret_names.json`, in the data folder, lists the names of the entries written (no store
-  can list them), which `delete_all` reads.
+  can list them) and says where they are, which `delete_all` reads.
 - A value longer than 600 characters is split over several entries: Windows refuses more than
   2560 bytes in one.
-- Linux without a Secret Service: the call raises `SECRET_STORE_UNAVAILABLE` (409) and nothing
-  is written elsewhere. A locked store, or an access the user refuses, is
-  `SECRET_STORE_LOCKED` (409).
+- Linux without a Secret Service: the secrets go to `secrets.json` in the data folder
+  (`src/core/secret_file.py`), in plain text, readable by the user's account alone (created
+  `0600`, replaced atomically; a symlink or another account's file is refused). `location()`
+  says `system` or `file`, and the screens that take a key say it.
+- The place is chosen when the first secret is written and kept until the last one is deleted.
+  A Secret Service installed later leaves the file in use, so no key in it is lost; deleting
+  the keys and entering them again moves them. One that disappears raises
+  `SECRET_STORE_UNAVAILABLE` (409).
+- A locked store, or an access the user refuses, is `SECRET_STORE_LOCKED` (409), any other
+  failure `SECRET_STORE_ERROR` (500): neither ever falls back to the file.
 - The calls run one at a time on a thread of their own, because the system may ask the user to
   unlock the store.
 
