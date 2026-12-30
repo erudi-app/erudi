@@ -117,13 +117,19 @@ the mirrors this instance left.
 **The fallback mode.** On a volume with neither clones nor hard links (FAT, exFAT, some
 network shares: a home that `ERUDI_HOME_DIR` puts on a USB drive or an SMB share, a
 roaming profile), no mirror is possible: the command runs on the folder itself, and Erudi
-decides from its text before it runs (`backend/src/shell/fallback.py`), where the shell
-stands (the `cd` of earlier commands of the answer counts). A command made only of commands
-that read, plus `mkdir` and redirections into paths that exist from none of the places the
-command can stand in, runs under `files.read` or `files.create`; anything else (another
-command, a write to an existing or unknown path, a `cd` to a computed place, `pushd`, an
-opaque script, and embedded Python always) falls under both `files.overwrite` and
-`files.delete`, and the card says Erudi cannot foresee its effects. A command that names a
+decides from its text before it runs (`backend/src/shell/fallback.py`), by a strict
+allowlist. A command runs under `files.read` only when bashkit's analysis parses it whole
+and every command in it is one that only reads (`ls`, `cat`, `head`, `tail`, `wc`, `grep`,
+`find` without `-delete` or `-exec`, `stat`, `du`, `pwd` and a few others,
+`READ_ONLY_COMMANDS`), with no redirection of any kind (`>`, `>>`, `>&`, `2>`, `<`, a
+here-document or here-string, a process substitution), no function or alias definition, no
+variable assignment, no command substitution, and a `cd` only to a literal relative path.
+**Every write follows the rules**: anything else, a new file or folder included, falls under
+both `files.overwrite` and `files.delete`, and the card says Erudi cannot foresee its
+effects. Once a command outside the proof ran in the answer (it may have defined a function
+or an alias, or set `CDPATH`), and while an alias or `CDPATH` is set, no command is proven
+any more: every one follows the rules until the answer ends or pauses on a card. Where the
+shell stands is bashkit's own state (`shell_state().cwd`), never what a `pwd` prints. A command that names a
 `.erudi-` name at the folder's top is refused, like on a mirror; one that computed such a
 name and made it there gets it sent to the Trash at once, and is told so. There is no
 Trash for what a command deletes or overwrites itself, and Stop cannot hold back what it

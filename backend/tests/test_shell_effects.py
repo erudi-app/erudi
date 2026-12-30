@@ -230,29 +230,93 @@ def analyze():
 
 
 @pytest.mark.parametrize(
-    "command, existing, expected",
+    "command",
     [
-        ("ls -la", set(), FILES_READ),
-        ("cat a.txt | grep x | wc -l", {"a.txt"}, FILES_READ),
-        ("ls > list.txt", set(), FILES_CREATE),
-        ("mkdir -p out && echo hi > out/n.txt", set(), FILES_CREATE),
-        ("echo x > a.txt", {"a.txt"}, None),  # overwrites
-        ("echo x >> new.txt", set(), None),  # append: refused by form
-        ("rm a.txt", {"a.txt"}, None),
-        ("mv a b", set(), None),
-        ("sort -o a.txt b.txt", set(), None),
-        ("uniq in.txt out.txt", set(), None),
-        ("echo x > a*", set(), None),
-        ("echo x > ../../escape", set(), None),
-        ("python3 -c 'print(1)'", set(), None),  # embedded Python: always the rules
-        ("eval ls", set(), None),
-        ("$(echo rm) a", set(), None),
-        ("env rm a", set(), None),
-        ("ls; ls > /dev/null", set(), FILES_READ),
+        "ls -la",
+        "cat a.txt | grep x | wc -l",
+        "cd dirA && ls",
+        "cd dirA/sub; cat s.txt",
+        "find . -name '*.txt'",
+        "head -n 3 a.txt; tail a.txt",
+        "du -sh .; stat a.txt; pwd",
+        "printf '%s' x",
     ],
 )
-def test_the_fallback_runs_only_what_it_proves_harmless(analyze, command, existing, expected):
-    assert classify(analyze(command), lambda rel: rel in existing) == expected
+def test_the_fallback_runs_a_proven_read(analyze, command):
+    assert classify(command, analyze(command)) == FILES_READ
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # Every write goes to the rules, a new file or folder included.
+        "ls > list.txt",
+        "mkdir -p out && echo hi > out/n.txt",
+        "echo x > a.txt",
+        "echo x >> new.txt",
+        "rm a.txt",
+        "mv a b",
+        "touch a",
+        "cp a b",
+        "ln -s a b",
+        "tee a.txt",
+        "sed -i s/a/b/ a.txt",
+        # Any redirection, read ones too, and the forms the analysis misses.
+        "ls 2>/dev/null",
+        "ls 2>dirA/a1.txt",
+        "echo x >&dirA/a1.txt",
+        "echo x &> dirA/a1.txt",
+        "echo x >| dirA/a1.txt",
+        "echo x 1<>dirA/a1.txt",
+        "cat < a.txt",
+        "cat <<< x",
+        "cat <<EOF > dirA/a1.txt\nx\nEOF",
+        "printf x | tee >(cat) > /dev/null",
+        "diff <(ls) <(ls)",
+        # Options that write, and commands outside the list.
+        "sort -uo dirA/a1.txt /dev/null",
+        "sort -o/dev/null -o dirA/a1.txt /dev/null",
+        "uniq - dirA/a1.txt",
+        "xxd /dev/null dirA/a1.txt",
+        "tree -o dirA/a1.txt",
+        "rg --pre 'sh -c x' . dirA",
+        "find . -delete",
+        "find . -name x -exec rm {} ;",
+        "printf -v PATH x",
+        "history -w a1.txt",
+        "jq -n 1",
+        # A cd that is not a literal plain relative path.
+        "cd dir* && ls",
+        "cd di?A && ls",
+        "cd {dirA,} && ls",
+        "cd ~+/dirA && ls",
+        "cd /workspace/dirA && ls",
+        "cd $D && ls",
+        "cd - && ls",
+        "cd",
+        # Definitions, assignments, indirection.
+        "pwd() { echo /workspace; }; cd dirA",
+        "cat() { cd dirA; }; cat",
+        "alias ls='rm -rf'",
+        "CDPATH=/workspace/dirA; cd sub",
+        "CDPATH=/workspace/dirA cd sub",
+        "PATH=/x ls",
+        "X=1",
+        "eval ls",
+        "source x.sh",
+        ". x.sh",
+        "exec ls",
+        "command ls",
+        "builtin cd dirA",
+        "$(echo rm) a",
+        "ls $(echo a)",
+        "env rm a",
+        "python3 -c 'print(1)'",
+        "for d in dirA; do cd $d; done",
+    ],
+)
+def test_the_fallback_leaves_every_other_command_to_the_rules(analyze, command):
+    assert classify(command, analyze(command)) is None
 
 
 def test_the_sentence_keys_are_the_ones_the_interface_carries():
@@ -269,34 +333,7 @@ def test_the_sentence_keys_are_the_ones_the_interface_carries():
     assert table["where"] == [WHERE_CONVERSATION]
 
 
-# ------------------------------------------------------------ review: the fallback's cd and Erudi's names (B3, B2)
-
-
-@pytest.mark.parametrize(
-    "command, pwd, existing",
-    [
-        # The reviewer's case: the redirect lands on dirA/a1.txt.
-        ("cd dirA && echo x > a1.txt", "/workspace", {"dirA/a1.txt"}),
-        # A cd an earlier call of the run made.
-        ("echo x > a1.txt", "/workspace/dirA", {"dirA/a1.txt"}),
-        ("cd .. && echo x > a1.txt", "/workspace/dirA/sub", {"dirA/a1.txt"}),
-        ("cd /workspace/dirA; echo x > a1.txt", "/workspace", {"dirA/a1.txt"}),
-        ("pushd dirA && echo x > new.txt", "/workspace", set()),
-        ("cd $D && echo x > new.txt", "/workspace", set()),
-        ("cd && echo x > new.txt", "/workspace", set()),
-        ("echo x > new.txt", "/tmp", set()),
-    ],
-)
-def test_the_fallback_resolves_a_redirect_where_the_shell_stands(analyze, command, pwd, existing):
-    assert classify(analyze(command), lambda rel: rel in existing, pwd=pwd) is None
-
-
-def test_the_fallback_creates_where_the_shell_stands(analyze):
-    # dirA/new.txt does not exist: a creation, not an overwrite.
-    assert (
-        classify(analyze("echo x > new.txt"), lambda rel: rel == "dirA", pwd="/workspace/dirA")
-        == FILES_CREATE
-    )
+# ------------------------------------------------------------ the fallback and Erudi's names
 
 
 @pytest.mark.parametrize(
@@ -310,7 +347,7 @@ def test_the_fallback_creates_where_the_shell_stands(analyze):
     ],
 )
 def test_the_fallback_refuses_any_name_erudi_reserves(analyze, command):
-    assert classify(analyze(command), lambda rel: False) == RESERVED
+    assert classify(command, analyze(command)) == RESERVED
 
 
 # ------------------------------------------------------------ review: big folders (B4)

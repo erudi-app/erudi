@@ -3,7 +3,7 @@
 A ``ShellSession`` holds one bashkit instance (``Bash``), created at the
 run's first command and kept for its others, so a ``cd`` or a variable
 lasts from one call to the next within the run. Where the shell stands
-(``pwd``) is read after every command; a card records it, and the resumed
+(``pwd``) is read from bashkit's state after every command; a card records it, and the resumed
 run starts there again (``restore_pwd``); variables do not survive a card. Network is off (bashkit
 answers ``curl``/``wget`` with "network access not configured" when no
 network is given), embedded Python (Monty) is on, and every call is bounded
@@ -31,9 +31,11 @@ stays in the mirror and is NEVER applied, and the mirror is deleted once it
 returns (``SHELL_TIMEOUT_S`` at most, plus a second).
 
 **Fallback mode** (no mirror possible on the folder's volume: FAT, exFAT,
-some network shares): a command is classified before it runs, where the
-shell stands (``src.shell.fallback``), and then acts on the folder directly;
-a Stop cannot hold back what it already did. The work folder is mounted only
+some network shares): a command is classified from its text before it runs
+(``src.shell.fallback``: only a proven read escapes the rules, and none
+once a command outside the proof ran in this instance or while it holds an
+alias or ``CDPATH``), and then acts on the folder directly; a Stop cannot
+hold back what it already did. The work folder is mounted only
 once a command that is not a read runs (a read of a folder not created yet
 reads the empty mirror folder). A command that names a name Erudi reserves
 is refused; one that computed such a name and made it at the folder's top
@@ -147,6 +149,7 @@ class ShellSession:
         self._detached: Optional[asyncio.Task] = None
         self._gc = 0
         self._R0: dict = {}
+        self._unproven_ran = False
 
     def restore_pwd(self, pwd: Optional[str]) -> None:
         """Start the run where a card's step stood (a resume)."""
@@ -192,16 +195,29 @@ class ShellSession:
         return bash
 
     async def _go_to_pwd(self) -> None:
-        """A resumed run, or a new instance: stand where the shell stood."""
+        """A resumed run, or a new instance: stand where the shell stood
+        (where the shell really is when the folder is gone)."""
         if self._restore is not None:
             await self._bash.execute(f"cd {shlex.quote(self._restore)} 2>/dev/null")
             self._restore = None
+            await self._read_pwd()
 
     async def _read_pwd(self) -> None:
-        result = await self._bash.execute("pwd")
-        pwd = (result.stdout or "").strip()
-        if result.exit_code == 0 and pwd.startswith("/"):
-            self.pwd = pwd
+        """Where the shell stands: bashkit's own state, never a ``pwd`` a
+        function could shadow."""
+        cwd = self._bash.shell_state().cwd
+        if isinstance(cwd, str) and cwd.startswith("/"):
+            self.pwd = cwd
+
+    def _proven_reads_hold(self) -> bool:
+        """The fallback mode: whether a command proven a read by its text
+        still is one in this instance. Not once a command outside the proof
+        ran (it may have defined a function or an alias), nor with an alias
+        or a ``CDPATH`` set."""
+        if self._unproven_ran:
+            return False
+        state = self._bash.shell_state()
+        return not state.aliases and "CDPATH" not in state.variables and "CDPATH" not in state.env
 
     # ------------------------------------------------------------ measure
 
@@ -213,7 +229,9 @@ class ShellSession:
         if self.mode == MODE_FALLBACK:
             await self._go_to_pwd()
             analysis = self._bash.analyze(command)
-            verdict = classify(analysis, lambda rel: (self.workdir / rel).exists(), pwd=self.pwd)
+            verdict = classify(command, analysis, pwd=self.pwd)
+            if verdict == FILES_READ and not self._proven_reads_hold():
+                verdict = None
             if verdict == RESERVED:
                 return Measured(
                     command,
@@ -345,6 +363,8 @@ class ShellSession:
             self._restore = self.pwd
             await self._go_to_pwd()
         before = await asyncio.to_thread(_reserved_names, self.workdir)
+        if measured.effects.safe != FILES_READ:
+            self._unproven_ran = True
         result = await self._execute(measured.command)
         await self._read_pwd()
         measured.exit_code = result.exit_code

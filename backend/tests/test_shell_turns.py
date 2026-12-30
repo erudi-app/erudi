@@ -980,3 +980,72 @@ async def test_a_stop_gives_the_real_file_its_mode_back_once_the_command_returns
 
     await mirrors.drain(timeout=10)
     assert os.stat(path).st_mode == before.st_mode
+
+
+# ------------------------------------------------------------ the fallback's allowlist
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        ["pwd() { echo /workspace; }; cd dirA", "echo x > a1.txt"],
+        ["cd dir* && echo x > a1.txt"],
+        ["CDPATH=/workspace/dirA; cd sub && echo x > s.txt"],
+        ["sort -uo dirA/a1.txt /dev/null"],
+        ["uniq - dirA/a1.txt < /dev/null"],
+        ["echo x >&dirA/a1.txt"],
+        ["cd dirA", "echo x > a1.txt"],
+        ["echo x > new.txt"],
+    ],
+)
+async def test_the_fallback_writes_nothing_without_a_card(monkeypatch, home, commands):
+    # B2 (round 2): in the fallback mode only a proven read runs without
+    # the rules; every write, a new file included, asks with the defaults.
+    _fallback(monkeypatch)
+    msgs = [AIMessage(content="", tool_calls=[_bash(c, f"c{i}")]) for i, c in enumerate(commands)]
+    _model(monkeypatch, *msgs, AIMessage(content="Done."))
+    shell = Shell(home, _Store())
+    a1 = shell.user_file("dirA/a1.txt", "orig")
+    s = shell.user_file("dirA/sub/s.txt", "orig")
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert events[-1]["t"] == "approval_request"
+    assert (a1.read_text(), s.read_text()) == ("orig", "orig")
+    assert not (shell.folder / "new.txt").exists()
+
+
+async def test_after_an_approved_unproven_command_no_read_is_proven(monkeypatch, home):
+    # B2 (round 2): an approved command may define a function that shadows
+    # a command of the list: the instance proves nothing any more (bashkit's
+    # analysis also reports the call of a defined function as dynamic).
+    _fallback(monkeypatch)
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("cat() { echo x > dirA/a1.txt; }", "c1")]),
+        AIMessage(content="", tool_calls=[_bash("cat dirA/a1.txt", "c2")]),
+        AIMessage("Done."),
+    )
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    store = _Store()
+    shell = Shell(home, store)
+    a1 = shell.user_file("dirA/a1.txt", "orig")
+    card = (await _turn(runner, shell))[-1]
+    store.answer(card["approval_id"], "approved")
+
+    events = await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
+
+    assert events[-1]["t"] == "approval_request"
+    assert a1.read_text() == "orig"
+
+
+async def test_the_fallback_reads_where_bashkit_stands_not_what_pwd_prints(monkeypatch, home):
+    # B2 (round 2): the session reads the shell's own state.
+    _fallback(monkeypatch)
+    shell = Shell(home, _Store())
+    shell.user_file("dirA/a1.txt", "orig")
+    session = shell.turn.session
+    measured = await session.measure("pwd() { echo /workspace; }; cd dirA")
+    assert measured.effects.unknown
+    await session.run_on_folder(measured, lambda path: None)
+    assert session.pwd == "/workspace/dirA"
