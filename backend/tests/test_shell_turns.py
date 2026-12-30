@@ -883,6 +883,50 @@ async def test_nothing_of_the_user_s_goes_to_the_trash_without_a_card(
     )
 
 
+async def test_a_refused_chmod_then_delete_gives_the_real_file_its_mode_back(monkeypatch, home):
+    # S2 (round 2): on a hard-link mirror a chmod reaches the shared inode;
+    # a command not applied gives back the mode of every original it touched,
+    # one it also deleted included.
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
+    _model(
+        monkeypatch, AIMessage(content="", tool_calls=[_bash("chmod 000 a.txt && rm a.txt", "c1")])
+    )
+    shell = Shell(home, _Store())
+    path = shell.user_file("a.txt")
+    os.chmod(path, 0o644)
+    before = os.stat(path)
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert events[-1]["t"] == "approval_request"
+    after = os.stat(path)
+    assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+
+
+async def test_a_chmod_then_move_not_applied_gives_the_real_file_its_mode_back(monkeypatch, home):
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
+    _model(
+        monkeypatch,
+        AIMessage(
+            content="", tool_calls=[_bash("chmod 600 a.txt && mv a.txt b.txt && rm c.txt", "c1")]
+        ),
+    )
+    shell = Shell(home, _Store())
+    path = shell.user_file("a.txt")
+    shell.user_file("c.txt")
+    os.chmod(path, 0o644)
+    before = os.stat(path)
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert events[-1]["t"] == "approval_request"
+    assert os.stat(path).st_mode == before.st_mode
+
+
 async def test_a_trash_failure_after_the_renames_reports_what_was_applied(monkeypatch, home):
     # S3 (round 2): the creations are in the folder when the Trash fails; the
     # model is told what was applied and what waits, and the created set
@@ -910,3 +954,29 @@ async def test_a_trash_failure_after_the_renames_reports_what_was_applied(monkey
     assert "Nothing that was there is lost" not in result.content
     assert (shell.folder / "new.txt").read_text() == "n\n"
     assert set(store.created) == {"new.txt"}
+
+
+async def test_a_stop_gives_the_real_file_its_mode_back_once_the_command_returns(monkeypatch, home):
+    # S2 (round 2): a stopped command is never applied; on a hard-link mirror
+    # the chmod it made reached the real file, which gets its mode back.
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
+    _model(
+        monkeypatch,
+        AIMessage(
+            content="", tool_calls=[_bash("chmod 000 a.txt; sleep 2; chmod 000 a.txt", "c1")]
+        ),
+    )
+    shell = Shell(home, _Store())
+    path = shell.user_file("a.txt")
+    os.chmod(path, 0o644)
+    before = os.stat(path)
+    task = asyncio.ensure_future(_turn(AgentRunner(checkpointer=InMemorySaver()), shell))
+    await asyncio.sleep(1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await mirrors.drain(timeout=10)
+    assert os.stat(path).st_mode == before.st_mode

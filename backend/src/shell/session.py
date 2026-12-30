@@ -49,6 +49,7 @@ from __future__ import annotations
 import asyncio
 import os
 import shlex
+import stat
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -145,6 +146,7 @@ class ShellSession:
         self._on_folder = False
         self._detached: Optional[asyncio.Task] = None
         self._gc = 0
+        self._R0: dict = {}
 
     def restore_pwd(self, pwd: Optional[str]) -> None:
         """Start the run where a card's step stood (a resume)."""
@@ -235,21 +237,28 @@ class ShellSession:
                 ran=False,
                 error=f"The work folder could not be prepared for the command ({exc}).",
             )
+        self._R0 = R0
         await self._go_to_pwd()
         result = await self._execute(command)
-        await self._read_pwd()
-        measured = Measured(
-            command,
-            ShellEffects(),
-            exit_code=result.exit_code,
-            stdout=result.stdout or "",
-            stderr=result.stderr or "",
-            R0=R0,
-        )
         try:
-            await asyncio.to_thread(self._measure_effects, measured, M0, clone)
-        except cow.ReservedName as exc:
-            measured.error = RESERVED_ERROR.format(detail=f" ({exc})")
+            await self._read_pwd()
+            measured = Measured(
+                command,
+                ShellEffects(),
+                exit_code=result.exit_code,
+                stdout=result.stdout or "",
+                stderr=result.stderr or "",
+                R0=R0,
+            )
+            try:
+                await asyncio.to_thread(self._measure_effects, measured, M0, clone)
+            except cow.ReservedName as exc:
+                measured.error = RESERVED_ERROR.format(detail=f" ({exc})")
+        except asyncio.CancelledError:
+            # Stopped once the command returned: nothing is applied, so the
+            # metadata it gave the shared files goes back (in the background).
+            self._restore_later(R0)
+            raise
         return measured
 
     def _measure_effects(self, measured: Measured, M0: dict, clone: bool) -> None:
@@ -278,12 +287,15 @@ class ShellSession:
         and nothing of it is applied (the fallback mode: it acts on the
         folder, which a Stop cannot hold back)."""
         mirror = self.mirror
+        R0 = self._R0 if self.mode == MODE_HARDLINKS else {}
 
         async def wait_then_delete() -> None:
             try:
                 await asyncio.wait_for(asyncio.shield(future), DETACHED_WAIT_S)
             except BaseException:  # noqa: BLE001 -- the outcome is dropped either way
                 pass
+            if R0:
+                await asyncio.to_thread(_restore_metadata, self.workdir, R0)
             await asyncio.to_thread(_delete, mirror)
 
         task = asyncio.get_running_loop().create_task(wait_then_delete())
@@ -308,13 +320,20 @@ class ShellSession:
 
     async def undo_metadata(self, measured: Measured) -> None:
         """A command not applied on a hard-link mirror: its ``touch`` and
-        ``chmod`` reached the real files through the shared inode; give each
-        its mode and date back (only the same object, checked by inode)."""
-        if self.mode != MODE_HARDLINKS or measured.plan is None:
+        ``chmod`` reached the real files through the shared inode; give every
+        original file its mode and date back, one the command also deleted or
+        moved included (only the same object, checked by inode)."""
+        if self.mode != MODE_HARDLINKS or not measured.R0:
             return
-        paths = measured.plan.effects.metadata_only
-        if paths:
-            await asyncio.to_thread(_restore_metadata, self.workdir, measured.R0, paths)
+        await asyncio.to_thread(_restore_metadata, self.workdir, measured.R0)
+
+    def _restore_later(self, R0: dict) -> None:
+        if self.mode != MODE_HARDLINKS or not R0:
+            return
+        task = asyncio.get_running_loop().create_task(
+            asyncio.to_thread(_restore_metadata, self.workdir, R0)
+        )
+        mirrors.track(task)
 
     async def run_on_folder(self, measured: Measured, trash) -> Measured:
         """The fallback mode: run the classified command on the folder. A
@@ -385,12 +404,18 @@ def _reserved_names(folder: Path) -> set:
     }
 
 
-def _restore_metadata(folder: Path, R0: dict, paths) -> None:
-    for rel in paths:
-        node = R0.get(rel)
+def _restore_metadata(folder: Path, R0: dict) -> None:
+    """Every original file of ``R0`` still at its place gets its mode and
+    date back where they differ (one ``lstat`` each; a file the command
+    moved or deleted is at its place in the real folder all the same)."""
+    for rel, node in R0.items():
+        if node.kind != "f":
+            continue
         target = cow._abs(folder, rel)
         st = cow._lstat(target)
-        if node is None or st is None or st.st_ino != node.ino:
+        if st is None or st.st_ino != node.ino or not stat.S_ISREG(st.st_mode):
             continue
-        os.chmod(target, node.mode)
-        os.utime(target, ns=(st.st_atime_ns, node.mtime_ns))
+        if stat.S_IMODE(st.st_mode) != stat.S_IMODE(node.mode):
+            os.chmod(target, stat.S_IMODE(node.mode))
+        if st.st_mtime_ns != node.mtime_ns:
+            os.utime(target, ns=(st.st_atime_ns, node.mtime_ns))
