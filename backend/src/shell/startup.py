@@ -10,7 +10,9 @@ orphan sweep (``ephemeral.sweep_at_start``):
    journal, an invalid journal, or a folder of another shape is left in
    place and logged (a WARNING): never deleted. A folder that fails is one
    WARNING, and the others are still recovered;
-2. this instance's mirrors left over are deleted (``mirrors.sweep_at_start``).
+2. the same for the applies recorded in folders of the user's
+   (``src.shell.applies``), for the ones whose folder answers now;
+3. this instance's mirrors left over are deleted (``mirrors.sweep_at_start``).
 
 Blocking (file system): call it from a thread.
 """
@@ -21,7 +23,7 @@ from pathlib import Path
 
 from src.core.logging import logger
 from src.domains.conversations import workdirs
-from src.shell import cow, mirrors
+from src.shell import applies, cow, folders, mirrors
 from src.utils.trash import send_to_trash
 
 
@@ -46,6 +48,20 @@ def recover_at_start() -> dict:
                 logger.warning(f"Work folder {folder.name}: {line}")
             else:
                 logger.info(f"Work folder {folder.name}: {line}")
+    chosen = list({(folder, volume) for folder, volume, _token in applies.pending()})
+    away = set(folders.missing_among(chosen))
+    for i, (folder, _volume) in enumerate(chosen):
+        if i in away:
+            logger.warning(f"Folder {folder.name} is not there: its apply is finished when it is")
+            continue
+        try:
+            recovered += applies.finish(folder, lambda path: send_to_trash(Path(path)))
+        except Exception:
+            failed += 1
+            logger.warning(
+                f"Folder {folder.name} could not be recovered; its next command tries again",
+                exc_info=True,
+            )
     try:
         swept = mirrors.sweep_at_start()
     except OSError:

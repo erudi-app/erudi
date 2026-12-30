@@ -871,11 +871,11 @@ def test_a_volume_that_keeps_no_marks_gets_the_strict_fallback(tmp_path, monkeyp
         return kept[os.lstat(path).st_ino]
 
     monkeypatch.setattr(os, "getxattr", read, raising=False)
-    assert cow.probe_mode(tmp_path / "mirrors", tmp_path / "work") == cow.MODE_HARDLINKS
+    assert cow.probe_mode(tmp_path / "mirrors", tmp_path) == cow.MODE_HARDLINKS
 
     cow._mode_cache.clear()
     monkeypatch.setattr(os, "setxattr" if failing == "write" else "getxattr", unsupported)
-    assert cow.probe_mode(tmp_path / "mirrors", tmp_path / "work") == cow.MODE_FALLBACK
+    assert cow.probe_mode(tmp_path / "mirrors", tmp_path) == cow.MODE_FALLBACK
     assert os.listdir(tmp_path / "mirrors") == []
 
 

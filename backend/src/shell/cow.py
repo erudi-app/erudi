@@ -98,7 +98,10 @@ class MirrorUnreadable(MirrorUnsupported):
 
 
 class TooLarge(MirrorUnsupported):
-    """The folder holds more entries than a mirror is worth (``limit``)."""
+    """The folder holds more entries than a mirror is worth (``limit``);
+    ``online``: some of those seen are only online."""
+
+    online = False
 
 
 class FolderChanging(MirrorUnsupported):
@@ -497,7 +500,9 @@ def scan(
                     continue
                 seen += 1
                 if limit is not None and seen > limit:
-                    raise TooLarge(f"more than {limit} entries")
+                    large = TooLarge(f"more than {limit} entries")
+                    large.online = bool(out.online)
+                    raise large
                 # os.lstat, never DirEntry.stat(): on Windows that one
                 # carries no inode and no device (always 0).
                 try:
@@ -674,13 +679,14 @@ MODE_FALLBACK = "fallback"
 _mode_cache: dict = {}
 
 
-def probe_mode(mirror_parent: Path, workdir: Path) -> str:
-    """How this system mirrors a folder of ``workdir``'s volume into
+def probe_mode(mirror_parent: Path, place: Path) -> str:
+    """How this system mirrors a folder of ``place``'s volume (the folder
+    itself, or the one it will be made in) into
     ``mirror_parent``: a clone, hard links, or neither (the fallback mode).
     Hard links need the folders' marks where inodes come back
     (``_mark_folder``). Measured once per pair of volumes, with throwaway
     entries."""
-    devices = (os.lstat(mirror_parent).st_dev, os.lstat(workdir.parent).st_dev)
+    devices = (os.lstat(mirror_parent).st_dev, os.lstat(place).st_dev)
     if devices[0] != devices[1]:
         return MODE_FALLBACK
     if devices in _mode_cache:
@@ -1595,7 +1601,7 @@ def _discard(real: Path, token: str) -> None:
         raise ApplyError(f"{APPLY_PREFIX}{token} still holds originals; left for recover()")
 
 
-def recover(real: Path, trash: TrashFn) -> list[str]:
+def recover(real: Path, trash: TrashFn, *, tokens: set | None = None) -> list[str]:
     """Startup: finish what a crash interrupted in ``real``, one line per apply
     folder in the report.
 
@@ -1609,7 +1615,8 @@ def recover(real: Path, trash: TrashFn) -> list[str]:
     said in the report ("left ..."); so is a roll-forward an op of which
     fails (a file in use, a parent that became a symlink): what is done
     stays done, the rest waits for the next start. Nothing is ever
-    ``rmtree``'d, and ``recover`` raises only on its own bugs."""
+    ``rmtree``'d, and ``recover`` raises only on its own bugs. ``tokens``
+    (a folder of the user's): only these applies, never another."""
     report = []
     if not os.path.isdir(real):
         return report
@@ -1618,6 +1625,8 @@ def recover(real: Path, trash: TrashFn) -> list[str]:
             continue
         T = os.path.join(str(real), name)
         token = name[len(APPLY_PREFIX) :]
+        if tokens is not None and token not in tokens:
+            continue
         if not _TOKEN_RE.fullmatch(token) or os.path.islink(T) or not os.path.isdir(T):
             report.append(f"{name}: not an apply folder of Erudi's; left in place")
             continue

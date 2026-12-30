@@ -343,11 +343,15 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
     argument its entry says, the generic one naming the tool otherwise. A
     shell command's card carries the sentences its measured effects gave
     (``effects``, as its row recorded them: ``src.shell.effects.sentences_of``):
-    ``{"key": "shell", "params": {"where": ...}, "sentences": [...]}``."""
+    ``{"key": "shell", "params": {"where": ...}, "sentences": [...]}``
+    (``params.folder``: the name of the folder the user chose)."""
     if tool_name in SELF_DECIDING_TOOLS and isinstance(effects, Mapping):
+        params = {"where": effects.get("where") or ""}
+        if effects.get("folder"):
+            params["folder"] = effects["folder"]
         return {
             "key": "shell",
-            "params": {"where": effects.get("where") or ""},
+            "params": params,
             "sentences": list(effects.get("sentences") or []),
         }
     entry = _BY_TOOL.get(tool_name)

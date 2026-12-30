@@ -38,9 +38,10 @@ FILES_DELETE = "files.delete"
 # Strictest last: the key a card is filed under when several ask.
 FILE_KEYS = (FILES_READ, FILES_CREATE, FILES_OVERWRITE, FILES_DELETE)
 
-# Where a command runs, as the card names it. A conversation's work folder
-# is the only place of 1.6.0's free conversations.
+# Where a command runs, as the card names it: the conversation's own work
+# folder, or the folder the user chose, named.
 WHERE_CONVERSATION = "conversation"
+WHERE_FOLDER = "folder"
 
 
 @dataclass(frozen=True)

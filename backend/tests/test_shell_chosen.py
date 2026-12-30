@@ -1,0 +1,494 @@
+"""The shell in a folder the user chose (#541): real turns (runner, bashkit,
+copy-on-write) on a folder of the user's under ``tmp_path``, with the helpers
+of ``test_shell_turns``. What must hold above all: nothing of the user's is
+changed or lost without the card the rules require, and nothing of Erudi's
+stays in their folder."""
+
+# ruff: noqa: F811, F401 -- the fixtures of test_shell_turns, imported
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+
+import pytest
+from langchain_core.messages import AIMessage
+from langgraph.checkpoint.memory import InMemorySaver
+
+from src.agents.permissions import MODE_NEVER_ASK
+from src.agents.runner import AgentRunner
+from src.shell import applies, cow, folders, mirrors
+from src.shell import session as session_module
+from src.shell.reads import READONLY_ERROR, reads_only
+from src.shell.session import ChosenSpace, ShellSession
+from src.shell.startup import recover_at_start
+from src.shell.tool import ShellTurn, bash_tool
+from tests.test_shell_turns import (
+    _bash,
+    _engine,
+    _model,
+    _Store,
+    _tool_results,
+    _turn,
+    home,
+)
+
+pytestmark = pytest.mark.unit
+
+MODES = [cow.MODE_HARDLINKS] + ([cow.MODE_CLONE] if cow.clone_supported() else [])
+
+
+class Chosen:
+    """A conversation in a folder of the user's."""
+
+    def __init__(self, folder: Path, home: Path, store=None, exclude=frozenset()):
+        self.folder, self.store = folder, store or _Store()
+        self.turn = ShellTurn(
+            5,
+            folder,
+            ensure_workdir=lambda: folder,
+            home=home,
+            store=self.store,
+            chosen=ChosenSpace(folders.mount_point(folder), exclude),
+        )
+
+
+@pytest.fixture
+def folder(tmp_path):
+    real = folders.canonical(tmp_path) / "Rapport Q4 é"
+    (real / "sub").mkdir(parents=True)
+    (real / "report.txt").write_text("the user's report\n")
+    (real / "sub" / "notes.txt").write_text("notes\n")
+    return real
+
+
+def _tree(folder: Path) -> dict:
+    return {
+        p.relative_to(folder).as_posix(): p.read_text() if p.is_file() else None
+        for p in folder.rglob("*")
+    }
+
+
+@pytest.fixture
+def play(monkeypatch, home):
+    async def run(shell, *commands):
+        _model(
+            monkeypatch,
+            *[
+                AIMessage(content="", tool_calls=[_bash(c, f"c{i}")])
+                for i, c in enumerate(commands)
+            ],
+            AIMessage("Done."),
+        )
+        checkpointer = InMemorySaver()
+        events = await _turn(
+            AgentRunner(checkpointer=checkpointer), shell, tools=(bash_tool(shell.turn),)
+        )
+        results = [m.content for m in await _tool_results(checkpointer)]
+        return events, results
+
+    return run
+
+
+def _force(monkeypatch, mode):
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: mode)
+
+
+# ------------------------------------------------- reads
+
+
+async def test_a_read_copies_nothing(folder, home, play, monkeypatch):
+    monkeypatch.setattr(cow, "build_mirror", lambda *a, **k: pytest.fail("mirrored"))
+    before = _tree(folder)
+
+    _events, results = await play(
+        Chosen(folder, home),
+        "ls -A; cat report.txt",
+        "cd sub && cat *.txt 2>/dev/null | sort",
+        "pwd; find .. -name '*.txt' | sort",
+    )
+
+    assert "report.txt" in results[0] and "the user's report" in results[0]
+    assert "notes" in results[1]
+    assert "/workspace/sub" in results[2] and "../report.txt" in results[2]
+    assert _tree(folder) == before
+
+
+@pytest.mark.parametrize(
+    "command", ["find . -dele?e", "find . -dele[t]e", "sort report.txt -?utput=report.txt"]
+)
+async def test_a_read_that_writes_is_refused_by_the_mount_and_asks(
+    folder,
+    home,
+    play,
+    command,
+):
+    """A name in the folder becomes an option when the glob expands: the
+    text said a read, the read-only mount says no, and the copy then
+    measures what it does."""
+    (folder / "-delete").write_text("x")
+    before = _tree(folder)
+    events, _results = await play(Chosen(folder, home), command)
+    assert _tree(folder) == before
+    if "find" in command:
+        assert events[-1]["t"] == "approval_request"
+
+
+def test_the_mount_refuses_every_write(folder, home):
+    """bashkit's own refusal, which ``refused_a_write`` recognises."""
+    session = ShellSession(
+        folder, ensure_workdir=lambda: folder, allowed_root=home, chosen=ChosenSpace(None)
+    )
+    bash = session._make_bash(folder, writable=False)
+    before = _tree(folder)
+    for command in (
+        "echo x > report.txt",
+        "rm -rf /workspace/sub",
+        "mv report.txt r2.txt",
+        "touch report.txt",
+        "chmod 000 report.txt",
+        "mkdir new",
+        "python3 -c \"open('report.txt','w').write('z')\"",
+        "sed -i s/a/b/ report.txt",
+        "find . -delete",
+        "truncate -s 0 report.txt",
+    ):
+        assert READONLY_ERROR in bash.execute_sync(command).stderr, command
+    assert _tree(folder) == before
+
+
+@pytest.mark.parametrize(
+    "command,read",
+    [
+        ("ls -la", True),
+        ("cat a.txt | grep '<div>' | head -5", True),
+        ("grep -rn total . 2>/dev/null", True),
+        ("find . -name '*.pdf' | wc -l", True),
+        ("ls *.pdf 2>&1", True),
+        ("sed -n 1,5p a.txt", True),
+        ("sed -i s/a/b/ a.txt", False),
+        ("sort -uo a.txt b.txt", False),
+        ("find . -name x -delete", False),
+        ("cat a > b", False),
+        ("cat a 2>/dev/nullx", False),
+        ("echo x >&b.txt", False),
+        ("rm a", False),
+        ("ls && rm a", False),
+        ("x=1; ls", False),
+        ("python3 -c 'print(1)'", False),
+        ("cat $(ls)", False),
+        ("cat <<E\nx\nE", False),
+        ("ls() { rm a; }; ls", False),
+    ],
+)
+def test_which_commands_look_like_reads(command, read):
+    from bashkit import Bash
+
+    assert reads_only(command, Bash().analyze(command)) is read
+
+
+async def test_the_shells_state_follows_from_read_to_write(folder, home, play):
+    _events, results = await play(
+        Chosen(folder, home),
+        "cd sub",
+        "x=42; echo scratch > /tmp/s; echo $x > made.txt",
+        "cat /tmp/s made.txt",
+        "echo $x; pwd",
+    )
+    assert "scratch" in results[2] and "42" in results[2]
+    assert "42" in results[3] and "/workspace/sub" in results[3]
+    assert (folder / "sub" / "made.txt").read_text() == "42\n"
+
+
+# ------------------------------------------------- writes
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_delete_asks_and_names_the_users_folder(
+    folder,
+    home,
+    play,
+    monkeypatch,
+    fake_trash,
+    mode,
+):
+    _force(monkeypatch, mode)
+    shell = Chosen(folder, home)
+    events, _ = await play(shell, "rm report.txt")
+    card = events[-1]
+    assert card["t"] == "approval_request"
+    assert card["calls"][0]["explanation"]["params"] == {
+        "where": "folder",
+        "folder": folder.name,
+    }
+    assert (folder / "report.txt").exists() and fake_trash.items == []
+    assert not [n for n in os.listdir(folder) if n.startswith(".erudi")]
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_write_is_applied_and_leaves_nothing_of_erudis(
+    folder,
+    home,
+    play,
+    monkeypatch,
+    fake_trash,
+    mode,
+):
+    _force(monkeypatch, mode)
+    shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK))
+    await play(shell, "mkdir out && mv sub/notes.txt out/ && echo v2 > report.txt")
+    assert _tree(folder) == {
+        "report.txt": "v2\n", "sub": None, "out": None, "out/notes.txt": "notes\n",
+    }  # fmt: skip
+    assert [p.name for p in fake_trash.originals] == ["report.txt"]
+    assert applies.pending() == []
+
+
+async def test_a_name_erudi_reserves_is_refused(folder, home, play):
+    _events, results = await play(Chosen(folder, home), "mkdir .erudi-apply-0123456789ab")
+    assert "reserved" in results[0]
+    assert not [n for n in os.listdir(folder) if n.startswith(".erudi")]
+
+
+# ------------------------------------------------- the folder is not there
+
+
+async def test_a_missing_folder_is_never_made_again(folder, home, play):
+    shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK))
+    folder.rename(folder.parent / "away")
+    _events, results = await play(shell, "ls", "echo x > new.txt")
+    assert all("not there any more" in r for r in results)
+    assert not folder.exists()
+    (folder.parent / "away").rename(folder)
+    _events, results = await play(shell, "cat report.txt")
+    assert "the user's report" in results[0]
+
+
+async def test_a_folder_that_goes_during_the_command_gets_nothing(
+    folder,
+    home,
+    play,
+    monkeypatch,
+):
+    execute = ShellSession._execute
+
+    async def meanwhile(self, command, bash):
+        result = await execute(self, command, bash)
+        folder.rename(folder.parent / "away")
+        return result
+
+    monkeypatch.setattr(ShellSession, "_execute", meanwhile)
+    _events, results = await play(Chosen(folder, home), "echo x > new.txt")
+    assert "Not applied" in results[0]
+    assert not folder.exists() and not (folder.parent / "away" / "new.txt").exists()
+    assert applies.pending() == []
+
+
+# ------------------------------------------------- a crash
+
+
+async def test_an_apply_cut_short_is_finished_and_no_other(
+    folder,
+    home,
+    play,
+    monkeypatch,
+    fake_trash,
+):
+    """The process dies in the apply: the record in the home brings the next
+    start back to it. An apply folder this instance did not record came with
+    the user's files: left alone."""
+
+    class Died(BaseException):
+        pass
+
+    real_execute = cow.execute
+
+    def dies(real, ops, trash, token, **kwargs):
+        def stop(n, op):
+            raise Died()
+
+        return real_execute(real, ops, trash, token, **{**kwargs, "on_op": stop})
+
+    monkeypatch.setattr(cow, "execute", dies)
+    session = Chosen(folder, home).turn.session
+    measured = await session.measure("mv report.txt sub/ && echo x > new.txt")
+    settle, applies_settle = applies.settle, []
+    monkeypatch.setattr(applies, "settle", lambda *a: applies_settle.append(a))
+    with pytest.raises(Died):
+        session._apply(measured, lambda p: None)
+    session.close()
+    monkeypatch.setattr(cow, "execute", real_execute)
+    monkeypatch.setattr(applies, "settle", settle)
+    assert [n for n in os.listdir(folder) if n.startswith(cow.APPLY_PREFIX)]
+    foreign = folder / ".erudi-apply-0123456789ab"
+    foreign.mkdir()
+    (foreign / "journal.json").write_text(
+        json.dumps({"ops": [{"op": "mkdir", "dst": "planted", "phase": 2}]})
+    )
+    (foreign / "thesis.txt").write_text("the user's")
+
+    # Not there at the start: kept for later.
+    folder.rename(folder.parent / "away")
+    recover_at_start()
+    assert len(applies.pending()) == 1
+    (folder.parent / "away").rename(folder)
+    recover_at_start()
+
+    assert applies.pending() == []
+    assert (folder / "sub" / "report.txt").read_text() == "the user's report\n"
+    assert (folder / "new.txt").read_text() == "x\n"
+    assert (foreign / "thesis.txt").exists() and not (folder / "planted").exists()
+    assert [n for n in os.listdir(folder) if n.startswith(".erudi")] == [foreign.name]
+
+
+# ------------------------------------------------- large, elsewhere, partly Erudi's
+
+
+async def test_a_folder_too_large_reads_without_a_card_and_asks_for_the_rest(
+    folder,
+    home,
+    play,
+    monkeypatch,
+):
+    monkeypatch.setattr(session_module, "MIRROR_LIMITS", {m: 2 for m in MODES})
+    monkeypatch.setattr(cow, "clonefile", lambda *a: pytest.fail("cloned"), raising=False)
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: MODES[-1])
+    shell = Chosen(folder, home)
+    events, results = await play(shell, "grep -r report .", "echo x > new.txt")
+    assert "the user's report" in results[0]
+    card = events[-1]
+    assert card["t"] == "approval_request"
+    assert [s["key"] for s in card["calls"][0]["explanation"]["sentences"]] == ["unknown"]
+    assert not (folder / "new.txt").exists()
+
+
+async def test_the_fallback_leaves_no_mark_in_the_users_folder(
+    folder,
+    home,
+    play,
+    monkeypatch,
+):
+    _force(monkeypatch, cow.MODE_FALLBACK)
+    seen = []
+    execute = ShellSession._execute
+
+    async def watch(self, command, bash):
+        seen.append(sorted(os.listdir(folder)))
+        return await execute(self, command, bash)
+
+    monkeypatch.setattr(ShellSession, "_execute", watch)
+    shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK))
+    await play(shell, "ls", "echo x > new.txt", "cat new.txt")
+    assert (folder / "new.txt").read_text() == "x\n"
+    assert not any(n.startswith(".erudi") for names in seen for n in names)
+    assert not [n for n in os.listdir(folder) if n.startswith(".erudi")]
+
+
+@pytest.mark.parametrize("mode", [*MODES, cow.MODE_FALLBACK])
+async def test_erudis_own_folders_are_out_of_reach_in_the_home_folder(
+    folder,
+    home,
+    play,
+    monkeypatch,
+    fake_trash,
+    mode,
+):
+    _force(monkeypatch, mode)
+    own = folder / "Library" / "erudi"
+    own.mkdir(parents=True)
+    (own / "password").write_text("secret")
+    (folder / "Library" / "other.txt").write_text("o")
+    shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK), frozenset({"Library/erudi"}))
+    _events, results = await play(
+        shell,
+        "cat Library/erudi/password; grep -r secret .",
+        "rm -rf Library/erudi; cp -r Library copy; cat Library/erudi/password",
+    )
+    assert not any("secret" in r for r in results)
+    assert (own / "password").read_text() == "secret"
+    if mode != cow.MODE_FALLBACK:
+        _events, results = await play(shell, "rm -rf Library")
+        assert "holds the app's own data" in results[0]
+        assert (own / "password").read_text() == "secret"
+
+
+# ------------------------------------------------- files that are only online
+
+
+@pytest.fixture
+def online(folder, monkeypatch):
+    inode = os.lstat(folder / "report.txt").st_ino
+    monkeypatch.setattr(cow, "online_only", lambda st: st.st_ino == inode)
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_command_that_writes_never_reads_a_file_only_online(
+    folder,
+    home,
+    play,
+    monkeypatch,
+    online,
+    mode,
+):
+    _force(monkeypatch, mode)
+    shell = Chosen(folder, home)
+    _events, results = await play(shell, "ls && cp report.txt copy.txt", "mv report.txt sub/")
+    assert "only online" in results[0]
+    assert not (folder / "copy.txt").exists() or (folder / "copy.txt").stat().st_size == 0
+    assert (folder / "sub" / "report.txt").read_text() == "the user's report\n"
+
+
+async def test_a_wide_read_never_downloads_and_a_named_one_may(
+    folder,
+    home,
+    play,
+    online,
+    monkeypatch,
+):
+    _events, results = await play(Chosen(folder, home), "grep -r report .", "cat report.txt")
+    assert "the user's" not in results[0]
+    assert "the user's report" in results[1]
+
+
+# ------------------------------------------------- two at once
+
+
+async def test_two_conversations_in_one_folder_take_their_turn(folder, home):
+    """Both rewrite the same file from what they read: neither loses the
+    other's line."""
+    stores = [_Store(mode=MODE_NEVER_ASK), _Store(mode=MODE_NEVER_ASK)]
+    turns = [Chosen(folder, home, s).turn for s in stores]
+    turns.append(Chosen(folder / "sub", home, _Store(mode=MODE_NEVER_ASK)).turn)
+    commands = [
+        "cat report.txt > /tmp/r; sleep 0.3; echo one >> /tmp/r; cat /tmp/r > report.txt",
+        "cat report.txt > /tmp/r; sleep 0.3; echo two >> /tmp/r; cat /tmp/r > report.txt",
+        "echo more >> notes.txt",
+    ]
+    try:
+        await asyncio.gather(
+            *(t.call(c, f"c{i}", {}) for i, (t, c) in enumerate(zip(turns, commands)))
+        )
+    finally:
+        for t in turns:
+            t.end_run()
+    assert sorted((folder / "report.txt").read_text().splitlines()) == [
+        "one",
+        "the user's report",
+        "two",
+    ]
+    assert (folder / "sub" / "notes.txt").read_text() == "notes\nmore\n"
+    await mirrors.drain(timeout=10)
+
+
+async def test_a_stopped_commands_restore_spares_a_nested_folders_change(folder):
+    R0 = cow.scan(folder)
+    done = []
+    pending = mirrors.PendingRestore(folder, R0, lambda f, r, t, skip: done.append(skip), 0)
+    mirrors.add_restore(pending)
+    try:
+        mirrors.note_applied(folder / "sub", {"notes.txt"})
+    finally:
+        assert mirrors.take_restore(pending)
+    pending.run()
+    assert done == [frozenset({"sub/notes.txt"})]
