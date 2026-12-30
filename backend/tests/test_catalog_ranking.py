@@ -661,6 +661,19 @@ def test_a_build_cut_short_blocks_until_it_is_named(snapshot_dir):
     assert len(json.loads(snapshot_dir.read_text(encoding="utf-8"))) == 8
 
 
+def test_a_build_whose_rows_lost_their_content_blocks(snapshot_dir):
+    def sized(size):
+        rows = _oracle_base_rows()
+        for row in rows:
+            row.artifact_size_bytes = size
+        return rows
+
+    with _build(sized(5_000_000_000)):
+        snap.generate_snapshot("gguf")
+    with _build(sized(None)), pytest.raises(snap.CatalogGuardBlocked, match=r"\[base-size\]"):
+        snap.generate_snapshot("gguf")
+
+
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
 def test_the_build_takes_the_named_format_whatever_the_machine(snapshot_dir, fmt):
     """Both formats are built on the same Linux runner: no engine is detected."""
