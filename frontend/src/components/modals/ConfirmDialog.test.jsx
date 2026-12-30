@@ -97,4 +97,14 @@ describe("ConfirmDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
   });
+
+  it("paints the confirm button red when what it does destroys something", () => {
+    renderDialog({ danger: true });
+    expect(screen.getByRole("button", { name: "Do it" }).className).toContain("bg-red-500");
+  });
+
+  it("keeps the confirm button green otherwise", () => {
+    renderDialog();
+    expect(screen.getByRole("button", { name: "Do it" }).className).toContain("bg-emerald-500");
+  });
 });

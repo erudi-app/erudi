@@ -15,12 +15,13 @@ The start deletes it, once, and only where that is safe:
 from __future__ import annotations
 
 import logging
+import shutil
 from types import SimpleNamespace
 
 import pytest
 
 from src.core import config
-from src.ingestion import embedder_child, embedding_model
+from src.ingestion import embedder_child
 
 pytestmark = pytest.mark.unit
 
@@ -99,7 +100,7 @@ class TestRemoveObsoleteSnapshot:
         def refuse(path, *a, **k):
             raise PermissionError(13, "Access is denied", str(path))
 
-        monkeypatch.setattr(embedding_model.shutil, "rmtree", refuse)
+        monkeypatch.setattr(shutil, "rmtree", refuse)
         with caplog.at_level(logging.INFO, logger="erudi"):
             assert embedder_child.remove_obsolete_e5_snapshot() is False
 
