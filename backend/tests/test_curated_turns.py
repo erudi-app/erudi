@@ -146,6 +146,21 @@ def test_every_kind_is_english_ascii_and_formats_with_its_params():
         "empty_answer_stop": {},
         "empty_answer_after_tools": {},
         "tool_call_cut": {},
+        "cloud_declined": {},
+        **{
+            f"cloud_{kind}": {"provider": "Acme"}
+            for kind in (
+                "key_refused",
+                "key_unavailable",
+                "not_allowed",
+                "no_credit",
+                "rate_limited",
+                "overloaded",
+                "unreachable",
+                "model_gone",
+                "images_refused",
+            )
+        },
     }
     assert set(CURATED_KINDS) == set(samples)
     for kind, params in samples.items():

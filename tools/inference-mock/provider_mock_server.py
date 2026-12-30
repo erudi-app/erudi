@@ -228,9 +228,7 @@ def openai_chunks(body: dict, plan: dict):
     if plan["tool"]:
         finish = "tool_calls"
         call = {"index": 0, "id": f"call_{len(body['messages'])}", "type": "function"}
-        yield chunk(
-            {"tool_calls": [{**call, "function": {"name": plan["tool"], "arguments": ""}}]}
-        )
+        yield chunk({"tool_calls": [{**call, "function": {"name": plan["tool"], "arguments": ""}}]})
         yield chunk({"tool_calls": [{"index": 0, "function": {"arguments": plan["args"]}}]})
     if plan["decline"]:
         finish = "content_filter"
@@ -306,7 +304,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path not in ("/v1/models", "/anthropic/v1/models") or not self.server.lists:
             return self._json(404, {"error": {"message": "Not found", "type": "not_found_error"}})
         if not self._authorized(anthropic):
-            return self._refuse(Refusal(401, "Incorrect API key", code="invalid_api_key"), anthropic)
+            return self._refuse(
+                Refusal(401, "Incorrect API key", code="invalid_api_key"), anthropic
+            )
         if self.server.redirect_to:
             self.send_response(302)
             self.send_header("Location", self.server.redirect_to)

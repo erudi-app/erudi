@@ -45,6 +45,10 @@ never queued, while the engine is busy. The model is resolved through
 stopped while its model loads leaves at once, and the load finishes in the
 background for the next holder of the lock (#818).
 
+That is a model of this computer. A cloud model (#901) takes no lock and loads
+nothing: ``turn_target`` says once, at the top of each entry point, where the
+model runs, and the target hands over the guard, the client and the engine.
+
 LangChain imports are deferred to the methods that use them (issue #160):
 this module is imported at boot by the conversation services, but the
 agent stack is only needed on the FIRST turn, so keeping the imports
@@ -113,9 +117,12 @@ from src.agents.token_accounting import (
 )
 from src.database.generation_hints import resolve_sampling_defaults, trained_context_window
 from src.agents.think_splitter import ThinkSplitter
+from src.agents.turn_target import Cloud_Seat, turn_target
+from src.cloud.failures import REFUSED as CLOUD_REQUEST_REFUSED, TRANSIENT as CLOUD_TRANSIENT
 from src.core import config
 from src.core.error_detail import clean_detail, error_detail, exception_chain, sanitize
 from src.core.exceptions import (
+    CloudCallException,
     AppBaseException,
     CompactionFailedException,
     ConversationNotFoundException,
@@ -136,9 +143,6 @@ from src.engines.base_engine import (
     HOLDER_TITLE,
     BaseEngine,
     GenerationHolder,
-    ModelRef,
-    background_reload_reason,
-    run_load_detached,
     run_reset_shielded,
     wait_shielded,
 )
@@ -1774,6 +1778,8 @@ def _is_transient_summary_error(exc: BaseException) -> bool:
         return False
     if isinstance(exc, (EngineException, GenerationTimeoutException)):
         return True
+    if isinstance(exc, CloudCallException):
+        return exc.kind in CLOUD_TRANSIENT
     if parse_context_overflow(exc) is not None:
         return False
     if isinstance(exc, openai.APIConnectionError):  # includes APITimeoutError
@@ -1792,7 +1798,7 @@ def _is_rejection(exc: BaseException) -> bool:
 
     return (
         parse_context_overflow(exc) is not None
-        or isinstance(exc, openai.APIStatusError)
+        or isinstance(exc, (openai.APIStatusError, CloudCallException))
         or _is_prefill_timeout(exc)
     )
 
@@ -2799,6 +2805,16 @@ def _stream_timeout_answer(exc: GenerationTimeoutException) -> dict:
     return _prefill_timeout_answer(exc.budget_s)
 
 
+def _cloud_failure_answer(exc: CloudCallException, provider: str) -> dict:
+    """The answer event of a cloud call that failed: the curated turn of its
+    kind, naming ``provider``, or the generic failure for a request the
+    provider refused for a reason of its own. Its words are the Details."""
+    detail = _generic_failure_detail(exc)
+    if exc.kind == CLOUD_REQUEST_REFUSED:
+        return {"t": "answer", "text": ERROR_MESSAGE, **detail}
+    return {**curated_answer(exc.kind, provider=provider), **detail}
+
+
 def _construction_error_message(exc: Exception) -> str:
     """Curated, traceback-free error turn for a failed agent construction.
 
@@ -3059,7 +3075,11 @@ def _turn_images(engine: Any, llm: Any, supports_vision: Any = _PROBE_VISION) ->
     engine that reads none), ``supports_vision`` (read from the model's
     files, ``engine.model_supports_vision``, when the caller has none) and,
     for a model that sees images, whether it reads only one per request
-    (``engine.model_reads_one_image``). Reads local files: threadpool."""
+    (``engine.model_reads_one_image``). Reads local files: threadpool.
+    A cloud model's images cost what the formula says, and are seen unless its
+    provider says no."""
+    if isinstance(engine, Cloud_Seat):
+        return _TurnImages(rule=UNKNOWN_RULE, vision=engine.cloud.sees_images)
     link = getattr(llm, "link", None)
     reader = getattr(engine, "image_token_rule", None)
     rule = reader(link) if callable(reader) and link else UNKNOWN_RULE
@@ -3314,7 +3334,9 @@ class AgentRunner:
         from src.engines.alternation_capability import model_alternation_rules
         from src.engines.system_role_capability import model_supports_system_role
 
-        engine = config.LLM_Engine
+        # Where the turn runs: this computer's engine, or a cloud provider.
+        target = turn_target(llm)
+        engine = target.engine
         # The question's id in the thread (``astream_text``, ``turn_id``).
         question_id = turn_id or str(uuid.uuid4())
         # The messages that slip into this turn at its tool boundaries
@@ -3334,19 +3356,18 @@ class AgentRunner:
         permission_step: Optional[TurnPermissions] = None
 
         holder = GenerationHolder(HOLDER_CONVERSATION, _conversation_id_of(thread_id))
-        # The turn's model: a load another request left running in the
-        # background is waited for when it is this one, stopped otherwise.
-        turn_model = ModelRef.of(llm)
         # A request stopped while this model reloaded left the load running
         # in the background, and this turn waits for it as it takes the lock
         # below: why the model reloads is said now, before that wait (#818).
-        handed_reason = background_reload_reason(turn_model)
+        handed_reason = target.reload_reason()
         reload_announced = bool(handed_reason) and (
             handed_reason == RELOAD_REASON_MEMORY or announce_idle_reload
         )
         if reload_announced:
             yield {"t": "memory_reload", "reason": handed_reason}
-        async with engine.generation_guard(holder, model=turn_model):
+        # A load another request left running in the background is waited for
+        # when it is this turn's model, stopped otherwise.
+        async with target.guard(holder):
             try:
                 # The loaded child may serve this turn's weights under a
                 # sibling id (a KB assistant and its base, #755): re-key it
@@ -3399,7 +3420,7 @@ class AgentRunner:
                 contention_said = _serves_turn_model(engine, llm) and _gpu_contention_active(engine)
                 if contention_said:
                     yield dict(_GPU_CONTENTION_WARNING)
-                sampling = resolve_sampling_defaults(llm)
+                sampling = resolve_sampling_defaults(llm, engine=engine)
                 # No implicit tools (#129): callers own the tool list (built by
                 # ``plan_turn``); ``tools=None`` means a zero-tool agent.
                 effective_tools = tools if tools is not None else []
@@ -3412,36 +3433,26 @@ class AgentRunner:
                     system_prompt, kb_context_block, kb_language_line, effective_tools
                 )
                 # Resolving the chat model loads the child when it is not up.
-                # A Stop during the load leaves at once (the interrupted
-                # answer is written now) and the load finishes in the
-                # background for the next turn (#818). It is handed the
-                # model's plain id and folder, never the row: by the time a
-                # load left running ends, the stopped request's session is
-                # closed and its rows expired.
-                model = await run_load_detached(
-                    functools.partial(
-                        build_chat_model,
-                        turn_model,
-                        temperature=params.temperature,
-                        top_p=params.top_p,
-                        max_tokens=params.max_tokens,
-                        # Per-model extra sampling keys (#388); the user-facing
-                        # three above still come from the conversation row.
-                        sampling=sampling,
-                        # The turn's reasoning effort (1.1.2): its wire value,
-                        # when the artifact has a native lever for it.
-                        effort_plan=effort_plan,
-                        kb_additions=overhead.added_text,
-                        # Each call's usage feeds the turn's memory measurement
-                        # (MLX); the summary and title clients push nothing.
-                        record_usage=True,
-                        # One INFO line per model call of the turn
-                        # (``Model call:``).
-                        call_log_label=f"thread_id={thread_id}",
-                    ),
-                    turn_model,
+                model = await target.client(
+                    build_chat_model,
                     holder,
                     reload_reason=reload_reason or handed_reason,
+                    temperature=params.temperature,
+                    top_p=params.top_p,
+                    max_tokens=params.max_tokens,
+                    # Per-model extra sampling keys (#388); the user-facing
+                    # three above still come from the conversation row.
+                    sampling=sampling,
+                    # The turn's reasoning effort (1.1.2): its wire value,
+                    # when the artifact has a native lever for it.
+                    effort_plan=effort_plan,
+                    kb_additions=overhead.added_text,
+                    # Each call's usage feeds the turn's memory measurement
+                    # (MLX); the summary and title clients push nothing.
+                    record_usage=True,
+                    # One INFO line per model call of the turn
+                    # (``Model call:``).
+                    call_log_label=f"thread_id={thread_id}",
                 )
                 # The model is resolved: the unload record read above is
                 # taken now (a stale one, the model being up, is dropped).
@@ -3466,7 +3477,7 @@ class AgentRunner:
                 # and middleware), built AFTER build_chat_model so the child
                 # is up; also what ``acompact`` builds.
                 compaction = await self._compaction_setup(
-                    llm,
+                    target,
                     params=params,
                     sampling=sampling,
                     overhead=overhead,
@@ -3591,6 +3602,14 @@ class AgentRunner:
                         f"thread_id={thread_id}: {exc}"
                     )
                     raise asyncio.CancelledError() from exc
+                if isinstance(exc, CloudCallException):
+                    # The provider's key could not be read: nothing was sent.
+                    logger.warning(
+                        f"Cloud turn not started: kind={exc.kind}, "
+                        f"llm={getattr(llm, 'id', '?')}, thread_id={thread_id}"
+                    )
+                    yield _cloud_failure_answer(exc, target.cloud.provider_name)
+                    return
                 logger.exception(
                     f"Agent construction failed: llm={getattr(llm, 'id', '?')} "
                     f"({getattr(llm, 'name', '?')}), thread_id={thread_id}"
@@ -3921,7 +3940,9 @@ class AgentRunner:
                         # else = the model closed its turn without an answer.
                         if not emitted_model_text:
                             curated = curated_answer(
-                                "empty_answer_after_tools"
+                                "cloud_declined"
+                                if finish_reason == "content_filter"
+                                else "empty_answer_after_tools"
                                 if tool_ran
                                 else "empty_answer_length"
                                 if finish_reason == "length"
@@ -4085,6 +4106,9 @@ class AgentRunner:
                         # curated turn.
                         yield _record(_stream_timeout_answer(exc))
                     except Exception as exc:
+                        # What a refusal says of a cloud model is kept for the
+                        # next message (its window, that it reads no image).
+                        await target.learn(exc)
                         overflow = parse_context_overflow(exc)
                         if overflow is not None:
                             # PR-G: the engine's own 400 already named the real
@@ -4102,6 +4126,16 @@ class AgentRunner:
                             yield _record(
                                 _context_overflow_answer(overflow, _memory_bound_of(engine))
                             )
+                        elif isinstance(exc, CloudCallException):
+                            # The provider's own words are the turn's Details,
+                            # never a traceback: the app did what it could.
+                            logger.warning(
+                                f"Cloud turn failed: kind={exc.kind}, status={exc.http_status}, "
+                                f"llm={getattr(llm, 'id', '?')}, thread_id={thread_id}: "
+                                f"{exc.message}"
+                            )
+                            await self._repair_alternation(agent, run_config, slipped)
+                            yield _record(_cloud_failure_answer(exc, target.cloud.provider_name))
                         elif is_child_prefill_timeout(exc):
                             # Defense in depth (#573 alignment): the MLX child's
                             # token-queue timeout is sized ABOVE the parent's first-chunk
@@ -4228,42 +4262,38 @@ class AgentRunner:
         """
         from langchain_core.messages import HumanMessage
 
-        engine = config.LLM_Engine
+        target = turn_target(llm)
+        engine = target.engine
         holder = GenerationHolder(HOLDER_TITLE, conversation_id)
-        title_model = ModelRef.of(llm)
-        async with engine.generation_guard(holder, model=title_model):
+        async with target.guard(holder):
             try:
                 # The title of a new conversation is what loads the model: a
                 # Stop during that load ends the title at once, so the
                 # message's request (which waits for it) goes on, and the
                 # load finishes in the background for it (#818).
-                model = await run_load_detached(
-                    functools.partial(
-                        build_chat_model,
-                        title_model,
-                        temperature=temperature,
-                        top_p=top_p,
-                        max_tokens=max_tokens,
-                        # One-shot calls (titles) never want reasoning -- it
-                        # would burn the whole tiny token budget inside
-                        # <think>. The splitter below is the safety net for
-                        # models/engines where chat-template-level suppression
-                        # does not apply.
-                        disable_thinking=True,
-                        # ...and the native effort field says the same thing to
-                        # the templates ``enable_thinking`` does not reach
-                        # (1.1.2): a template that grades its reasoning reads
-                        # "none" here and nothing at all from the
-                        # chat-template kwarg.
-                        effort_plan=NO_REASONING_PLAN,
-                        # ...and that tiny budget is the point: the caller sized
-                        # it for a 2-4 word title, so the automatic
-                        # window-sized budget must not replace it.
-                        auto_output_budget=False,
-                        sampling=resolve_sampling_defaults(llm),
-                    ),
-                    title_model,
+                model = await target.client(
+                    build_chat_model,
                     holder,
+                    temperature=temperature,
+                    top_p=top_p,
+                    max_tokens=max_tokens,
+                    # One-shot calls (titles) never want reasoning -- it
+                    # would burn the whole tiny token budget inside
+                    # <think>. The splitter below is the safety net for
+                    # models/engines where chat-template-level suppression
+                    # does not apply.
+                    disable_thinking=True,
+                    # ...and the native effort field says the same thing to
+                    # the templates ``enable_thinking`` does not reach
+                    # (1.1.2): a template that grades its reasoning reads
+                    # "none" here and nothing at all from the
+                    # chat-template kwarg.
+                    effort_plan=NO_REASONING_PLAN,
+                    # ...and that tiny budget is the point: the caller sized
+                    # it for a 2-4 word title, so the automatic
+                    # window-sized budget must not replace it.
+                    auto_output_budget=False,
+                    sampling=resolve_sampling_defaults(llm, engine=engine),
                     # A title falls back to its default name: a load that
                     # failed in the background is left for the turn, which
                     # shows it to the user.
@@ -4375,7 +4405,8 @@ class AgentRunner:
         a client gone before the write flags the child (``abandon_hook``),
         closes the window as abandoned and takes no end sample.
         """
-        engine = config.LLM_Engine
+        target = turn_target(llm)
+        engine = target.engine
         run_config = {"configurable": {"thread_id": thread_id}}
         nothing = {"summarized": 0}
         messages = await self._committed_messages(run_config)
@@ -4399,8 +4430,7 @@ class AgentRunner:
         if await cutoff_of(_closed_thread(messages)) <= 0:
             return nothing
         holder = GenerationHolder(HOLDER_COMPACT, _conversation_id_of(thread_id))
-        compact_model = ModelRef.of(llm)
-        async with engine.try_generation_guard(holder, model=compact_model):
+        async with target.try_guard(holder):
             # The loaded child may serve this compaction's weights under a
             # sibling id (a KB assistant and its base, #755): re-key it
             # first, like a turn, so the brake sample below is not skipped.
@@ -4420,21 +4450,17 @@ class AgentRunner:
             memory_token = None
             abandon_hook = None
             try:
-                sampling = resolve_sampling_defaults(llm)
+                sampling = resolve_sampling_defaults(llm, engine=engine)
                 # Like a turn: a client gone during the load leaves at once,
                 # and the load finishes in the background (#818).
                 try:
-                    model = await run_load_detached(
-                        functools.partial(
-                            build_chat_model,
-                            compact_model,
-                            temperature=params.temperature,
-                            top_p=params.top_p,
-                            max_tokens=params.max_tokens,
-                            sampling=sampling,
-                        ),
-                        compact_model,
+                    model = await target.client(
+                        build_chat_model,
                         holder,
+                        temperature=params.temperature,
+                        top_p=params.top_p,
+                        max_tokens=params.max_tokens,
+                        sampling=sampling,
                     )
                 except ModelLoadCancelledException as exc:
                     # Only the shutdown stops a load whose request is still
@@ -4449,7 +4475,7 @@ class AgentRunner:
                 if _engine_overrides(engine, "begin_memory_window"):
                     memory_token = await run_in_threadpool(engine.begin_memory_window)
                 compaction = await self._compaction_setup(
-                    llm,
+                    target,
                     params=params,
                     sampling=sampling,
                     overhead=None,
@@ -5022,7 +5048,7 @@ class AgentRunner:
         from that one snapshot -- a model swapped meanwhile never lends its
         window to this one.
         """
-        engine = config.LLM_Engine
+        engine = turn_target(llm).engine
         messages = await self._committed_messages({"configurable": {"thread_id": thread_id}})
         trained = trained_context_window(llm)
         handle = getattr(engine, "_model", None)
@@ -5122,7 +5148,7 @@ class AgentRunner:
 
     async def _compaction_setup(
         self,
-        llm,
+        target,
         *,
         params: GenParams,
         sampling: Any,
@@ -5135,8 +5161,8 @@ class AgentRunner:
         attachments: str = "",
     ) -> _CompactionSetup:
         """What a compacting turn -- or ``/compact`` (``manual``) -- runs its
-        compaction with, built once the child is up (the turn's chat model
-        was built first). ``images`` says what the model's images cost and
+        compaction with on ``target`` (``turn_target``), built once the child
+        is up (the turn's chat model was built first). ``images`` says what the model's images cost and
         whether it sees them (``_turn_images``).
 
         Memory accounting for the compaction ceiling and the amber warning:
@@ -5157,14 +5183,12 @@ class AgentRunner:
         ``slipped`` are a conversation turn's messages sent while it answers
         (``_build_middleware``).
         """
-        engine = config.LLM_Engine
-        budget = await run_in_threadpool(MemoryBudget.from_engine, engine)
-        allocated_window, working_window = self._compaction_windows(budget)
+        budget = await run_in_threadpool(MemoryBudget.from_engine, target.engine)
+        allocated_window, working_window = self._compaction_windows(budget, target.engine)
         known = _known_window(working_window)
         summary_max_tokens = summary_cap(working_window) if known else params.max_tokens
-        summary_model = await run_in_threadpool(
+        summary_model = await target.second_client(
             build_chat_model,
-            ModelRef.of(llm),
             temperature=params.temperature,
             top_p=params.top_p,
             max_tokens=summary_max_tokens,
@@ -5185,6 +5209,7 @@ class AgentRunner:
             mid_turn=mid_turn,
             slipped=slipped,
             attachments=attachments,
+            engine=target.engine,
         )
         return _CompactionSetup(
             budget=budget,
@@ -5208,8 +5233,9 @@ class AgentRunner:
         mid_turn: Optional[MidTurnSource] = None,
         slipped: Optional[TurnSlipped] = None,
         attachments: str = "",
+        engine: Any = None,
     ):
-        """Auto-summarization using the SAME local model, on token pressure.
+        """Auto-summarization using the SAME model, on token pressure.
 
         Runs per turn, after the child spawned, so the allocated window
         (``effective_context_tokens``) and the memory accounting are fresh for
@@ -5245,11 +5271,13 @@ class AgentRunner:
         in at its tool boundaries, and ``slipped`` the turn's registry of
         the ones that slipped in (``src.agents.mid_turn``). ``attachments``
         is what the message of a summary says of the files attached to the
-        conversation.
+        conversation. ``engine`` is the turn's (``turn_target``); this
+        computer's when None.
         """
         from src.agents.middleware import _StripStaleToolResults
 
-        allocated_window, working_window = self._compaction_windows(memory_budget)
+        engine = engine if engine is not None else config.LLM_Engine
+        allocated_window, working_window = self._compaction_windows(memory_budget, engine)
         keep = (
             ("tokens", keep_token_budget(working_window, compaction_threshold))
             if _known_window(working_window)
@@ -5269,7 +5297,7 @@ class AgentRunner:
                 compaction_threshold=compaction_threshold,
                 allocated_window=allocated_window,
                 overhead=overhead,
-                engine=config.LLM_Engine,
+                engine=engine,
                 manual=manual,
                 pricer=pricer,
                 vision=vision,
@@ -5281,14 +5309,16 @@ class AgentRunner:
         ]
 
     @staticmethod
-    def _compaction_windows(memory_budget=None) -> tuple[Optional[int], Optional[int]]:
+    def _compaction_windows(
+        memory_budget=None, engine: Any = None
+    ) -> tuple[Optional[int], Optional[int]]:
         """``(allocated window, working window)`` for this turn's compaction.
 
         The allocated window is the loaded child's (``effective_context_tokens``);
         the working window folds it with the memory ceiling into the ONE
         canonical value the memory consumers share (``_fold_windows``).
         """
-        engine = config.LLM_Engine
+        engine = engine if engine is not None else config.LLM_Engine
         window_probe = getattr(engine, "effective_context_tokens", None)
         effective_window = window_probe() if callable(window_probe) else None
         return AgentRunner._fold_windows(effective_window, memory_budget)

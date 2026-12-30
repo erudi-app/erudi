@@ -7,7 +7,7 @@ during reasoning -- in words the app chose, never a traceback.
 
 Each kind is one entry of ``CURATED_KINDS``:
 
-* its English line, ASCII, with ``{name}`` placeholders for its numbers. That
+* its English line, ASCII, with ``{name}`` placeholders for its numbers and names. That
   line is what the database stores as the message content (what an older
   interface shows) and, for the empty-answer kinds, what the model reads back
   on the next request; the failed kinds are closed in the thread state with
@@ -131,6 +131,46 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "(the model kept retrying without making progress). Please try rephrasing "
         "your question."
     ),
+    # A cloud provider could not answer (#901, ``src.cloud.failures``). Its own
+    # sentence, when it gave one, travels as the turn's Details.
+    "cloud_key_refused": CuratedKind(
+        "{provider} refused the API key. Check it in Settings, under Cloud providers."
+    ),
+    "cloud_key_unavailable": CuratedKind(
+        "The API key of {provider} could not be read from this computer. Unlock its credential "
+        "store, or enter the key again in Settings, under Cloud providers."
+    ),
+    "cloud_not_allowed": CuratedKind(
+        "{provider} does not allow this request for your account. Details holds its answer."
+    ),
+    "cloud_no_credit": CuratedKind(
+        "Your {provider} account has no credit left, or reached its spending limit. Add credit "
+        "or raise the limit on its website, then try again."
+    ),
+    "cloud_rate_limited": CuratedKind(
+        "{provider} is receiving too many requests from your account. Wait a moment, then try "
+        "again."
+    ),
+    "cloud_overloaded": CuratedKind(
+        "{provider} is overloaded or has a problem of its own. Try again in a few minutes, or "
+        "switch to another model."
+    ),
+    "cloud_unreachable": CuratedKind(
+        "{provider} could not be reached. Check your connection and the address of the provider "
+        "in Settings, or switch to a model of this computer."
+    ),
+    "cloud_model_gone": CuratedKind(
+        "{provider} no longer offers this model to your account. Pick another one."
+    ),
+    "cloud_images_refused": CuratedKind(
+        "This model of {provider} does not read images. Your next messages will be sent without "
+        "them: ask your question again, or switch to another model."
+    ),
+    "cloud_declined": CuratedKind(
+        "The provider's safety system declined to answer. Rephrase your question, or switch to "
+        "another model.",
+        error=False,
+    ),
     # No answer text (#554). Normal answers, not
     # failures: a failed turn is persisted without its reasoning, which is
     # exactly what explains these. ``length``: cut mid-reasoning (the line
@@ -174,14 +214,14 @@ def _english_line(kind: str, params: dict) -> str:
     return CURATED_KINDS[kind].template.format(**_checked_params(kind, params))
 
 
-def curated_text(kind: str, **params: int) -> str:
+def curated_text(kind: str, **params: int | str) -> str:
     """The English line of ``kind`` with its numbers, sentinel-prefixed for a
     failed turn."""
     text = _english_line(kind, params)
     return f"{ERROR_SENTINEL} {text}" if CURATED_KINDS[kind].error else text
 
 
-def curated_answer(kind: str, **params: int) -> dict:
+def curated_answer(kind: str, **params: int | str) -> dict:
     """The answer event of a curated turn: the English line and its trace.
 
     ``curated: True`` marks a failed kind (it rides to the wire ``error``

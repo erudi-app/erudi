@@ -34,7 +34,11 @@ from typing import TYPE_CHECKING, List, Optional
 
 from src.agents.language import names_an_answer_language, question_language
 from src.agents.token_accounting import counter_head, counter_text_tokens
-from src.utils.prompt_utils import build_system_prompt, get_prompting_strategy
+from src.utils.prompt_utils import (
+    build_system_prompt,
+    get_prompting_strategy,
+    prompting_size,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from src.utils.kb_utils import KbExcerpt
@@ -252,10 +256,8 @@ _KB_SYSTEMATIC_SECTION = (
 
 
 def _tier_strategy(llm) -> dict:
-    """Prompting strategy for ``llm`` with the defensive param_size fallback
-    (some seeded models have no param_size — treat them as small models)."""
-    param_size = llm.param_size if getattr(llm, "param_size", None) is not None else 2
-    return get_prompting_strategy(param_size)
+    """Prompting strategy for ``llm`` (``prompting_size``)."""
+    return get_prompting_strategy(prompting_size(llm))
 
 
 def _compose_prompt(

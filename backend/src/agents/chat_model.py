@@ -527,14 +527,6 @@ async def stream_with_two_phase_budget(
                 logger.debug("Closing the model stream raised; ignoring", exc_info=True)
 
 
-def with_reasoning(generation_chunk, raw: dict):
-    """``generation_chunk`` carrying the reasoning its raw chunk held, if any."""
-    reasoning = extract_reasoning_delta(raw) if generation_chunk is not None else None
-    if reasoning:
-        generation_chunk.message.additional_kwargs[REASONING_KWARG] = reasoning
-    return generation_chunk
-
-
 def erudi_client(base):
     """``base`` (a LangChain chat client) with what every model call of the
     app has: the watchdog, the output budget, the usage stamp, the bound on
@@ -1056,11 +1048,14 @@ def erudi_chat_openai_class():
             ``finish_reason`` into ``generation_info`` -- is the base method's
             result, untouched.
             """
-            return with_reasoning(
-                super()._convert_chunk_to_generation_chunk(
-                    chunk, default_chunk_class, base_generation_info
-                ),
-                chunk,
+            generation_chunk = super()._convert_chunk_to_generation_chunk(
+                chunk, default_chunk_class, base_generation_info
             )
+            if generation_chunk is None:
+                return None
+            reasoning = extract_reasoning_delta(chunk)
+            if reasoning:
+                generation_chunk.message.additional_kwargs[REASONING_KWARG] = reasoning
+            return generation_chunk
 
     return Erudi_Chat_OpenAI

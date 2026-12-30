@@ -28,10 +28,10 @@ import contextlib
 from functools import lru_cache
 from typing import Any, Optional
 
-from src.agents.chat_model import erudi_client, with_reasoning
+from src.agents.chat_model import erudi_client
 from src.agents.image_costs import ImagePricer
 from src.agents.reasoning_effort import EffortPlan
-from src.agents.reasoning_stream import REASONING_KWARG
+from src.agents.reasoning_stream import REASONING_KWARG, extract_reasoning_delta
 from src.agents.token_accounting import messages_have_images
 from src.cloud import reachability
 from src.cloud.failures import UNREACHABLE, failure_of
@@ -169,12 +169,15 @@ def _openai_class():
         def _convert_chunk_to_generation_chunk(
             self, chunk, default_chunk_class, base_generation_info
         ):
-            return with_reasoning(
-                super()._convert_chunk_to_generation_chunk(
-                    chunk, default_chunk_class, base_generation_info
-                ),
-                chunk,
+            """The reasoning some services stream beside the text, which
+            LangChain drops, kept as a local server's is."""
+            generation_chunk = super()._convert_chunk_to_generation_chunk(
+                chunk, default_chunk_class, base_generation_info
             )
+            reasoning = extract_reasoning_delta(chunk)
+            if generation_chunk is not None and reasoning:
+                generation_chunk.message.additional_kwargs[REASONING_KWARG] = reasoning
+            return generation_chunk
 
     return Erudi_Cloud_OpenAI
 
