@@ -460,3 +460,160 @@ def test_effects_survive_a_round_trip_through_json():
     )
     again = cow.Effects.from_dict(json.loads(json.dumps(effects.to_dict())))
     assert again == effects
+
+
+# ------------------------------------------------------------ review: Windows ids (B1)
+
+
+class _ZeroIdEntry:
+    """A ``DirEntry`` as Windows gives it: ``stat()`` carries no inode, no
+    device and no link count (the Python docs: "always set to zero")."""
+
+    def __init__(self, entry):
+        self._entry = entry
+        self.name = entry.name
+        self.path = entry.path
+
+    def stat(self, follow_symlinks=True):
+        st = self._entry.stat(follow_symlinks=follow_symlinks)
+        return os.stat_result(
+            (st.st_mode, 0, 0, 0, st.st_uid, st.st_gid, st.st_size)
+            + (int(st.st_atime), int(st.st_mtime), int(st.st_ctime))
+        )
+
+    def is_dir(self, **kw):
+        return self._entry.is_dir(**kw)
+
+    def is_symlink(self):
+        return self._entry.is_symlink()
+
+
+class _ZeroIdScandir:
+    def __init__(self, path):
+        self._it = _REAL_SCANDIR(path)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._it.close()
+
+    def __iter__(self):
+        return (_ZeroIdEntry(e) for e in self._it)
+
+
+_REAL_SCANDIR = os.scandir
+
+
+async def test_identity_never_comes_from_a_windows_direntry(tmp_path, monkeypatch):
+    # Three new files are three files, never one file with three names; a
+    # second command on a folder that holds files is no "other volume".
+    monkeypatch.setattr(cow.os, "scandir", _ZeroIdScandir)
+    real, mirror = tmp_path / "real", tmp_path / "mirror"
+    real.mkdir()
+    mirror.mkdir()
+    R0, M0 = cow.build_mirror(real, mirror, clone=False)
+    await _run_script(
+        mirror, "echo alpha > a.txt && echo bravo > b.txt && echo charlie > c.txt", tmp_path
+    )
+    M1 = cow.scan(mirror, skip_reserved=False)
+    assert all(n.ino != 0 for n in M1.values())
+    plan = cow.diff(R0, M0, M1)
+    assert plan.effects.created == ["a.txt", "b.txt", "c.txt"] and plan.effects.linked == []
+    cow.apply(real, mirror, plan, R0, M1, lambda p: None)
+    assert [(real / n).read_text() for n in ("a.txt", "b.txt", "c.txt")] == [
+        "alpha\n",
+        "bravo\n",
+        "charlie\n",
+    ]
+    second = tmp_path / "second"
+    second.mkdir()
+    R0, M0 = cow.build_mirror(real, second, clone=False)
+    assert set(R0) == {"a.txt", "b.txt", "c.txt"} and all(n.ino != 0 for n in R0.values())
+
+
+# ------------------------------------------------------------ review: recover (B2)
+
+
+def test_recover_never_deletes_a_folder_it_did_not_make(tmp_path):
+    real = tmp_path / "w"
+    real.mkdir()
+    mine = real / ".erudi-apply-my-notes"
+    mine.mkdir()
+    (mine / "thesis.docx").write_text("months of work")
+    odd = real / ".erudi-apply-0123456789ab"  # Erudi's shape, a stranger inside
+    (odd / "s").mkdir(parents=True)
+    (odd / "n").mkdir()
+    (odd / "t").mkdir()
+    (odd / "notes.txt").write_text("mine")
+
+    report = cow.recover(real, lambda p: pytest.fail("nothing goes to the Trash"))
+
+    assert (mine / "thesis.docx").read_text() == "months of work"
+    assert (odd / "notes.txt").read_text() == "mine"
+    assert all("left" in line for line in report)
+
+
+def test_recover_discards_an_uncommitted_apply_folder_without_rmtree(tmp_path, monkeypatch):
+    real = tmp_path / "w"
+    real.mkdir()
+    T = real / ".erudi-apply-0123456789ab"
+    for sub in ("s", "n", "t", "t/0"):
+        (T / sub).mkdir(parents=True)
+    (T / "n" / "0").write_text("new content")
+    (T / "journal.json.tmp").write_text("{")
+    monkeypatch.setattr(cow.shutil, "rmtree", lambda *a, **k: pytest.fail("no rmtree"))
+
+    report = cow.recover(real, lambda p: None)
+
+    assert not T.exists()
+    assert report == [".erudi-apply-0123456789ab: discarded (not committed)"]
+
+
+@pytest.mark.parametrize(
+    "ops",
+    [
+        [{"op": "mkdir", "dst": "../../escaped-dir", "phase": 2}],
+        [{"op": "link", "src": "../../secret.txt", "dst": "stolen.txt", "ino": None, "phase": 2}],
+        [{"op": "rename", "src": "/etc/hosts", "dst": "h", "ino": 1, "phase": 2}],
+        [{"op": "mkdir", "dst": "a/./b", "phase": 2}],
+        [{"op": "trash", "at": "x", "origin": "../y", "ino": 1, "destroyed": True, "phase": 3}],
+    ],
+)
+def test_recover_refuses_a_journal_that_names_a_path_outside_the_folder(tmp_path, ops):
+    import json
+
+    real = tmp_path / "home" / "w"
+    real.mkdir(parents=True)
+    (tmp_path / "secret.txt").write_text("TOP SECRET")
+    T = real / ".erudi-apply-0123456789ab"
+    for sub in ("s", "n", "t"):
+        (T / sub).mkdir(parents=True)
+    (T / "journal.json").write_text(json.dumps({"version": 1, "token": "0123456789ab", "ops": ops}))
+
+    report = cow.recover(real, lambda p: pytest.fail("no Trash"))
+
+    assert (
+        not (tmp_path / "escaped-dir").exists() and not (tmp_path / "home" / "escaped-dir").exists()
+    )
+    assert not (real / "stolen.txt").exists() and not (real / "h").exists()
+    assert T.is_dir() and "left" in report[0]
+
+
+def test_recover_never_follows_a_symlink_inside_the_folder(tmp_path):
+    import json
+
+    real = tmp_path / "w"
+    real.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (real / "door").symlink_to(outside, target_is_directory=True)
+    T = real / ".erudi-apply-0123456789ab"
+    for sub in ("s", "n", "t"):
+        (T / sub).mkdir(parents=True)
+    ops = [{"op": "mkdir", "dst": "door/planted", "phase": 2}]
+    (T / "journal.json").write_text(json.dumps({"version": 1, "token": "0123456789ab", "ops": ops}))
+
+    cow.recover(real, lambda p: None)
+
+    assert not (outside / "planted").exists()

@@ -59,6 +59,7 @@ import ctypes
 import ctypes.util
 import json
 import os
+import re
 import shutil
 import stat
 import sys
@@ -178,6 +179,73 @@ def _under(p: str, anc: str) -> bool:
     return p.startswith(anc + "/")
 
 
+# An apply folder's name: the prefix and a 12-hex token (what ``diff`` makes).
+_TOKEN_RE = re.compile(r"[0-9a-f]{12}")
+_OPS = {"rename", "mkdir", "link", "trash", "meta"}
+
+
+class InvalidJournal(Exception):
+    """A journal names a path or an op ``recover`` must not act on."""
+
+
+def _valid_rel(rel) -> bool:
+    """A path relative to the folder, '/'-joined: no empty, ``.`` or ``..``
+    part, not absolute, no drive, no backslash."""
+    if not isinstance(rel, str) or not rel or rel.startswith("/") or "\\" in rel:
+        return False
+    parts = rel.split("/")
+    drive = len(parts[0]) >= 2 and parts[0][1] == ":" and parts[0][0].isalpha()
+    return all(p not in ("", ".", "..") for p in parts) and not (os.name == "nt" and drive)
+
+
+def _staging(rel: str, folder: str, sub: str) -> bool:
+    """Whether ``rel`` is a staging path ``<folder>/<sub>/<digits>[/<name>]``."""
+    parts = rel.split("/")
+    return (
+        len(parts) in (3, 4)
+        and parts[0] == folder
+        and parts[1] == sub
+        and parts[2].isdigit()
+        and (len(parts) == 3 or sub == "t")
+    )
+
+
+def validate_ops(ops, token: str) -> None:
+    """Raise ``InvalidJournal`` unless every op is one ``diff`` makes, on
+    paths inside the folder: final paths outside Erudi's names, staging
+    paths inside this apply folder only."""
+    folder = APPLY_PREFIX + token
+    if not isinstance(ops, list):
+        raise InvalidJournal("ops is not a list")
+    for op in ops:
+        if not isinstance(op, dict) or op.get("op") not in _OPS:
+            raise InvalidJournal(f"unknown op {op!r}")
+        names = [op.get(k) for k in ("src", "dst", "at", "origin") if k in op]
+        for rel in names:
+            if not _valid_rel(rel):
+                raise InvalidJournal(f"path {rel!r} is not inside the folder")
+            top = rel.split("/")[0]
+            if top.startswith(RESERVED_PREFIX):
+                if top != folder or not any(_staging(rel, folder, sub) for sub in ("s", "n", "t")):
+                    raise InvalidJournal(f"path {rel!r} is not this apply's staging")
+        if op["op"] == "trash" and not _staging(op.get("at", ""), folder, "t"):
+            raise InvalidJournal(f"trash from {op.get('at')!r}")
+
+
+def _no_symlink_parent(real: Path, rel: str) -> None:
+    """Refuse a path whose parent inside the folder is a symlink (an op must
+    never act through one)."""
+    parts = rel.split("/")[:-1]
+    current = str(real)
+    for part in parts:
+        current = os.path.join(current, part)
+        st = _lstat(current)
+        if st is None:
+            return
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            raise ApplyError(f"{rel}: a parent is not a folder of the work folder")
+
+
 @dataclass(frozen=True)
 class Node:
     kind: str  # f d l
@@ -218,7 +286,9 @@ def scan(root: Path | str, *, skip_reserved: bool = True) -> dict[str, Node]:
             for e in it:
                 if skip_reserved and not rel and e.name.startswith(RESERVED_PREFIX):
                     continue
-                n = _node(e.stat(follow_symlinks=False), e.path)
+                # os.lstat, never DirEntry.stat(): on Windows that one
+                # carries no inode and no device (always 0).
+                n = _node(os.lstat(e.path), e.path)
                 if n is None:
                     continue
                 r = f"{rel}/{e.name}" if rel else e.name
@@ -259,7 +329,7 @@ def build_mirror_hardlinks(real: Path, mirror: Path) -> tuple[dict[str, Node], d
             for e in it:
                 if not rel and e.name.startswith(RESERVED_PREFIX):
                     continue
-                st = e.stat(follow_symlinks=False)
+                st = os.lstat(e.path)  # identity: never DirEntry.stat() (0 on Windows)
                 n = _node(st, e.path)
                 if n is None:
                     continue
@@ -757,6 +827,7 @@ def prepare(
     """Phase 0. Returns the ops with the new content's inodes filled in.
     ``before_commit`` is a test hook, called right before the journal's
     commit point."""
+    validate_ops(plan.ops, plan.token)
     _check_conflicts(real, plan, R0)
     T = _abs(real, APPLY_PREFIX + plan.token)
     os.mkdir(T)
@@ -800,7 +871,11 @@ def _do(
     trash_bound: bool = False,
 ) -> bool:
     """Run one op if not already done. Returns True when it acted. `later`: the
-    destinations of the same object's next renames (resume: it may be further on)."""
+    destinations of the same object's next renames (resume: it may be further on).
+    No op acts through a symlink of the folder."""
+    for key in ("src", "dst", "at", "origin"):
+        if key in op:
+            _no_symlink_parent(real, op[key])
     if op["op"] == "rename":
         src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
         s = _lstat(src)
@@ -825,8 +900,13 @@ def _do(
             raise
     if op["op"] == "link":
         src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
+        st = os.lstat(src)
+        if op.get("ino") is not None and st.st_ino != op["ino"]:
+            raise ApplyError(f"{op['src']} is not the expected object")
+        if not stat.S_ISREG(st.st_mode):
+            raise ApplyError(f"{op['src']} is not a file")
         d = _lstat(dst)
-        if d is not None and d.st_ino == os.lstat(src).st_ino:
+        if d is not None and d.st_ino == st.st_ino:
             return False
         os.link(src, dst)
         return True
@@ -949,17 +1029,80 @@ def execute(
     return acted
 
 
+def _remove_uncommitted(T: str, *, rolled_back: bool = False) -> bool:
+    """Remove an apply folder that holds nothing but what phase 0 made (the
+    links of new content and the new symlinks in ``n/``, an uncommitted journal, empty ``s/`` and
+    ``t/<i>/``), entry by entry: never ``rmtree``. Returns False, touching
+    nothing, when it holds anything else. ``rolled_back``: its plan was
+    rolled back in this process, so its committed journal goes too."""
+    try:
+        entries = set(os.listdir(T))
+        allowed = {"s", "n", "t", "journal.json.tmp"} | ({"journal.json"} if rolled_back else set())
+        if not entries <= allowed:
+            return False
+        for sub in ("s", "n", "t"):
+            d = os.path.join(T, sub)
+            if sub in entries and (os.path.islink(d) or not os.path.isdir(d)):
+                return False
+        n = os.path.join(T, "n")
+        n_files = os.listdir(n) if "n" in entries else []
+        if any(
+            not name.isdigit()
+            or not (
+                stat.S_ISREG(mode := os.lstat(os.path.join(n, name)).st_mode) or stat.S_ISLNK(mode)
+            )
+            for name in n_files
+        ):
+            return False
+        if "s" in entries and os.listdir(os.path.join(T, "s")):
+            return False
+        t = os.path.join(T, "t")
+        t_dirs = os.listdir(t) if "t" in entries else []
+        for name in t_dirs:
+            d = os.path.join(t, name)
+            if not name.isdigit() or os.path.islink(d) or not os.path.isdir(d) or os.listdir(d):
+                return False
+    except OSError:
+        return False
+    for name in n_files:
+        os.unlink(os.path.join(n, name))
+    for name in ("journal.json", "journal.json.tmp"):
+        if name in entries:
+            os.unlink(os.path.join(T, name))
+    for name in t_dirs:
+        os.rmdir(os.path.join(t, name))
+    for sub in ("s", "n", "t"):
+        if sub in entries:
+            os.rmdir(os.path.join(T, sub))
+    os.rmdir(T)
+    return True
+
+
 def _discard(real: Path, token: str) -> None:
     """Remove the apply folder of a plan that was rolled back (only new-content links remain)."""
     T = _abs(real, APPLY_PREFIX + token)
-    s, t = os.path.join(T, "s"), os.path.join(T, "t")
-    if os.listdir(s) or any(os.listdir(os.path.join(t, c)) for c in os.listdir(t)):
+    j = os.path.join(T, "journal.json")
+    if os.path.lexists(j) and not _remove_uncommitted(T, rolled_back=True):
         raise ApplyError(f"{APPLY_PREFIX}{token} still holds originals; left for recover()")
-    shutil.rmtree(T)  # Erudi's apply folder: only links of new content are left
+    if os.path.isdir(T) and not _remove_uncommitted(T):
+        raise ApplyError(f"{APPLY_PREFIX}{token} still holds originals; left for recover()")
 
 
 def recover(real: Path, trash: TrashFn) -> list[str]:
-    """Startup: finish (roll forward) every journaled apply, discard unjournaled ones."""
+    """Startup: finish what a crash interrupted in ``real``, one line per apply
+    folder in the report.
+
+    Only a folder of Erudi's shape is acted on: named ``APPLY_PREFIX`` and a
+    12-hex token. With a journal whose every op is one ``diff`` makes on paths
+    inside the folder (``validate_ops``), the plan is rolled forward (ops are
+    idempotent, checked by inode, never through a symlink). Without a
+    journal, it is removed entry by entry when it holds only what phase 0
+    makes (``_remove_uncommitted``). Anything else -- another name, a
+    stranger inside, an invalid journal -- is left in place, untouched, and
+    said in the report ("left ..."); so is a roll-forward an op of which
+    fails (a file in use, a parent that became a symlink): what is done
+    stays done, the rest waits for the next start. Nothing is ever
+    ``rmtree``'d, and ``recover`` raises only on its own bugs."""
     report = []
     if not os.path.isdir(real):
         return report
@@ -968,21 +1111,30 @@ def recover(real: Path, trash: TrashFn) -> list[str]:
             continue
         T = os.path.join(str(real), name)
         token = name[len(APPLY_PREFIX) :]
-        j = os.path.join(T, "journal.json")
-        if not os.path.exists(j):
-            # crashed in phase 0: no original was touched, only new-content links exist
-            s, t = os.path.join(T, "s"), os.path.join(T, "t")
-            if (os.path.isdir(s) and os.listdir(s)) or (
-                os.path.isdir(t) and any(os.listdir(os.path.join(t, c)) for c in os.listdir(t))
-            ):
-                report.append(f"{name}: originals inside but no journal; left untouched")
-                continue
-            shutil.rmtree(T)
-            report.append(f"{name}: discarded (not committed)")
+        if not _TOKEN_RE.fullmatch(token) or os.path.islink(T) or not os.path.isdir(T):
+            report.append(f"{name}: not an apply folder of Erudi's; left in place")
             continue
-        with open(j, encoding="utf-8") as f:
-            ops = json.load(f)["ops"]
-        n = execute(real, ops, trash, token, resume=True)
+        j = os.path.join(T, "journal.json")
+        if not os.path.lexists(j):
+            if _remove_uncommitted(T):
+                report.append(f"{name}: discarded (not committed)")
+            else:
+                report.append(f"{name}: holds more than an uncommitted apply; left in place")
+            continue
+        try:
+            with open(j, encoding="utf-8") as f:
+                ops = json.load(f)["ops"]
+            validate_ops(ops, token)
+        except (OSError, ValueError, KeyError, TypeError, InvalidJournal) as exc:
+            report.append(f"{name}: journal not valid ({exc}); left in place")
+            continue
+        try:
+            n = execute(real, ops, trash, token, resume=True)
+        except (ApplyError, OSError) as exc:
+            # What is done stays done (each op is idempotent); the rest waits
+            # for the next start, the apply folder in place.
+            report.append(f"{name}: could not finish ({exc}); left in place")
+            continue
         report.append(f"{name}: rolled forward ({n} ops)")
     return report
 
