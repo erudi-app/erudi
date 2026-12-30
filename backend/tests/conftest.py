@@ -88,6 +88,35 @@ from src.database.core import get_db
 from tests._helpers import is_mlx_platform
 
 
+_REAL_POPEN = __import__("subprocess").Popen
+
+
+@pytest.fixture(autouse=True)
+def _popen_doubles_get_no_child_job(monkeypatch):
+    """A test that replaces ``subprocess.Popen`` starts no process, so the
+    pid its double carries (4242...) is put in no job object.
+
+    On Windows `child_stop.start_child` gives every child a job of its own
+    and resumes it (`windows_job.contain_suspended_child`); handed a double's
+    pid, it would open whatever process carries that number, or fail and
+    fail the spawn. Containment runs only while ``Popen`` is the real one, so
+    every real child (the integration tests) gets the production path whole.
+    A test that observes containment patches it itself, which overrides this.
+    """
+    import subprocess
+
+    from src.launcher import windows_job
+
+    contain = windows_job.contain_suspended_child
+
+    def contain_real_children_only(pid):
+        if subprocess.Popen is not _REAL_POPEN:
+            return None
+        return contain(pid)
+
+    monkeypatch.setattr(windows_job, "contain_suspended_child", contain_real_children_only)
+
+
 @pytest.fixture(autouse=True)
 def _no_gc_freeze(monkeypatch):
     """The real lifespan calls ``gc.freeze()``: never freeze the test process's heap.

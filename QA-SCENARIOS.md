@@ -24,15 +24,15 @@ non-functional behavior.
 ## Models / Explore — `/erudi/models`
 
 **Happy path**
-- [ ] When I launch the app, then I land on the Models screen and my **computer readout** shows (chip name, runtime, unified memory, GPU cores, bandwidth, inference score, and a "Sweet spot" size range).
+- [ ] When I open **Models** from the sidebar, then my **computer readout** shows (chip name, runtime, unified memory, GPU cores, bandwidth, inference score, and a "Sweet spot" size range).
 - [ ] When at least one base model fits my computer, then a **"Recommended for your computer"** row shows up to 3 fitting models.
-- [ ] When the catalog is loaded, then the left rail lists each **capability category with a live count** (General, Reasoning, Code, Vision & Multimodal, Math, Medical, Function Calling, Safety) plus Community, and clicking an entry scrolls to it.
+- [ ] When the catalog is loaded, then the **Browse** section shows the catalog by capability category, and the page has no side panel of its own (the app's sidebar is beside it, as on every page).
 - [ ] When I have downloaded models, then the **Installed** section lists them with Chat / Info / Knowledge Base / Delete actions.
 - [ ] When I click **Download** on a runnable model and confirm, then a progress widget shows percentage, time left, cancel, and collapse; on completion the model appears in Installed.
 - [ ] When I type a query in **Search Hugging Face** and press Enter, then results render ranked best-fit-first.
 
 **Edge cases & errors**
-- [ ] When it is my very first launch, then the **Welcome** dialog appears once; on later launches it does not.
+- [ ] When it is my very first launch, then the **Welcome** dialog appears once, over the home page (see Home); on later launches it does not, and the Models page never shows it.
 - [ ] When I have no installed models, then the Installed section shows "No models installed yet…" with my recommended size.
 - [ ] When no base model fits my computer, then the "Recommended" section is hidden (not empty).
 - [ ] When a model is **not runnable on my hardware**, then its card shows "Not supported on your hardware" and Download is disabled.
@@ -59,16 +59,18 @@ non-functional behavior.
 - [ ] When a card shows the **weights missing** badge (in French too, where the label is longer), then the badge sits beside the title without covering it; a long model name is cut with an ellipsis and shows in full on hover.
 - [ ] When the network drops, then the connection pill switches from "Connected" to "Offline" live.
 
-## Chat — `/erudi/chat`
+## Home — a new conversation, `/erudi/chat`
 
 **Happy path**
-- [ ] When I open Chat with at least one local model, then the first model is auto-selected and the header reads "You are chatting with <model>"; clicking the model name (a picker), or the Model section of the settings window the header's settings icon opens, changes it.
+- [ ] When I launch the app, then it opens on the **home page**: a greeting for the time of day (« Bonjour », « Bon après-midi » or « Bonsoir, que puis-je pour vous ? » in French) with a green sparkle, the message box under it, and no conversation header. `/`, `/erudi` and an unknown route lead there too.
+- [ ] When I open the home page with at least one local model, then the first model is auto-selected and one discreet line under the message box reads, right-aligned: the model's name ▾ (a picker) · a laptop icon and **On this computer** · the reasoning effort (**Medium effort**) · the settings icon. Clicking the model name changes the model; clicking the effort opens the effort popup; the settings icon opens the **Conversation settings** window (its Model section changes the model too).
+- [ ] When I switch the interface to French, Spanish and Chinese, then the greeting, **Sur cet ordinateur** and the effort read in that language (the French says « ordinateur », never « machine »).
 - [ ] When I type a prompt and press Enter, then it sends; Shift+Enter inserts a newline.
 - [ ] When I send a prompt, then a new conversation is created and I am taken to it, where the reply **streams token by token**.
-- [ ] When I adjust values through the header's settings window or **/effort** before the first message, then the conversation is created with them and `/config` shows them once it opens.
-- [ ] When I run `/config global` on the new-conversation page, then the values are saved as the defaults for the selected model, as in a conversation.
-- [ ] When I open Chat, then the **Ephemeral conversation** toggle under the header is **off**; when I switch it on and send a prompt, then the conversation opens with an **Ephemeral** badge in its header (its tooltip: "This conversation is deleted when you leave it. It is not in your history."), it **never appears in the sidebar**, it gets no generated title, the composer's **+** menu offers no **Export as Markdown**, and `/export` typed exports nothing and says the conversation is deleted when I leave it.
-- [ ] When I type a word from an **ephemeral** conversation into the sidebar's **search** field, then that conversation is not among the matches.
+- [ ] When I adjust values through the settings window (the model line's settings icon) or **/effort** before the first message, then the conversation is created with them and `/config` shows them once it opens.
+- [ ] When I run `/config global` on the home page, then the values are saved as the defaults for the selected model, as in a conversation.
+- [ ] When I open the home page, then the **ghost** icon at its top right is grey (off) and nothing is said about an ephemeral conversation; when I click it, then it turns **green**, a discreet line under the greeting says **Ephemeral conversation: nothing will be kept**, and a second click turns it off again (the line goes). When it is on and I send a prompt, then the conversation opens with an **Ephemeral** badge in its header (its tooltip: "This conversation is deleted when you leave it. It is not in your history."), it **never appears in the sidebar**, it gets no generated title, the composer's **+** menu offers no **Export as Markdown**, and `/export` typed exports nothing and says the conversation is deleted when I leave it.
+- [ ] When I type a word from an **ephemeral** conversation into the **search palette** (⌘K / Ctrl+K), then that conversation is not among the matches.
 
 **Per-model sampling defaults**
 - [ ] When I select a model whose publisher ships sampling values, then Creativity / Diversity start at the values saved for it with `/config global`, else at **that model's** values rather than a global 0.2 / 0.95 (Qwen3 starts at 0.6 / 0.95, Qwen2.5 at 0.7 / 0.8).
@@ -76,12 +78,12 @@ non-functional behavior.
 - [ ] When I send the **same prompt in several fresh conversations** on an Apple Silicon model at a non-zero temperature, then the answers differ *(a fresh seed per request; a short factual answer may still converge)*.
 - [ ] When I switch model mid-setup, then the new model brings its own values, as `/model` does: the defaults saved for it with `/config global`, otherwise its recommended creativity and diversity; the other values I set stay.
 **Output budget (no Max Tokens control)**
-- [ ] When I open `/config` (in a conversation or on the new-conversation page) or an Arena panel, then there is **no Max Tokens field anywhere** — the answer budget is assigned automatically from the model's context window and the space the conversation already uses.
+- [ ] When I open `/config` (in a conversation or on the home page) or an Arena panel, then there is **no Max Tokens field anywhere** — the answer budget is assigned automatically from the model's context window and the space the conversation already uses.
 - [ ] When I ask for a genuinely long answer (a long structured document, a big code file), then it **completes** — nothing is cut at the old 1024-token default.
 - [ ] When a conversation created **before this version** (with a stored Max Tokens value) sends a turn, then it works normally — the stored value is ignored, nothing errors.
 - [ ] When I search any of the four languages for a "Max Tokens" label, then none survives anywhere in the UI.
 - [ ] When the Creativity slider is dragged to the top, then it reaches **2**, not 1.
-- [ ] When the selected model's publisher recommends **nothing**, then a muted one-liner under the sliders says so ("No sampling recommendation from this model's publisher; neutral defaults applied") — in `/config` (in a conversation and on the new-conversation page) and the model info modal, and **never** on a card face or in the Arena.
+- [ ] When the selected model's publisher recommends **nothing**, then a muted one-liner under the sliders says so ("No sampling recommendation from this model's publisher; neutral defaults applied") — in `/config` (in a conversation and on the home page) and the model info modal, and **never** on a card face or in the Arena.
 - [ ] When the publisher **does** recommend values, then that one-liner is absent.
 
 **Catalog models end their turn and load**
@@ -106,12 +108,12 @@ non-functional behavior.
 - [ ] When I drop a **text file renamed `.png`** (or an HTML file renamed `.jpg`) on the message box, then it is refused with "That image could not be read. Try another file." and no thumbnail appears; and if an invalid image reaches the model anyway, neither the turn's Details nor `backend.log` contains base64 (a `data:image/...;base64,<N chars>` stub at most).
 - [ ] When the input is **empty or whitespace** only, then the send button is disabled.
 - [ ] When the model is loading on the first reply, then a "First response may take a bit longer while loading the model into memory…" hint shows.
-- [ ] When I have **zero local models**, then the composer is replaced by "No current local models found, please add local models to proceed."
-- [ ] When a model download **completes while I am sitting on Chat**, then the model list refreshes by itself and the composer unlocks — I don't have to navigate away and back.
-- [ ] When I open Chat via `?model=<name|id>`, then that model is pre-selected (else the first model stays).
+- [ ] When I have **zero local models**, then the greeting stays, the message box is **disabled**, and one line under it reads **No model on this computer — Choose a model** (French: « Aucun modèle sur cet ordinateur — Choisir un modèle »); **Choose a model** opens the Models page.
+- [ ] When a model download **completes while I am sitting on the home page**, then the model list refreshes by itself, the model line replaces the no-model line and the composer unlocks — I don't have to navigate away and back.
+- [ ] When I open the home page via `?model=<name|id>` (the Chat button of a model card), then that model is pre-selected (else the first model stays); a model installed while the home page was open is found too.
 - [ ] When the **backend is unreachable**, then an error dialog "Failed to load models: …" shows.
-- [ ] When I have **no model at all**, then the Chat page shows the message of the "zero local models" line above.
-- [ ] When the only installed entries are Knowledge Base assistants whose base model was deleted, then the Chat page shows a guided empty state (no composer; one button that opens Models to download a model, which can then be used or have the assistants re-bound to it) instead of a red "Please select a model" with nothing to select.
+- [ ] When I launch a **fresh install** (no model at all), then the **welcome dialog** opens over the home page (not over Models); closing it while the computer is still being evaluated shows the "evaluating" popup instead; once closed it does not come back on the next launch, it never opens once a model is installed, and nothing in the app opens it again (the Erudi logo leads to the home page): the computer's evaluation stays on the Models page, in the computer readout at its top.
+- [ ] When the only installed entries are Knowledge Base assistants whose base model was deleted, then the home page shows the disabled message box and one line **Your assistants have no model to run on — Download a model** (the link opens Models), with a smaller line explaining that a downloaded model can be used or have the assistants re-bound to it, instead of a red "Please select a model" with nothing to select.
 - [ ] When at least one model can be selected, then it is auto-selected and the composer works.
 
 ## Conversation — `/erudi/conversations/:id`
@@ -156,7 +158,7 @@ non-functional behavior.
 - [ ] When I lower the threshold below where a long conversation already is, then the **next turn compacts** — one `Conversation compacted ... threshold=<new>%` line in `backend.log`; when I raise it, nothing happens until the conversation grows to the new share.
 - [ ] When I set **50 %** on a small-window model (about 4,096 tokens), then compaction comes about every turn or two, the turn right after a compaction does not compact again, and the answers are never cut short for lack of budget. *(automated in part: N1 `n1.compaction.auto` on a 4,096-token window, C1 and C2)*
 - [ ] When I set **90 %**, then the turn just before a compaction still answers with a real budget (never cut after a few tokens), on a small-window model too.
-- [ ] When I pick a threshold through **Config** on the new-conversation page before the first message, then the conversation is created with it (`/config` shows the same value once it opens); before the global default has loaded, the control is disabled; if it cannot be loaded, the control shows 80 % and the conversation gets the global default unless I pick a value.
+- [ ] When I pick a threshold through **Config** on the home page before the first message, then the conversation is created with it (`/config` shows the same value once it opens); before the global default has loaded, the control is disabled; if it cannot be loaded, the control shows 80 % and the conversation gets the global default unless I pick a value.
 - [ ] When I use the Arena, then there is no threshold control (Arena panels never compact).
 - [ ] When the interface is in French, then the percentages read `80 %`; in English, `80%`.
 
@@ -432,7 +434,7 @@ An answer belongs to the app, not to the page that shows it: it keeps running wh
 - [ ] When I come back after the answer ended, then the complete answer is there, with its reasoning strip, without reloading anything.
 - [ ] When an answer is being written and I go to Models, Settings, Knowledge Base, Arena or Diagnostics and come back, then the same holds: the answer was not interrupted.
 - [ ] When I leave an **ephemeral** conversation while its answer is being written, then its answer stops and the conversation is deleted, as before: an ephemeral conversation never answers in the background.
-- [ ] When an answer is being written, then nothing in the app is greyed out except what cannot change during that answer: the sidebar (and its Tab order), the history list, search, export, the other conversations and their composers all stay usable; in the conversation being answered, the model picker, the settings window's **Save as defaults**, `/model`, `/context` and `/compact` stay unavailable until the answer ends, and **Free the graphics card** stays disabled while any answer or comparison runs.
+- [ ] When an answer is being written, then nothing in the app is greyed out except what cannot change during that answer: the sidebar (and its Tab order), its Recents, the search palette, export, the other conversations and their composers all stay usable; in the conversation being answered, the model picker, the settings window's **Save as defaults**, `/model`, `/context` and `/compact` stay unavailable until the answer ends, and **Free the graphics card** stays disabled while any answer or comparison runs.
 - [ ] When the model is loading or reading a long history before its first word, then the app is not greyed out either: the thread shows the waiting state, and I can navigate and type.
 - [ ] When I reload the window (View → Reload) while an answer is being written, then the answer stops and what was written so far is kept as the answer; the live view is not restored after a reload (accepted limitation).
 - [ ] *(macOS)* When I close the window (the app keeps running in the Dock) while an answer is being written, then the answer stops and what was written so far is kept; reopening the window shows it.
@@ -477,7 +479,8 @@ What the agent's tools may do without asking me: a mode (**Ask**, the default; *
 - [ ] When I click **Refuse and say why…**, type a reason and send it, then the tool does not run, the card folds into "Refused by you · …" with my reason under it, and the answer goes on taking the refusal into account (CH-P2). **Refuse** alone refuses that call only: the next call asks again.
 - [ ] When a card waits and I press **Stop** (or Escape in the conversation), then the card is refused ("Refused: you stopped the answer"), the answer reads "Answer interrupted", and no model runs (CH-P3).
 - [ ] When I click **Always allow**, then the call runs and Settings now shows the tool on **Allow**; the next call of that tool, in any conversation, runs without a card (CH-P4). **In this conversation** does the same for this conversation alone: the rule shows in its settings window and in `/permissions`, with **Remove**.
-- [ ] When a card waits and I switch the conversation's model, change its permission mode, or run `/compact`, then the card is refused (its line says why) before the change happens, and the conversation goes on normally afterwards.
+- [ ] When a card waits and I switch the conversation's model, change its permission mode (or the Settings mode it follows), or run `/compact`, then the card is refused (its line says why) once the change is saved, and the conversation goes on normally afterwards. Picking in `/permissions` the mode the conversation already follows keeps the card.
+- [ ] When a card waits and I set that tool to **Refuse** in Settings, then click **Allow once**, the tool does not run: the step shows "Refused by a rule" and the answer goes on without it.
 - [ ] When a card waits in a conversation I am not looking at, then its row in the history shows the "Waiting for your approval" indicator, and with the window in the background a system notification says Erudi waits for my approval (unless Settings turned system notifications off).
 - [ ] When I reload the window while a card waits, then the card is still there, still answerable, and the messages I had queued stay queued until I answer it.
 - [ ] When I quit the app while a card waits and open it again, then the card has become a folded line "Request interrupted", no card waits, and a new message is answered normally (CH-P6).
@@ -487,8 +490,9 @@ What the agent's tools may do without asking me: a mode (**Ask**, the default; *
 - [ ] When I type `/permissions` in a conversation, then a small window "Permissions of this conversation" shows its mode and the rules set in this conversation (each with **Remove**) and a link to all the rules in Settings; picking **Never ask** there lets the next call the rules ask about run without a card, and the step shows the discreet note "Ran without asking (Never ask mode)" (CH-P5).
 - [ ] When a tool's rule is **Refuse**, then its calls never run in any mode, a discreet note says "Refused by a rule", and the answer goes on without it.
 - [ ] When I pick **Auto**, then a call the rules ask about runs without a card only when it is a shell command whose effects touch nothing but files the agent created in this conversation or files I named in my own messages (a path, a file name at the folder's top, a folder, or words in double quotes or backticks; never what an attached document says); every other call still shows its card (the web search, the knowledge base, the calculator: they touch no file), and a shell command that would delete or overwrite a file of mine shows it too (CH-S5).
+- [ ] When the knowledge base is on **Refuse** and I ask a Knowledge Base assistant whose model has no verified tool calls, then the answer reads none of its documents (the backend log says "Knowledge base not retrieved: a permission rule refuses it"); on **Allow** or **Ask** it reads them as before.
 - [ ] In the Arena, no card ever shows; a tool whose global rule is **Refuse** is not offered there (with the web search refused, the panels do not search the web even with the Arena's web search on), the others run as before.
-- [ ] On the new-conversation page, when I open the settings window and pick a permission mode before the first message, then the conversation starts in that mode (`/permissions` shows it); without a pick, it follows the Settings mode.
+- [ ] On the home page, when I open the settings window and pick a permission mode before the first message, then the conversation starts in that mode (`/permissions` shows it); without a pick, it follows the Settings mode.
 - [ ] While a card waits, then Regenerate and Edit are disabled on the conversation's messages (with the "Answer the permission request first" tooltip); Delete of the last exchange stays offered and removes the card with the exchange.
 
 ## The agent's shell
@@ -511,16 +515,16 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When I click the **settings icon** in the conversation header, then the **Conversation settings** window opens directly (no panel of buttons in between), the keyboard focus on the reasoning effort: a **Model** section first (the model picker, and below it **Unload <model name>** when a model is loaded), then reasoning effort, creativity, diversity, web search, compaction threshold, custom instructions and **Save as defaults for <model>**. Picking another model there switches the conversation exactly as the header's picker does, and the window stays open showing that model's values. On a small window the window's body scrolls while its title and close button stay in place.
 - [ ] When an answer is being written, then the settings icon still opens the window, its model picker is greyed until the answer ends; while a compaction runs the settings icon is greyed.
 - [ ] When the conversation's model was deleted, then the model name in the header shows in red and opens the picker, the composer is blocked, and picking a model there unblocks sending.
-- [ ] When I open the **new-conversation page**, then it carries the same header and settings icon: the settings window (its Model section included) sets the values the conversation will be created with; the composer's **+** menu holds **Add photos and files** alone (Compact, Context and Export need a conversation). The old inline settings block of that page is gone.
+- [ ] When I open the **home page**, then it carries no header: the model line under the message box carries the model picker and the settings icon, and the settings window (its Model section included) sets the values the conversation will be created with; the composer's **+** menu holds **Add photos and files** alone (Compact, Context and Export need a conversation). The old inline settings block of that page is gone.
 - [ ] When I use the **Arena**, then its header is unchanged by this version (its own model pickers and sliders).
 - [ ] When I pick a model in an Arena panel, then that panel's creativity and diversity sliders start at the values saved for that model with `/config global`, else at its recommended values.
-- [ ] When I click the **model name** in the header, then a list of the installed models opens; picking one switches the conversation exactly as the settings window's Model section and `/model` do (that model's saved or recommended values applied at once). The picker works from the keyboard (focus, Enter or Space to open, arrows, Escape), is disabled while an answer is being written in this conversation or a compaction runs, never lists a Knowledge Base assistant whose base model is gone, and the new-conversation page has the same picker.
+- [ ] When I click the **model name** in the header, then a list of the installed models opens; picking one switches the conversation exactly as the settings window's Model section and `/model` do (that model's saved or recommended values applied at once). The picker works from the keyboard (focus, Enter or Space to open, arrows, Escape), is disabled while an answer is being written in this conversation or a compaction runs, never lists a Knowledge Base assistant whose base model is gone, and the home page's model line has the same picker.
 - [ ] When no installed model can be offered (only an orphaned assistant), then the header's picker says how to get one (download a model, or re-bind the assistant) instead of an empty list.
 - [ ] When the model's name is long (e.g. "Qwen3 4B", or a long assistant name), in each of the four interface languages, then the header shows the **full name**, wrapping onto a second line when the room is short, never cut with an ellipsis while space remains beside it; the red "Please select a model" state still shows and opens the picker.
-- [ ] When I press **Tab** through the sidebar, then the **Previous Chats** header, its **refresh** icon, its **+ (new chat)** icon and, once I type a search, the **clear** cross each take the focus with a visible ring; **Enter** or **Space** triggers them, and the refresh and + icons never collapse the section. While an answer is being written the section stays in the Tab order and usable.
+- [ ] When I press **Tab** through the sidebar, then the logo, the fold button, **New conversation**, **Search**, Models, Knowledge bases, Arena, the **Recents** heading, its **refresh** icon (shown on hover or focus) and each conversation's export, rename and delete icons take the focus with a visible ring; **Enter** or **Space** triggers them, and the refresh icon never folds Recents. While an answer is being written the sidebar stays in the Tab order and usable.
 - [ ] When an assistant's base model was deleted, then on its Models card **Re-bind** opens its list with **Enter**, **Tab** reaches each installed model, **Enter** picks one (the list closes), **Escape** (from **Re-bind** or from an entry) closes the list and returns the focus to **Re-bind**, and so does tabbing out of the list or clicking elsewhere.
 - [ ] When I use the **Arena** header from the keyboard, then its model dropdown opens with Enter, its entries are reachable with Tab and chosen with Enter, Escape (from the button or from an entry) closes it and returns the focus to its button, and tabbing out of it closes it too.
-- [ ] When a screen reader (or the accessibility inspector) reads the **trash** buttons of the installed model cards and of the sidebar's Local Models list, then each is named "Delete model".
+- [ ] When a screen reader (or the accessibility inspector) reads the **trash** buttons of the installed model cards, then each is named "Delete model".
 - [ ] When I open the conversation settings window and the Settings page, in each of the four interface languages, then no slash command name appears anywhere (no `/model`, `/config`, `/effort`…): labels only, and Settings explains defaults in its own words. Slash commands remain a typing shortcut in the message box, shown as hints in its drop-up and its **+** menu.
 
 **The + menu**
@@ -528,7 +532,7 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When I pick **Add photos and files**, then the same file picker as before opens (images and documents on a vision model, documents alone otherwise); hovering the item says files and a folder can also be dropped on the message box (and a photo pasted, on a vision model); drag-and-drop and paste still attach as before.
 - [ ] When I pick **Compact the conversation**, **Context used** or **Export as Markdown**, then it runs exactly as typing `/compact`, `/context` or `/export` does (the compaction confirmation, the context panel, the save dialog), and the text I was typing stays in the composer.
 - [ ] When I open the menu with the keyboard (Tab to the **+**, Enter, Space or Arrow Down), then the focus lands on the first item; the arrows, Home and End move, Enter runs, **Escape** closes it and puts the focus back on the **+** (during an answer it never stops the answer), **Tab** closes it and goes to the message box; a click outside closes it.
-- [ ] When I open the **+** menu on the new-conversation page, then it opens **below** the message box; in a conversation it opens above.
+- [ ] When I open the **+** menu on the home page, then it opens **below** the message box; in a conversation it opens above.
 - [ ] When an answer is being written, then Compact and Context are not in the menu (Export and Add photos and files are), and they come back the moment the answer ends.
 - [ ] When the conversation's model was deleted, then the **+** still opens: Add photos and files is greyed, Compact and Context say to pick a model first, Export exports.
 
@@ -556,7 +560,7 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When I save defaults for a knowledge-base assistant, then they belong to that assistant, not to its base model, and they survive a **Re-bind** of the assistant to another model.
 - [ ] When I create a new conversation on a model whose defaults I saved, then it opens with exactly those values; on a model without saved defaults, it opens with the Settings defaults (effort, web search, threshold), the model's recommended creativity and diversity, and empty custom instructions.
 - [ ] When I delete a model and download it again, then it starts without saved defaults (a fresh download is a new model for the app).
-- [ ] When I open the conversation's settings window, then a **Save as defaults for <model>** button at its bottom does exactly what `/config global` does (same values saved, same confirmation), so the model's defaults are reachable without typing a command. The button is disabled while an answer is being written in this conversation or a compaction runs. The new-conversation page's settings window has the same button, saving the draft's values for the selected model.
+- [ ] When I open the conversation's settings window, then a **Save as defaults for <model>** button at its bottom does exactly what `/config global` does (same values saved, same confirmation), so the model's defaults are reachable without typing a command. The button is disabled while an answer is being written in this conversation or a compaction runs. The home page's settings window has the same button, saving the draft's values for the selected model.
 
 **/effort**
 - [ ] When I run **/effort**, then a popup opens on the **5-notch slider** at the conversation's current effort; changing it is saved at once (survives a reload) and takes effect on the next turn.
@@ -573,7 +577,7 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When the summary cannot be written (the model fails or is stopped), then **/compact** says so and nothing changes: no separator, and the model still sees the whole history. *(automated for a refused summary: N1 `n1.compaction.manual`, C4, the context unchanged)*
 - [ ] When the last turn failed (red bubble, for example the model did not start answering in time on a long history), then **/compact** works and its separator shows below that turn; the next message is answered on the smaller history.
 - [ ] When an answer is being generated (ask for a long answer, then type **/compact** before it ends), then **/compact** says "The model is busy; try again in a moment."; nothing is compacted and the answer is not interrupted.
-- [ ] When I am on the new-conversation page, then **/compact**, **/context** and **/export** are not offered in the drop-up nor in the **+** menu, and typing one exactly sends nothing: a short notice says it is available once the conversation exists.
+- [ ] When I am on the home page, then **/compact**, **/context** and **/export** are not offered in the drop-up nor in the **+** menu, and typing one exactly sends nothing: a short notice says it is available once the conversation exists.
 - [ ] When the model is not loaded, then **/compact** loads it first (the pending state shows) and then compacts.
 - [ ] When I reopen the conversation or restart the app, then the manual separator is still below the same answer, and its summary still opens.
 
@@ -589,7 +593,7 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When I reload the page, then the **/context** panel is gone (it is a snapshot, never stored in the conversation).
 
 **Unloading the model**
-- [ ] When a model is loaded, then the Model section of the settings window (in a conversation and on the new-conversation page) shows a small red **Unload <model name>** button naming the loaded model, even when another conversation loaded it; with no model loaded it is not shown.
+- [ ] When a model is loaded, then the Model section of the settings window (in a conversation and on the home page) shows a small red **Unload <model name>** button naming the loaded model, even when another conversation loaded it; with no model loaded it is not shown.
 - [ ] When I press **Unload <model name>**, then the model leaves memory (its inference process ends, `backend.log` shows the cleanup) and the button disappears; my next message shows "You unloaded the model; reloading it…" (translated in fr/es/zh, distinct from the idle-unload notice), then answers; a brand-new conversation shows the usual first-reply hint instead.
 - [ ] When an answer is being generated (ask for a long answer, open the settings window and press **Unload** before it ends), then it is refused with "The model is busy; try again in a moment."; nothing is interrupted.
 - [ ] When the child was loaded under a base model and the conversation uses its **KB assistant** (or the other way round — they share the weights), then **Unload** works from either conversation's settings window: the model leaves memory, and the next message of that conversation shows "You unloaded the model; reloading it…".
@@ -657,7 +661,7 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 
 ## Settings — `/erudi/settings`
 
-- [ ] When I click the **gear icon** at the bottom of the left rail, then the Settings page opens and the gear shows the active highlight.
+- [ ] When I click **Settings** at the bottom of the sidebar, then the Settings page opens and the entry shows the active highlight.
 - [ ] When I open Settings on a fresh install, then the **Web Search** toggle is **off** and the copy explains that enabling it sends the searched query to external search engines when the model decides to search.
 - [ ] When I flip the Web Search toggle, then the change **persists across an app relaunch**.
 - [ ] When the global toggle is on and I start a **new** conversation, then that conversation's own Web search switch starts **on** unless its model has saved defaults (inheritance at creation; the conversation owns it afterwards).
@@ -771,7 +775,7 @@ the card only appears where the setting does something.*
 - [ ] When I use **Clear All Data**, then the next start is a **first** launch: the language is derived from my system locale again (settings and the local mirror deleted), whatever language I had chosen before.
 
 **Diagnostics page**
-- [ ] When I open Diagnostics (the bug icon in the left rail) with the backend running, then the page shows my Erudi version, operating system, inference engine, CPU/GPU, the model in memory (or none), the backend's Python version and the database state — no log-file paths are listed on screen, and there is no text preview of the report.
+- [ ] When I open Diagnostics (**Report a bug** at the bottom of the sidebar) with the backend running, then the page shows my Erudi version, operating system, inference engine, CPU/GPU, the model in memory (or none), the backend's Python version and the database state — no log-file paths are listed on screen, and there is no text preview of the report.
 - [ ] When the backend has recorded warnings or errors, then they are listed newest last with their timestamp, level, source and request id, and an identical error repeated many times appears **once** with a repeat count (#534).
 - [ ] When a recorded error merely describes the environment (no network, HuggingFace rate-limited or down, a gated repository with no token, the disk or the app's own port taken) rather than Erudi being wrong, then it does **not** appear in the list and is **not** in the copied report — the same exclusion the bug icon's badge uses, applied once so the two can never disagree. A `WARNING` is never excluded this way.
 - [ ] When I read the recent-errors list, then no ordinary activity line appears — only `WARNING` and above.
@@ -784,7 +788,7 @@ the card only appears where the setting does something.*
 - [ ] *(Apple Silicon)* When a model is loaded, then the same folder holds `mlx-child-<port>.log` carrying the inference child's own output (its startup banner at least); when I switch models or quit, the file for the stopped child is gone.
 - [ ] When I use the **contact page** link instead, then `erudi.app/contact` opens in my browser and the copy tells me to include everything above plus my screenshots.
 - [ ] When I kill the backend (or launch with the port blocked) and open the page, then it says **the backend did not answer**, still shows my version and platform, still lists the app-side errors, and still offers **Copy the full report** (when there is something to report) and **Report on GitHub** — it does **not** go blank.
-- [ ] When I click the **bug icon** in the left rail, then I land on the Diagnostics page, the icon is highlighted like the other destinations, and Settings shows no diagnostics of its own — no web page opens.
+- [ ] When I click **Report a bug** in the sidebar, then I land on the Diagnostics page, the entry is highlighted like the other destinations, and Settings shows no diagnostics of its own — no web page opens.
 - [ ] When something the app itself gets wrong happens silently (not offline, not a service outage) — for example the backend returns a real 500 — then a small badge appears on the bug icon showing **1**; opening Diagnostics lists that error and the badge disappears, with no popup, toast or sound at any point.
 - [ ] When I trigger a **Hugging Face download while offline**, then the download modal still tells me it failed, but the failure appears on **neither** the Diagnostics page's recent-errors list **nor** the copied report **nor** the bug icon's badge — an unreachable network is not counted as a defect anywhere.
 - [ ] When more than nine new errors accumulate before I next open Diagnostics, then the badge reads **9+** rather than the exact count.
@@ -793,12 +797,26 @@ the card only appears where the setting does something.*
 
 ## Shared chrome (sidebar, connection, downloads)
 
-- [ ] When I click the sidebar icons, then I navigate to Models (Brain), Chat (Chat), Arena (Swords), and Knowledge Base (Book); the active screen is highlighted (Chat stays highlighted while in a conversation).
-- [ ] When I click the bug icon, then the Diagnostics page opens (the web contact page is offered from inside that page, not by the icon).
+- [ ] When I open any page (home, a conversation, Models, Knowledge bases, Arena, Settings, Diagnostics), then the **same wide sidebar** is on its left: the Erudi logo and a fold button, **New conversation**, **Search** with its shortcut (⌘K on macOS, Ctrl+K elsewhere), a line, **Models**, **Knowledge bases**, **Arena**, then **Recents ▾** (my conversations, newest activity first), and at the bottom **Settings**, **Report a bug** and the connection status. No page has a side panel of its own any more (no history panel, no Models index).
+- [ ] When I click the sidebar's entries, then I navigate to the home page (New conversation, and the logo), Models, Knowledge bases, Arena and Settings; the current page's entry is highlighted (New conversation on the home page).
+- [ ] When I am on the home page with a half-typed message and the ghost switched on, and I click **New conversation**, then the page starts over in place: the message box is empty and has the keyboard focus, the ghost is off, and the model stays the one I picked.
+- [ ] When I click the fold button, then the sidebar narrows to its icons (each named in a tooltip), **Recents** is hidden and the connection status shows its dot alone; a click on the same button unfolds it, and the choice survives a relaunch.
+- [ ] When I click a conversation under **Recents** (or Tab to its row and press **Enter**), then it opens and its row stays highlighted; hovering (or tabbing to) a row shows **export**, **rename** and **delete**, which work as before (rename in place with Enter, Escape cancels; delete asks for confirmation). Deleting the conversation I am in brings me to the home page; deleting another leaves me where I am. **Recents ▾** folds and unfolds the list; its refresh icon reads the list again.
+- [ ] When an answer is being written, waits its turn, or ended out of sight, then its row under Recents shows the same dot as before (answering, waiting, ready, failed).
+- [ ] When I send the first message of a conversation from the home page, then it appears at the top of Recents at once, and its generated title replaces "New conversation" when the answer ends (and while the title is written); a conversation answered in the background moves to the top when its answer ends. Moving between Models, Arena, Settings and Diagnostics does not read the list again (backend log: no `GET /erudi/conversations/` per page change).
+- [ ] When I delete or rename a conversation under Recents while another conversation's answer is ending, then the deleted one never comes back and the old name never comes back.
+- [ ] When I click **Report a bug**, then the Diagnostics page opens (the web contact page is offered from inside that page, not by the entry).
 - [ ] When a download is in progress, then the bug icon is hidden; navigation stays enabled and the progress widget follows me across screens.
-- [ ] When I navigate to an unknown route, then I am redirected to the Models screen.
-- [ ] When I type in the **conversation search** field in the sidebar, then the history list turns into the conversations whose title or message text matches; text that appears only in a reasoning block finds nothing; clearing the field restores the list.
-- [ ] When I export a conversation (from its history row, or with `/export` or the composer's **+** menu in the conversation), then the save dialog lets me choose where, and the Markdown file holds the messages in order, with compactions marked; errors and the model's reasoning are left out.
+- [ ] When I navigate to an unknown route, then I am redirected to the home page.
+- [ ] *(macOS)* When I press **Ctrl+K** in the message box, then the palette does not open and the text after the cursor is deleted, as in any text field; ⌘K opens it. With a non-Latin keyboard layout (Russian, Greek), ⌘K (Ctrl+K elsewhere) still opens it; holding the keys down opens it once, without blinking.
+- [ ] When the welcome dialog or a confirmation (deleting a conversation, a model) is open and I press ⌘K / Ctrl+K, then the palette does not open, and Escape closes that dialog.
+- [ ] When the palette is open, then **Tab** keeps the focus in its field (nothing behind it can be reached or clicked), and the browser's back (a mouse's back button) or a click on a system notification closes it on the way to the new page.
+- [ ] When I open the palette right after the app started, before the conversations are read, then it says it is reading them (« Lecture de vos conversations… »), never "No conversation yet."
+- [ ] When I search a word written with an accent without the accent (« ecole » for « École »), then it is not found: the search ignores case, not accents.
+- [ ] When I press **⌘K** (macOS) or **Ctrl+K** (Windows, Linux) on any page, or click **Search** in the sidebar, then a **search palette** opens centred over a darkened page, on the windows' translucent green: a field « Rechercher dans vos conversations… » with a search icon, the keyboard in it. With nothing typed it lists my **8 most recent** conversations.
+- [ ] When I type a word in the palette, then after a short pause it lists (at most 20) the conversations whose **title or message text** contains it, most recently active first: the title in bold, below it the passage of the message where the word appears with the word **highlighted in green**, and on the right how long ago (a time today, « hier », « 3 j », then a date). Text that appears only in a reasoning block finds nothing; an ephemeral conversation is never found; "No conversation matches." when nothing does.
+- [ ] When I use **↑** and **↓** in the palette, then the highlighted result moves; **Enter** opens it (the palette closes); **Escape**, a click outside or ⌘K / Ctrl+K again closes it and the focus goes back where it was. The footer says « ↑ ↓ pour naviguer · Entrée pour ouvrir · Échap pour fermer ».
+- [ ] When I export a conversation (from its row under Recents, or with `/export` or the composer's **+** menu in the conversation), then the save dialog lets me choose where, and the Markdown file holds the messages in order, with compactions marked; errors and the model's reasoning are left out.
 
 ## Security — localhost hardening
 
@@ -959,7 +977,7 @@ tool path explicitly — a working chat proves nothing about it.*
 - [ ] When a release is still a **draft**, then my installed build is **not** offered that update.
 - [ ] *(verified at the next real update)* When **Check for updates** is off in Settings and a newer release is published, then no banner appears, nothing is downloaded and quitting installs nothing; turning it back on starts a check at once — the banner appears without a relaunch (and downloads only when **Download updates automatically** is on).
 - [ ] *(verified at the next real update)* When I dismiss the update banner, then it does not come back for that version until the next launch (the periodic check does not re-raise it), and the **Update Erudi** card in Settings still knows the update is there and offers **Download** or **Install now**, whichever applies.
-- [ ] When I do a **fresh install**, then the Welcome dialog shows once, the catalog seeds instantly from the bundled snapshot (then refreshes in the background), and the computer readout renders (even if hardware profiling falls back).
+- [ ] When I do a **fresh install**, then the Welcome dialog shows once over the home page, the Models page's catalog seeds instantly from the bundled snapshot (then refreshes in the background), and the computer readout renders (even if hardware profiling falls back).
 - [ ] When the app quits, then the backend and its inference child processes are stopped (none left orphaned).
 - [ ] *(Windows)* When I pin Erudi to the taskbar and then run a newer installer over it by hand (and again the other edition's installer, CUDA over CPU or the reverse), then the installer shows no installation folder page, the pin stays on the taskbar and still opens Erudi, and the Start menu shortcut was not recreated (its **Date modified** is unchanged).
 - [ ] *(Windows)* When Erudi was installed in a custom folder by an earlier version and I run a newer installer over it, then the update lands in that same folder and nothing is installed under `%LOCALAPPDATA%\Programs\Erudi`.

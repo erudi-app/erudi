@@ -102,17 +102,21 @@ def test_a_bare_file_name_never_covers_a_file_of_that_name_elsewhere():
     assert verdict.action == "ask"
 
 
-def test_auto_asks_when_the_effects_touch_no_path():
-    # A read under an ask rule: nothing in the scope to judge it by.
-    verdict = decide(RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset()), scope=AutoScope())
-    assert verdict.action == "ask"
-
-
 def test_the_shells_calls_are_commands_it_decides_itself():
     from src.agents.permissions import SELF_DECIDING_TOOLS, call_kind
 
     assert "bash" in SELF_DECIDING_TOOLS
     assert call_kind("bash") == "command"
+
+
+def test_auto_runs_a_call_measured_to_touch_no_file():
+    """S9/N6: an empty measurement means "touches no file" and runs; a
+    producer that cannot measure passes no effects (None), which asks."""
+    measured = decide(RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset()), scope=AutoScope())
+    unmeasured = decide(RULE_ASK, MODE_AUTO, effects=None, scope=AutoScope())
+
+    assert (measured.action, measured.by) == ("run", "auto")
+    assert (unmeasured.action, unmeasured.by) == ("ask", "mode")
 
 
 def test_auto_never_overrides_a_refuse_rule_even_on_created_files():

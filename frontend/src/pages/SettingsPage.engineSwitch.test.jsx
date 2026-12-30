@@ -20,10 +20,6 @@ vi.mock("../services/api/client", () => ({
   apiClient: { get: getMock, put: putMock },
 }));
 
-vi.mock("../components/Sidebar", () => ({
-  default: () => <div data-testid="sidebar" />,
-}));
-
 import SettingsPage from "./SettingsPage";
 import { DownloadModalContext } from "../contexts/DownloadModalContext";
 import i18n from "../i18n";

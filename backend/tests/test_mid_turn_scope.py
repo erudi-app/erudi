@@ -128,6 +128,10 @@ STRUCTURAL = {
     # slipped into its answer alike: the latest that tells says which language
     # to answer in, and an earlier request for the answers' language lasts.
     ("tools.py", "turn_question"),
+    # A paused step (#902) is an AI message whose calls have no results: a
+    # user message after it, slipped or not, means the step is no longer the
+    # thread's open one (messages slip in after a step's results only).
+    ("runner.py", "ahas_open_step"),
 }
 
 _HUMAN = re.compile(r"""(==|!=)\s*["']human["']|["']human["']\s*(==|!=)""")

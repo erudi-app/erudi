@@ -108,10 +108,26 @@ _BY_KEY = {entry.key: entry for entry in PERMISSION_TOOLS}
 _BY_TOOL = {tool: entry for entry in PERMISSION_TOOLS for tool in entry.tools}
 
 
+# How long a recorded identifier may be (``tool_approvals``: the thread's
+# message id, the call id and the tool name are ``String(128)``).
+RECORDED_ID_LENGTH = 128
+
+
+def recorded_id(value: Any) -> str:
+    """An identifier as ``tool_approvals`` stores it and is looked up by:
+    the model's own string, cut at ``RECORDED_ID_LENGTH``. A model writes
+    the call ids and the names, so nothing bounds them before this."""
+    return str(value or "")[:RECORDED_ID_LENGTH]
+
+
 def tool_key_of(tool_name: str) -> str:
     """The rule key a tool is decided under: its entry's, else its own name
-    (lowercased, so it stays a valid key). The shell has no single key: its
-    calls carry the key their effects fall under."""
+    (lowercased and cut at 64 characters, so two long names can share a key;
+    an exact name match takes the entry's key, so a later MCP tool named like
+    a built-in one inherits its rule until the reserved names of the MCP
+    work separate them). Only a tool the turn offers is ever decided: a name
+    the model invented gets no key, no card and no rule (B1). The shell has
+    no single key: its calls carry the key their effects fall under."""
     entry = _BY_TOOL.get(tool_name)
     if entry is not None:
         return entry.key
@@ -136,6 +152,21 @@ def refused_tool_names(tool_names: Iterable[str], global_rules: Mapping[str, str
         for name in tool_names
         if effective_rule(tool_key_of(name), {}, global_rules) == RULE_REFUSE
     )
+
+
+# The rule key of the knowledge base: its search tool, and the systematic
+# retrieval a model without verified tool calls gets instead.
+KNOWLEDGE_BASE_KEY = "knowledge_base"
+
+
+def kb_retrieval_refused(
+    conversation_rules: Mapping[str, str], global_rules: Mapping[str, str]
+) -> bool:
+    """Whether a Refuse rule stops the systematic retrieval of the knowledge
+    base (the path with no tool call: the excerpts are read before the model
+    runs). Allow and Ask keep it: attaching the knowledge base is the user's
+    consent, and there is no call to ask about."""
+    return effective_rule(KNOWLEDGE_BASE_KEY, conversation_rules, global_rules) == RULE_REFUSE
 
 
 def default_rule(tool_key: str) -> str:
@@ -190,7 +221,13 @@ VERDICT_REFUSE = "refuse"
 class FileEffects:
     """What a call does to files, as measured before it is applied (the
     shell fills it; no tool of today has any). Paths are compared as given,
-    so the producer hands them in one normal form."""
+    so the producer hands them in one normal form.
+
+    An empty set means the measurement saw the call touch no file, and Auto
+    runs it. A producer that cannot measure a call, or whose call has
+    effects the measurement does not see (the network, a process it
+    starts), passes ``effects=None`` instead, never an empty set: the call
+    is then asked as in Ask mode."""
 
     paths: frozenset
 
@@ -250,7 +287,9 @@ def decide(
         return Verdict(VERDICT_RUN, "rule")
     if mode == MODE_NEVER_ASK:
         return Verdict(VERDICT_RUN, "never_ask")
-    if mode == MODE_AUTO and effects is not None and effects.paths:
+    if mode == MODE_AUTO and effects is not None:
+        # An empty measurement touches no file and runs; a producer that
+        # cannot measure passes None, which asks.
         scope = scope or AutoScope()
         if all(in_auto_scope(path, scope) for path in effects.paths):
             return Verdict(VERDICT_RUN, "auto")
@@ -270,19 +309,22 @@ class PermissionSettings:
 @dataclass(frozen=True)
 class StepRow:
     """A recorded call of a step that asked: its card, its call id, its
-    status and the user's reason for a refusal."""
+    status, the user's reason for a refusal and who decided it (``rule``,
+    ``user``, or the gesture that settled the card)."""
 
     approval_id: str
     tool_call_id: str
     status: str
     reason: Optional[str] = None
+    decided_by: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class RecordedCall:
     """A call of a step that asked, as it is recorded: ``pending`` for an
     asked call, ``approved`` or ``refused`` (``decided_by`` ``rule``) for
-    the others."""
+    the others; ``position`` is its place among the step's recorded calls
+    (what a card lists them by)."""
 
     tool_call_id: str
     tool_name: str
@@ -290,6 +332,7 @@ class RecordedCall:
     args: dict
     status: str
     decided_by: Optional[str]
+    position: int = 0
     # A shell command's measured effects (``ToolApproval.effects``).
     effects: Optional[dict] = None
 

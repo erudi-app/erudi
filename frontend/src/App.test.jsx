@@ -5,12 +5,14 @@ import { render, screen, act, cleanup, waitFor } from "@testing-library/react";
 
 // Stub the heavy pages/contexts so App's readiness logic renders in isolation.
 vi.mock("./pages/LandingPage", () => ({ default: () => <div>MODELS_PAGE</div> }));
-vi.mock("./pages/ChatPage", () => ({ default: () => <div>CHAT</div> }));
+vi.mock("./pages/ChatPage", () => ({ default: () => <div>HOME_PAGE</div> }));
 vi.mock("./pages/ConversationPage", () => ({ default: () => <div>CONV</div> }));
 vi.mock("./pages/ArenaPage", () => ({ default: () => <div>ARENA</div> }));
 vi.mock("./pages/KnowledgeBasePage", () => ({ default: () => <div>KB</div> }));
 vi.mock("./pages/SettingsPage", () => ({ default: () => <div>SETTINGS</div> }));
 vi.mock("./components/UpdateBanner", () => ({ default: () => null }));
+// The sidebar of every page has its own tests (components/Sidebar.test.jsx).
+vi.mock("./components/Sidebar", () => ({ default: () => <nav data-testid="sidebar" /> }));
 vi.mock("./contexts/DownloadModalContext", () => ({
   DownloadModalProvider: ({ children }) => <>{children}</>,
   // Read by the engine dialog's switch (no download in these tests).
@@ -60,6 +62,28 @@ afterEach(() => {
   syncLanguageMock.mockReset();
 });
 
+describe("App routes", () => {
+  afterEach(() => {
+    window.location.hash = "";
+  });
+
+  // The app opens on the home page (a new conversation), and every route it
+  // does not know leads there too.
+  it.each([["#/"], ["#/erudi"], ["#/erudi/nowhere"], ["#/erudi/models"]])(
+    "%s shows the page its route names, else the home page",
+    async (hash) => {
+      window.location.hash = hash;
+      render(<App />);
+      await act(async () => {
+        emit({ event: "ready", port: 8766 });
+      });
+      const expected = hash === "#/erudi/models" ? "MODELS_PAGE" : "HOME_PAGE";
+      expect(await screen.findByText(expected)).toBeTruthy();
+      if (expected === "HOME_PAGE") expect(window.location.hash).toBe("#/erudi/chat");
+    }
+  );
+});
+
 describe("App readiness", () => {
   it("reconciles the language (#385) and hands the System notifications switch to main once ready", async () => {
     render(<App />);
@@ -93,7 +117,7 @@ describe("App readiness", () => {
     await act(async () => {
       emit({ event: "backend_ready", port: 8766 });
     });
-    await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("HOME_PAGE")).toBeTruthy());
   });
 
   it("says the previous session is closing while main waits, and drops it once the new backend starts", async () => {
@@ -148,12 +172,12 @@ describe("App queue settle", () => {
     });
     expect(settleMock).toHaveBeenCalledTimes(1);
     // The loader stays until the settle answers.
-    expect(screen.queryByText("MODELS_PAGE")).toBeNull();
+    expect(screen.queryByText("HOME_PAGE")).toBeNull();
     expect(screen.getByText(/AI with you, for you/i)).toBeTruthy();
     await act(async () => {
       answer();
     });
-    await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("HOME_PAGE")).toBeTruthy());
   });
 
   it("holds the queue as soon as main says it stops the backend (quit, Clear All Data)", async () => {
@@ -168,7 +192,7 @@ describe("App queue settle", () => {
       emit({ event: "backend_stopping" });
     });
     expect(isQueueHeldForBackendRestart()).toBe(true);
-    expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
+    expect(screen.getByText("HOME_PAGE")).toBeTruthy();
   });
 
   it("records that stop, so the requests it fails are no errors", async () => {
@@ -201,7 +225,7 @@ describe("App queue settle", () => {
     await act(async () => {
       emit({ event: "ready", port: 8766 });
     });
-    await screen.findByText("MODELS_PAGE");
+    await screen.findByText("HOME_PAGE");
     await act(async () => {
       emit({ event: "startup_error", code: "CRASH_BEFORE_READY" });
     });
@@ -210,7 +234,7 @@ describe("App queue settle", () => {
     });
     // The queue this page holds is its own: the app shows at once (and the
     // module never posts a second settle, queueSettle.test.js).
-    await screen.findByText("MODELS_PAGE");
+    await screen.findByText("HOME_PAGE");
   });
 });
 
@@ -235,14 +259,14 @@ describe("App engine notice", () => {
     expect(screen.queryByText(/driver is too old/i)).toBeNull();
     expect(screen.queryByText(/Backend failed/i)).toBeNull();
     // A notice carries no port and never makes the app think it is ready.
-    expect(screen.queryByText("MODELS_PAGE")).toBeNull();
+    expect(screen.queryByText("HOME_PAGE")).toBeNull();
 
     await act(async () => {
       emit({ event: "ready", port: 8766 });
     });
     await waitFor(() => expect(screen.getByText(/driver is too old/i)).toBeTruthy());
     // Over the real UI, not instead of it.
-    expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
+    expect(screen.getByText("HOME_PAGE")).toBeTruthy();
   });
 
   it("closes on Not now without persisting anything", async () => {
@@ -290,7 +314,7 @@ describe("App update notice (#572)", () => {
     });
 
     expect(await screen.findByRole("dialog", { name: "Updated to 1.1.4" })).toBeTruthy();
-    expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
+    expect(screen.getByText("HOME_PAGE")).toBeTruthy();
     expect(window.updaterAPI.markVersionSeen).not.toHaveBeenCalled();
 
     await act(async () => {

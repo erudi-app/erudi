@@ -56,7 +56,7 @@ class DbPermissionStore:
     async def step_rows(self, conversation_id: int, message_id: str) -> list:
         def work(repo: PermissionRepository) -> list:
             return [
-                StepRow(row.approval_id, row.tool_call_id, row.status, row.reason)
+                StepRow(row.approval_id, row.tool_call_id, row.status, row.reason, row.decided_by)
                 for row in repo.approvals_of_message(conversation_id, message_id)
             ]
 

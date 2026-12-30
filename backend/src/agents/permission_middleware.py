@@ -12,16 +12,24 @@ before it runs (``src.agents.permissions.decide``), in two places:
   finds the rows of the step and takes each call's fate from its row (the
   card's route flips them before it resumes), and calls ``interrupt()`` again
   only while a row is still ``pending``. A row that says ``approved`` runs
-  its call, any other status refuses it, and a call without a row is refused
-  (fail closed).
+  its call unless a Refuse rule now covers it (the rules are read again),
+  any other status refuses it, and a call of an offered tool without a row
+  is refused (fail closed).
+* Only the calls of the tools the turn offers (``offered``) are decided: a
+  call to any other name gets no row and no card, and goes to the tools
+  node's unknown-tool error.
 * ``awrap_tool_call`` (around each call the tools node runs): a refused call
   never reaches its tool; it gets an error result in the tools node, so the
   results keep the order of the calls.
 
 A tool that decides its own calls (``SELF_DECIDING_TOOLS``: the shell, whose
-effects exist only once its command ran on a mirror) is left out of both:
-it gets no row here and always reaches its tool, which records its own row
-and pauses on its own card (``src.shell.tool``), in the tools node.
+effects exist only once its command ran on a mirror) is left out of both
+when the turn offers it: it gets no row here and reaches its tool, which
+records its own row and pauses on its own card (``src.shell.tool``), in the
+tools node, reading the rules again when it resumes. Its call is decided
+here only when its id is shared with another offered call of the step: all
+the calls under that id are refused, since the shell may ask and a card
+could show only one of them.
 
 The step also counts the turn's tool steps from the thread state (the
 tool-calling AI messages after the last answer), which a resume keeps while
@@ -29,14 +37,16 @@ LangGraph's recursion budget starts again with every run: past
 ``max_hops`` it raises ``ToolHopLimitException``, which the runner ends like
 its recursion limit.
 
-The middleware only exists on a checkpointed conversation turn (it takes the
-conversation's id, which the Arena never has), and it refuses to run without
-a checkpointer: ``interrupt()`` without one ends the graph silently, with no
-answer.
+The middleware takes the conversation's id (the Arena never builds it). A
+pausing step (``pausable``, a checkpointed turn) refuses to run without a
+checkpointer: ``interrupt()`` without one ends the graph silently, with no
+answer. A turn that cannot pause builds it with ``pausable=False``: what
+would ask is refused, never run.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 
@@ -44,6 +54,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
 
 from src.agents.permissions import (
+    RULE_REFUSE,
     SELF_DECIDING_TOOLS,
     PermissionSettings,
     RecordedCall,
@@ -55,6 +66,7 @@ from src.agents.permissions import (
     decide,
     effective_rule,
     explanation,
+    recorded_id,
     tool_key_of,
 )
 from src.core.logging import logger
@@ -66,6 +78,10 @@ REFUSED_BY_USER = "Refused by the user."
 REFUSED_BY_USER_WITH_REASON = "Refused by the user: {reason}"
 REFUSED_BY_RULE = "Refused: the user's permission settings do not allow this tool."
 NOT_AUTHORIZED = "Refused: this tool call was not authorized."
+REFUSED_SHARED_ID = (
+    "Refused: several tool calls of this step share one id; "
+    "call each tool with an id of its own."
+)
 
 # The ``permission`` a ``tool_call`` event carries for a call that ran or
 # was refused without a card (the screens show a discreet line for it).
@@ -102,6 +118,9 @@ class CallVerdict:
     action: str
     permission: Optional[str] = None
     refusal: Optional[str] = None
+    # A call of a tool the turn does not offer: the tools node's
+    # unknown-tool error answers it.
+    unknown: bool = False
 
 
 def open_tool_steps(messages: list) -> int:
@@ -143,18 +162,26 @@ class _PermissionMiddleware(AgentMiddleware):
         *,
         max_hops: int,
         verdicts: Optional[dict] = None,
+        offered: Optional[frozenset] = None,
+        pausable: bool = True,
     ):
         super().__init__()
         self.conversation_id = conversation_id
         self.store = store
         self.max_hops = max_hops
         self.verdicts: dict = verdicts if verdicts is not None else {}
+        # The names of the tools the turn offers (None: every name counts as
+        # offered); a call of any other name is no permission matter.
+        self.offered = offered
+        # Whether the turn can pause on a card (a checkpointed turn); a turn
+        # that cannot refuses what would ask (fail closed).
+        self.pausable = pausable
 
     def after_model(self, state, runtime):
         raise NotImplementedError("The permission step runs on async turns only")
 
     async def aafter_model(self, state, runtime):
-        if not _checkpointed():
+        if self.pausable and not _checkpointed():
             raise RuntimeError("PermissionMiddleware needs a checkpointed (conversation) turn")
         messages = list((state or {}).get("messages") or [])
         if not messages:
@@ -166,36 +193,88 @@ class _PermissionMiddleware(AgentMiddleware):
         hops = open_tool_steps(messages)
         if hops > self.max_hops:
             raise ToolHopLimitException(hops, self.max_hops)
-        message_id = str(getattr(last, "id", "") or "")
+        message_id = recorded_id(getattr(last, "id", ""))
         rows = await self.store.step_rows(self.conversation_id, message_id)
         if rows:
             await self._from_rows(calls, rows, message_id)
             return None
         settings = await self.store.settings(self.conversation_id)
-        asked = []
-        recorded = []
+        # Each call's verdict, by the id its row is recorded under (the step's
+        # unique key). Calls under one id that all run, or that a rule
+        # refuses, share one row and the stricter fate; when any of them
+        # would ask, a card could show only one, so all are refused
+        # (``_shared_and_asked``): no call ever runs that the card did not
+        # show.
+        chosen: dict = {}
+        fates: dict = {}
+        actions: dict = {}
+        shell_shared = self._shell_shared(calls)
         for call in calls:
             name = call.get("name") or ""
-            if name in SELF_DECIDING_TOOLS:
-                continue
-            key = tool_key_of(name)
-            rule = effective_rule(key, settings.conversation_rules, settings.global_rules)
-            verdict = decide(rule, settings.mode)
             call_id = call.get("id") or ""
+            if not self._offered(name):
+                # A tool the turn does not offer (a name the model invented)
+                # is no permission matter: no row, no card, no rule; the
+                # agent's unknown-tool error answers it (B1).
+                self.verdicts[call_id] = CallVerdict(VERDICT_RUN, unknown=True)
+                continue
+            if recorded_id(call_id) in shell_shared:
+                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
+                continue
+            if name in SELF_DECIDING_TOOLS:
+                # The shell decides it from the command's measured effects.
+                self.verdicts.pop(call_id, None)
+                continue
+            rule = effective_rule(
+                tool_key_of(name), settings.conversation_rules, settings.global_rules
+            )
+            verdict = decide(rule, settings.mode)
+            if verdict.action == VERDICT_ASK and not self.pausable:
+                # No checkpointer, no card: what would ask is refused (S7).
+                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
+                continue
+            row_id = recorded_id(call_id)
+            if (
+                row_id not in chosen
+                or _STRICTNESS[verdict.action] > _STRICTNESS[chosen[row_id][1].action]
+            ):
+                chosen[row_id] = (call, verdict)
+            fates.setdefault(row_id, []).append(call_id)
+            actions.setdefault(row_id, []).append(verdict.action)
+        asked = []
+        recorded = []
+        for row_id, (call, verdict) in chosen.items():
+            name = call.get("name") or ""
+            if len(fates[row_id]) > 1 and VERDICT_ASK in actions[row_id]:
+                for call_id in fates[row_id]:
+                    self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
+                continue
             if verdict.action == VERDICT_ASK:
                 asked.append(call)
-                status, by = APPROVAL_PENDING, None
+                status, by, fate = APPROVAL_PENDING, None, None
             elif verdict.action == VERDICT_REFUSE:
-                self.verdicts[call_id] = CallVerdict(
-                    VERDICT_REFUSE, PERMISSION_REFUSED_BY_RULE, REFUSED_BY_RULE
-                )
                 status, by = APPROVAL_REFUSED, "rule"
+                fate = CallVerdict(VERDICT_REFUSE, PERMISSION_REFUSED_BY_RULE, REFUSED_BY_RULE)
             else:
-                permission = verdict.by if verdict.by in ("never_ask", "auto") else None
-                self.verdicts[call_id] = CallVerdict(VERDICT_RUN, permission)
                 status, by = APPROVAL_APPROVED, "rule"
+                permission = verdict.by if verdict.by in ("never_ask", "auto") else None
+                fate = CallVerdict(VERDICT_RUN, permission)
+            for call_id in fates[row_id]:
+                if fate is not None:
+                    self.verdicts[call_id] = fate
+                else:
+                    # Asked: decided once the card is answered (from the rows).
+                    self.verdicts.pop(call_id, None)
             recorded.append(
-                RecordedCall(call_id, name, key, dict(call.get("args") or {}), status, by)
+                RecordedCall(
+                    row_id,
+                    recorded_id(name),
+                    tool_key_of(name),
+                    dict(call.get("args") or {}),
+                    status,
+                    by,
+                    position=len(recorded),
+                )
             )
         if not asked:
             return None
@@ -212,29 +291,85 @@ class _PermissionMiddleware(AgentMiddleware):
             self.verdicts[call.get("id") or ""] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
         return None
 
+    def _offered(self, name: str) -> bool:
+        return self.offered is None or name in self.offered
+
+    def _shell_shared(self, calls: list) -> set:
+        """The recorded ids an offered shell call shares with another offered
+        call of the step: every call under such an id is refused."""
+        offered = [c for c in calls if self._offered(c.get("name") or "")]
+        counts = Counter(recorded_id(c.get("id")) for c in offered)
+        return {
+            recorded_id(c.get("id"))
+            for c in offered
+            if (c.get("name") or "") in SELF_DECIDING_TOOLS and counts[recorded_id(c.get("id"))] > 1
+        }
+
     async def _from_rows(self, calls: list, rows: list, message_id: str) -> None:
         by_call = {row.tool_call_id: row for row in rows}
+        # The ids several offered calls share: never recorded when one of
+        # them asked (see ``aafter_model``), so their calls are refused here.
+        shared = Counter(
+            recorded_id(c.get("id")) for c in calls if self._offered(c.get("name") or "")
+        )
+
+        def row_of(call):
+            return by_call.get(recorded_id(call.get("id")))
+
+        shell_shared = self._shell_shared(calls)
+
+        def decides_itself(call):
+            return (call.get("name") or "") in SELF_DECIDING_TOOLS and self._offered(
+                call.get("name") or ""
+            )
+
         pending = [
             c
             for c in calls
-            if (c.get("name") or "") not in SELF_DECIDING_TOOLS
-            and (by_call.get(c.get("id") or "") or _NO_ROW).status == APPROVAL_PENDING
+            if not decides_itself(c) and (row_of(c) or _NO_ROW).status == APPROVAL_PENDING
         ]
+        settings = await self.store.settings(self.conversation_id)
         if pending:
-            approval_id = by_call[pending[0].get("id") or ""].approval_id
-            settings = await self.store.settings(self.conversation_id)
+            approval_id = row_of(pending[0]).approval_id
             self._interrupt(approval_id, settings.mode, pending)
             # Resumed while still pending (never, the route flips first):
-            # read the rows again, a pending one refuses below.
+            # read the rows and the rules again, a pending row refuses below.
             rows = await self.store.step_rows(self.conversation_id, message_id)
             by_call = {row.tool_call_id: row for row in rows}
+            settings = await self.store.settings(self.conversation_id)
         for call in calls:
             call_id = call.get("id") or ""
-            if (call.get("name") or "") in SELF_DECIDING_TOOLS:
+            if recorded_id(call_id) in shell_shared:
+                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
                 continue
-            row = by_call.get(call_id)
+            if decides_itself(call):
+                self.verdicts.pop(call_id, None)
+                continue
+            row = row_of(call)
             if row is None:
-                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
+                # No row: a name the turn does not offer goes to the agent's
+                # unknown-tool error; an offered call nobody decided is
+                # refused (fail closed).
+                if not self._offered(call.get("name") or ""):
+                    self.verdicts[call_id] = CallVerdict(VERDICT_RUN, unknown=True)
+                elif shared[recorded_id(call_id)] > 1:
+                    self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
+                else:
+                    self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
+                continue
+            rule = effective_rule(
+                tool_key_of(call.get("name") or ""),
+                settings.conversation_rules,
+                settings.global_rules,
+            )
+            refused_by_rule = row.decided_by == "rule" and row.status != APPROVAL_APPROVED
+            if refused_by_rule or (row.status == APPROVAL_APPROVED and rule == RULE_REFUSE):
+                # A Refuse rule refuses in every mode, also one set while
+                # the card waited: it wins over a call a rule let run at the
+                # pause and over the user's Allow once (S4).
+                self.verdicts[call_id] = CallVerdict(
+                    VERDICT_REFUSE, PERMISSION_REFUSED_BY_RULE, REFUSED_BY_RULE
+                )
             elif row.status == APPROVAL_APPROVED:
                 self.verdicts[call_id] = CallVerdict(VERDICT_RUN)
             else:
@@ -265,10 +400,20 @@ class _PermissionMiddleware(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
-        if (call.get("name") or "") in SELF_DECIDING_TOOLS:
-            return await handler(request)
         verdict = self.verdicts.get(call.get("id") or "")
-        if verdict is not None and verdict.action == VERDICT_RUN:
+        name = call.get("name") or ""
+        if name in SELF_DECIDING_TOOLS and self._offered(name) and verdict is None:
+            # The shell decides its own call (also on a resume of its own
+            # card, which runs the tools node without this step).
+            return await handler(request)
+        if verdict is not None and verdict.unknown:
+            # A name the turn does not offer: the tools node answers with its
+            # unknown-tool error. Should the name resolve to a tool after all,
+            # it is refused (fail closed).
+            if request.tool is None:
+                return await handler(request)
+            verdict = None
+        elif verdict is not None and verdict.action == VERDICT_RUN:
             return await handler(request)
         refusal = verdict.refusal if verdict is not None else NOT_AUTHORIZED
         return ToolMessage(
@@ -280,3 +425,6 @@ class _PermissionMiddleware(AgentMiddleware):
 
 
 _NO_ROW = StepRow(approval_id="", tool_call_id="", status="")
+
+# How strict a verdict is, for two calls recorded under one id.
+_STRICTNESS = {VERDICT_RUN: 0, VERDICT_ASK: 1, VERDICT_REFUSE: 2}

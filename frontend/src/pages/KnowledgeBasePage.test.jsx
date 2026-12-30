@@ -37,8 +37,6 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => navigateMock,
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-
 // Probe stubs: expose the props the page wires into its children so the tests
 // can both observe state (selected model, model list size) and drive callbacks
 // (model pick, file drop, gate actions) without the heavy real components.

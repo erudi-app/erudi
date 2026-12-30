@@ -632,6 +632,9 @@ class TestLifespanStopsDownloadsFirst:
         # The ephemeral sweeps (#428) need a database; not under test here.
         monkeypatch.setattr(api, "sweep_at_start", _no_sweep)
         monkeypatch.setattr(api, "purge_at_shutdown", _no_sweep)
+        # The approval cards left waiting (#902) are closed from the
+        # database; not under test here.
+        monkeypatch.setattr(api, "close_interrupted_at_start", _no_sweep)
 
         async def _fake_populate():
             return {}

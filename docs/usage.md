@@ -145,7 +145,8 @@ cd frontend
 npm start
 ```
 
-The Electron window opens on its own. In development the frontend expects the backend to
+The Electron window opens on its own, on the home page (a new conversation; with no model
+installed, the welcome dialog over it). In development the frontend expects the backend to
 be running already, and takes the backend's session token from its own environment: export
 the same `ERUDI_SESSION_TOKEN` in both terminals (a development run without it logs a
 warning, and the backend refuses its requests).

@@ -5,16 +5,14 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 
 // Explore-panel behavior of LandingPage beyond the delete/download suites:
 // the remote catalog feeds the recommended rail (certified picks deduped
-// against flagships) and the collapsed community section; the welcome modal
-// is gated by the hardware evaluation; startup fetch failures degrade
-// gracefully; refresh/rebind/delete failures surface in the message modals;
+// against flagships) and the collapsed community section; startup fetch
+// failures degrade gracefully; refresh/rebind/delete failures surface in the message modals;
 // and the card actions navigate.
 
-const { tracedFetchMock, navigateMock, ctx, sectionReloadSpy } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, ctx } = vi.hoisted(() => ({
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   ctx: { open: vi.fn(), completionCount: 0 },
-  sectionReloadSpy: vi.fn(),
 }));
 
 vi.mock("../contexts/DownloadModalContext", () => ({
@@ -29,29 +27,10 @@ vi.mock("../services/api/client", () => ({
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => navigateMock }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ConnectionStatus", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
 vi.mock("../components/HuggingFaceSearchPanel", () => ({ default: () => null }));
 vi.mock("../components/CategorySections", () => ({ default: () => null }));
 vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
-vi.mock("../assets/images/logos/logoerudifinal.png", () => ({ default: "logo.png" }));
-
-// The sidebar section exposes the imperative reload handle the page drives
-// after downloads/deletes, plus the onLocalModelRefresh callback.
-vi.mock("../components/ModelCollapsibleSection", async () => {
-  const { forwardRef, useImperativeHandle } = await import("react");
-  const Section = forwardRef(({ onLocalModelRefresh }, ref) => {
-    useImperativeHandle(ref, () => ({ reloadLocalModels: sectionReloadSpy }));
-    return <button onClick={() => onLocalModelRefresh()}>section-refresh</button>;
-  });
-  Section.displayName = "ModelCollapsibleSectionMock";
-  return { default: Section };
-});
-
-vi.mock("../components/ExploreIndex", () => ({
-  default: ({ onJump }) => <button onClick={() => onJump("explore-search")}>jump-search</button>,
-}));
 
 vi.mock("../components/ExploreModelCard", () => ({
   default: ({ model, onDownload, onInfo }) => (
@@ -82,15 +61,6 @@ vi.mock("../components/modals/MessageModal", () => ({
         <button onClick={onClose}>{`close-${type}`}</button>
       </div>
     ) : null,
-}));
-
-vi.mock("../components/modals/WelcomeModal", () => ({
-  default: ({ isOpen, onClose }) =>
-    isOpen ? <button onClick={onClose}>close-welcome</button> : null,
-}));
-
-vi.mock("../components/LoadingPopup", () => ({
-  default: ({ show, onClose }) => (show ? <button onClick={onClose}>close-loading</button> : null),
 }));
 
 vi.mock("../components/modals/DeleteModelModal", () => ({
@@ -196,12 +166,10 @@ beforeEach(() => {
   ctx.open = vi.fn();
   ctx.completionCount = 0;
   navigateMock.mockReset();
-  sectionReloadSpy.mockReset();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(defaultFetch);
   apiClient.get.mockReset();
   apiClient.get.mockImplementation(async (path) => {
-    if (path === "/startup/welcome-popup") return { has_already_displayed: true };
     if (path === "/hardware/app_startup") return hardware;
     return {};
   });
@@ -260,51 +228,10 @@ describe("LandingPage explore catalog (#122)", () => {
     expect(await screen.findByText("info-modal:Qwen2.5 7B Instruct")).toBeTruthy();
     expect(screen.getByText("info-installed:false")).toBeTruthy();
   });
-
-  it("jumps to a section through the explore index", async () => {
-    const scrollSpy = vi.fn();
-    Element.prototype.scrollIntoView = scrollSpy;
-    render(<LandingPage />);
-
-    fireEvent.click(await screen.findByText("jump-search"));
-
-    expect(scrollSpy).toHaveBeenCalledWith({ behavior: "smooth", block: "start" });
-    delete Element.prototype.scrollIntoView;
-  });
 });
 
-describe("LandingPage welcome gate", () => {
-  it("shows the welcome modal, gates closing on the running evaluation, then closes", async () => {
-    let resolveHardware;
-    apiClient.get.mockImplementation((path) => {
-      if (path === "/startup/welcome-popup")
-        return Promise.resolve({ has_already_displayed: false });
-      if (path === "/hardware/app_startup")
-        return new Promise((resolve) => (resolveHardware = resolve));
-      return Promise.resolve({});
-    });
-    render(<LandingPage />);
-
-    // Closing while the evaluation still runs opens the loading popup instead.
-    fireEvent.click(await screen.findByText("close-welcome"));
-    fireEvent.click(await screen.findByText("close-loading"));
-    expect(screen.getByText("close-welcome")).toBeTruthy();
-
-    // Once the evaluation lands, the welcome modal closes for real.
-    resolveHardware(hardware);
-    await waitFor(() => {
-      fireEvent.click(screen.getByText("close-welcome"));
-      expect(screen.queryByText("close-welcome")).toBeNull();
-    });
-
-    // The sidebar logo reopens it on demand.
-    const logo = screen.getByAltText("Erudi");
-    fireEvent.error(logo); // broken-image handler only logs
-    fireEvent.click(logo);
-    expect(await screen.findByText("close-welcome")).toBeTruthy();
-  });
-
-  it("survives welcome/hardware/machine-detail fetch failures", async () => {
+describe("LandingPage startup reads", () => {
+  it("survives hardware and machine-detail fetch failures", async () => {
     apiClient.get.mockImplementation(async () => {
       throw new Error("backend down");
     });
@@ -345,34 +272,22 @@ describe("LandingPage installed list refresh", () => {
     expect(await screen.findByText(/Error: Failed to fetch local models/)).toBeTruthy();
   });
 
-  it("reloads the main list when the sidebar section asks for a refresh", async () => {
-    render(<LandingPage />);
-    await screen.findByText("section-refresh");
-    const before = localCalls().length;
-
-    fireEvent.click(screen.getByText("section-refresh"));
-
-    await waitFor(() => expect(localCalls().length).toBe(before + 1));
-  });
-
-  it("reloads both lists when a download completes anywhere, and not before (#205)", async () => {
+  it("reloads the installed list when a download completes anywhere, and not before (#205)", async () => {
     const { rerender } = render(<LandingPage />);
 
     // Mount fetches the local list once; the completion effect stays inert
     // while completionCount is 0.
     await waitFor(() => expect(localCalls().length).toBeGreaterThan(0));
     expect(localCalls()).toHaveLength(1);
-    expect(sectionReloadSpy).not.toHaveBeenCalled();
 
     // A download somewhere completes -> the context bumps completionCount.
     ctx.completionCount = 1;
     rerender(<LandingPage />);
 
-    await waitFor(() => expect(sectionReloadSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(localCalls()).toHaveLength(2));
   });
 
-  it("reloads both lists after a download started from a card completes", async () => {
+  it("reloads the installed list after a download started from a card completes", async () => {
     render(<LandingPage />);
     fireEvent.click(await screen.findByText("dl:Qwen2.5 7B Instruct"));
 
@@ -384,7 +299,6 @@ describe("LandingPage installed list refresh", () => {
     freezeTimers();
     const completed = callbacks.onComplete();
     await completed;
-    expect(sectionReloadSpy).toHaveBeenCalledTimes(1);
     expect(localCalls().length).toBe(before + 1);
   });
 
@@ -421,7 +335,7 @@ describe("LandingPage local card actions", () => {
     await screen.findByText("base-model");
 
     expect(screen.getByText("Size: Unknown")).toBeTruthy();
-    fireEvent.click(screen.getByTitle("Knowledge Base"));
+    fireEvent.click(screen.getByTitle("Knowledge bases"));
     expect(navigateMock).toHaveBeenCalledWith("/erudi/attach_knowledge_base?model=base-model");
     fireEvent.click(screen.getByTitle("Chat"));
     expect(navigateMock).toHaveBeenCalledWith("/erudi/chat?model=base-model");
@@ -443,7 +357,7 @@ describe("LandingPage local card actions", () => {
     );
     fireEvent.click(screen.getByText("close-success"));
     expect(screen.queryByText(/Success:/)).toBeNull();
-    await vi.waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled());
+    await vi.waitFor(() => expect(localCalls().length).toBeGreaterThan(1));
   });
 
   it("surfaces a failed delete in the error modal", async () => {
@@ -497,7 +411,7 @@ describe("LandingPage assistant re-bind (#225)", () => {
     fireEvent.click(target);
   };
 
-  it("POSTs the new base id, shows the success modal and reloads the sidebar", async () => {
+  it("POSTs the new base id, shows the success modal and reloads the installed list", async () => {
     await openPickerAndChoose({ beforeChoosing: freezeTimers });
 
     await vi.waitFor(() =>
@@ -510,7 +424,7 @@ describe("LandingPage assistant re-bind (#225)", () => {
     );
     expect(rebindCall[1].method).toBe("POST");
     expect(JSON.parse(rebindCall[1].body)).toEqual({ new_base_llm_id: 5 });
-    await vi.waitFor(() => expect(sectionReloadSpy).toHaveBeenCalled());
+    await vi.waitFor(() => expect(localCalls().length).toBeGreaterThan(1));
   });
 
   it("surfaces a failed re-bind in the error modal", async () => {

@@ -18,6 +18,8 @@ Relationships:
     - conversation: many-to-one with Conversation, server-side CASCADE.
     - assistant message: many-to-one with Message, SET NULL (the paused
       answer row the resumed answer continues).
+    - user message: many-to-one with Message, SET NULL (the question of the
+      paused turn, which the resumed turn answers).
 """
 
 from sqlalchemy import JSON, Column, DateTime, ForeignKey, Index, Integer, String, Text
@@ -49,8 +51,12 @@ class ToolApproval(Base):
         conversation_id: Foreign key to Conversation (CASCADE).
         assistant_message_id: The answer row of the paused turn, set once it
             is written (SET NULL).
+        user_message_id: The question of the paused turn, set with the
+            answer row (SET NULL).
         message_id: The id of the thread's AI message that holds the call.
         tool_call_id: The call's id in that message.
+        position: The call's place among the step's recorded calls (what a
+            card lists them by).
         tool_name: The tool called.
         tool_key: Its rule key.
         args: The call's arguments, as the model wrote them.
@@ -77,6 +83,8 @@ class ToolApproval(Base):
         ),
         Index("ix_tool_approvals_conversation_id_status", "conversation_id", "status"),
         Index("ix_tool_approvals_approval_id", "approval_id"),
+        Index("ix_tool_approvals_assistant_message_id", "assistant_message_id"),
+        Index("ix_tool_approvals_user_message_id", "user_message_id"),
     )
 
     id = Column(String(36), primary_key=True)
@@ -87,8 +95,10 @@ class ToolApproval(Base):
     assistant_message_id = Column(
         Integer, ForeignKey("messages.id", ondelete="SET NULL"), nullable=True
     )
+    user_message_id = Column(Integer, ForeignKey("messages.id", ondelete="SET NULL"), nullable=True)
     message_id = Column(String(128), nullable=False)
     tool_call_id = Column(String(128), nullable=False)
+    position = Column(Integer, nullable=False, server_default="0")
     tool_name = Column(String(128), nullable=False)
     tool_key = Column(String(64), nullable=False)
     args = Column(JSON, nullable=True)

@@ -2,11 +2,11 @@
   "modes": {
     "ask": {
       "label": "Preguntar",
-      "description": "Se aplican las reglas de abajo; lo que no cubren pide tu aprobación."
+      "description": "Se aplican las reglas de abajo; lo que está en «Preguntar» espera tu aprobación."
     },
     "auto": {
       "label": "Auto",
-      "description": "Lo que está en «Preguntar» se ejecuta sin preguntarte cuando la acción solo toca archivos que el agente creó en esta conversación o que tú nombraste; si no, Erudi te pregunta."
+      "description": "Lo que está en «Preguntar» se ejecuta sin preguntarte solo cuando Erudi ha medido que la acción solo toca archivos que el agente creó en esta conversación o que tú nombraste; si no, Erudi te pregunta. Solo se miden los comandos del shell: las demás herramientas preguntan donde Preguntar pregunta."
     },
     "never_ask": {
       "label": "No preguntar nunca",

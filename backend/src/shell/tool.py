@@ -268,7 +268,7 @@ class ShellTurn:
                 {"command": measured.command},
                 APPROVAL_PENDING,
                 None,
-                payload,
+                effects=payload,
             ),
         )
         self._asked = True

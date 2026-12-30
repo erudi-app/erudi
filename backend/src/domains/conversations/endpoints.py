@@ -117,6 +117,7 @@ from src.domains.conversations.schemas import (
     ConversationCreate,
     ConversationQuery,
     ConversationResponse,
+    ConversationSearchHit,
     ConversationUpdate,
     ConversationWithMessagesResponse,
     MessageResponse,
@@ -137,12 +138,18 @@ from src.domains.permissions.schemas import (
     ApprovalStopResponse,
     ConversationPermissionsResponse,
     ConversationPermissionsUpdate,
+    PendingApproval,
 )
 from src.domains.permissions.services import (
     conversation_permissions,
     update_conversation_permissions,
 )
-from src.domains.conversations.repository import ConversationRepository, MessageRepository
+from src.domains.conversations.repository import (
+    SEARCH_LIMIT,
+    SEARCH_LIMIT_MAX,
+    ConversationRepository,
+    MessageRepository,
+)
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.truncation import summarized_zone_boundary_row_id
 from src.domains.conversations.turns import conversation_turns
@@ -381,25 +388,35 @@ async def get_all_conversations(
 
 # Declared before ``/{conversation_id}``: a later declaration would let the id
 # route take "search" as a path parameter and answer 422.
-@router.get("/search", response_model=List[ConversationResponse])
+@router.get("/search", response_model=List[ConversationSearchHit])
 async def search_conversations(
     q: str = Query(..., max_length=200, description="Text to find (title or message text)"),
+    limit: int = Query(
+        SEARCH_LIMIT, ge=1, le=SEARCH_LIMIT_MAX, description="How many conversations at most"
+    ),
     conversation_repo: ConversationRepository = Depends(get_conversation_repository),
 ):
-    """Search the history by title and message text (#429).
+    """Search the history by title and message text (#429), for the search palette.
 
-    Case-insensitive substring match; the model's reasoning is not searched.
-    Newest first, at most ``SEARCH_LIMIT`` conversations; a blank ``q`` matches
-    nothing.
+    Case-insensitive substring match; the model's reasoning is not searched,
+    nor an ephemeral conversation. Most recently active first, at most
+    ``limit`` conversations (``SEARCH_LIMIT`` by default, ``SEARCH_LIMIT_MAX``
+    at most); a blank ``q`` matches nothing. Each hit carries the conversation
+    row and ``excerpt``: the text around the first match in its oldest
+    matching message, or ``null`` when only the title matched.
 
     Example:
         ::
 
-            GET /erudi/conversations/search?q=zeppelin
-            → [{"id": 7, "name": "Airships", ...}]
+            GET /erudi/conversations/search?q=zeppelin&limit=8
+            → [{"id": 7, "name": "Airships", "excerpt": "…how a zeppelin floats…", ...}]
     """
     logger.debug("Searching conversations")
-    return await run_in_threadpool(conversation_repo.search_conversations, q)
+    hits = await run_in_threadpool(conversation_repo.search_conversations, q, limit)
+    return [
+        ConversationSearchHit.model_validate(conv).model_copy(update={"excerpt": excerpt})
+        for conv, excerpt in hits
+    ]
 
 
 # ===================== The queue mirror =====================
@@ -558,9 +575,8 @@ async def get_conversation_by_id(
     )
     response.messages = await run_in_threadpool(_message_responses, conversation.messages)
     # The card waiting in it (#902), read from its pending rows.
-    response.pending_approval = await run_in_threadpool(
-        approvals.pending_approval_of, db, conversation_id
-    )
+    pending = await run_in_threadpool(approvals.pending_approval_of, db, conversation_id)
+    response.pending_approval = PendingApproval.model_validate(pending) if pending else None
     return response
 
 
@@ -729,14 +745,11 @@ async def update_conversation(
         (``ConversationService.update_conversation`` has the rule); the
         response is the updated conversation.
     """
+    previous_llm = None
     if payload.llm_id is not None:
-        current = await run_in_threadpool(
+        previous_llm = await run_in_threadpool(
             lambda: service.conversation_repo.get_conversation_by_id(conversation_id).llm_id
         )
-        if current != payload.llm_id:
-            # A card asked under the old model is refused before the switch
-            # (#902): the new model never answers a step it did not write.
-            await service.settle_approval_for(conversation_id, approvals.CAUSE_MODEL_CHANGE)
     try:
         result = await run_in_threadpool(
             service.update_conversation,
@@ -752,10 +765,15 @@ async def update_conversation(
             compaction_threshold=payload.compaction_threshold,
         )
         db.commit()
-        return result
     except Exception:
         db.rollback()
         raise
+    if previous_llm is not None and previous_llm != payload.llm_id:
+        # A card asked under the old model is refused once the switch is
+        # committed (#902): the new model never answers a step it did not
+        # write, and a refused update refuses nothing.
+        await service.settle_approval_for(conversation_id, approvals.CAUSE_MODEL_CHANGE)
+    return result
 
 
 @router.post("/{conversation_id}/generate_title")
@@ -996,19 +1014,19 @@ async def put_conversation_permissions(
     """Set the conversation's own mode (``mode``: one of the three, or null
     to follow the global one) and rules (``rules``: a null decision removes
     the conversation's rule for that key); omitted fields are kept. A mode
-    change refuses the approval card waiting in it (``settled`` true): it was
-    asked under the old mode. 400 for an invalid key, 404 for an unknown
-    conversation."""
-    settled = False
-    if "mode" in payload.model_fields_set:
-        current = await run_in_threadpool(
-            lambda: service.conversation_repo.get_conversation_by_id(conversation_id)
-        )
-        if current.permission_mode != payload.mode:
-            settled = await service.settle_approval_for(
-                conversation_id, approvals.CAUSE_MODE_CHANGE
-            )
+    change of the mode in effect refuses the approval card waiting in it
+    (``settled`` true), once the update is committed: it was asked under the
+    old mode. 400 for an invalid key, 404 for an unknown conversation."""
+    before = await run_in_threadpool(conversation_permissions, db, conversation_id)
     result = await run_in_threadpool(update_conversation_permissions, db, conversation_id, payload)
+    settled = False
+    if result.effective_mode != before.effective_mode:
+        # Compared in effect (null -> the global mode it already follows
+        # changes nothing), and once the update is committed (a refused
+        # update refuses nothing).
+        settled = await service.settle_approval_for(conversation_id, approvals.CAUSE_MODE_CHANGE)
+    if settled:
+        result = await run_in_threadpool(conversation_permissions, db, conversation_id)
     return result.model_copy(update={"settled": settled})
 
 
@@ -1032,13 +1050,15 @@ async def answer_approval(
 
     Errors: 404 unknown conversation; 409 ``STATE_CONFLICT`` (``detail.reason:
     "approval_not_pending"``) when the card no longer waits (answered,
-    stopped, settled by another gesture), nothing changed.
+    stopped, settled by another gesture), nothing changed; a card answered
+    by another gesture between the check and the stream ends the stream on
+    an ``error`` with ``refused: "approval_not_pending"``.
     """
-    resumed = await service.answer_approval(
+    answer = await service.answer_approval(
         conversation_id, approval_id, payload.decision, payload.reason
     )
     return StreamingResponse(
-        service.resume_turn_stream(conversation_id, resumed),
+        service.resume_turn_stream(conversation_id, answer),
         media_type="application/x-ndjson",
         headers={
             "Cache-Control": "no-cache",

@@ -24,9 +24,6 @@ vi.mock("../contexts/DownloadModalContext", () => ({
 }));
 
 // Stub the heavy children; the header naming the model stays real.
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
-vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
 vi.mock("../components/QuestionInput", () => ({ default: () => null }));
 vi.mock("../components/modals/ErrorModal", () => ({ default: () => null }));
 
@@ -45,7 +42,7 @@ const renderAt = (search) =>
     </MemoryRouter>
   );
 
-/** The header names the selected model, titled with its name. */
+/** The model line names the selected model, titled with its name. */
 const selectedModelNode = (name) => screen.findByTitle(name);
 
 beforeEach(() => {
@@ -87,12 +84,27 @@ describe("ChatPage ?model= preselection (#223)", () => {
 
     renderAt("?model=42");
 
-    // Before the list resolves the page shows its empty state…
-    expect(screen.getByText(/No current local models found/)).toBeTruthy();
+    // Before the list resolves the page says nothing of the models…
+    expect(screen.queryByTestId("home-model-line")).toBeNull();
+    expect(screen.queryByTestId("home-no-model")).toBeNull();
 
     // …and once it does, the deep-linked model is selected, not the default.
     await act(async () => resolveModels(MODELS));
     const selected = await selectedModelNode("Beta Model");
     expect(selected.textContent).toBe("Beta Model");
+  });
+
+  it("reads the models again once for a reference it does not know (a model installed meanwhile)", async () => {
+    // The first read predates the install; the second one lists the model.
+    let reads = 0;
+    apiClient.get.mockImplementation(async (path) => {
+      if (path !== "/llms/local") return [];
+      reads += 1;
+      return reads === 1 ? MODELS.slice(0, 1) : MODELS;
+    });
+    renderAt("?model=42");
+    const selected = await selectedModelNode("Beta Model");
+    expect(selected.textContent).toBe("Beta Model");
+    expect(reads).toBe(2);
   });
 });

@@ -10,6 +10,7 @@ import {
   groupRules,
   isWaitingForApproval,
   requestSummary,
+  withoutApprovalMarker,
   toolHint,
   toolLabel,
 } from "./permissions";
@@ -79,6 +80,14 @@ describe("tool permissions copy", () => {
     expect(isWaitingForApproval("[Waiting for the user's approval.]")).toBe(true);
     expect(isWaitingForApproval("An answer.")).toBe(false);
     expect(isWaitingForApproval(null)).toBe(false);
+  });
+
+  it("recognises the paused line after the notices that open the answer", () => {
+    const stored = "*This model doesn't support images.*\n\n[Waiting for the user's approval.]";
+    expect(isWaitingForApproval(stored)).toBe(true);
+    expect(withoutApprovalMarker(stored)).toBe("*This model doesn't support images.*");
+    expect(withoutApprovalMarker("[Waiting for the user's approval.]")).toBe("");
+    expect(withoutApprovalMarker("An answer.")).toBe("An answer.");
   });
 
   it("words every folded line", () => {

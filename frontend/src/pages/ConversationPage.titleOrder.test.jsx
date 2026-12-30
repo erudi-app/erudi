@@ -23,29 +23,17 @@ vi.mock("../services/api/client", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
   useParams: () => ({ id: "7" }),
   useNavigate: () => navigateMock,
   useLocation: () => locationMock,
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-// The history list shows the title as it streams: the real component reads the
-// turn store's title draft, and this stand-in reads it the same way.
-vi.mock("../components/ChatCollapsibleSection", async () => {
-  const { default: React } = await import("react");
-  const { default: useTurnStatuses } = await import("../shared/turns/useTurnStatuses");
-  function HistoryStandIn({ items }) {
-    const statuses = useTurnStatuses();
-    return (
-      <ul data-testid="history">
-        {items.map((c) => (
-          <li key={c.id}>{statuses.get(String(c.id))?.titleDraft ?? c.name}</li>
-        ))}
-      </ul>
-    );
-  }
-  return { default: HistoryStandIn };
-});
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
@@ -56,8 +44,25 @@ vi.mock("../components/QuestionInput", () => ({
 }));
 
 import ConversationPage from "./ConversationPage.jsx";
+import RecentConversations from "../components/RecentConversations";
 import apiClient from "../services/api/client";
 import { resetTurnStore } from "../shared/turns/turnStore";
+import {
+  refreshConversations,
+  resetConversationList,
+  useConversationList,
+} from "../shared/conversationList";
+
+// The sidebar's Recents beside the page: the list the page publishes, shown by
+// the real component, which reads the title as it streams from the turn store.
+function History() {
+  const { items } = useConversationList();
+  return (
+    <div data-testid="history">
+      <RecentConversations items={items} />
+    </div>
+  );
+}
 
 const conversationDetail = {
   id: 7,
@@ -154,8 +159,7 @@ const routeFetch = (title) => {
     if (u.includes("fetch_messages")) {
       return { ok: true, json: async () => (queriesSent > 0 ? turnRows : []) };
     }
-    // The history list must contain conversation 7 so the live retitle is visible.
-    return { ok: true, json: async () => [convRow] };
+    return { ok: true, json: async () => [] };
   };
 };
 
@@ -163,8 +167,15 @@ const calls = (needle) =>
   tracedFetchMock.mock.calls.filter(([u]) => String(u).includes(needle)).length;
 
 const renderAndSettle = async () => {
-  render(<ConversationPage />);
+  render(
+    <>
+      <ConversationPage />
+      <History />
+    </>
+  );
   await waitFor(() => expect(apiClient.get).toHaveBeenCalled());
+  // The sidebar's list holds conversation 7, so its live retitle is visible.
+  await act(() => refreshConversations());
   await act(async () => {});
   await screen.findByText("SEND");
 };
@@ -172,9 +183,10 @@ const renderAndSettle = async () => {
 beforeEach(() => {
   Element.prototype.scrollTo = () => {};
   resetTurnStore();
+  resetConversationList();
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
-  apiClient.get.mockImplementation(async () => []);
+  apiClient.get.mockImplementation(async (path) => (path === "/conversations/" ? [convRow] : []));
 });
 afterEach(() => {
   cleanup();

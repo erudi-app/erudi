@@ -46,8 +46,6 @@ vi.mock("react-router-dom", () => ({
   useLocation: () => locationMock,
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({
   default: ({ onPickModel }) => (
     <div>

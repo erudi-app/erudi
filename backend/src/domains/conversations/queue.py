@@ -269,6 +269,9 @@ class ConversationQueueService:
         # A conversation whose approval card waits keeps its queue until the
         # card is answered (#902): a window reload is not a quit, the card
         # has no timeout, and its messages would land on the paused step.
+        # Read here for the conversations already waiting, and again inside
+        # each section (``_settle_conversation``) for a turn that pauses
+        # while the settle waits for it.
         waiting = await run_in_threadpool(
             lambda: PermissionRepository(self.queue_repo.db).conversations_pending(ids)
         )
@@ -350,6 +353,17 @@ class ConversationQueueService:
         failure, rows that nothing could bring to the thread any more.
         """
         written_ids: List[str] = []
+        if await run_in_threadpool(
+            lambda: PermissionRepository(self.db).conversations_pending([conversation_id])
+        ):
+            # Read again inside the section (#902): the turn it waited for
+            # may have paused on a card meanwhile; its queue waits for the
+            # card, never lands on the paused step.
+            logger.info(
+                f"Queue settle: conversation {conversation_id} keeps its queued messages: "
+                f"its turn paused on an approval card"
+            )
+            return 0
         try:
             # A truncation an edit left half-done is finished first (B-1):
             # the settle writes rows and thread questions right after a crash

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { ARENA_KEY, ARENA_PATH, createArenaAttentionSource } from "./arenaAttentionSource";
+import { ARENA_KEY, createArenaAttentionSource } from "./arenaAttentionSource";
+import { ARENA_PATH } from "../../utils/routes";
 
 // The Arena as a source of answers for the system notifications and the OS
 // badges: one key ("arena"), titled "Arena", opening the Arena page, quoting

@@ -21,7 +21,7 @@ import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
 from src.agents.kb_mode import TurnPlan
 from src.agents.tools import TurnToolContext
-from src.domains.conversations import workdirs
+from src.domains.conversations import approvals, workdirs
 from src.domains.conversations.services import ConversationService
 from src.domains.permissions.repository import PermissionRepository
 from src.entities.ToolApproval import ToolApproval
@@ -80,7 +80,7 @@ async def test_a_shell_card_is_answered_applied_and_its_rules_written(
 
     # Waiting: nothing applied; the card read back from its row is the same.
     assert (folder / "old.txt").exists() and (folder / "report.md").read_text() == "v1"
-    waiting = service.pending_approval(conversation.id)
+    waiting = approvals.pending_approval_of(test_db_session, conversation.id)
     assert waiting["calls"][0]["explanation"] == card["calls"][0]["explanation"]
     assert [s["key"] for s in card["calls"][0]["explanation"]["sentences"]] == [
         "deleted_file",

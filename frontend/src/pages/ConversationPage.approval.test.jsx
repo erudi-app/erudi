@@ -27,7 +27,6 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
@@ -58,6 +57,7 @@ vi.mock("../components/QuestionInput", () => ({
 import ConversationPage from "./ConversationPage.jsx";
 import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
+import { refreshConversations, resetConversationList } from "../shared/conversationList";
 
 const CALL = {
   tool_call_id: "c1",
@@ -163,6 +163,7 @@ const renderPage = async () => {
 
 beforeEach(() => {
   resetTurnStore();
+  resetConversationList();
   Element.prototype.scrollTo = () => {};
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
@@ -185,6 +186,29 @@ describe("a conversation whose answer waits for the user's approval", () => {
       "Answer the permission request first"
     );
     expect(screen.getByTestId("composer-stop")).toBeTruthy();
+  });
+
+  it("reads the card the history list says waits, and drops it when the list no longer does", async () => {
+    const state = { pending: null, rows: [QUESTION, PAUSED] };
+    tracedFetchMock.mockImplementation(backend(state));
+    await renderPage();
+    expect(screen.queryByTestId("approval-card")).toBeNull();
+
+    const listSays = (approval_pending) =>
+      apiClient.get.mockImplementation(async (path) => {
+        if (path === "/conversations/") return [{ id: 7, name: "Named", approval_pending }];
+        if (path === "/conversations/7") return detail(state.pending);
+        return state.rows;
+      });
+    state.pending = PENDING;
+    listSays(true);
+    await act(() => refreshConversations());
+    expect(await screen.findByTestId("approval-card")).toBeTruthy();
+
+    state.pending = null;
+    listSays(false);
+    await act(() => refreshConversations());
+    await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
   });
 
   it("resumes the paused answer in its place when the card is answered", async () => {
@@ -300,6 +324,48 @@ describe("a conversation whose answer waits for the user's approval", () => {
       .getAllByTestId("message")
       .find((m) => m.dataset.sender === "assistant");
     expect(within(assistant).queryByTestId("approval-card")).toBeNull();
+  });
+
+  it("shows the notices that open a paused answer, never its stored line", async () => {
+    const paused = {
+      ...PAUSED,
+      content: "*Your image was ignored.*\n\n[Waiting for the user's approval.]",
+    };
+    const state = { pending: PENDING, rows: [QUESTION, paused] };
+    tracedFetchMock.mockImplementation(backend(state));
+    await renderPage();
+
+    await screen.findByTestId("approval-card");
+    const answer = screen.getByTestId("answer").textContent;
+    expect(answer).toContain("Your image was ignored.");
+    expect(answer).not.toContain("Waiting for the user");
+  });
+
+  it("reads the conversation again, without an error, when the stream says the card was answered", async () => {
+    const state = { pending: PENDING, rows: [QUESTION, PAUSED] };
+    const resumed = controlledStream();
+    tracedFetchMock.mockImplementation(
+      backend(state, { "/approvals/ap-1": () => resumed.response })
+    );
+    await renderPage();
+    fireEvent.click(await screen.findByTestId("approval-allow-once"));
+    await waitFor(() => expect(callsTo("/approvals/ap-1")).toHaveLength(1));
+
+    state.pending = null;
+    state.rows = [QUESTION, { ...PAUSED, content: "Done.", trace: [...PAUSED.trace, DECIDED] }];
+    await act(async () => {
+      resumed.push({
+        t: "error",
+        text: "[ERROR_MESSAGE_SYSTEM] This request was already answered; nothing was changed.",
+        refused: "approval_not_pending",
+      });
+      resumed.push({ t: "done", user_message_id: null, assistant_message_id: null });
+      resumed.end();
+    });
+
+    await screen.findByTestId("approval-line");
+    expect(screen.getByTestId("answer").textContent).toBe("Done.");
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("turns a streamed request into the card once the answer pauses", async () => {

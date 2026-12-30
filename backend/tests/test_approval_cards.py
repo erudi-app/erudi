@@ -98,9 +98,9 @@ async def _send(service, conversation_id, question="compute", turn=TURN_1):
 
 
 async def _answer(service, conversation_id, approval_id, decision, reason=None):
-    resumed = await service.answer_approval(conversation_id, approval_id, decision, reason)
+    answer = await service.answer_approval(conversation_id, approval_id, decision, reason)
     events = _parse_ndjson(
-        [chunk async for chunk in service.resume_turn_stream(conversation_id, resumed)]
+        [chunk async for chunk in service.resume_turn_stream(conversation_id, answer)]
     )
     await settle_checkpoint_prunes()
     return events
@@ -373,8 +373,11 @@ async def test_a_resume_with_no_paused_step_left_is_refused(test_db_session, moc
     await service.runner.aclose_paused_turn(str(cid), frozenset(), "x", "y")
 
     with pytest.raises(StateConflictException):
-        await service.answer_approval(cid, card["approval_id"], "allow_once")
+        await service.answer_approval(cid, card["approval_id"], "allow_always")
     assert _rows(service, cid)[-1].content == INTERRUPTED_ANSWER_MESSAGE
+    # N10: an answer that ends in the 409 writes no rule.
+    assert PermissionRepository(test_db_session).global_rules() == {"calculator": "ask"}
+    assert _statuses(test_db_session, cid) == [("abcdefghi", "interrupted", "superseded")]
 
 
 async def test_a_turn_that_no_longer_offers_a_tool_closes_its_step_instead_of_resuming(
@@ -393,5 +396,452 @@ async def test_a_turn_that_no_longer_offers_a_tool_closes_its_step_instead_of_re
     events = await _answer(service, cid, card["approval_id"], "allow_once")
 
     assert events[-1]["t"] == "done"
-    assert _types(await _thread(checkpointer, cid)) == ["human", "ai", "tool", "ai"]
+    thread = await _thread(checkpointer, cid)
+    assert _types(thread) == ["human", "ai", "tool", "ai"]
+    # N2: the model reads why the call never ran, never a user's Stop.
+    assert thread[2].content == approvals.SETTLE_RESULTS[approvals.CAUSE_UNAVAILABLE]
     assert _rows(service, cid)[-1].content == INTERRUPTED_ANSWER_MESSAGE
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+async def test_always_allow_writes_a_rule_only_for_the_tool_the_turn_offered(
+    test_db_session, mock_llm, monkeypatch
+):
+    """B1: a call of a tool the turn does not offer (here one a document
+    could have told the model to call) gets no row and no card, so "Always
+    allow" can never save a rule for it."""
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    invented = {"name": "files.delete", "args": {"path": "/"}, "id": "zzzzzzzzz"}
+    _events, card = await _paused(
+        service,
+        cid,
+        monkeypatch,
+        [AIMessage("", tool_calls=[invented, CALL]), AIMessage("42.")],
+    )
+
+    assert [c["tool"] for c in card["calls"]] == ["calculator"]
+    assert [s[0] for s in _statuses(test_db_session, cid)] == ["abcdefghi"]
+    await _answer(service, cid, card["approval_id"], "allow_always")
+
+    assert PermissionRepository(test_db_session).global_rules() == {"calculator": "allow"}
+    thread = await _thread(checkpointer, cid)
+    assert "is not a valid tool" in thread[2].content
+
+
+async def test_a_rule_is_never_written_for_a_key_that_cannot_hold_one(test_db_session, mock_llm):
+    """B1: a key outside the rule-key pattern gets the one-time answer only,
+    never a 400 after the flip."""
+    from src.agents.permissions import RecordedCall
+
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    repo = PermissionRepository(test_db_session)
+    approval_id = repo.record_step(
+        cid, "m1", [RecordedCall("c1", "My Tool", "my tool", {}, "pending", None)]
+    )
+    test_db_session.commit()
+
+    flipped, _event = approvals.answer(test_db_session, cid, approval_id, "allow_always", None)
+
+    assert [row.tool_call_id for row in flipped] == ["c1"]
+    assert "my tool" not in repo.global_rules()
+
+
+async def test_a_step_with_long_and_repeated_call_ids_never_fails_the_turn(
+    test_db_session, mock_llm, monkeypatch
+):
+    """B1/R2-S1: the strings a model writes are bounded, so recording the step
+    never fails the turn; two calls whose ids are the same once bounded would
+    ask on one card row, so both are refused and only the shown call runs."""
+    from src.agents.permission_middleware import REFUSED_SHARED_ID
+
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    calls = [
+        {"name": "calculator", "args": {"expression": "6*7"}, "id": "x" * 300},
+        {"name": "calculator", "args": {"expression": "1+1"}, "id": "z" * 130 + "1"},
+        {"name": "calculator", "args": {"expression": "2+2"}, "id": "z" * 130 + "2"},
+    ]
+    _events, card = await _paused(
+        service, cid, monkeypatch, [AIMessage("", tool_calls=calls), AIMessage("42.")]
+    )
+
+    assert [c["args"]["expression"] for c in card["calls"]] == ["6*7"]
+    assert [s[1] for s in _statuses(test_db_session, cid)] == ["pending"]
+    events = await _answer(service, cid, card["approval_id"], "allow_once")
+    assert "".join(e["text"] for e in events if e["t"] == "answer") == "42."
+    results = [m.content for m in (await _thread(checkpointer, cid))[2:5]]
+    assert results == ["42", REFUSED_SHARED_ID, REFUSED_SHARED_ID]
+
+
+async def test_a_card_lists_its_calls_in_call_order(test_db_session, mock_llm, monkeypatch):
+    """N3: the rows of a step share their transaction's time; their recorded
+    position orders them."""
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    calls = [
+        {"name": "calculator", "args": {"expression": str(n)}, "id": f"call{n}xxxxx"}
+        for n in (7, 1, 4, 9, 2)
+    ]
+    await _paused(service, cid, monkeypatch, [AIMessage("", tool_calls=calls)])
+
+    card = approvals.pending_approval_of(test_db_session, cid)
+
+    assert [c["args"]["expression"] for c in card["calls"]] == ["7", "1", "4", "9", "2"]
+
+
+async def test_the_resumed_turn_answers_the_question_of_its_card(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S11: the resumed turn's question is the one its card's rows name,
+    never merely the last user row before the answer (a message that
+    slipped into the paused turn is one)."""
+    from src.entities.Message import Message
+
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    question, paused = _rows(service, cid)
+    # A message that slipped into the paused turn, written before its answer.
+    slipped = Message(conversation_id=cid, sender="user", content="slipped")
+    test_db_session.add(slipped)
+    test_db_session.flush()
+    later = Message(
+        conversation_id=cid, sender="llm", content=paused.content, trace=list(paused.trace)
+    )
+    test_db_session.add(later)
+    test_db_session.flush()
+    test_db_session.query(ToolApproval).filter(ToolApproval.conversation_id == cid).update(
+        {"assistant_message_id": later.id}
+    )
+    test_db_session.delete(paused)
+    test_db_session.commit()
+
+    events = await _answer(service, cid, card["approval_id"], "allow_once")
+
+    turn = next(e for e in events if e["t"] == "turn")
+    assert turn["user_message_id"] == question.id
+    assert events[-1]["user_message_id"] == question.id
+
+
+async def test_an_answer_whose_stream_never_runs_leaves_the_card_waiting(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S3: the rows flip in the resumed stream; a stream the client never
+    read (it left before Starlette iterated it) changed nothing."""
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+
+    answer = await service.answer_approval(cid, card["approval_id"], "allow_always")
+
+    assert answer.approval_id == card["approval_id"]
+    assert approvals.pending_approval_of(test_db_session, cid)["approval_id"] == card["approval_id"]
+    assert PermissionRepository(test_db_session).global_rules() == {"calculator": "ask"}
+
+
+async def test_a_resume_refused_while_the_backend_stops_leaves_the_card_waiting(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S3: refused before the flip; the next start closes the card."""
+    from src.domains.conversations.turns import conversation_turns
+
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    answer = await service.answer_approval(cid, card["approval_id"], "allow_once")
+    monkeypatch.setattr(conversation_turns, "is_stopping", lambda: True)
+
+    events = _parse_ndjson([c async for c in service.resume_turn_stream(cid, answer)])
+
+    assert events[0]["t"] == "error" and events[-1]["t"] == "done"
+    assert approvals.pending_approval_of(test_db_session, cid) is not None
+    assert _types(await _thread(checkpointer, cid)) == ["human", "ai"]
+
+
+async def test_a_card_settled_before_its_stream_runs_ends_the_stream_refused(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S3/N10: another gesture got there between the check and the stream:
+    the stream says so, and the answer writes no rule."""
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    answer = await service.answer_approval(cid, card["approval_id"], "allow_always")
+    await service.stop_approval(cid, card["approval_id"])
+
+    events = _parse_ndjson([c async for c in service.resume_turn_stream(cid, answer)])
+
+    assert events[0]["t"] == "error" and events[0]["refused"] == "approval_not_pending"
+    assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+    assert PermissionRepository(test_db_session).global_rules() == {"calculator": "ask"}
+
+
+async def test_a_resume_stopped_while_it_waits_for_the_engine_closes_its_step(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S3: flipped, then stopped before the step ran (here, while the turn
+    waits for the engine): the step is closed in the thread and the answer
+    row reads interrupted, never the pending line with the card gone."""
+    import asyncio
+
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    answer = await service.answer_approval(cid, card["approval_id"], "allow_once")
+    entered = asyncio.Event()
+
+    async def _waits_for_the_engine(**kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+        yield {}  # pragma: no cover
+
+    monkeypatch.setattr(service.runner, "astream_text", _waits_for_the_engine)
+
+    async def _read():
+        return [c async for c in service.resume_turn_stream(cid, answer)]
+
+    task = asyncio.create_task(_read())
+    await asyncio.wait_for(entered.wait(), 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert approvals.pending_approval_of(test_db_session, cid) is None
+    assert not await service.runner.ahas_open_step(str(cid))
+    thread = await _thread(checkpointer, cid)
+    assert _types(thread) == ["human", "ai", "tool", "ai"]
+    test_db_session.expire_all()
+    answer_row = _rows(service, cid)[-1]
+    assert APPROVAL_PENDING_MESSAGE not in answer_row.content
+    assert INTERRUPTED_ANSWER_MESSAGE in answer_row.content
+
+
+async def test_a_second_pause_in_a_resumed_turn_keeps_the_notice_apart(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S8: the pending line is always a paragraph of its own, after the
+    notices that open the answer -- also when a resumed turn pauses again."""
+    from src.agents.answer_notices import images_ignored_answer
+
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    monkeypatch.setattr(
+        conversation_services, "attachment_notice_answers", lambda a: [images_ignored_answer()]
+    )
+    _events, card = await _paused(
+        service,
+        cid,
+        monkeypatch,
+        [AIMessage("", tool_calls=[CALL]), AIMessage("", tool_calls=[CALL_2])],
+    )
+    notice = images_ignored_answer()["text"].strip()
+    assert _rows(service, cid)[-1].content == f"{notice}\n\n{APPROVAL_PENDING_MESSAGE}"
+
+    events = await _answer(service, cid, card["approval_id"], "allow_once")
+
+    assert events[-2]["t"] == "approval_request"
+    test_db_session.expire_all()
+    assert _rows(service, cid)[-1].content == f"{notice}\n\n{APPROVAL_PENDING_MESSAGE}"
+
+
+async def test_an_ordinary_send_never_reads_the_thread_for_a_card(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S2: with no card and no card's answer last, a send skips the settle
+    and its thread read."""
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm, rule="allow")
+    reads: list = []
+
+    async def _counted(*args, **kwargs):
+        reads.append(args)
+        return False
+
+    monkeypatch.setattr(service.runner, "aclose_paused_turn", _counted)
+    _model(monkeypatch, [AIMessage("Hi.")])
+
+    await _send(service, cid, "hello")
+
+    assert reads == []
+
+
+async def test_stop_on_a_card_waits_for_the_work_still_open_on_its_conversation(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S2: the settle closes the step in an exclusive section, after the
+    work registered before it, never beside it."""
+    import asyncio
+
+    from src.domains.conversations.turns import conversation_turns
+
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    open_turn = conversation_turns.begin(cid)
+    try:
+        stop = asyncio.create_task(service.stop_approval(cid, card["approval_id"]))
+        await asyncio.sleep(0.2)
+        assert not stop.done()
+        assert approvals.pending_approval_of(test_db_session, cid) is not None
+    finally:
+        conversation_turns.end(cid, open_turn)
+    assert (await asyncio.wait_for(stop, 10))["status"] == "refused"
+
+
+async def test_a_turn_that_pauses_while_the_queue_settle_waits_keeps_the_queue(
+    test_db_session, mock_llm, monkeypatch
+):
+    """S1 (X4): the settle reads the card again inside its section; a turn
+    that paused while the settle waited for it keeps the queued messages
+    off its paused step."""
+    import asyncio
+
+    from src.agents.runner import TurnPermissions
+    from src.domains.conversations.turns import conversation_turns
+    from src.domains.permissions.store import DbPermissionStore
+
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    test_db_session.add(
+        ConversationQueueItem(
+            id="44444444-4444-4444-8444-444444444444",
+            conversation_id=cid,
+            position=0,
+            question="later",
+        )
+    )
+    test_db_session.commit()
+    running = conversation_turns.begin(cid)
+    try:
+        settle = asyncio.create_task(
+            ConversationQueueService(test_db_session, checkpointer).settle()
+        )
+        await asyncio.sleep(0.2)
+        # The turn the settle waits for pauses on a card meanwhile.
+        _model(monkeypatch, [AIMessage("", tool_calls=[CALL])])
+        _ = [
+            e
+            async for e in service.runner.astream_text(
+                llm=mock_llm,
+                user_message="compute",
+                system_prompt="s",
+                params=agent_runner.GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
+                thread_id=str(cid),
+                summarize=False,
+                tools=[calculator],
+                permissions=TurnPermissions(cid, DbPermissionStore()),
+            )
+        ]
+    finally:
+        conversation_turns.end(cid, running)
+    outcome = await asyncio.wait_for(settle, 30)
+
+    assert outcome.dumped == {}
+    assert test_db_session.query(ConversationQueueItem).count() == 1
+    assert _types(await _thread(checkpointer, cid)) == ["human", "ai"]
+
+
+@pytest.mark.parametrize("rule, retrieved", [("refuse", []), ("ask", ["excerpt"])])
+async def test_a_refuse_rule_on_the_knowledge_base_stops_its_systematic_retrieval(
+    test_db_session, mock_llm, monkeypatch, rule, retrieved
+):
+    """S6: the systematic path reads the knowledge base with no tool call;
+    a Refuse rule stops it, Allow and Ask keep it (attaching the knowledge
+    base is the consent, and there is no call to ask about)."""
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm, rule="allow")
+    PermissionRepository(test_db_session).set_rule(cid, "knowledge_base", rule)
+    test_db_session.commit()
+    seen: dict = {}
+
+    def plan(llm, **kwargs):
+        seen["excerpts"] = kwargs["retrieve"]()
+        return TurnPlan(
+            system_prompt="s", tools=[], kb_context_block=None, kb_language_line="", context=None
+        )
+
+    monkeypatch.setattr(conversation_services, "plan_turn", plan)
+    monkeypatch.setattr(
+        ConversationService, "_retrieve_kb_excerpts", lambda self, llm, q: ["excerpt"]
+    )
+    _model(monkeypatch, [AIMessage("Hi.")])
+
+    await _send(service, cid, "hello")
+
+    assert seen["excerpts"] == retrieved
+
+
+async def test_a_new_message_is_refused_while_earlier_work_still_runs_beside_a_card(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2-S3: with a card waiting and earlier work still open past the wait,
+    the message is refused (``turn_in_progress``) and writes nothing; the
+    card still waits."""
+    from src.domains.conversations import turns as turns_module
+    from src.domains.conversations.turns import conversation_turns
+
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    await _paused(service, cid, monkeypatch)
+    monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.05)
+    compaction = conversation_turns.begin(cid, kind="compact")
+    try:
+        events = await _send(service, cid, "meanwhile", TURN_2)
+    finally:
+        conversation_turns.end(cid, compaction)
+
+    assert events[0]["t"] == "error" and events[0]["refused"] == "turn_in_progress"
+    assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+    assert [r.content for r in _rows(service, cid) if r.sender == "user"] == ["compute"]
+    assert approvals.pending_approval_of(test_db_session, cid) is not None
+    assert _types(await _thread(checkpointer, cid)) == ["human", "ai"]
+
+
+async def test_a_send_after_a_card_s_answer_checks_the_thread_once(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2-S3: the conversation's last row is a card's answer, so the next
+    send may find an open step (a resume that never ended) and reads the
+    thread; once another answer follows, sends skip it again."""
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    await _answer(service, cid, card["approval_id"], "allow_once")
+
+    assert approvals.pending_approval_of(test_db_session, cid) is None
+    assert approvals.needs_settle(test_db_session, cid) is True
+    _model(monkeypatch, [AIMessage("Hi.")])
+    await _send(service, cid, "hello", TURN_2)
+    assert approvals.needs_settle(test_db_session, cid) is False
+
+
+async def test_a_card_settled_before_its_answer_row_is_written_is_marked_once_written(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2-S3: a /compact settles the card while the paused turn has not yet
+    written its answer row (a compaction does not wait for turns); the
+    settle finds no row to mark, so the turn marks it as it writes it."""
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    _model(monkeypatch, [AIMessage("", tool_calls=[CALL])])
+    real = service.runner.astream_text
+
+    async def _compacted_at_the_pause(**kwargs):
+        async for event in real(**kwargs):
+            yield event
+        # The compaction's settle, between the pause and the answer row.
+        await approvals.settle(test_db_session, service.runner, cid, approvals.CAUSE_COMPACTION)
+
+    monkeypatch.setattr(service.runner, "astream_text", _compacted_at_the_pause)
+
+    events = await _send(service, cid)
+
+    card = next(e for e in events if e["t"] == "approval_request")
+    test_db_session.expire_all()
+    answer = _rows(service, cid)[-1]
+    assert answer.content == INTERRUPTED_ANSWER_MESSAGE
+    assert answer.trace[-1] == approvals.decision_event(
+        card["approval_id"], "refused", "compaction"
+    )
+    assert _statuses(test_db_session, cid) == [("abcdefghi", "refused", "compaction")]
+
+
+async def test_a_settle_gives_its_cause_to_a_call_whose_id_is_longer_than_recorded(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2 nit: the rows hold ids cut at 128 characters; the closure compares
+    in that form, so the model reads the cause, never "not run"."""
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    call = {"name": "calculator", "args": {"expression": "6*7"}, "id": "y" * 300}
+    _events, card = await _paused(service, cid, monkeypatch, [AIMessage("", tool_calls=[call])])
+
+    await service.stop_approval(cid, card["approval_id"])
+
+    assert (await _thread(checkpointer, cid))[2].content == approvals.SETTLE_RESULTS["stop"]

@@ -13,6 +13,7 @@ from src.agents.tools import calculator
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
 from src.domains.permissions.repository import PermissionRepository
+from src.entities.Conversation import Conversation
 from src.entities.Llm import Llm
 from tests._helpers import ToolableFakeChatModel
 from tests.test_turn_lifecycle import TURN_1
@@ -228,3 +229,82 @@ async def test_switching_the_model_refuses_the_waiting_card(
     assert client.get(f"/erudi/conversations/{cid}").json()["pending_approval"] is None
     trace = client.get(f"/erudi/conversations/{cid}").json()["messages"][-1]["trace"]
     assert trace[-1]["t"] == "approval_decision" and trace[-1]["by"] == "model_change"
+
+
+async def _paused_conversation(client, test_db_session, mock_llm, monkeypatch):
+    from tests.test_compaction_keep import _WindowEngine
+    from src.core import config
+
+    monkeypatch.setattr(config, "LLM_Engine", _WindowEngine)
+    cid = _conversation(client, mock_llm.id)
+    await _pause_through_the_service(client, test_db_session, cid, monkeypatch)
+    assert client.get(f"/erudi/conversations/{cid}").json()["pending_approval"] is not None
+    return cid
+
+
+def _pending(client, cid):
+    return client.get(f"/erudi/conversations/{cid}").json()["pending_approval"]
+
+
+async def test_setting_the_mode_a_conversation_already_follows_keeps_its_card(
+    client, test_db_session, mock_llm, monkeypatch
+):
+    """S12: null -> "ask" while the global mode is Ask changes nothing in
+    effect, so the card still waits."""
+    cid = await _paused_conversation(client, test_db_session, mock_llm, monkeypatch)
+
+    body = client.put(f"/erudi/conversations/{cid}/permissions", json={"mode": "ask"}).json()
+
+    assert body["settled"] is False and body["mode"] == "ask"
+    assert _pending(client, cid) is not None
+
+
+async def test_a_refused_conversation_update_refuses_no_card(
+    client, test_db_session, mock_llm, monkeypatch
+):
+    """S12: the card is settled after the update is committed; a mode change
+    that fails on an invalid rule in the same payload leaves it waiting."""
+    cid = await _paused_conversation(client, test_db_session, mock_llm, monkeypatch)
+
+    response = client.put(
+        f"/erudi/conversations/{cid}/permissions",
+        json={"mode": "never_ask", "rules": [{"tool_key": "Not A Key", "decision": "allow"}]},
+    )
+
+    assert response.status_code in (400, 422)
+    assert _pending(client, cid) is not None
+    assert client.get(f"/erudi/conversations/{cid}/permissions").json()["mode"] is None
+
+
+async def test_a_refused_model_switch_refuses_no_card(
+    client, test_db_session, mock_llm, monkeypatch
+):
+    cid = await _paused_conversation(client, test_db_session, mock_llm, monkeypatch)
+
+    assert client.patch(f"/erudi/conversations/{cid}", json={"llm_id": 999999}).status_code == 404
+
+    assert _pending(client, cid) is not None
+
+
+async def test_a_global_mode_change_refuses_the_cards_of_conversations_that_follow_it(
+    client, test_db_session, mock_llm, monkeypatch
+):
+    """S12: a conversation with no mode of its own follows the global one, so
+    its card was asked under the old global mode; a conversation with its
+    own mode keeps its card."""
+    following = await _paused_conversation(client, test_db_session, mock_llm, monkeypatch)
+    own = await _paused_conversation(client, test_db_session, mock_llm, monkeypatch)
+    PermissionRepository(test_db_session).set_conversation_mode(
+        test_db_session.get(Conversation, own), "ask"
+    )
+    test_db_session.commit()
+
+    assert client.put("/erudi/permissions/", json={"mode": "never_ask"}).status_code == 200
+
+    assert _pending(client, following) is None
+    trace = client.get(f"/erudi/conversations/{following}").json()["messages"][-1]["trace"]
+    assert trace[-1]["t"] == "approval_decision" and trace[-1]["by"] == "mode_change"
+    assert _pending(client, own) is not None
+    # The same mode again changes nothing.
+    assert client.put("/erudi/permissions/", json={"mode": "never_ask"}).status_code == 200
+    assert _pending(client, own) is not None

@@ -119,9 +119,10 @@ export function plainNumbers(text) {
 // ── The window ───────────────────────────────────────────────────────────────
 
 /**
- * The new-conversation page with `modelId` selected (`?model=`), once its
- * composer takes text. Leaves the Models page (and its first-launch welcome
- * dialog) behind.
+ * The home page (a new conversation) with `modelId` selected (`?model=`),
+ * once its composer takes text. The app opens on the home page: a model the
+ * spec installed since is read again for the reference, which also closes the
+ * first-launch welcome dialog (it shows only while no model is installed).
  */
 export async function openNewChat(page, modelId, { timeoutMs = 60000 } = {}) {
   await page.getByTestId("loading-screen").waitFor({ state: "detached", timeout: timeoutMs });

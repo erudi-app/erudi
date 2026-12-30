@@ -3188,8 +3188,11 @@ class AgentRunner:
         None: nothing slips in.
 
         ``permissions``: the conversation's permission step
-        (``TurnPermissions``), on a stateful turn; None: every call runs (the
-        Arena, which cannot pause). A step that asks pauses the turn: the
+        (``TurnPermissions``); None: every call runs (the Arena, which
+        decides what it offers instead). Only the calls of the tools the
+        turn offers are decided; a name the model invented gets the agent's
+        unknown-tool error. A turn without a checkpointer cannot pause, so
+        its step refuses what would ask (fail closed). A step that asks pauses the turn: the
         stream ends on ``{"t": "approval_request", ...}`` (the card), the
         thread keeps the pending step, and nothing closes the turn.
         ``resume``: the value a card's answer resumes the paused turn with
@@ -3528,10 +3531,12 @@ class AgentRunner:
                     # on the final messages. A model without those rules
                     # gets no middleware: its request is unchanged.
                     middleware = [*middleware, _AlternationSeparatorMiddleware(alternation)]
-                if stateful and permissions is not None and (effective_tools or resume):
+                if permissions is not None and (effective_tools or resume):
                     from src.agents.permission_middleware import _PermissionMiddleware
 
-                    permission_step = permissions
+                    # A turn without a checkpointer cannot pause: its step
+                    # refuses what would ask, and never shows a card.
+                    permission_step = permissions if stateful else None
                     # The shell decides its own calls (``src.shell.tool``):
                     # this run's session, and the verdicts its calls go out with.
                     shell = getattr(context, "shell", None)
@@ -3545,6 +3550,8 @@ class AgentRunner:
                             permissions.store,
                             max_hops=MAX_TOOL_HOPS,
                             verdicts=verdicts,
+                            offered=frozenset(getattr(t, "name", None) for t in effective_tools),
+                            pausable=stateful,
                         ),
                         *middleware,
                     ]
@@ -4566,12 +4573,15 @@ class AgentRunner:
         """Close the step a paused turn left open, as the ``model`` node,
         without running anything (the settle of a card, #902): one error
         result per unanswered call -- ``refusal`` for the asked ones
-        (``asked_ids``), ``NOT_RUN_TOOL_RESULT`` for the others -- then
+        (``asked_ids``, the ids as ``tool_approvals`` records them,
+        ``recorded_id``), ``NOT_RUN_TOOL_RESULT`` for the others -- then
         ``answer``. Decided on the COMMITTED thread, whose pending step the
         new checkpoint leaves behind with its interrupt. Only a thread whose
         last AI message has unanswered calls is written; returns whether one
         was. Raises when the checkpointer cannot write."""
         from langchain_core.messages import AIMessage, ToolMessage
+
+        from src.agents.permissions import recorded_id
 
         committed = await self._committed_messages({"configurable": {"thread_id": thread_id}})
         caller = next(
@@ -4587,7 +4597,9 @@ class AgentRunner:
         answered = {getattr(m, "tool_call_id", None) for m in committed[caller + 1 :]}
         closing = [
             ToolMessage(
-                content=refusal if call.get("id") in asked_ids else NOT_RUN_TOOL_RESULT,
+                content=(
+                    refusal if recorded_id(call.get("id")) in asked_ids else NOT_RUN_TOOL_RESULT
+                ),
                 tool_call_id=call.get("id"),
                 name=call.get("name"),
                 status="error",

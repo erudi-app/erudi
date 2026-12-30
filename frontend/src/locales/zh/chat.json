@@ -1,9 +1,6 @@
 {
   "history": {
-    "title": "历史记录",
-    "previousChats": "过往聊天",
     "empty": "这里还没有内容…",
-    "newChat": "新聊天",
     "refreshConversations": "刷新对话",
     "renameConversation": "重命名对话",
     "deleteConversation": "删除对话",
@@ -11,18 +8,14 @@
     "deleteConfirmBody": "此操作无法撤销。",
     "renameFailed": "无法重命名对话，请重试：{{error}}",
     "deleteFailed": "删除对话失败：{{error}}",
-    "searchPlaceholder": "搜索对话",
-    "searchLabel": "搜索对话",
-    "clearSearch": "清除搜索",
-    "noResults": "没有匹配的对话。",
-    "searchFailed": "搜索失败，请重试。",
     "badge": {
       "answering": "正在回答",
       "ready": "回答已就绪",
       "failed": "回答失败",
       "waiting": "等待中",
       "approval": "等待你的同意"
-    }
+    },
+    "recents": "最近"
   },
   "export": {
     "action": "导出为 Markdown",
@@ -376,10 +369,7 @@
     "confirmBody": "它将安装在您的本地系统上。"
   },
   "empty": {
-    "noModels": "未找到本地模型，请先添加本地模型。",
-    "orphansTitle": "您的助手没有可用的模型",
-    "orphansBody": "所有已安装的知识库助手的基础模型都已被删除。请下载一个模型：您可以直接与它对话，也可以在“模型”页面的助手卡片上将助手重新绑定到它。",
-    "orphansDownload": "下载模型"
+    "orphansBody": "所有已安装的知识库助手的基础模型都已被删除。请下载一个模型：您可以直接与它对话，也可以在“模型”页面的助手卡片上将助手重新绑定到它。"
   },
   "errorDetails": {
     "show": "详细信息",
@@ -395,7 +385,8 @@
     "createConversation": "创建对话失败",
     "generationFailed": "抱歉，生成回复时出现错误。请重新提问。",
     "connectionInterrupted": "生成回复时连接中断。",
-    "turnIdReused": "此消息已在本对话中发送过，未再次发送。"
+    "turnIdReused": "此消息已在本对话中发送过，未再次发送。",
+    "turnInProgress": "对话仍在处理中，此消息未发送。请稍后再试。"
   },
   "curated": {
     "context_overflow": "此对话已超出模型的上下文窗口（请求约需 {{prompt_tokens}} 个 token；窗口可容纳 {{context_tokens}} 个）。请开始新对话，或一次少发送一些内容。",
@@ -424,5 +415,33 @@
     "pressureExternal": "您的电脑内存因其他应用而紧张；此对话占用很少。",
     "gpuContention": "另一个应用正在占用您显卡的内存：在它释放部分内存之前，回答会变慢。释放显卡会卸载模型；您的下一条消息会重新加载它，届时只把放得下的部分放到显卡上。不会丢失任何内容。",
     "freeGraphicsCard": "释放显卡"
+  },
+  "home": {
+    "greeting": {
+      "morning": "早上好，有什么可以帮您？",
+      "afternoon": "下午好，有什么可以帮您？",
+      "evening": "晚上好，有什么可以帮您？"
+    },
+    "onThisComputer": "在这台电脑上",
+    "effort": {
+      "none": "不推理",
+      "low": "低强度",
+      "medium": "中等强度",
+      "high": "高强度",
+      "xhigh": "极高强度"
+    },
+    "noModel": "这台电脑上还没有模型 — <models>选择一个模型</models>",
+    "orphans": "您的助手没有可运行的模型 — <models>下载一个模型</models>",
+    "ephemeralNotice": "临时对话：不会保留任何内容"
+  },
+  "search": {
+    "label": "搜索您的对话",
+    "placeholder": "搜索您的对话…",
+    "resultsLabel": "对话",
+    "hint": "↑ ↓ 选择 · Enter 打开 · Esc 关闭",
+    "noResults": "没有匹配的对话。",
+    "failed": "搜索失败，请重试。",
+    "empty": "还没有对话。",
+    "loading": "正在读取您的对话…"
   }
 }

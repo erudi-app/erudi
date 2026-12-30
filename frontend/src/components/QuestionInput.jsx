@@ -67,6 +67,8 @@ const readAsDataUrl = (blob) =>
 
 function QuestionInputBody({
   placeholder,
+  // Takes the keyboard focus when it mounts (the home page started over).
+  autoFocus = false,
   onSend,
   onStop,
   answering = false,
@@ -760,6 +762,7 @@ function QuestionInputBody({
 
         <textarea
           ref={textareaRef}
+          autoFocus={autoFocus}
           rows={1}
           placeholder={effectivePlaceholder}
           value={value}
@@ -846,6 +849,7 @@ export default QuestionInput;
 const questionInputPropTypes = {
   draftKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   placeholder: PropTypes.string,
+  autoFocus: PropTypes.bool,
   onSend: PropTypes.func.isRequired,
   onStop: PropTypes.func,
   answering: PropTypes.bool,
