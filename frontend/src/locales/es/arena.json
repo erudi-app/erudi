@@ -1,23 +1,19 @@
 {
   "panel": {
     "delete": "Eliminar este panel",
-    "deleteLast": "No se puede eliminar el último panel",
-    "modelNotFound": "[Modelo no encontrado]",
-    "error": "[Error]",
-    "attachmentAlt": "adjunto {{index}}"
+    "deleteLast": "No se puede eliminar el último panel"
   },
   "controls": {
     "addPanel": "Añadir panel de chat",
-    "maxPanels": "Máximo {{max}} paneles"
+    "maxPanels": "Máximo {{max}} paneles",
+    "newComparison": "Nueva comparación"
   },
   "composer": {
     "stop": "Detener — conservar las respuestas"
   },
   "queue": {
     "queuedHere": "En cola: envío en cuanto terminen estas respuestas.",
-    "queuedBehind": "En espera: una conversación está respondiendo. La tuya empieza justo después.",
-    "editHint": "Haz clic para editar",
-    "regenerate": "Regenerar la respuesta de {{model}}",
-    "cancelHint": "Haz clic para cancelar"
-  }
+    "queuedBehind": "En espera: una conversación está respondiendo. La tuya empieza justo después."
+  },
+  "cleared": "El motor se reinició: la comparación anterior se eliminó."
 }

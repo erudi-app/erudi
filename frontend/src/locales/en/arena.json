@@ -1,23 +1,19 @@
 {
   "panel": {
     "delete": "Delete this panel",
-    "deleteLast": "Cannot delete the last panel",
-    "modelNotFound": "[Model not found]",
-    "error": "[Error]",
-    "attachmentAlt": "attachment {{index}}"
+    "deleteLast": "Cannot delete the last panel"
   },
   "controls": {
     "addPanel": "Add chat panel",
-    "maxPanels": "Maximum {{max}} panels"
+    "maxPanels": "Maximum {{max}} panels",
+    "newComparison": "New comparison"
   },
   "composer": {
     "stop": "Stop — keep the answers"
   },
   "queue": {
     "queuedHere": "Queued: it will be asked when these answers end.",
-    "queuedBehind": "Waiting: a conversation is answering. Yours starts right after.",
-    "editHint": "Click to edit",
-    "regenerate": "Regenerate the answer of {{model}}",
-    "cancelHint": "Click to cancel"
-  }
+    "queuedBehind": "Waiting: a conversation is answering. Yours starts right after."
+  },
+  "cleared": "The engine restarted: the previous comparison was deleted."
 }

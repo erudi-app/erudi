@@ -63,7 +63,8 @@ const records = new Map();
 const snapshots = new Map();
 const listeners = new Set();
 // Who hears that an answer ended (the system notifications, shared/attention).
-const endListeners = new Set();
+// — each listener with the scope it hears ("chat" or "arena").
+const endListeners = new Map();
 // The conversation the user is looking at (null between pages): what decides
 // a turn ends seen or unseen.
 let viewing = null;
@@ -109,7 +110,7 @@ const EMPTY_SNAPSHOT = Object.freeze({
 // A v4 UUID for `client_turn_id` (the backend validates the format): through
 // randomUUID when the runtime has it, hand-rolled from getRandomValues
 // otherwise.
-const newTurnId = () => {
+export const newTurnId = () => {
   if (globalThis.crypto?.randomUUID) {
     return globalThis.crypto.randomUUID();
   }
@@ -131,6 +132,10 @@ function ensureRecord(id) {
   if (!record) {
     record = {
       id: key,
+      // Whose conversation it is: "chat", or "arena" for a side of the Arena
+      // (`claimForArena`), and the composer its messages come back into.
+      scope: "chat",
+      composerKey: key,
       queue: [],
       live: null,
       settled: null,
@@ -193,6 +198,8 @@ function ensureRecord(id) {
       // While a card waits, and until the answer it resumes ends, this
       // conversation's queued messages hold here (no slot is taken).
       approvalHold: null,
+      // The Arena prompt whose answer paused on the card (its `ticket`).
+      pausedTicket: null,
       // The card whose answer is on its way (its id), the resume item that
       // carries it, and whether the last answer could not be sent.
       deciding: null,
@@ -719,6 +726,14 @@ function decideOne(record, item, { slippedComesBack = false } = {}) {
   });
 }
 
+// The message is being answered: a prompt of the Arena has then started on one
+// side at least.
+const markStarted = (item) => {
+  if (item.ticket) {
+    item.ticket.started = true;
+  }
+};
+
 // Whether a decision gives the message back.
 const comesBack = (outcome) => outcome === "back" || outcome === "slippedBack";
 
@@ -749,7 +764,7 @@ function chainHandBack(record, decisions, contentsOf) {
     .then((outcomes) => {
       const back = contentsOf(outcomes);
       if (back.length > 0 && alive(record)) {
-        queueRestore(record.id, composerContentOf(back));
+        queueRestore(record.composerKey, composerContentOf(back));
       }
     })
     .catch((error) => {
@@ -769,6 +784,17 @@ function chainHandBack(record, decisions, contentsOf) {
 function returnQueueToComposer(record) {
   handBack(record, takeQueue(record));
 }
+
+// Whether a message handed back goes into the composer: one prompt sent to
+// several sides of the Arena shares a ticket, and comes back once.
+const claimReturn = (item) => {
+  if (!item.ticket) {
+    return true;
+  }
+  const first = !item.ticket.returned;
+  item.ticket.returned = true;
+  return first;
+};
 
 const sameStatusEntry = (a, b) =>
   a &&
@@ -792,6 +818,11 @@ function publish(id) {
   }
   const snapshot = buildSnapshot(record);
   snapshots.set(key, snapshot);
+  if (record.scope !== "chat") {
+    // A side of the Arena has no row in the history: the Arena says its state.
+    notify();
+    return;
+  }
   const entry = {
     status: snapshot.status,
     queued: record.queue.length,
@@ -993,6 +1024,7 @@ function injectQueued(record, live, items) {
     const queueId = typeof entry.queue_id === "string" ? entry.queue_id : null;
     const queued = queueId ? record.queue.find((item) => item.queueId === queueId) : undefined;
     if (queued) {
+      markStarted(queued);
       queued.cancelled = true;
       record.queue = record.queue.filter((item) => item !== queued);
     }
@@ -1386,8 +1418,13 @@ function finalizeTurn(record, item, aborted) {
   // the model itself cannot run, every conversation's do — the next message
   // would fail the same way.
   const failedHere = final.sawError && !aborted && !backendGate;
-  if (failedHere && final.engineFailure) {
-    [...records.values()].filter((other) => other !== record).forEach(returnQueueToComposer);
+  // What a side's failure does to the Arena's prompts is the Arena's to say
+  // (`announceEnd`): the other sides may answer.
+  const isChat = record.scope === "chat";
+  if (isChat && failedHere && final.engineFailure) {
+    [...records.values()]
+      .filter((other) => other !== record && other.scope === "chat")
+      .forEach(returnQueueToComposer);
   }
   // A message whose turn ended, for a reason that is not the user's, before
   // the backend wrote its question (the connection lost, the backend
@@ -1403,11 +1440,11 @@ function finalizeTurn(record, item, aborted) {
     !queueItemGone &&
     !aborted &&
     !record.dropped;
-  const back = lost ? [composerItemOf(item)] : [];
-  if (failedHere) {
+  const back = lost && isChat ? [composerItemOf(item)] : [];
+  if (isChat && failedHere) {
     handBack(record, takeQueue(record), back);
   } else if (back.length > 0) {
-    queueRestore(record.id, composerContentOf(back));
+    queueRestore(record.composerKey, composerContentOf(back));
   }
   // A turn that posted /query ran on the conversation: it is no first
   // exchange any more, whatever the title stream produced.
@@ -1448,7 +1485,7 @@ function finalizeTurn(record, item, aborted) {
       : (refusal ?? (final.sawError ? (streamed ? REGENERATE_UNSURE : REGENERATE_FAILED) : null));
     if (item.edit) {
       record.editNotice = notice;
-      queueRestore(record.id, composerContentOf([composerItemOf(item)]));
+      queueRestore(record.composerKey, composerContentOf([composerItemOf(item)]));
     } else {
       record.regenerateNotice = notice;
     }
@@ -1499,6 +1536,7 @@ function finalizeTurn(record, item, aborted) {
       mode: paused.mode ?? null,
       calls: Array.isArray(paused.calls) ? paused.calls : [],
     };
+    record.pausedTicket = item.ticket ?? null;
     record.approvalKnown = true;
     record.approvalFailed = false;
     closeApprovalHold(record);
@@ -1549,7 +1587,7 @@ function finalizeTurn(record, item, aborted) {
   // turn the user aborted is not an unseen answer.
   const seen = viewing === record.id && !(typeof document !== "undefined" && document.hidden);
   // A paused answer is not an answer: its conversation says it waits instead.
-  record.unseen = seen || aborted || paused ? null : final.sawError ? "error" : "done";
+  record.unseen = !isChat || seen || aborted || paused ? null : final.sawError ? "error" : "done";
   publish(record.id);
   // Announced at every end that is not the user's doing: an answer, or a
   // failure (a red dot) — including a turn refused before its stream or lost
@@ -1560,18 +1598,22 @@ function finalizeTurn(record, item, aborted) {
   // returned above.
   if (!aborted && !stopRequested && !backendGate) {
     // After the publication: a listener reads the statuses this end set.
-    announceEnd({
+    announceEnd(record.scope, {
       id: record.id,
       outcome: paused ? "approval" : final.sawError ? "failed" : "answered",
       content: final.content,
       queued: record.queue.length,
       titleDraft: record.titleDraft,
+      ...(isChat ? {} : { ticket: item.ticket ?? null, lost }),
     });
   }
 }
 
-function announceEnd(event) {
-  endListeners.forEach((listener) => {
+function announceEnd(scope, event) {
+  endListeners.forEach((heard, listener) => {
+    if (heard !== scope) {
+      return;
+    }
     try {
       listener(event);
     } catch (error) {
@@ -1602,7 +1644,7 @@ async function dispatch(record, item) {
     while (record.approvalHold && !item.resume && !item.cancelled && !record.dropped) {
       await record.approvalHold.promise;
     }
-    release = await requestSlot("chat", record.id);
+    release = await requestSlot(record.scope, record.id);
     if (!record.approvalHold || item.resume || item.cancelled || record.dropped) {
       break;
     }
@@ -1634,6 +1676,7 @@ async function dispatch(record, item) {
     return;
   }
   record.queue = record.queue.filter((queued) => queued !== item);
+  markStarted(item);
   // A queued item was sent before the earlier turns persisted their rows:
   // its coverage baseline rises to the ids they reported, so an earlier
   // identical message never covers this one's bubbles.
@@ -1672,6 +1715,12 @@ async function dispatch(record, item) {
   };
   const { prep, controller: turnController } = record.live;
   turnController.signal.addEventListener("abort", () => prep.abort());
+  if (item.stopWhenStarted) {
+    // Stopped while it waited (`stopWhenStarted`): sent, and stopped at the
+    // backend's first event, as `stop` does before one.
+    record.live.stopRequested = true;
+    prep.abort();
+  }
   if (isRewrite(item)) {
     record.hidden = { ...hiddenRowsOf(item), newUserId: null };
   }
@@ -1705,10 +1754,23 @@ async function dispatch(record, item) {
  * "queuedBehindArena", or "waiting" (the previous page's settle or a backend
  * restart: no notice). Every message that does not start at once shows as
  * queued and is mirrored to the backend before it can be sent.
+ *
+ * A prompt of the Arena goes to several sides: each send names its turn
+ * (`turnId`) and carries the prompt's `ticket`, `{started, returned}`, shared
+ * by its sides: `started` once one side answers it, `returned` once it came
+ * back into the composer.
  */
 export function send(
   id,
-  { question, images = [], imagePaths = [], attachments = [], baselineRowId = null } = {}
+  {
+    question,
+    images = [],
+    imagePaths = [],
+    attachments = [],
+    baselineRowId = null,
+    turnId = newTurnId(),
+    ticket = null,
+  } = {}
 ) {
   const record = ensureRecord(id);
   record.dropped = false;
@@ -1738,9 +1800,10 @@ export function send(
   const queueId = newTurnId();
   knownQueueIds.add(queueId);
   const item = {
-    turnId: newTurnId(),
+    turnId,
     // The mirror row's name, distinct from the turn's.
     queueId,
+    ticket,
     question,
     images,
     imagePaths,
@@ -1891,6 +1954,34 @@ export function clearEditNotice(id) {
   }
 }
 
+/**
+ * Conversation `id` is a side of the Arena (shared/turns/arenaStore.js): its
+ * turns hold the engine under the Arena's name, the sidebar and the system
+ * notifications never hear of it, and its messages come back into the composer
+ * of `composerKey`.
+ */
+export function claimForArena(id, composerKey) {
+  const record = ensureRecord(id);
+  record.scope = "arena";
+  record.composerKey = composerKey;
+}
+
+/**
+ * Stop on a message still waiting its turn that must stay in the thread: when
+ * its turn comes it is sent and stopped at once, so its conversation holds the
+ * question and its interrupted answer, and no model answers it. The Arena's
+ * Stop, for a prompt another side has started. False when `turnId` names no
+ * message queued here.
+ */
+export function stopWhenStarted(id, turnId) {
+  const item = records.get(String(id))?.queue.find((queued) => queued.turnId === turnId);
+  if (!item) {
+    return false;
+  }
+  item.stopWhenStarted = true;
+  return true;
+}
+
 /** Aborts the live turn (the Stop gesture; also the first step of a delete).
  * The abort is the user's, so it is neither an error nor a red bubble. */
 export function stop(id) {
@@ -1946,6 +2037,7 @@ export function answerApproval(id, { approvalId, answer, reason = null, priorTra
       assistantMessageId: pending.assistant_message_id ?? null,
       priorTrace: Array.isArray(priorTrace) ? priorTrace : [],
     },
+    ticket: record.pausedTicket,
     cancelled: false,
   };
   record.resumeItem = item;
@@ -2370,7 +2462,7 @@ function takeQueue(record) {
  * composer of conversation `id`, in order, above what is typed.
  */
 export function restoreToComposer(id, items) {
-  queueRestore(String(id), composerContentOf(items));
+  queueRestore(records.get(String(id))?.composerKey ?? String(id), composerContentOf(items));
 }
 
 // Messages that left the queue come back into their conversation's composer
@@ -2383,12 +2475,12 @@ function handBack(record, items, lead = []) {
   const decisions = items.map((item) => decideOne(record, item));
   const contentsOf = (outcomes) => [
     ...lead,
-    ...items.filter((_, i) => comesBack(outcomes[i])).map(composerItemOf),
+    ...items.filter((item, i) => comesBack(outcomes[i]) && claimReturn(item)).map(composerItemOf),
   ];
   if (!record.handBacks && decisions.every((decision) => decision === "back")) {
     const back = contentsOf(decisions);
     if (back.length > 0) {
-      queueRestore(record.id, composerContentOf(back));
+      queueRestore(record.composerKey, composerContentOf(back));
     }
     return;
   }
@@ -2410,6 +2502,18 @@ export function returnQueued(id) {
   const count = record.queue.length;
   handBack(record, takeQueue(record));
   return count;
+}
+
+/**
+ * This conversation's messages waiting their turn leave the queue and go
+ * nowhere (the caller holds them): the Arena taking a prompt back from every
+ * side.
+ */
+export function discardQueued(id) {
+  const record = records.get(String(id));
+  if (record && record.queue.length > 0) {
+    takeQueue(record).forEach(forgetMirror);
+  }
 }
 
 /**
@@ -2716,10 +2820,12 @@ export function viewedConversation() {
  * written, nor one of a conversation deleted or left: `{id, outcome:
  * "answered"|"failed"|"approval", content, queued, titleDraft}`, `queued` the messages
  * still waiting in that conversation. Called after the statuses changed.
- * Returns the unsubscribe function.
+ * `scope` is whose answers: the conversations' ("chat"), or the sides of the
+ * Arena ("arena", with the prompt's `ticket` and `lost`, whether its question
+ * was never written). Returns the unsubscribe function.
  */
-export function onTurnEnded(listener) {
-  endListeners.add(listener);
+export function onTurnEnded(listener, { scope = "chat" } = {}) {
+  endListeners.set(listener, scope);
   return () => endListeners.delete(listener);
 }
 

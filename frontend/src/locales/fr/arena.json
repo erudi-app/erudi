@@ -1,23 +1,19 @@
 {
   "panel": {
     "delete": "Supprimer ce panneau",
-    "deleteLast": "Impossible de supprimer le dernier panneau",
-    "modelNotFound": "[Modèle introuvable]",
-    "error": "[Erreur]",
-    "attachmentAlt": "pièce jointe {{index}}"
+    "deleteLast": "Impossible de supprimer le dernier panneau"
   },
   "controls": {
     "addPanel": "Ajouter un panneau de discussion",
-    "maxPanels": "Maximum {{max}} panneaux"
+    "maxPanels": "Maximum {{max}} panneaux",
+    "newComparison": "Nouvelle comparaison"
   },
   "composer": {
     "stop": "Arrêter — garder les réponses"
   },
   "queue": {
     "queuedHere": "En file : envoi dès que ces réponses seront terminées.",
-    "queuedBehind": "En attente : une conversation est en train de répondre. La vôtre démarre juste après.",
-    "editHint": "Cliquer pour modifier",
-    "regenerate": "Relancer la réponse de {{model}}",
-    "cancelHint": "Cliquer pour annuler"
-  }
+    "queuedBehind": "En attente : une conversation est en train de répondre. La vôtre démarre juste après."
+  },
+  "cleared": "Le moteur a redémarré : la comparaison précédente a été supprimée."
 }

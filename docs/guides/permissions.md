@@ -48,7 +48,7 @@ A **Refuse** rule on the knowledge base also stops its systematic retrieval: a m
 tool calls are not verified gets excerpts of its knowledge base read before it answers, with
 no call to decide, and a Refuse rule (the conversation's, else the global one) keeps them
 out. Allow and Ask keep that retrieval: attaching the knowledge base is your consent, and
-there is no call to ask about. In the Arena the global rule applies the same way.
+there is no call to ask about.
 
 The decision for one call (`decide`, `backend/src/agents/permissions.py`):
 
@@ -176,9 +176,9 @@ Taking the message back removes the paused turn with its card; while the card wa
 window disables Regenerate and Edit (the backend supersedes the card if one arrives anyway),
 and the queued messages are not sent before the conversation's waiting card is known.
 
-The Arena never pauses: it cannot show a card, so it has no permission step and no shell, and Ask and
-the modes do not apply there. A global **Refuse** rule does: the refused tool is not offered
-to the Arena's models (a refused web search turns the panel's search off).
+Each panel of the [Arena](conversations.md#the-arena) is a conversation of its own: it pauses on
+its own card while the other panels answer, runs under the global mode and rules, and an answer
+"In this conversation" covers that panel only.
 
 ## How it works
 
@@ -191,9 +191,8 @@ to the Arena's models (a refused web search turns the panel's search off).
   The rows are the source of truth: when the turn resumes, the node runs again from its
   start, takes each call's fate from its row (and the rules in effect now: a Refuse rule
   wins over an `approved` row), and calls `interrupt()` again only while a row is still
-  `pending`. A turn without a checkpointer cannot pause: its step refuses what would ask
-  (`Refused: this tool call was not authorized.`) and what a rule refuses, and shows no
-  card. The Arena passes no permission step at all. The rows store the model's strings
+  `pending`. Without a checkpointer an interrupt would end the turn silently, so the step
+  refuses to run there. The rows store the model's strings
   bounded (128 characters) and each call id once, so recording a step never fails the
   turn; a card lists its calls in the order the model wrote them (`position`).
 - **The shell decides its own calls** (`SELF_DECIDING_TOOLS`): its effects exist only once

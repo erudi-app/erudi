@@ -32,6 +32,7 @@ import {
   subscribe as subscribeTurns,
 } from "../shared/turns/turnStore";
 import CommandPopups from "../components/CommandPopups";
+import RetryNotice from "../components/RetryNotice";
 import CommandNotice from "../components/CommandNotice";
 import QueueNotice from "../components/QueueNotice";
 import JumpToBottomButton from "../components/JumpToBottomButton";
@@ -181,7 +182,6 @@ export default function ConversationPage() {
   // the command popups and the send path. Hydrated from the conversation row,
   // every change saved as it is made.
   const conversationSettings = useConversationSettings(id);
-  const { changeModel } = conversationSettings;
   // This conversation's thread: its rows and its turn (shared/turns), which
   // keeps running when the page shows another conversation.
   const thread = useConversationThread(id, conversationSettings);
@@ -487,18 +487,7 @@ export default function ConversationPage() {
 
   // The header's picker and the Model popup pick through the same path: the
   // model's saved or recommended values come with it.
-  // A card waiting here is refused by the backend when the model changes: the
-  // conversation is read again once the switch is saved.
-  const pickModel = async (model) => {
-    const conversationId = id;
-    const hadCard = Boolean(turnSnapshot.pendingApproval);
-    const switched = await changeModel(model.id);
-    if (hadCard && switched) {
-      await readPendingApproval(conversationId);
-      if (idRef.current === conversationId) fetchMessages();
-    }
-    return switched;
-  };
+  const pickModel = (model) => thread.pickModel(model.id);
 
   // A permission mode change refused the card waiting here: read the
   // conversation again (its answer then holds the refusal).
@@ -636,6 +625,7 @@ export default function ConversationPage() {
           actions={actions}
           scrollRef={scrollRef}
           onTakeBack={actions.handleTakeBack}
+          onPullBack={actions.pullBackQueued}
         >
           {contextPanels.map((panel) => (
             <ContextUsagePanel
@@ -677,21 +667,7 @@ export default function ConversationPage() {
                 {t("chat:conversation.gone")}
               </div>
             )}
-            {loadFailed && (
-              <div
-                role="alert"
-                className="mb-3 flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-200 text-xs"
-              >
-                <span>{t("chat:conversation.loadFailed")}</span>
-                <button
-                  type="button"
-                  onClick={reload}
-                  className="shrink-0 rounded-md px-2.5 py-1 font-semibold bg-white/10 hover:bg-white/15 border border-white/20 text-gray-100 transition"
-                >
-                  {t("common:actions.retry")}
-                </button>
-              </div>
-            )}
+            {loadFailed && <RetryNotice onRetry={reload} />}
             <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <CommandNotice
               notice={actions.regenerateNotice}

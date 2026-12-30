@@ -1,247 +1,258 @@
 // The Arena store: a comparison belongs to the app, not to the page that
-// shows it. A session singleton like the conversations' turn store
-// (turnStore.js), holding the panels (model, sampling, custom prompt, the
-// messages of this session), the comparison running, the Arena's own queue and
-// its status. The page subscribes through useArena; leaving it keeps the
-// comparison running, and a queued prompt dispatches with no page at all. A
-// reload or a restart loses everything, as the Arena keeps no history (the
-// backend is stateless: one POST per panel, nothing persisted).
+// shows it. Each panel is one side of the comparison, and each side is an
+// ephemeral conversation of its own (its rows, its thread, its settings, its
+// permission cards and its work folder), answered by the conversations' turn
+// store (turnStore.js) like any other. This store holds what belongs to the
+// Arena alone: which conversation each panel shows, the prompts sent to every
+// side, the Arena's status, and what its Stop, its take-back and a failure do
+// to all the sides.
 //
-// One job holds the engine slot (scope "arena") at a time: a comparison (the
-// prompt on every panel, the panels' requests in parallel as before, the
-// backend serializing them) or one panel's regenerated answer. The slot is
-// requested when the prompt is sent, so a conversation's message and an Arena
-// prompt are answered in the order they were sent. The Arena's queue is its
-// own: a prompt sent while a comparison runs never mixes with a conversation's
-// queue.
-import apiClient from "../../services/api/client";
-import { askArena } from "../../services/arenaService";
-import { ARENA_DRAFT_KEY, queueRestore } from "../composerDrafts";
-import i18n from "../../i18n";
+// The order of the answers is the turn store's: each side's turn asks for the
+// engine slot, first come first served, across the sides and the
+// conversations, so two local models answer one after the other. A side that
+// waits on a permission card holds no slot: the next side answers.
+//
+// The sides last as long as the session: leaving the page keeps them, a new
+// comparison or a removed panel deletes them, and a window that closes or
+// reloads deletes them too (EphemeralConversationGuard); the backend deletes
+// what a crash left. They are never listed (docs/guides/conversations.md).
+import { API_BASE_URL } from "../../config/api.js";
+import { tracedFetch } from "../../services/api/client";
+import { ARENA_DRAFT_KEY, composerContentOf, queueRestore } from "../composerDrafts";
+import { leaveConversation, markEphemeral } from "../../utils/ephemeralConversations";
+import { withoutPastedImageFiles } from "../../utils/pastedImagePaths";
+import { hasMissingWeights, offeredModels } from "../../utils/modelWeights";
 import { createLogger } from "../../utils/logger";
-import { baseName } from "../../utils/messageContent";
-import { defaultsFor } from "../../utils/samplingDefaults";
-import { requestSlot } from "./engineSlot";
-import { makeCoalescer } from "./turnStore";
+import { getSlotHolder } from "./engineSlot";
+import {
+  cancelQueuedRewrite,
+  claimForArena,
+  discardQueued,
+  dropConversation,
+  getSnapshot as getTurnSnapshot,
+  newTurnId,
+  onTurnEnded,
+  restoreToComposer,
+  retract,
+  returnQueuedItem,
+  send,
+  stop,
+  stopApproval,
+  stopWhenStarted,
+  subscribe as subscribeTurns,
+  takeBackLast,
+} from "./turnStore";
 
 const log = createLogger("arenaStore");
 
 export const MAX_PANELS = 4;
 const INITIAL_PANELS = 2;
 
-// A slider the user moved is sent; an untouched one is left to the backend,
-// which applies the panel model's saved or recommended value (#609).
-const UNTOUCHED = Object.freeze({ temperature: false, topP: false });
-
-// A slider shows the model's value unless the user moved it.
-const seeded = (entry, current, touched) =>
-  touched || typeof entry?.value !== "number" ? current : entry.value;
+// The settings a panel's next conversation starts from, by API name.
+const SETTING_FIELDS = [
+  "reasoning_effort",
+  "temperature",
+  "top_p",
+  "compaction_threshold",
+  "web_search_enabled",
+  "custom_prompt",
+];
 
 // ---------------------------------------------------------------------------
-// State. Every value the snapshot exposes is replaced, never mutated, so a
-// panel that did not change keeps its identity across publications.
+// State. Every value the snapshot exposes is replaced, never mutated.
 
 let models = [];
+// `{id, llmId, conversationId, openFailed}`: `conversationId` null while the
+// side's conversation is being created, or when no model is installed.
 let panels = [];
 let nextPanelId = 0;
-let nextKey = 0;
-// Queued jobs, in the order they were sent: { id, prompt, panelId, cancelled }
-// — `panelId` null for a comparison, a panel's id for its regenerated answer.
-let queue = [];
-// The job holding the slot: { item, controller, targets: [{ panelId, userKey,
-// answerKey }] }, or null.
-let job = null;
-// The outcome of a job that ended out of sight: "done" or "error" until the
-// Arena is shown again. It changes only then (cleared) or when a newer job
-// ends out of sight with an outcome of its own (replaced): a job the user
-// stopped has none and leaves it as it is.
+// The settings each side has now, by panel id (`rememberSettings`): what a
+// new comparison starts from.
+const settingsOf = new Map();
+// The prompts of the comparison, in the order they were sent:
+// `{seq, started, returned, content, turns: Map(conversationId -> turnId),
+// outcomes: Map(conversationId -> outcome)}`. The turn store shares each one
+// as the `ticket` of its sends.
+let prompts = [];
+let nextSeq = 0;
+// The answers of the latest prompt (or regenerated answer), in the order they
+// ended, until the Arena has nothing left to answer.
+let round = { of: null, answers: [] };
+// The outcome of answers that ended out of sight: "done" or "error" until the
+// Arena is shown again.
 let unseen = null;
 let viewing = false;
-// The latest defaults request per panel: an answer for a model the panel has
-// since left is ignored.
-let defaultsRequests = {};
+// The latest word about a prompt that did not start at once (QueueNotice).
+let notice = null;
+let noticeSeq = 0;
+// The backend restarted under the window and took the comparison with it.
+let cleared = false;
 
 const listeners = new Set();
-// Who hears that a comparison ended (the system notifications, shared/attention).
+// Who hears that the Arena finished answering (shared/attention).
 const endListeners = new Set();
 let snapshot = null;
-let status = "idle";
 
-const newKey = () => {
-  nextKey += 1;
-  return `m${nextKey}`;
-};
-
-const statusOf = () => {
-  if (job) {
-    return "streaming";
-  }
-  if (queue.length > 0) {
-    return "queued";
-  }
-  if (unseen === "error") {
-    return "error-unseen";
-  }
-  if (unseen === "done") {
-    return "done-unseen";
-  }
-  return "idle";
-};
-
-// A queued item as the page lists it: a prompt the user sent, or a panel's
-// regenerated answer (named by the panel's model).
-const queuedView = (item) => ({
-  id: item.id,
-  kind: item.panelId === null ? "prompt" : "regenerate",
-  panelId: item.panelId,
-  model: item.panelId === null ? null : (findPanel(item.panelId)?.selectedModel ?? ""),
-  question: item.prompt.question,
-  images: item.prompt.images,
-  attachmentNames: item.prompt.attachmentPaths.map(baseName),
-});
+const sideOf = (panel) => (panel.conversationId ? getTurnSnapshot(panel.conversationId) : null);
+const isLive = (side) => Boolean(side?.live);
+// Messages held behind a permission card wait for the user, not for a turn.
+const isQueued = (side) => Boolean(side && side.queue.length > 0 && !side.pendingApproval);
+const isPaused = (side) => Boolean(side?.pendingApproval && !side.deciding);
+const isAnswering = (side) => isLive(side) || isQueued(side) || Boolean(side?.deciding);
 
 function buildSnapshot() {
-  return Object.freeze({
+  const sides = panels.map(sideOf);
+  const running = sides.some(isAnswering);
+  const waitingForApproval = sides.some(isPaused);
+  let status = "idle";
+  if (waitingForApproval) {
+    status = "approval";
+  } else if (sides.some(isLive)) {
+    status = "streaming";
+  } else if (running) {
+    status = "queued";
+  } else if (unseen) {
+    status = `${unseen}-unseen`;
+  }
+  return {
     models,
     panels,
-    running: job !== null,
-    // What the running job is: a comparison (null) or one panel's
-    // regenerated answer (that panel's id).
-    runningPanelId: job ? job.item.panelId : null,
-    // What waits its turn, in order: prompts and regenerated answers.
-    queue: queue.map(queuedView),
-    // Something of the Arena's waits for the slot.
-    waiting: queue.length > 0,
+    // An answer is being written, or a prompt waits its turn, on some side.
+    running,
+    // Some side waits for the user's answer to a permission card.
+    waitingForApproval,
+    // The number of the last prompt sent, null before the first.
+    sentSeq: prompts.at(-1)?.seq ?? null,
+    // The turns waiting on their side while another side answers their prompt:
+    // no longer the composer's to take back one by one.
+    startedTurns: startedTurns(sides),
+    notice,
+    cleared,
     status,
-  });
+  };
+}
+
+const NO_TURNS = "";
+
+// The turn ids, as one string: compared by value, so the snapshot keeps its
+// identity while a side streams.
+function startedTurns(sides) {
+  const waiting = new Set(sides.flatMap((side) => side?.queue.map((item) => item.turnId) ?? []));
+  const ids = prompts
+    .filter((prompt) => prompt.started)
+    .flatMap((prompt) => [...prompt.turns.values()])
+    .filter((turnId) => waiting.has(turnId));
+  return ids.length > 0 ? ids.join(" ") : NO_TURNS;
 }
 
 function publish() {
-  status = statusOf();
-  snapshot = buildSnapshot();
+  const next = buildSnapshot();
+  if (snapshot && Object.keys(next).every((key) => Object.is(next[key], snapshot[key]))) {
+    return;
+  }
+  snapshot = Object.freeze(next);
   listeners.forEach((listener) => listener());
 }
 
-const findPanel = (panelId) => panels.find((p) => p.id === panelId);
-
-const updatePanel = (panelId, change) => {
-  panels = panels.map((p) => (p.id === panelId ? { ...p, ...change(p) } : p));
+const findPanel = (panelId) => panels.find((panel) => panel.id === panelId);
+const changePanel = (panelId, change) => {
+  panels = panels.map((panel) => (panel.id === panelId ? { ...panel, ...change } : panel));
 };
-
-// One message of one panel, by its key: a message taken back or replaced
-// meanwhile is simply not found, and a late event is dropped.
-const updateMessage = (panelId, key, change) => {
-  const panel = findPanel(panelId);
-  if (!panel || !panel.messages.some((m) => m.key === key)) {
-    return;
-  }
-  updatePanel(panelId, (p) => ({
-    messages: p.messages.map((m) => (m.key === key ? change(m) : m)),
-  }));
-};
-
-const messageOf = (panelId, key) => findPanel(panelId)?.messages.find((m) => m.key === key);
 
 // ---------------------------------------------------------------------------
-// Panels
+// The sides: one ephemeral conversation per panel
 
-function makePanel(modelName = "") {
-  const selectedModel = modelName || (models[0]?.name ?? "");
-  const panel = {
-    id: nextPanelId,
-    selectedModel,
-    ...defaultsFor(models.find((m) => m.name === selectedModel)),
-    touched: UNTOUCHED,
-    customPrompt: "",
-    messages: [],
-  };
-  nextPanelId += 1;
-  return panel;
-}
+const modelAt = (index) => {
+  const installed = offeredModels(models);
+  return installed.length > 0 ? installed[index % installed.length] : null;
+};
 
-// A panel is model-scoped (#388, #609): its sliders show ITS model's
-// recommended sampling (`sampling_defaults` on the /llms/local row) until the
-// values the model starts from arrive (`GET /llms/{id}/conversation_defaults`:
-// saved with /config global, else recommended).
-function loadPanelDefaults(panelId, model) {
-  if (!model) {
+// Creates the panel's conversation on its model, or on the one at its place
+// when its own is gone (whose creativity and diversity then apply). A panel
+// removed or opened again meanwhile has no use for the conversation that comes
+// back: it is deleted.
+async function openSide(panelId) {
+  const { llmId: own } = findPanel(panelId);
+  const model =
+    models.find((each) => each.id === own && !hasMissingWeights(each)) ?? replacementModel(panelId);
+  if (model && own !== null && model.id !== own) {
+    settingsOf.set(panelId, {
+      ...settingsOf.get(panelId),
+      temperature: undefined,
+      top_p: undefined,
+    });
+  }
+  const llmId = model?.id ?? null;
+  const opening = {};
+  changePanel(panelId, { llmId, conversationId: null, openFailed: false, opening });
+  publish();
+  if (llmId === null) {
     return;
   }
-  const request = (defaultsRequests[panelId] ?? 0) + 1;
-  defaultsRequests[panelId] = request;
-  apiClient
-    .get(`/llms/${model.id}/conversation_defaults`)
-    .then((resolved) => {
-      if (defaultsRequests[panelId] !== request || !findPanel(panelId)) return;
-      updatePanel(panelId, (p) => ({
-        temperature: seeded(resolved?.temperature, p.temperature, p.touched.temperature),
-        topP: seeded(resolved?.top_p, p.topP, p.touched.topP),
-      }));
-      publish();
-    })
-    .catch((error) => {
-      // The sliders keep the model's recommended values, and the panel
-      // still leaves its values to the backend.
-      if (defaultsRequests[panelId] !== request) return;
-      log.warn(
-        `Could not read the conversation defaults of model ${model.id} for panel ${panelId}`,
-        error
-      );
+  const current = () => findPanel(panelId)?.opening === opening;
+  try {
+    const res = await tracedFetch(`${API_BASE_URL}/conversations/`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...(settingsOf.get(panelId) ?? {}),
+        llm_id: llmId,
+        ephemeral: true,
+      }),
     });
-}
-
-/**
- * The page read the local models. The first time, the two first panels are
- * built on the first two models; afterwards the panels (and a comparison
- * running) are kept as they are, only the model list is refreshed — except a
- * panel built while no model was on disk, which gets the model at its place.
- */
-export function initArena(localModels) {
-  models = Array.isArray(localModels) ? localModels : [];
-  if (panels.length === 0) {
-    panels = Array.from({ length: INITIAL_PANELS }, (_, i) =>
-      makePanel(models[i % models.length]?.name)
-    );
-    panels.forEach((panel) =>
-      loadPanelDefaults(
-        panel.id,
-        models.find((m) => m.name === panel.selectedModel)
-      )
-    );
-  } else {
-    revalidatePanels();
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    const conversationId = String((await res.json()).id);
+    markEphemeral(conversationId);
+    if (!current()) {
+      leaveConversation(conversationId);
+      return;
+    }
+    claimForArena(conversationId, ARENA_DRAFT_KEY);
+    changePanel(panelId, { conversationId });
+  } catch (error) {
+    if (!current()) {
+      return;
+    }
+    log.error(`The conversation of Arena panel ${panelId} could not be created`, error);
+    changePanel(panelId, { openFailed: true });
   }
   publish();
 }
 
-// A panel whose model is no longer on disk (deleted, or none was when the
-// panel was built) takes the model at its place in the list, or none when
-// the list is empty: a run never posts a model that is gone.
-function revalidatePanels() {
-  panels.forEach((panel, i) => {
-    if (models.some((m) => m.name === panel.selectedModel)) {
-      return;
-    }
-    const replacement = models.length > 0 ? models[i % models.length].name : "";
-    if (replacement !== panel.selectedModel) {
-      setPanelModel(panel.id, replacement);
-    }
-  });
+const makePanel = () => {
+  const panel = {
+    id: nextPanelId,
+    llmId: null,
+    conversationId: null,
+    openFailed: false,
+    opening: null,
+  };
+  nextPanelId += 1;
+  return panel;
+};
+
+/**
+ * The page read the local models. The first time, the two first panels open on
+ * the first two models. A panel opened while none was installed takes the
+ * model at its place; one whose model is gone keeps its conversation, which
+ * the panel moves to another model.
+ */
+export function initArena(localModels) {
+  models = Array.isArray(localModels) ? localModels : [];
+  if (panels.length === 0) {
+    panels = Array.from({ length: INITIAL_PANELS }, makePanel);
+    panels.forEach((panel) => openSide(panel.id));
+  } else {
+    panels.filter((panel) => panel.llmId === null).forEach((panel) => openSide(panel.id));
+  }
+  publish();
 }
 
-// The model list is read again before each job: models deleted or added while
-// the Arena was not shown are seen before anything is posted. A failed read
-// keeps the list known so far.
-async function refreshModels() {
-  try {
-    const fresh = await apiClient.get("/llms/local");
-    if (Array.isArray(fresh)) {
-      models = fresh;
-    }
-  } catch (error) {
-    log.warn("Could not read the local models again before an Arena run", error);
-  }
-  revalidatePanels();
+/** The model a panel takes when its own is no longer installed, or null. */
+export function replacementModel(panelId) {
+  return modelAt(panels.findIndex((panel) => panel.id === panelId));
 }
 
 /** Adds a panel (up to MAX_PANELS) on the next model; returns its id. */
@@ -249,248 +260,293 @@ export function addPanel() {
   if (panels.length >= MAX_PANELS) {
     return null;
   }
-  const panel = makePanel(models[panels.length % models.length]?.name || "");
+  const panel = makePanel();
   panels = [...panels, panel];
-  loadPanelDefaults(
-    panel.id,
-    models.find((m) => m.name === panel.selectedModel)
-  );
+  openSide(panel.id);
   publish();
   return panel.id;
 }
 
-/** Removes a panel, never the last one. */
+/** Removes a panel and its conversation, never the last one. */
 export function removePanel(panelId) {
-  if (panels.length <= 1) {
+  const panel = findPanel(panelId);
+  if (!panel || panels.length <= 1) {
     return;
   }
-  panels = panels.filter((p) => p.id !== panelId);
-  delete defaultsRequests[panelId];
+  panels = panels.filter((other) => other !== panel);
+  settingsOf.delete(panelId);
+  if (panel.conversationId) {
+    leaveConversation(panel.conversationId);
+  }
   publish();
 }
 
-// Switching a panel's model re-defaults its sampling to the new model's
-// values, touched or not (#388): the arena compares MODELS, and a model is
-// compared at its own defaults.
-export function setPanelModel(panelId, modelName) {
-  const model = models.find((m) => m.name === modelName);
-  updatePanel(panelId, () => ({
-    selectedModel: modelName,
-    ...defaultsFor(model),
-    touched: UNTOUCHED,
-  }));
-  publish();
-  loadPanelDefaults(panelId, model);
+/** Creates the panel's conversation again after a failure. */
+export function reopenPanel(panelId) {
+  if (findPanel(panelId)?.openFailed) {
+    openSide(panelId);
+  }
 }
 
-/** A slider the user moved is sent from then on (until the model changes). */
-export function setPanelSampling(panelId, { temperature, topP }) {
-  updatePanel(panelId, (p) => ({
-    temperature,
-    topP,
-    touched: {
-      temperature: p.touched.temperature || temperature !== p.temperature,
-      topP: p.touched.topP || topP !== p.topP,
-    },
-  }));
+/** The settings a panel's conversation has now (its `useConversationSettings`). */
+export function rememberSettings(panelId, values) {
+  if (!findPanel(panelId)) {
+    return;
+  }
+  settingsOf.set(
+    panelId,
+    Object.fromEntries(SETTING_FIELDS.map((field) => [field, values[field] ?? undefined]))
+  );
+  if (values.llm_id !== null && values.llm_id !== findPanel(panelId).llmId) {
+    changePanel(panelId, { llmId: values.llm_id });
+    publish();
+  }
+}
+
+const startOver = () => {
+  prompts = [];
+  round = { of: null, answers: [] };
+  unseen = null;
+  notice = null;
+};
+
+/**
+ * A new comparison: every side starts over on its model with its settings, and
+ * the conversations of the previous one are deleted.
+ */
+export function newComparison() {
+  const left = panels.map((panel) => panel.conversationId).filter(Boolean);
+  startOver();
+  cleared = false;
+  panels.forEach((panel) => openSide(panel.id));
+  left.forEach((conversationId) => leaveConversation(conversationId));
   publish();
 }
 
-export function setPanelPrompt(panelId, customPrompt) {
-  updatePanel(panelId, () => ({ customPrompt }));
+/**
+ * The window closes or reloads: the sides' conversations are deleted by
+ * requests that outlive it.
+ */
+export function leaveArena() {
+  panels.forEach((panel) => {
+    if (panel.conversationId) {
+      leaveConversation(panel.conversationId, { keepalive: true });
+    }
+  });
+}
+
+/**
+ * A backend started under a window that stayed open (the inference-engine
+ * switch, a crash): it deleted the sides' conversations with the other
+ * ephemeral ones, so the sides start over, and the prompts no side had started
+ * come back into the composer. Called before the queued messages go on.
+ */
+export function reopenArenaAfterRestart() {
+  if (!panels.some((panel) => panel.conversationId)) {
+    return;
+  }
+  const waiting = prompts.filter((prompt) => !prompt.started && !prompt.returned);
+  if (waiting.length > 0) {
+    queueRestore(ARENA_DRAFT_KEY, composerContentOf(waiting.map((prompt) => prompt.content)));
+  }
+  cleared = prompts.length > 0;
+  startOver();
+  panels.forEach((panel) => {
+    if (panel.conversationId) {
+      dropConversation(panel.conversationId);
+    }
+    openSide(panel.id);
+  });
   publish();
 }
 
 // ---------------------------------------------------------------------------
-// Streaming
+// The prompts
 
-// A panel's answer after a stream event that is more than text: a note
-// opening the answer (#764), an `error` that ends it (the red line below what
-// streamed, exactly one blank line between them) or an empty-answer line
-// (#554). The kind of a note, and the kind and numbers of a curated turn, join
-// the panel's trace as a conversation persists them (#690): the sentences are
-// translated at display from them, like a conversation's.
-const withEvent = (message, event) => {
-  const text = event.text || "";
-  const head = message.content.replace(/\n+$/, "");
-  const kinds = [
-    ...(event.notice ? [{ t: "notice", ...event.notice }] : []),
-    ...(event.curated_error ? [{ t: "curated_error", ...event.curated_error }] : []),
-  ];
-  return {
-    ...message,
-    content: event.t === "error" ? (head ? `${head}\n\n${text}` : text) : message.content + text,
-    error: event.t === "error" || message.error === true,
-    trace: kinds.length > 0 ? [...(message.trace || []), ...kinds] : message.trace,
-  };
+const sayWaiting = (kind) => {
+  noticeSeq += 1;
+  notice = { kind, at: Date.now(), seq: noticeSeq };
 };
 
-// One panel's request. Its model, sampling and custom prompt are read now, at
-// dispatch: a queued prompt runs with the panel as it is when its turn comes.
-async function runPanel(running, target, paint) {
-  const { panelId, answerKey } = target;
-  const { prompt } = running.item;
-  const panel = findPanel(panelId);
-  const llm = panel && models.find((m) => m.name === panel.selectedModel);
-  if (!llm) {
-    updateMessage(panelId, answerKey, (m) => ({
-      ...m,
-      missingModel: true,
-      content: m.content + i18n.t("arena:panel.modelNotFound"),
-    }));
-    paint.now();
+/**
+ * Sends a prompt to every side. Each one answers it in its turn, by itself,
+ * page shown or not.
+ */
+export function sendArena({ question = "", images = [], imagePaths = [], attachments = [] } = {}) {
+  if (!question.trim() && images.length === 0 && attachments.length === 0) {
     return;
   }
-  try {
-    await askArena({
-      question: prompt.question,
-      images: prompt.images,
-      // The arena keeps no history, so it has no use for the images'
-      // filesystem paths; documents are sent by path because the backend is
-      // the one that reads them (#492).
-      attachments: prompt.attachmentPaths,
-      llmId: llm.id,
-      // null: the backend applies the model's saved or recommended value.
-      temperature: panel.touched.temperature ? panel.temperature : null,
-      topP: panel.touched.topP ? panel.topP : null,
-      customPrompt: panel.customPrompt,
-      signal: running.controller.signal,
-      onStreamEvent: (event) => {
-        if (event?.t === "answer" && !event.curated_error && !event.notice) {
-          updateMessage(panelId, answerKey, (m) => ({
-            ...m,
-            content: m.content + (event.text || ""),
-          }));
-          paint.coalesce();
-        } else if (event?.t === "answer" || event?.t === "error") {
-          updateMessage(panelId, answerKey, (m) => withEvent(m, event));
-          paint.now();
-        } else if (event?.t === "answer_retracted") {
-          // What the model wrote before calling a tool was narration
-          // (#297): it leaves the end of the answer (a panel shows no
-          // reasoning). A text that is not that end is left in place.
-          const text = event.text || "";
-          updateMessage(panelId, answerKey, (m) =>
-            text && m.content.endsWith(text)
-              ? { ...m, content: m.content.slice(0, m.content.length - text.length) }
-              : m
-          );
-          paint.now();
-        }
-      },
-    });
-  } catch (error) {
-    // A stop or a take back is the user's: not an error, and the panel keeps
-    // whatever it streamed.
-    if (error?.name === "AbortError" || running.controller.signal.aborted) {
+  if (panels.some((panel) => !panel.conversationId)) {
+    return;
+  }
+  if (panels.some((panel) => isAnswering(sideOf(panel)))) {
+    sayWaiting("arenaQueuedHere");
+  } else if (getSlotHolder()?.scope === "chat") {
+    sayWaiting("arenaQueuedBehind");
+  }
+  cleared = false;
+  const content = { question, images, imagePaths, attachments };
+  const prompt = {
+    seq: nextSeq,
+    started: false,
+    returned: false,
+    content,
+    turns: new Map(panels.map((panel) => [panel.conversationId, newTurnId()])),
+    outcomes: new Map(),
+  };
+  nextSeq += 1;
+  prompts = [...prompts, prompt];
+  prompt.turns.forEach((turnId, conversationId) =>
+    send(conversationId, { ...content, turnId, ticket: prompt })
+  );
+  publish();
+}
+
+const promptOfTurn = (turnId) =>
+  prompts.find((prompt) => [...prompt.turns.values()].includes(turnId));
+
+// A prompt no side has started leaves every side and comes back once.
+const returnPrompt = (prompt) =>
+  prompt.turns.forEach((turnId, conversationId) => returnQueuedItem(conversationId, turnId));
+
+const returnWaiting = () =>
+  prompts.filter((prompt) => !prompt.started && !prompt.returned).forEach(returnPrompt);
+
+/** A queued prompt clicked: it leaves every side and comes back into the composer. */
+export function returnArenaPrompt(turnId) {
+  const prompt = promptOfTurn(turnId);
+  if (prompt && !prompt.started) {
+    returnPrompt(prompt);
+  }
+}
+
+/** Arrow Up in the empty composer: the last queued prompt. False when none waits. */
+export function returnLastArenaPrompt() {
+  const last = prompts.filter((prompt) => !prompt.started && !prompt.returned).at(-1);
+  if (!last) {
+    return false;
+  }
+  returnPrompt(last);
+  return true;
+}
+
+/**
+ * Stop: every side ends, keeping what it wrote (a card waiting is refused). A
+ * prompt another side has started stays in the thread of the sides that had
+ * not, with an interrupted answer to regenerate; the prompts no side had
+ * started come back into the composer.
+ */
+export function stopArena() {
+  round = { of: null, answers: [] };
+  returnWaiting();
+  panels.forEach((panel) => {
+    const { conversationId } = panel;
+    const side = sideOf(panel);
+    if (!side) {
       return;
     }
-    log.error(`Arena query failed for panel ${panelId} (model ${panel.selectedModel})`, error);
-    // The error is flagged on the message itself rather than sniffed from
-    // its (language-dependent) text.
-    updateMessage(panelId, answerKey, (m) => ({
-      ...m,
-      error: true,
-      content: m.content + i18n.t("arena:panel.error"),
-    }));
-    paint.now();
-  }
-}
-
-const userMessageOf = (prompt, key) => ({
-  key,
-  role: "user",
-  content: prompt.question,
-  images: prompt.images,
-  // Attached documents (#492): the arena keeps no history, so their names
-  // live for this session only, like the image thumbnails.
-  attachmentNames: prompt.attachmentPaths.map(baseName),
-  prompt,
-});
-
-// The job's bubbles: a comparison adds the prompt and an empty answer to
-// every panel; a regenerated answer replaces the panel's last answer (the
-// prompt stays). A panel removed meanwhile, or with no answer to replace, has
-// nothing to run.
-function placeBubbles(item) {
-  const targets = [];
-  if (item.panelId === null) {
-    panels = panels.map((panel) => {
-      const target = { panelId: panel.id, userKey: newKey(), answerKey: newKey() };
-      targets.push(target);
-      return {
-        ...panel,
-        messages: [
-          ...panel.messages,
-          userMessageOf(item.prompt, target.userKey),
-          { key: target.answerKey, role: "llm", content: "" },
-        ],
-      };
+    side.queue.forEach((item) => {
+      if (!item.regenerate && !item.edit) {
+        stopWhenStarted(conversationId, item.turnId);
+      }
     });
-    return targets;
-  }
-  const panel = findPanel(item.panelId);
-  const last = panel?.messages[panel.messages.length - 1];
-  if (!last || last.role === "user") {
-    return targets;
-  }
-  const target = { panelId: panel.id, userKey: null, answerKey: newKey() };
-  targets.push(target);
-  updatePanel(panel.id, (p) => ({
-    messages: [...p.messages.slice(0, -1), { key: target.answerKey, role: "llm", content: "" }],
-  }));
-  return targets;
+    const edits = cancelQueuedRewrite(conversationId);
+    if (edits.length > 0) {
+      restoreToComposer(conversationId, edits);
+    }
+    if (side.live) {
+      stop(conversationId);
+    } else if (side.pendingApproval) {
+      stopApproval(conversationId);
+    }
+  });
 }
 
-// A panel's answer failed: a red error, or no model to ask.
-const failed = (message) => !message || message.error === true || message.missingModel === true;
+/**
+ * Takes back the prompt whose answer a side is writing (`turnId`): it leaves
+ * every side, answered or not, and comes back into the composer followed by
+ * the prompts sent after it. Resolves whether every side confirmed.
+ */
+export async function takeBackArena(turnId) {
+  const prompt = promptOfTurn(turnId);
+  if (!prompt || prompt.returned) {
+    return true;
+  }
+  const taken = prompts.filter((other) => other.seq >= prompt.seq && !other.returned);
+  taken.forEach((other) => {
+    other.returned = true;
+  });
+  prompts = prompts.filter((other) => !taken.includes(other));
+  round = { of: null, answers: [] };
+  const results = await Promise.all(
+    [...prompt.turns].map(async ([conversationId, sideTurnId]) => {
+      const side = getTurnSnapshot(conversationId);
+      const waiting = side.queue.some((item) => item.turnId === sideTurnId);
+      discardQueued(conversationId);
+      if (waiting) {
+        return null;
+      }
+      return side.live?.turnId === sideTurnId
+        ? retract(conversationId, sideTurnId)
+        : takeBackLast(conversationId, { clientTurnId: sideTurnId });
+    })
+  );
+  // The backend deleted the pasted images' files with the exchange: the
+  // composer saves them again from their bytes.
+  const removed = results.some((result) => result?.removed);
+  queueRestore(
+    ARENA_DRAFT_KEY,
+    composerContentOf(
+      taken.map(({ content }) => (removed ? withoutPastedImageFiles(content) : content))
+    )
+  );
+  publish();
+  return !results.some((result) => result?.failed);
+}
 
-function finishJob(running) {
-  if (job !== running) {
+// ---------------------------------------------------------------------------
+// The ends of the sides' answers
+
+const isSeen = () => viewing && !(typeof document !== "undefined" && document.hidden);
+
+function onSideEnded({ id, outcome, content, ticket, lost }) {
+  if (!panels.some((panel) => panel.conversationId === id)) {
     return;
   }
-  const aborted = running.controller.signal.aborted;
-  // The outcome is per panel: the job failed only when every panel of it
-  // failed; one answer is enough for it to be ready.
-  const allFailed =
-    running.targets.length > 0 &&
-    running.targets.every((target) => failed(messageOf(target.panelId, target.answerKey)));
-  // An answer stopped before its first word says so, muted, in its place.
-  if (aborted) {
-    running.targets.forEach((target) =>
-      updateMessage(target.panelId, target.answerKey, (m) =>
-        m.content === "" ? { ...m, interrupted: true } : m
-      )
-    );
+  if (outcome === "approval") {
+    // The user is asked for now, whatever the other sides do.
+    announceEnd({ outcome, answers: [] });
+    return;
   }
-  job = null;
-  // The job ended out of sight (another page, a hidden window): the sidebar
-  // says so until the Arena is shown, its outcome replacing an older one. A
-  // job the user stopped has no outcome, and one seen ends nothing unseen.
-  const seen = viewing && !(typeof document !== "undefined" && document.hidden);
-  if (!aborted && !seen) {
+  const failed = outcome === "failed";
+  const of = ticket ?? id;
+  if (round.of !== of) {
+    round = { of, answers: [] };
+  }
+  round.answers.push({ content, failed });
+  ticket?.outcomes.set(id, lost ? "lost" : outcome);
+  // As in a conversation, a failure stops the queue, once every side of the
+  // prompt failed; one whose question no backend wrote comes back too.
+  const outcomes = ticket ? [...ticket.outcomes.values()] : [outcome];
+  const sides = ticket ? ticket.turns.size : 1;
+  if (outcomes.length === sides && !outcomes.includes("answered")) {
+    if (ticket && !ticket.returned && outcomes.every((each) => each === "lost")) {
+      ticket.returned = true;
+      queueRestore(ARENA_DRAFT_KEY, composerContentOf([ticket.content]));
+    }
+    returnWaiting();
+  }
+  if (panels.some((panel) => isAnswering(sideOf(panel)))) {
+    return;
+  }
+  const { answers } = round;
+  round = { of: null, answers: [] };
+  const allFailed = answers.every((answer) => answer.failed);
+  if (!isSeen()) {
     unseen = allFailed ? "error" : "done";
   }
-  // As in a conversation, a failure stops the queue: when every panel failed
-  // the queued prompts come back into the Arena's composer and nothing is
-  // sent by itself. A partial failure keeps the queue going.
-  if (!aborted && allFailed && queue.length > 0) {
-    restoreToComposer(drainQueue());
-  }
   publish();
-  // Announced only after a real end: not a stop nor a take-back, and not a
-  // regenerate that had no answer to replace. After the publication: a
-  // listener reads the status this end set.
-  if (!aborted && running.targets.length > 0) {
-    announceEnd({
-      outcome: allFailed ? "failed" : "answered",
-      queued: queue.length,
-      answers: running.finished.map((target) => {
-        const message = messageOf(target.panelId, target.answerKey);
-        return { content: message?.content ?? "", failed: failed(message) };
-      }),
-    });
-  }
+  announceEnd({ outcome: allFailed ? "failed" : "answered", answers });
 }
 
 function announceEnd(event) {
@@ -498,192 +554,27 @@ function announceEnd(event) {
     try {
       listener(event);
     } catch (error) {
-      // A listener's defect must not keep the comparison from ending (the
-      // slot is released after this): recorded here, where it is caught.
+      // A listener's defect must not keep the answer from ending: recorded
+      // here, where it is caught.
       log.error("An Arena-ended listener failed", error);
     }
   });
 }
 
-async function dispatch(item) {
-  const release = await requestSlot("arena", "arena");
-  if (item.cancelled) {
-    release();
-    return;
-  }
-  await refreshModels();
-  if (item.cancelled) {
-    release();
-    return;
-  }
-  queue = queue.filter((queued) => queued !== item);
-  // `finished`: the targets in the order their panel ended.
-  const running = { item, controller: new AbortController(), targets: [], finished: [] };
-  job = running;
-  running.targets = placeBubbles(item);
-  publish();
-  const paint = makeCoalescer(publish);
-  try {
-    await Promise.all(
-      running.targets.map((target) =>
-        runPanel(running, target, paint).finally(() => running.finished.push(target))
-      )
-    );
-  } finally {
-    paint.stop();
-    finishJob(running);
-    release();
-  }
-}
-
-function enqueue(prompt, panelId) {
-  nextKey += 1;
-  const item = { id: `q${nextKey}`, prompt, panelId, cancelled: false };
-  queue = [...queue, item];
-  publish();
-  dispatch(item);
-}
-
-// ---------------------------------------------------------------------------
-// API
-
 /**
- * Sends a prompt to every panel. Runs at once when nothing holds the engine;
- * otherwise waits its turn in the Arena's queue (behind the comparison
- * running, or a conversation's answer) and runs by itself, page shown or not.
- */
-export function sendArena({ question = "", images = [], imagePaths = [], attachments = [] } = {}) {
-  if (!question.trim() && images.length === 0 && attachments.length === 0) {
-    return;
-  }
-  enqueue({ question, images, imagePaths, attachmentPaths: attachments }, null);
-}
-
-/**
- * Regenerates one panel's last answer: the last prompt, asked again of that
- * panel's model (with its current settings), replaces that answer only.
- */
-export function regeneratePanel(panelId) {
-  const panel = findPanel(panelId);
-  const lastUser = panel && [...panel.messages].reverse().find((m) => m.role === "user");
-  if (!lastUser) {
-    return;
-  }
-  enqueue(lastUser.prompt, panelId);
-}
-
-/** Stops the job running: every panel ends, keeping what it wrote. */
-export function stopArena() {
-  job?.controller.abort();
-}
-
-const promptOut = (item) => ({
-  question: item.prompt.question,
-  images: item.prompt.images,
-  imagePaths: item.prompt.imagePaths,
-  attachments: item.prompt.attachmentPaths,
-});
-
-// Empties the queue: every item is cancelled, and the prompts are returned
-// in order. A panel's regenerated answer waiting is dropped (its prompt is
-// still in the panel).
-function drainQueue() {
-  const taken = queue.filter((item) => item.panelId === null).map(promptOut);
-  queue.forEach((item) => {
-    item.cancelled = true;
-  });
-  queue = [];
-  return taken;
-}
-
-/**
- * Stop with jobs waiting: they leave the queue, and the prompts are returned
- * in order, for the composer's `restore`. Nothing is posted.
- */
-export function takeQueuedArena() {
-  if (queue.length === 0) {
-    return [];
-  }
-  const taken = drainQueue();
-  publish();
-  return taken;
-}
-
-/**
- * One queued item clicked: it leaves the queue. A prompt is returned for the
- * composer; a regenerated answer is cancelled (null).
- */
-export function takeQueuedItem(itemId) {
-  const item = queue.find((queued) => queued.id === itemId);
-  if (!item) {
-    return null;
-  }
-  item.cancelled = true;
-  queue = queue.filter((queued) => queued !== item);
-  publish();
-  return item.panelId === null ? promptOut(item) : null;
-}
-
-/**
- * Puts prompts back into the Arena's composer, in order, above what is typed:
- * the texts joined by a blank line, the images and documents appended. Queued
- * for whichever Arena composer is alive, now or when the page is shown again.
- */
-export function restoreToComposer(prompts) {
-  if (prompts.length === 0) {
-    return;
-  }
-  queueRestore(ARENA_DRAFT_KEY, {
-    text: prompts
-      .map((prompt) => prompt.question)
-      .filter((text) => text.trim() !== "")
-      .join("\n\n"),
-    images: prompts.flatMap((prompt) => prompt.images),
-    imagePaths: prompts.flatMap((prompt) => prompt.imagePaths),
-    attachments: prompts.flatMap((prompt) =>
-      prompt.attachments.map((path) => ({ name: baseName(path), path }))
-    ),
-  });
-}
-
-/**
- * Takes back the prompt of the comparison running: it stops, its exchange
- * leaves every panel, and the prompt is returned followed by the queued ones,
- * in order (all of them go back into the composer). Nothing to tell the
- * backend: the Arena persists nothing. Null when no comparison runs.
- */
-export function takeBackArena() {
-  if (!job || job.item.panelId !== null) {
-    return null;
-  }
-  const running = job;
-  const keys = new Set(running.targets.flatMap((t) => [t.userKey, t.answerKey]));
-  panels = panels.map((panel) =>
-    panel.messages.some((m) => keys.has(m.key))
-      ? { ...panel, messages: panel.messages.filter((m) => !keys.has(m.key)) }
-      : panel
-  );
-  const queued = takeQueuedArena();
-  running.controller.abort();
-  publish();
-  return [promptOut(running.item), ...queued];
-}
-
-/**
- * Whether the Arena page is shown: what decides a comparison ends seen, and
- * what clears the unseen state.
+ * Whether the Arena page is shown: what decides answers end seen, and what
+ * clears the unseen state.
  */
 export function setArenaViewing(shown) {
   viewing = Boolean(shown);
-  if (viewing && unseen && !(typeof document !== "undefined" && document.hidden)) {
+  if (unseen && isSeen()) {
     unseen = null;
     publish();
   }
 }
 
-// A comparison that ended while the window was hidden marked the Arena unseen
-// even though its page is the one shown: it is seen the moment the window
-// comes back to it.
+// Answers that ended while the window was hidden are seen the moment the
+// window comes back to the Arena.
 if (typeof window !== "undefined") {
   const clearUnseenOnReturn = () => {
     if (viewing) {
@@ -696,17 +587,23 @@ if (typeof window !== "undefined") {
   }
 }
 
+/** The note that a restart cleared the comparison was read. */
+export function dismissCleared() {
+  cleared = false;
+  publish();
+}
+
 /** Whether the Arena page is shown now. */
 export function arenaViewed() {
   return viewing;
 }
 
 /**
- * Hears every comparison or regenerated answer that ended on its own, never
- * one the user stopped or took back: `{outcome: "answered"|"failed", queued,
- * answers: [{content, failed}]}`, the answers in the order their panels
- * finished, `queued` what still waits in the Arena's queue. Called after the
- * status changed. Returns the unsubscribe function.
+ * Hears the Arena's answers end on their own, never ones the user stopped or
+ * took back: `{outcome, answers: [{content, failed}]}`. "approval" as soon as
+ * a side pauses on a permission card; "answered" or "failed" (every side of
+ * the latest prompt failed) once nothing is left to answer, with the latest
+ * prompt's answers in the order they ended. Returns the unsubscribe function.
  */
 export function onArenaEnded(listener) {
   endListeners.add(listener);
@@ -718,36 +615,35 @@ export function subscribeArena(listener) {
   return () => listeners.delete(listener);
 }
 
-/** The immutable snapshot (stable between changes). */
+/** The immutable snapshot (stable between changes, never one per token). */
 export function getArenaSnapshot() {
   return snapshot;
 }
 
 /**
- * The Arena's status, in the conversations' vocabulary: "streaming",
- * "queued", "done-unseen", "error-unseen" or "idle". A string, so the sidebar
- * re-renders only when it changes (never on a token).
+ * The Arena's status, in the conversations' vocabulary: "approval",
+ * "streaming", "queued", "done-unseen", "error-unseen" or "idle". What the
+ * sidebar shows.
  */
 export function getArenaStatus() {
-  return status;
+  return snapshot.status;
 }
 
-/** Test helper: abort everything and forget the panels. */
+/** Test helper: forget the panels and their conversations (nothing is sent). */
 export function resetArenaStore() {
-  queue.forEach((item) => {
-    item.cancelled = true;
-  });
-  queue = [];
-  job?.controller.abort();
-  job = null;
+  panels.forEach((panel) => panel.conversationId && dropConversation(panel.conversationId));
   models = [];
   panels = [];
   nextPanelId = 0;
-  unseen = null;
+  settingsOf.clear();
+  startOver();
   viewing = false;
-  defaultsRequests = {};
+  cleared = false;
   endListeners.clear();
+  onTurnEnded(onSideEnded, { scope: "arena" });
   publish();
 }
 
+onTurnEnded(onSideEnded, { scope: "arena" });
+subscribeTurns(publish);
 publish();

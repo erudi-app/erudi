@@ -37,6 +37,7 @@ describe("the Arena as a source of answers", () => {
     ["done-unseen", [ARENA_KEY]],
     ["error-unseen", [ARENA_KEY]],
     ["streaming", []],
+    ["approval", []],
   ])("reports itself unseen only when a comparison ended unseen (%s)", (status, keys) => {
     const { source } = setup({ status });
     expect(source.source).toBe("arena");
@@ -63,7 +64,6 @@ describe("the Arena as a source of answers", () => {
     const { answers, store } = setup();
     store.endListener({
       outcome: "answered",
-      queued: 0,
       answers: [
         { content: "[ERROR_MESSAGE_SYSTEM] boom", failed: true },
         { content: "**Paris** is the capital.", failed: false },
@@ -79,7 +79,6 @@ describe("the Arena as a source of answers", () => {
     const { answers, store } = setup();
     store.endListener({
       outcome: "answered",
-      queued: 0,
       answers: [{ content: "", failed: false }],
     });
     // An empty excerpt: main writes "Your answer is ready".
@@ -90,16 +89,17 @@ describe("the Arena as a source of answers", () => {
     const { answers, store } = setup();
     store.endListener({
       outcome: "failed",
-      queued: 0,
       answers: [{ content: "[ERROR_MESSAGE_SYSTEM] boom", failed: true }],
     });
     expect(answers[0]).toMatchObject({ outcome: "failed", excerpt: null });
   });
 
-  it("waits for the Arena's queue to drain", () => {
+  it("says a panel waits for an approval, with no excerpt", () => {
     const { answers, store } = setup();
-    store.endListener({ outcome: "answered", queued: 1, answers: [] });
-    expect(answers).toEqual([]);
+    store.endListener({ outcome: "approval", answers: [] });
+    expect(answers).toEqual([
+      { key: ARENA_KEY, title: "Arena", excerpt: null, outcome: "approval" },
+    ]);
   });
 
   it("stops announcing once unsubscribed", () => {

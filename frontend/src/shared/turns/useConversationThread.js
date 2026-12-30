@@ -52,9 +52,9 @@ const SETTLED_POLL_GIVE_UP_MS = 120000;
  * (`displayedMessages`, `movedSeparator`), the stars, `loadFailed` and
  * `conversationGone`, `reload()` (reads the conversation again) and
  * `fetchMessages()` (its rows only), and the gestures that need nothing but
- * the thread: `decideApproval`, `toggleStar`, `openWorkFolder`.
+ * the thread: `pickModel`, `decideApproval`, `toggleStar`, `openWorkFolder`.
  */
-export default function useConversationThread(id, { adopt, loadStamp, flush }) {
+export default function useConversationThread(id, { adopt, loadStamp, flush, changeModel }) {
   // This conversation's turn, owned by the session store: it keeps running
   // when nothing shows it, and this hook reattaches to it by subscribing.
   // `messages` holds the fetched DB rows only; the snapshot's tail is appended
@@ -587,6 +587,19 @@ export default function useConversationThread(id, { adopt, loadStamp, flush }) {
     }
   };
 
+  // Another model answers from now on (resolves false when the switch could
+  // not be saved). A card waiting here is refused by the backend when the model
+  // changes: the conversation is read again once the switch is saved.
+  const pickModel = async (modelId) => {
+    const hadCard = Boolean(turnSnapshot.pendingApproval);
+    const switched = await changeModel(modelId);
+    if (hadCard && switched) {
+      await readPendingApproval(id);
+      if (idRef.current === id) fetchMessages();
+    }
+    return switched;
+  };
+
   return {
     turnSnapshot,
     messages,
@@ -603,6 +616,7 @@ export default function useConversationThread(id, { adopt, loadStamp, flush }) {
     idRef,
     liveTurnId,
     isLiveUserMessage,
+    pickModel,
     decideApproval,
     openWorkFolder,
   };

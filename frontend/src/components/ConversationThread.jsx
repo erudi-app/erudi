@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import { Check, Copy, FileText, LoaderCircle, Pencil, RotateCcw, Star, Trash2 } from "lucide-react";
@@ -59,13 +60,17 @@ const answerIsOnlyPermissions = (msg) =>
  * thread, on the conversation page and in each panel of the Arena. `thread`
  * is its `useConversationThread`, `actions` its `useThreadGestures`,
  * `scrollRef` its `useFollowBottom`'s. `onTakeBack(turnId)` takes back the
- * message being answered. `children` follow the messages.
+ * message being answered; `onPullBack(turnId)` brings a queued one back into
+ * the composer, except those `keptTurns` names (their turn ids, separated by
+ * spaces). `children` follow the messages.
  */
 export default function ConversationThread({
   thread,
   actions,
   scrollRef,
   onTakeBack,
+  onPullBack,
+  keptTurns = "",
   userBubbleClass = "bg-[#191919]",
   className = "px-10 pt-10 pb-4",
   children = null,
@@ -100,8 +105,8 @@ export default function ConversationThread({
     confirmDropFollowing,
     cancelConfirm,
     handleTakeBackLast,
-    pullBackQueued,
   } = actions;
+  const kept = keptTurns.split(" ");
   const liveHere = turnSnapshot.live !== null;
   // The first exchange's answer takes longer (the model loads cold): the
   // store derives it and clears it at the first stream event.
@@ -250,7 +255,9 @@ export default function ConversationThread({
                   images={msg.images ?? []}
                   attachmentNames={attachmentNames}
                   bubbleClassName={bubbleClass}
-                  onPullBack={() => pullBackQueued(msg.queuedTurnId)}
+                  onPullBack={
+                    kept.includes(msg.queuedTurnId) ? null : () => onPullBack(msg.queuedTurnId)
+                  }
                   queueId={msg.queueId}
                 />
               );
@@ -592,12 +599,16 @@ export default function ConversationThread({
         </div>
       </div>
       {/* An edit or a regenerate above another message of the user: what
-          follows leaves. One dialog for both, naming nothing. */}
-      <DropFollowingDialog
-        isOpen={confirming !== null}
-        onConfirm={confirmDropFollowing}
-        onClose={cancelConfirm}
-      />
+          follows leaves. One dialog for both, naming nothing; over the whole
+          window, not inside an Arena panel. */}
+      {createPortal(
+        <DropFollowingDialog
+          isOpen={confirming !== null}
+          onConfirm={confirmDropFollowing}
+          onClose={cancelConfirm}
+        />,
+        document.body
+      )}
     </>
   );
 }
@@ -607,6 +618,8 @@ ConversationThread.propTypes = {
   actions: PropTypes.object.isRequired,
   scrollRef: PropTypes.object.isRequired,
   onTakeBack: PropTypes.func.isRequired,
+  onPullBack: PropTypes.func.isRequired,
+  keptTurns: PropTypes.string,
   userBubbleClass: PropTypes.string,
   className: PropTypes.string,
   children: PropTypes.node,
