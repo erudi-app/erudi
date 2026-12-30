@@ -127,6 +127,11 @@ hiddenimports += [
     "send2trash.mac.legacy",
 ]
 
+# ── The system's credential store ─────────────────────────────────────────────
+# src/core/secret_store.py imports the backend of its own system in a function,
+# and never through keyring's discovery, which reads package metadata.
+hiddenimports += ["keyring.backends.macOS"]
+
 # ── Build flags: a smoke (test) build or a release ────────────────────────────
 # pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
 # True only when the build environment carries ERUDI_SMOKE_BUILD=1, which

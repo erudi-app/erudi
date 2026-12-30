@@ -558,6 +558,7 @@ runs:
         ERUDI_MOCK_MLX_EMBEDDER: erudi-canary-must-be-ignored
         ERUDI_MOCK_EMBEDDER_ARGV: '["erudi-canary-must-be-ignored"]'
         ERUDI_MOCK_CATALOG_URL: erudi-canary-must-be-ignored
+        ERUDI_MOCK_KEYRING: erudi-canary-must-be-ignored
         SMOKE_TIMEOUT: "300" # a first boot: the embedded cluster's initdb
       shell: bash
       run: |

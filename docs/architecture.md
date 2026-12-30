@@ -694,6 +694,31 @@ One database, three tenants:
 | Conversation state | `public` (LangGraph tables) | `AsyncPostgresSaver` |
 | KB chunks | `rag.kb_chunks` | langchain-postgres `PGVectorStore` |
 
+### Secrets
+
+API keys and OAuth tokens live in the system's credential store: the macOS Keychain, the
+Windows Credential Manager, the Secret Service on Linux (GNOME Keyring, KWallet, KeePassXC).
+`src/core/secret_store.py` is the only module that reaches it (`available`, `get`, `set`,
+`delete`, `delete_all`, all `async`); the database keeps at most the name of a secret, and no
+secret reaches a log line or a command line.
+
+- An entry belongs to one data folder: its service name carries a digest of the folder's path,
+  so an installed app and a dev backend on the same session never share a secret. A data folder
+  moved to another path starts without its secrets.
+- `secret_names.json`, in the data folder, lists the names of the entries written (no store
+  can list them), which `delete_all` reads.
+- A value longer than 600 characters is split over several entries: Windows refuses more than
+  2560 bytes in one.
+- Linux without a Secret Service: the call raises `SECRET_STORE_UNAVAILABLE` (409) and nothing
+  is written elsewhere. A locked store, or an access the user refuses, is
+  `SECRET_STORE_LOCKED` (409).
+- The calls run one at a time on a thread of their own, because the system may ask the user to
+  unlock the store.
+
+A smoke build keeps the secrets in a file named by `ERUDI_MOCK_KEYRING`
+([Inference-mock seams](dev/architecture/engines.md#inference-mock-seams)), and the test suite in
+memory: a test that reaches the real store fails (`tests/conftest.py`).
+
 ### Main entities
 
 - **Llm** — catalog and local models (name, link, `local`, `quantized`, `param_size`,
