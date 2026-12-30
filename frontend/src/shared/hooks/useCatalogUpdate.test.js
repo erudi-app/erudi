@@ -56,8 +56,12 @@ describe("useCatalogUpdate", () => {
     const { unmount } = renderHook(() => useCatalogUpdate(reload));
     emit({ event: "ready" });
     expect(reload).not.toHaveBeenCalled();
+    looking(true);
+    emit(updated);
     unmount();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(new Event("blur"));
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("does nothing without the app's bridge (a page opened in a browser)", () => {
