@@ -272,7 +272,7 @@ export default function ChatPage() {
   return (
     <main
       data-testid="home-page"
-      className="h-full flex-1 bg-[#071b18] flex items-center justify-center relative overflow-y-auto py-12 px-8"
+      className="h-full flex-1 bg-[#071b18] flex flex-col items-center justify-center relative overflow-y-auto py-12 px-8"
     >
       {/* The ephemeral switch (#428): a private-browsing ghost, green while on. */}
       <button
@@ -293,15 +293,18 @@ export default function ChatPage() {
         <Ghost aria-hidden className="w-5 h-5" />
       </button>
 
+      {/* The greeting takes the page's width, not the composer's column: it is
+          longer than the column, and stays on one line whenever it fits. */}
+      <h1
+        data-testid="home-greeting"
+        data-period={period}
+        className="text-center text-balance text-3xl md:text-4xl font-semibold tracking-tight text-[#F2F7F4]"
+      >
+        <Sparkles aria-hidden className="mr-3 inline-block w-8 h-8 align-middle text-emerald-400" />
+        {greeting}
+      </h1>
+
       <div className="w-[700px] max-w-full">
-        <h1
-          data-testid="home-greeting"
-          data-period={period}
-          className="flex items-center justify-center gap-3 text-center text-3xl md:text-4xl font-semibold tracking-tight text-[#F2F7F4]"
-        >
-          <Sparkles aria-hidden className="w-8 h-8 shrink-0 text-emerald-400" />
-          <span>{greeting}</span>
-        </h1>
         {ephemeral && (
           <p data-testid="home-ephemeral-notice" className="mt-3 text-center text-sm text-gray-400">
             {t("chat:home.ephemeralNotice")}

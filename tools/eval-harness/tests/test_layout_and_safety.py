@@ -9,20 +9,20 @@ GB = 1024**3
 
 
 def test_layouts_per_os(tmp_path):
-    mac = resolve_layout(os_name="darwin", env={"TMPDIR": "/var/folders/x/T"})
+    mac = resolve_layout(os_name="darwin", env={})
     assert mac.main_exe == Path("/Applications/Erudi.app/Contents/MacOS/Erudi")
-    assert mac.capture_logs[0] == Path("/var/folders/x/T/erudi-backend.log")
+    assert mac.capture_logs[0] == mac.backend_log_dir / "erudi-backend.log"
     assert mac.backend_lib.as_posix().endswith("Contents/Resources/backend/_internal")
     win = resolve_layout(
         os_name="windows",
         env={
             "LOCALAPPDATA": "C:/Users/u/AppData/Local",
             "APPDATA": "C:/Users/u/AppData/Roaming",
-            "TEMP": "C:/Temp",
         },
     )
     assert win.main_exe == Path("C:/Users/u/AppData/Local/Programs/Erudi/Erudi.exe")
     assert win.data_root == Path("C:/Users/u/AppData/Local/erudi/backend/prod")
+    assert win.capture_logs[0] == Path("C:/Users/u/AppData/Local/erudi/logs/erudi-backend.log")
     appimage = tmp_path / "Erudi-1.1.2-cuda.AppImage"
     appimage.write_text("")
     lin = resolve_layout(
@@ -32,6 +32,7 @@ def test_layouts_per_os(tmp_path):
         lin.main_exe == appimage
         and lin.data_root == Path("/d/erudi/backend/prod")
         and lin.backend_log_dir == Path("/s/erudi/logs")
+        and lin.capture_logs[0] == Path("/s/erudi/logs/erudi-backend.log")
     )
     mount = tmp_path / ".mount_ErudiX"
     (mount / "resources").mkdir(parents=True)
