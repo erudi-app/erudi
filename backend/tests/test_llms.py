@@ -688,7 +688,15 @@ class TestDownloadJob_Endpoints:
         )
 
         # Create remote LLM
-        llm = Llm(name="Remote Model", local=0, type="qwen", link="hf/model", param_size=4.0)
+        facts = {"base_repo": "Qwen/Qwen3-4B", "family": "Qwen", "moe": False}
+        llm = Llm(
+            name="Remote Model",
+            local=0,
+            type="qwen",
+            link="hf/model",
+            param_size=4.0,
+            catalog_facts=facts,
+        )
         test_db_session.add(llm)
         test_db_session.commit()
 
@@ -702,6 +710,8 @@ class TestDownloadJob_Endpoints:
         final = tmp_path / str(placeholder.id)
         assert placeholder.local == 2
         assert placeholder.link == str(final)
+        # The catalog facts ride along, so the Update state survives the row.
+        assert placeholder.catalog_facts == facts
         assert enqueued == [
             ("hf/model", placeholder.id, tmp_path / f"temp_{placeholder.id}", final, job.id)
         ]

@@ -791,6 +791,29 @@ def capture_generation_hints(
     return copy.deepcopy(hints)
 
 
+def capture_model_config(
+    base_repo: Optional[str], hf_api: Any, *, quant_repo: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """The ``config.json`` of ``base_repo``, else of ``quant_repo`` (an MLX quant
+    ships the base's config; a gated base hides its own). Read through the
+    capture's memo, so a config the hints capture already fetched costs no
+    call. Best-effort: ``None`` when neither is readable, never raises."""
+    if not base_repo or hf_api is None:
+        return None
+    reader = _Hub_Reader(hf_api)
+    for repo in (base_repo, quant_repo):
+        if not repo:
+            continue
+        try:
+            config = reader.json(repo, _CONFIG_FILE)
+        except Exception as e:
+            logger.warning(f"config.json unreadable for {repo}: {e}")
+            config = None
+        if config is not None:
+            return config
+    return None
+
+
 def read_local_generation_hints(
     model_dir: Path, base_repo: Optional[str] = None
 ) -> Optional[Dict[str, Any]]:

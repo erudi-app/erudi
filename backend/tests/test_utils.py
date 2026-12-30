@@ -237,3 +237,20 @@ class TestRewriteSizeInMetadata:
         once = rewrite_size_in_metadata(meta, 3.14)
         twice = rewrite_size_in_metadata(once, 3.14)
         assert once == twice
+
+
+@pytest.mark.parametrize(
+    "repo, count, scale",
+    [
+        # "4bit" is a quantization, not four billion parameters.
+        ("mlx-community/SmolLM-135M-Instruct-4bit", 135, "M"),
+        ("x/gemma-3-270m-it-4bit", 270, "M"),
+        ("mlx-community/Qwen3-4B-4bit", 4, "B"),
+        ("x/Llama-3.2-1B-Instruct-8bit", 1, "B"),
+    ],
+)
+def test_a_quantization_suffix_is_not_a_parameter_count(repo, count, scale):
+    from src.utils.hf_model_metadata import extract_parameter_pattern
+
+    found = extract_parameter_pattern(repo)
+    assert (found.count, found.to_string()[-1]) == (count, scale)

@@ -1210,3 +1210,50 @@ def test_the_migration_engine_keeps_no_pool(monkeypatch):
     with pytest.raises(RuntimeError, match="stop here"):
         migrations.run_migrations(handle)
     assert recorded.get("poolclass") is NullPool
+
+
+CATALOG_FACTS_REVISION = "c5e2a8f4b7d1"
+
+
+@pytest.mark.integration
+def test_catalog_facts_column_lands_nullable_and_downgrades_away(fresh_cluster):
+    """llms.catalog_facts lands as a nullable JSON column; rows that predate it
+    read NULL (no facts, the Update state reads none until the boot reconcile
+    and backfill fill them); the downgrade drops it."""
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, f"{CATALOG_FACTS_REVISION}-1")
+    engine = create_engine(url)
+    try:
+        assert "catalog_facts" not in {c["name"] for c in inspect(engine).get_columns("llms")}
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, '/models/1', 'qwen', true, false, "
+                    "'general', false)"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    engine = create_engine(url)
+    try:
+        columns = {c["name"]: c for c in inspect(engine).get_columns("llms")}
+        assert columns["catalog_facts"]["nullable"] is True
+        with engine.connect() as conn:
+            stored = conn.execute(
+                text("SELECT catalog_facts FROM llms WHERE link='/models/1'")
+            ).scalar()
+        assert stored is None
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, f"{CATALOG_FACTS_REVISION}-1")
+    engine = create_engine(url)
+    try:
+        assert "catalog_facts" not in {c["name"] for c in inspect(engine).get_columns("llms")}
+    finally:
+        engine.dispose()

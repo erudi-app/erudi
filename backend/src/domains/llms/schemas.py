@@ -154,6 +154,13 @@ class LLMResponse(LLMBase):
         default=None,
         description="Captured base-repo generation facts (generation_config subset, context_length, supports_thinking); None = no hints",
     )
+    # Structured catalog facts (src.database.catalog_facts): raw column
+    # pass-through, read by the Models page (family, generation, release date,
+    # downloads, likes...). See docs/guides/llms.md, "Catalog facts".
+    catalog_facts: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Family, line, kind, generation, name size, total parameters, mixture of experts, lineup, release date, downloads and likes of the base repository; None = no facts",
+    )
     # Real artifact size: the bytes the downloader fetches (catalog rows, from
     # the snapshot) or the measured on-disk footprint (installed rows). The UI
     # reads it before its per-parameter estimate, which misses e.g. a VLM's
@@ -312,6 +319,50 @@ class LLMResponse(LLMBase):
         """
 
         from_attributes = True
+
+
+class UpdateTargetResponse(BaseModel):
+    """The catalog row an installed model updates to."""
+
+    llm_id: int = Field(description="Catalog row id (the by-id download route takes it)")
+    name: str
+    base_repo: str = Field(description="The base repository the catalog row stands for")
+    release_date: Optional[str] = Field(
+        default=None, description="ISO-8601 creation date of the base repository; None = unknown"
+    )
+    artifact_size_bytes: Optional[int] = Field(
+        default=None, description="Download size in bytes; None = unknown"
+    )
+    params_b: Optional[float] = Field(
+        default=None, description="The size the Update compared, in billions of parameters"
+    )
+    installed_llm_id: Optional[int] = Field(
+        default=None,
+        description="An installed model of the same base repository, when there is one",
+    )
+
+
+class UpdateStatusResponse(BaseModel):
+    """Whether a newer version of an installed model fits this computer.
+
+    ``available``: ``target`` names it. ``up_to_date``: no newer release of the
+    model's line and kind. ``no_fit``: newer releases exist, none of the same
+    architecture and a close size that fits this computer. ``none``: the model
+    is outside the retained families, or its generation or architecture cannot
+    be read, or this computer's memory is not known yet.
+    """
+
+    state: Literal["available", "up_to_date", "no_fit", "none"]
+    target: Optional[UpdateTargetResponse] = None
+
+
+class LocalLLMResponse(LLMResponse):
+    """An installed model, with its Update state (``GET /llms/local``)."""
+
+    update: UpdateStatusResponse = Field(
+        default_factory=lambda: UpdateStatusResponse(state="none"),
+        description="Update state computed by the backend from the catalog facts and this computer's memory",
+    )
 
 
 class HFSearchResult(BaseModel):

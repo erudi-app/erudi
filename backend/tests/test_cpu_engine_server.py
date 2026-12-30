@@ -178,7 +178,7 @@ class TestSelectGguf:
     def test_directory_empty_raises(self, tmp_path):
         d = tmp_path / "empty"
         d.mkdir()
-        with pytest.raises(EngineException, match="No .gguf"):
+        with pytest.raises(EngineException, match="No GGUF model file"):
             CPU_Engine._select_gguf(d)
 
 

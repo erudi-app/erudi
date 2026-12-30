@@ -41,13 +41,51 @@ construction; the only exception is a quant known to crash on load for this engi
 repo's file listing and keeps a repo only when the downloader selects a loadable file from it (see
 [The format gate](#the-format-gate)): when several repos quantize the same base model, the
 resolver takes the best-ranked one that passes. A row's size is the bytes of the files a download
-fetches, or an estimate when Hugging Face does not answer.
+fetches, or an estimate when Hugging Face does not answer. A row whose download weighs under
+0.15 GB per billion parameters (about 1.2 bits a weight, lighter than any quant the engines load)
+measured an adapter, a draft or a patch, never the model: the snapshot build leaves it out and lists
+it in one INFO line.
 
 ### Base models vs community models
 
 `LLMResponse.is_base` marks a curated foundation model (`true`) versus a derived or community quant
 (`false`). The UI splits the catalog on that flag alone — there is no hand-maintained list of base
 model names.
+
+### Catalog facts
+
+Each curated base row carries `catalog_facts`, a JSON object built with the catalog
+(`backend/src/database/catalog_facts.py`, called by the snapshot build) and served as is on
+`LLMResponse.catalog_facts`. A community row carries none (`null`).
+
+| Key | Source | Meaning |
+|-----|--------|---------|
+| `base_repo` | the base repository id | What the other facts describe |
+| `family` | the org and a name check | One of the 15 retained families (`Qwen`, `DeepSeek`, `GLM`, `Kimi`, `MiniMax`, `Mistral`, `Gemma`, `Llama`, `Amazon Ergo`, `Meta Muse`, `NVIDIA Nemotron`, `IBM Granite`, `gpt-oss`, `Tencent Hy`, `Xiaomi MiMo`), or `null` |
+| `line` | the name | What one version counter counts: `deepseek-v` and `deepseek-r`, `mistral` and `ministral`, `gemma` and `medgemma` are separate lines, and so is a language variant (`gemma-jpn` for `gemma-2-2b-jpn-it`) |
+| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `task` (`chart2csv`), `medical`, `function`, `agent` (embodied models included), `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion` |
+| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read: a version is never guessed, so `gpt-oss-20b`, the first `medgemma-4b-it`, `Hunyuan-7B-Instruct`, `Kimi-VL-A3B-Instruct` or `Nemotron-Labs-Cascade-3-30B-A3B` carry none (about 16 % of the retained-family base rows) and read `none` |
+| `size_b` | the name | The size the name states, in billions (`E4B` reads 4, `30B-A3B` reads 30) |
+| `params_total_b` | `safetensors.total` of the base | **Total** parameters in billions, never the active count a mixture-of-experts name states (`Llama-4-Scout-17B-16E` holds about 108.6) |
+| `moe` | `config.json` (the quant's when the base is gated) | `true` for a mixture of experts (an expert count above 1), `false` for dense; without a readable config, `true` only when the name states experts (`-A3B`, `-16E`, `8x7B`), else `null` |
+| `multimodal` | the base's pipeline | Image input (`image-text-to-text`, `any-to-any`) |
+| `thinking` | the name | A thinking-only checkpoint (`-Thinking`, `-Reasoning`, the R1 and Z1 lines, Magistral) |
+| `lineup` | `line`, `kind`, `moe` | `qwen:general:dense`: what an update never leaves |
+| `release_date` | the base's `created_at` | ISO-8601 |
+| `downloads`, `likes` | the base's `model_info` | As Hugging Face counts them when the catalog is built |
+
+A family is the org **and** a name check: NVIDIA's Cosmos, Google's T5 or Tencent's 3D models
+carry no family. The catalog build discovers the chat models of 25 foundation orgs
+(`Database_Seeder.FOUNDATION_ORGS`), among them `moonshotai` (Kimi), `MiniMaxAI`, `Amazon-FMR`
+(Ergo), `meta-models` (Muse), `tencent` (Hy, Hunyuan) and `XiaomiMiMo`. A gated base repository
+(Llama, some Gemma) hides its `config.json` from the anonymous build, so its `moe` reads from an
+MLX quant's config, or stays `null` when the quant is a GGUF repository and the name states no
+experts.
+
+The name facts (`family`, `line`, `kind`, `generation`, `size_b`, `thinking`, `lineup`) are stored
+for the Models page; the update rule does not read them back but derives them again from
+`base_repo` with the code that runs, on the installed row and on every candidate alike, so a
+snapshot built by older code never mixes two derivations in one verdict.
 
 ### Publication date
 
@@ -165,9 +203,27 @@ a repo that ships nothing this engine can run:
 Otherwise the request fails with an `InvalidInputException` explaining that Erudi only downloads
 pre-built artefacts and does not convert weights locally.
 
-On llama.cpp engines the download takes one quant: `pick_best_gguf` picks it, and every part comes
+On llama.cpp engines the download takes one quant: `pick_best_gguf` picks it
+(`backend/src/engines/gguf_files.py`, the rule the engine also loads by), and every part comes
 along when it ships as a llama.cpp split (`<name>-00001-of-00003.gguf`, each part a complete GGUF
-file). A split whose listing misses a part is refused before any transfer. Weights cut into raw
+file). The pick reads every path of the repository, a quant in a sub-folder of its own included
+(`UD-Q4_K_M/<name>-00001-of-00002.gguf`; the download keeps that layout), by quant tier on
+the file name (`QUANT_TIERS`): the 4-bit class first, whatever a quanter's prefix or suffix
+(`Q4_K_M`, then `UD-Q4_K_XL`, `Q4_K_S`, `Q4_0`, `IQ4_NL`, `MXFP4`...), then 5-, 6- and 8-bit,
+then 16-bit, and a 3-, 2- or 1-bit quant only when nothing heavier is offered; then name order, so
+a split is named by its first part. A vision model's projector is one file, the one the engine
+loads (`pick_mmproj`: `F16`, else `BF16`, else `F32`, else the first by name). A projector is a file with
+`mmproj` among the words of its name (`mmproj-F16.gguf`, `<name>-mmproj-f16.gguf`,
+`<name>.BF16-mmproj.gguf`), and it is never taken as the model; nor is `<name>-Vision-<precision>.gguf`
+beside another model file. Never the model either: a draft, helper or adapter shipped beside the
+weights (they carry the preferred quant names, and a 240 MB draft used to win over a 35 GB model):
+`mtp` or `draft` as the first word of the file name or as a folder (`MTP/`, `drafts/`), and
+`dflash`, `dspark` (numbered too), `imatrix`, `lora`, `patch`, or a control vector anywhere in the
+name or its folders. In the middle of a name, `MTP` and `DRAFT` mark a full model (one carrying its
+MTP layers, a draft model published as a model) and are kept; at an equal quant the plain
+checkpoint comes before its MTP-carrying twin. An ARM repack of Q4_0 (`Q4_0_4_4`, `Q4_0_4_8`,
+`Q4_0_8_8`), which current llama.cpp refuses, is never taken. The size a catalog row or a search hit shows is the bytes of that
+same selection. A split whose listing misses a part is refused before any transfer. Weights cut into raw
 byte pieces (`<name>-chunk-001-of-018.gguf`, `<name>.gguf.part1of2`, `<name>.gguf.a`,
 `<name>.gguf-split-a`) are never selected: only the first piece carries a GGUF header, and nothing
 loads them until they are joined into one file, which Erudi does not do. A repo whose only GGUF
@@ -357,6 +413,82 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
 | `context_window` | The model's trained context window in tokens (`generation_hints.context_length`); `null` when unknown |
 | `allocated_context_window` | The window the engine's loaded child actually runs with; non-null only for the currently loaded model, resolved live and never persisted (see [Context windows](../dev/architecture/engines.md#context-windows)) |
 
+`GET /erudi/llms/local` adds `update` to each row (`LocalLLMResponse`), computed by the backend
+(`backend/src/domains/llms/updates.py`, rule in `catalog_facts.update_target`):
+
+```json
+{
+  "state": "available",
+  "target": {
+    "llm_id": 57,
+    "name": "Qwen3.5 4B",
+    "base_repo": "Qwen/Qwen3.5-4B",
+    "release_date": "2026-02-24T10:12:03+00:00",
+    "artifact_size_bytes": 3383086320,
+    "params_b": 4.0,
+    "installed_llm_id": null
+  }
+}
+```
+
+| `state` | When |
+|---------|------|
+| `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes; `installed_llm_id` an installed row of that base, if any) |
+| `up_to_date` | The catalog lists the model's line, and no newer release of its family, line and kind |
+| `no_fit` | Newer releases exist, but none of the same architecture, with the installed model's image input and of a close size, fits this computer |
+| `none` | A line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
+
+The rule, in order:
+
+- **Same lineup.** Family, line and kind are equal; a `vision` model may also move to a `general`
+  model that is itself multimodal. A distill only follows a newer distill, a coder a newer coder.
+- **Same architecture.** A dense model never moves to a mixture of experts, nor the reverse; a row
+  whose architecture is unknown is never a target.
+- **Same capabilities.** A model with image input never moves to one without it (nor to one whose
+  image input is unknown).
+- **Newer.** A release created before the installed model is never newer, whatever the names say.
+  Else a higher version is newer. Within one version, two checkpoints with the same release
+  suffix are one release (`-Instruct-2507` and `-Thinking-2507`), except that a final release
+  follows its preview (`Hy3-preview` updates to `Hy3`); otherwise the creation dates decide when
+  both are known, since an `MMDD` suffix carries no year (`DeepSeek-V3-1017` of 2025 predates a
+  `-0115` of 2026), else the suffixes do. Creation times compare in UTC. Nemotron-4 (2024) is a line of its own,
+  never compared with Nemotron 3 and 3.5.
+- **Never a preview** nor an experimental release as the target.
+- **Size window** x0.75 to x2 of the installed model's size, compared on the size the name states,
+  or on the total parameters when the name gives an active count (`17B-16E`) or none. Measured on
+  the hand-checked cases (`backend/tests/test_catalog_facts.py`): x0.5 offered a 4B model a 2B one.
+- **Fits this computer**: the ideal or good tier of the Models page, that is the measured download
+  size (else the total parameters) within 1.12 x the recommended maximum of
+  `recommended_param_range`: the number `fitForCatalogModel` judges on the card, with the same
+  constants (`backend/tests/test_catalog_facts.py` reads them in `hardwareFit.js`).
+- **The newest generation that has a candidate wins**; within it the closest size (sizes within
+  about 15 % tie, the larger wins), then the checkpoint matching the default reasoning effort
+  (`none` prefers the one that does not think, `high` and `xhigh` the one that does, `low` and
+  `medium` state no preference), then the most downloaded.
+
+The installed row is known by the `base_repo` of its own `catalog_facts`, else by its `Model ID:`
+line. Its facts are copied from the catalog row at download, by id, or by link when the fetched
+repository is a catalog row's own. Its architecture, total parameters, image input and release date
+are its own facts, else those of the catalog row of the same base repository. A model whose
+architecture is still unknown gets it at startup (`backfill_local_catalog_facts`): the catalog row
+lends its facts, or, when the catalog no longer lists that base, the weights on disk tell it
+(`config.json` of an MLX folder, the expert count of the GGUF header the engine loads, the first
+part of a split; a header that names no architecture is unknown), else a name that states experts.
+Weights that read dense under a name that states experts stay unknown. A row nobody could tell
+records the reader version that tried (`architecture_read_by`), so later starts do not read its
+weights again; the backfill logs only when it completed a row. The same backfill completes a row whose copied facts lack the
+architecture: on Windows and Linux a gated base (Llama) hides its `config.json` and its GGUF quant
+has none, so the catalog row reads `moe: null` (never a target there) while the installed row
+learns it from its own weights. A rebuild that cannot read a config keeps the architecture the
+previous catalog knew for that base. If the rule fails, `/llms/local` still serves the list, every
+row reading `none` (one WARNING per process).
+
+Consequences of the rule: `Mistral-7B-Instruct-v0.3` reads `up_to_date` (Ministral is another
+line); `DeepSeek-R1` never points to a V model; a dense model whose only successors are mixtures of
+experts (`granite-4.0-h-small` is the reverse case) reads `no_fit`; the reasoning setting only
+breaks ties, so `Kimi-K2-Instruct` is offered a newer thinking-only checkpoint of its size even
+when the default reasoning is `none`.
+
 The Models page marks a catalog or search card as installed (its button reads "Installed" and
 offers no second download) when it shares a Hugging Face repository with an installed row
 (`modelRepoKeys` and `isInstalledIn` in `frontend/src/utils/modelCatalog.js`, compared
@@ -458,7 +590,7 @@ Regenerated from `backend/src/domains/llms/endpoints.py`.
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/erudi/llms/` | Every model, local and remote |
-| `GET` | `/erudi/llms/local` | Installed models (`local = 1`) |
+| `GET` | `/erudi/llms/local` | Installed models (`local = 1`), each with its Update state |
 | `GET` | `/erudi/llms/remote` | Catalog entries (`local = 0`) |
 | `GET` | `/erudi/llms/search?name=` | Search the catalog by name |
 | `GET` | `/erudi/llms/search/huggingface?q=&limit=` | Live Hugging Face search in the engine's format |

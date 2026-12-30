@@ -914,9 +914,14 @@ child with `CUDA_VISIBLE_DEVICES=-1` (`_build_spawn_env`), whatever the user set
 that fallback initialises no device and reserves no VRAM; the mask is the child's alone,
 and `CUDA_Engine` keeps its own pin.
 
-When the model path is a directory, `BaseLlamaCppEngine` picks the GGUF file by quant
-preference — `q4_k_m` > `q4_0` > `q5_k_m` > `q8_0` > `f16`, then the smallest remaining
-file — skipping `mmproj` sidecars.
+When the model path is a directory, `BaseLlamaCppEngine` picks the GGUF file the way the
+download chose it (`gguf_files.pick_model_gguf` over every `.gguf` beneath the folder, a quant
+in a sub-folder included): quant tier (`gguf_files.QUANT_TIERS`: 4-bit class first, then 5-,
+6-, 8- and 16-bit, 3-, 2- and 1-bit last), then name order, so a split loads from its first part;
+never a projector, a draft, helper or adapter (`gguf_files.is_auxiliary_gguf`). The projector
+(any `.gguf` with `mmproj` among its name's words) is chosen as the download chose it
+(`pick_mmproj`: `F16` > `BF16` > `F32`) among the files of the model's own download folder
+(`LLM_DIR/<id>`, sub-folders included), or of a model file's own folder elsewhere; never above it.
 
 ## Generation
 

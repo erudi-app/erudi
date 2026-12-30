@@ -96,6 +96,14 @@ class Llm(Base):
     # quant. Drives the Base vs Community split and the "Models For You" hardware-fit
     # recommendations in the UI. Remote rows only; downloaded models (local=1) ignore it.
     is_base = Column(Boolean, default=False, nullable=False)
+    # Structured catalog facts (1.6.0, src.database.catalog_facts): family,
+    # line, kind, generation, name size, TOTAL parameters, mixture-of-experts
+    # or dense, release date, downloads and likes of the base repository.
+    # Built with the catalog for base rows, copied to the installed row at
+    # download, and completed at startup for a row installed before them.
+    # SQL NULL or JSON null (an explicit None) = no facts: a community row, or
+    # an installed model with no family.
+    catalog_facts = Column(JSON, nullable=True)
     # Chat-readiness (#182): True = instruction-tuned / conversational model (the
     # official chat variant users want), False = a non-conversational release.
     # Set at discovery from HuggingFace's `conversational` tag (instruct-suffix
