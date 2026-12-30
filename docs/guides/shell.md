@@ -13,13 +13,17 @@ to the Trash, and what your permissions ask about waits for your answer on a car
   folder>/home` in a run from source and under `ERUDI_DATA_ROOT`, the folder
   `ERUDI_HOME_DIR` names when it is set (`runtime_paths.home_dir`). The `<id>` is a random
   identifier (`Conversation.workdir_id`), never the conversation's title.
-- It is **created at the first file** a command writes there, and marked with the instance
-  that created it (`.erudi-workdir.json`); a conversation that never writes a file has
-  none. **Open the folder**, in the steps of an answer that ran a command, opens it in the
+- It is **created at the first file** a command writes there, in the fallback mode too,
+  and marked with the instance that created it (`.erudi-workdir.json`): it is built with
+  its marker under a `.creating-` name and renamed into place, so it never exists without
+  its marker (a crash leaves a `.creating-` folder the next start removes); a conversation
+  that never writes a file has none. **Open the folder**, in the steps of an answer that ran a command, opens it in the
   Finder or the Explorer (`GET /erudi/conversations/{id}/workdir`; the Electron side opens
   only a work folder of the home).
-- The agent sees it at `/workspace`, where each command of a run starts (a `cd` or a
-  variable lasts until the end of the answer, or of its resume after a card). Nothing
+- The agent sees it at `/workspace`, where the answer's first command starts. A `cd` lasts
+  for the rest of the answer, across a card too: the card's row keeps where the shell
+  stood, and the resumed answer starts there again. A variable lasts until the answer
+  ends or pauses on a card. Nothing
   outside it is reachable: absolute host paths, `..`, symbolic links that leave the folder
   are refused by bashkit's file system (cap-std); paths outside `/workspace` (`/tmp`,
   `/home`) are a scratch space in memory that is gone at the end of the answer. There is
@@ -46,7 +50,8 @@ the 1.6.0 trial):
 2. **The command runs** on the mirror, bounded at 30 seconds (exit code 124 past it).
 3. **Its effects are measured** by comparing the mirror with itself before the command,
    by identity (a file is its inode, a folder or a symbolic link the mirror's object for
-   it), never by path: each original is kept, moved (a rename, a folder carrying its
+   it; read with `lstat` on every system, never from a directory listing, which carries no
+   inode on Windows), never by path: each original is kept, moved (a rename, a folder carrying its
    contents) or destroyed; anything else is new. A swap, a chain of renames, a case-only or
    a Unicode-normalisation rename are moves, never a delete and a create.
 4. **The permissions decide** from those effects ([Permissions](permissions.md)): created
@@ -58,22 +63,50 @@ the 1.6.0 trial):
    content linked in, the journal committed with an `fsync`), detach the originals that
    move or go (deepest first), produce every final path (shallowest first, renames that
    never replace), then the Trash, last, each destroyed original from its original path
-   when that path is free again, so *Put Back* / *Restore* returns it there. Nothing in the
-   folder is ever deleted with `rmtree`; every original is, at every instant, at exactly
-   one place in the folder or in the Trash.
+   when that path is free again, so *Put Back* / *Restore* returns it there. Every original
+   is, at every instant, at exactly one place in the folder or in the Trash. Nothing of the
+   folder is ever deleted with `rmtree`: an apply folder is removed entry by entry, and only
+   when it holds nothing but what the apply made (the links of new content, an
+   uncommitted journal, empty staging folders).
 6. **The mirror is emptied** after every command, applied or not, and its entries deleted
-   in the background.
+   in the background. Every step of 1, 3, 5 and 6 runs in a thread, so a large folder never
+   holds the event loop (other answers, the Stop button); the effects are computed in
+   O(n log n) of the folder's paths.
+
+**Hard links and metadata.** On a hard-link mirror (Windows, Linux) a file of the mirror
+is the real file: bashkit replaces the file on every content write (pinned by the tests),
+so no content reaches it before the apply, but a `touch` or a `chmod` does. When the command
+is not applied (a card that waits or is refused, a change, a conflict), each such file gets
+its mode and date back.
 
 What can stop an apply:
 
 - **The folder changed during the command** (you edited a file it moves, created a path it
   writes): nothing is applied, and the model reads that it may run the command again.
 - **An error before the Trash phase** (a file in use on Windows) rolls back what was done;
-  **a crash** leaves the journal, and the next start rolls the apply forward
-  (`recover`, before anything else touches the folder); an apply folder that holds
-  originals without a journal is left in place and logged, never deleted.
+  **a crash** leaves the journal, and the next start finishes it (`recover`, below).
+- **A Stop during the apply** waits for it: the apply and the record of what the agent
+  created finish whole (a short, journaled step) before the answer ends, and the mirror is
+  emptied only after.
 - **A name starting with `.erudi-`** at the top of `/workspace` is Erudi's (the marker, the
   apply folders): a command that creates one is refused whole.
+
+**What `recover` does at start** (`cow.recover`, `src/shell/startup.py`), on every work
+folder of this instance, before the orphan sweep and before the mirror sweep:
+
+- it looks only at a top-level folder named `.erudi-apply-` and 12 hexadecimal digits;
+  anything else of that prefix is left in place and logged (a WARNING);
+- with a journal, it checks every op first: an op `diff` makes (rename, mkdir, link, trash,
+  meta), on paths relative to the folder (no `..`, no absolute path or drive, no empty part),
+  a staging path only inside this apply folder, a trash only from its staging; a journal
+  that names anything else is left in place, untouched, and logged. Then it rolls the plan
+  forward: each op is idempotent and checked by inode (a link too), and no op acts through a
+  symbolic link inside the folder. An op that fails stops the roll-forward of that folder,
+  logged; the rest waits for the next start;
+- without a journal (a crash before the commit), it removes the folder entry by entry when
+  it holds only what phase 0 makes; otherwise it is left in place and logged;
+- a folder whose recovery raises is one WARNING, and the other folders and the mirror sweep
+  still run.
 
 **Stop.** Stopping the answer while a command runs ends the answer at once. bashkit stops a
 command only at its next step, so a running `sleep` goes on in the mirror until it ends or
@@ -82,14 +115,20 @@ when it returns (31 seconds at most). A quit does not wait for it: the next star
 the mirrors this instance left.
 
 **The fallback mode.** On a volume with neither clones nor hard links (FAT, exFAT, some
-network shares), no mirror is possible: the command runs on the folder itself, and Erudi
-decides from its text before it runs (`backend/src/shell/fallback.py`). A command made only
-of commands that read, plus `mkdir` and redirections into paths that do not exist yet, runs
-under `files.read` or `files.create`; anything else (another command, a write to an
-existing or unknown path, an opaque script, and embedded Python always) falls under both
-`files.overwrite` and `files.delete`, and the card says Erudi cannot foresee its effects.
-There, Stop cannot hold back what the command already did. A work folder in the agent's home
-is on the home's volume, which has one or the other on the systems Erudi supports.
+network shares: a home that `ERUDI_HOME_DIR` puts on a USB drive or an SMB share, a
+roaming profile), no mirror is possible: the command runs on the folder itself, and Erudi
+decides from its text before it runs (`backend/src/shell/fallback.py`), where the shell
+stands (the `cd` of earlier commands of the answer counts). A command made only of commands
+that read, plus `mkdir` and redirections into paths that exist from none of the places the
+command can stand in, runs under `files.read` or `files.create`; anything else (another
+command, a write to an existing or unknown path, a `cd` to a computed place, `pushd`, an
+opaque script, and embedded Python always) falls under both `files.overwrite` and
+`files.delete`, and the card says Erudi cannot foresee its effects. A command that names a
+`.erudi-` name at the folder's top is refused, like on a mirror; one that computed such a
+name and made it there gets it sent to the Trash at once, and is told so. There is no
+Trash for what a command deletes or overwrites itself, and Stop cannot hold back what it
+already did: the card is the only protection. A read of a folder not created yet reads an
+empty folder and creates nothing.
 
 ## What the model reads
 

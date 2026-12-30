@@ -45,16 +45,20 @@ The decision for one call (`decide`, `backend/src/agents/permissions.py`):
 
 Auto's rule is deterministic, no model judges the call (`in_auto_scope`):
 
-- **the files the agent created in this conversation** are kept by path
-  (`agent_created_paths`), in step with every command applied: what a command creates, and
-  every path inside it, joins; what it replaces holds the agent's content and joins too;
-  what it deletes leaves; a move takes its paths along. A folder the agent made does not
-  cover a file of yours moved into it: each path is judged on its own, and a deleted folder
-  is judged with every path it held;
-- **the files you named** are read from your messages: a span in quotes or backticks, and
-  a word that looks like a file name (a dot and an extension) or a path (a slash),
-  relative to the work folder. A name covers a path equal to it, a path inside it (a folder
-  you named), or a file of that name.
+- **the files the agent created in this conversation** are kept by path, each with the
+  identity of the agent's version (`agent_created_paths`: its inode, and a file's size and
+  date), in step with every command applied: what a command creates, and every path inside
+  it, joins; what it replaces holds the agent's content and joins too; what it deletes
+  leaves; a move takes its paths along. A path counts only while its object is still the
+  agent's version: a file you re-saved or replaced there is yours again. A folder the agent
+  made does not cover a file of yours moved into it: each path is judged on its own, and a
+  deleted folder is judged with every path it held;
+- **the files you named** are read from what you typed in the conversation (its stored
+  questions: never an attached document's text, never a summary): a span in double quotes,
+  guillemets or backticks, and a word that looks like a file name (a dot and an extension)
+  or a path (a slash), relative to the work folder. A name covers that path or, for a
+  folder, what it holds; a bare file name names the file of that name at the folder's top,
+  never one of the same name in a sub-folder. An apostrophe is not a quote.
 
 Only the shell's calls have file effects: the web search, the knowledge base and the
 calculator show the card in Auto wherever Ask would, and so does a shell command whose
