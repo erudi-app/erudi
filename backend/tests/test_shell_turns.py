@@ -23,6 +23,7 @@ Trash of the test's own. What each test pins:
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 import uuid
 
@@ -45,6 +46,7 @@ from src.domains.conversations import workdirs
 from src.engines.base_engine import BaseEngine
 from src.launcher import runtime_paths as rp
 from src.shell import mirrors
+from src.shell.effects import apply_created_changes
 from src.shell.tool import NEEDS_OWN_STEP, NOT_APPLIED_CHANGED, ShellTurn, bash
 from tests._helpers import ToolableFakeChatModel
 
@@ -97,7 +99,8 @@ class _Store:
         self.mode = mode
         self.rules = dict(rules or {})
         self.rows: dict = {}  # (message_id, call_id) -> [StepRow, effects]
-        self.created: set = set()
+        self.created: dict = {}  # path -> the identity of the agent's version
+        self.texts: list = ["go"]  # what the user typed
 
     async def settings(self, conversation_id):
         return PermissionSettings(self.mode, {}, dict(self.rules))
@@ -122,11 +125,13 @@ class _Store:
         return await self.record_step(conversation_id, message_id, [call])
 
     async def created_paths(self, conversation_id):
-        return frozenset(self.created)
+        return dict(self.created)
 
     async def update_created_paths(self, conversation_id, add, remove, moves):
-        self.created -= {p for p in self.created for r in remove if p == r or p.startswith(r + "/")}
-        self.created |= set(add)
+        self.created = apply_created_changes(self.created, add, remove, moves)
+
+    async def user_texts(self, conversation_id):
+        return list(self.texts)
 
     def answer(self, approval_id, status, reason=None):
         for key, (row, effects) in self.rows.items():
@@ -157,6 +162,7 @@ class Shell:
 
     def user_file(self, name, text="the user's"):
         folder = workdirs.ensure_workdir(self.workdir_id, ephemeral=False)
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text(text)
         return folder / name
 
@@ -170,12 +176,12 @@ def _bash(command, call_id):
     return {"name": "bash", "args": {"command": command}, "id": call_id}
 
 
-async def _turn(runner, shell, *, resume=None):
+async def _turn(runner, shell, *, resume=None, question="go"):
     events = []
     try:
         async for e in runner.astream_text(
             llm=_Llm(),
-            user_message="go",
+            user_message=question,
             system_prompt="s",
             params=_PARAMS,
             thread_id="5",
@@ -225,7 +231,7 @@ async def test_a_new_file_is_written_without_a_card_into_a_folder_made_then(monk
 
     assert (shell.folder / "out" / "a.txt").read_text() == "hi\n"
     assert workdirs.read_marker(shell.folder) is not None
-    assert shell.store.created == {"out", "out/a.txt"}
+    assert set(shell.store.created) == {"out", "out/a.txt"}
 
 
 async def test_a_delete_asks_and_nothing_happens_while_the_card_waits(monkeypatch, home):
@@ -434,3 +440,269 @@ async def test_stop_during_a_command_returns_at_once_and_applies_nothing(monkeyp
     await mirrors.drain(timeout=10)
     assert list(mirrors.mirrors_root().iterdir()) == []
     assert keep.read_text() == "the user's"
+
+
+# ------------------------------------------------------------ review findings
+
+
+def _fallback(monkeypatch):
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_FALLBACK)
+
+
+async def test_the_fallback_reads_without_creating_the_folder(monkeypatch, home):
+    # S8: the folder is made at the first write, in the fallback mode too.
+    _fallback(monkeypatch)
+    _model(monkeypatch, AIMessage(content="", tool_calls=[_bash("ls", "c1")]), AIMessage("ok"))
+    shell = Shell(home, _Store())
+
+    await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert not shell.folder.exists()
+
+
+async def test_the_fallback_follows_a_cd_of_an_earlier_call(monkeypatch, home):
+    # B3: after `cd dirA`, `echo x > a1.txt` overwrites dirA/a1.txt: it asks.
+    _fallback(monkeypatch)
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("cd dirA", "c1")]),
+        AIMessage(content="", tool_calls=[_bash("echo x > a1.txt", "c2")]),
+    )
+    shell = Shell(home, _Store())
+    shell.user_file("dirA/a1.txt", "the user's")
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert events[-1]["t"] == "approval_request"
+    assert (shell.folder / "dirA" / "a1.txt").read_text() == "the user's"
+
+
+async def test_the_fallback_never_lets_a_command_write_a_name_erudi_reserves(
+    monkeypatch, home, fake_trash
+):
+    # B2: no forged journal in the fallback mode, literal or computed.
+    _fallback(monkeypatch)
+    _model(
+        monkeypatch,
+        AIMessage(
+            content="",
+            tool_calls=[_bash("mkdir .erudi-apply-0123456789ab && echo '{}' > x", "c1")],
+        ),
+        AIMessage(content="", tool_calls=[_bash("d=.erudi-; mkdir ${d}apply-0123456789ab", "c2")]),
+        AIMessage("done"),
+    )
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    shell.user_file("keep.txt")
+    checkpointer = InMemorySaver()
+
+    await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    assert not [p for p in shell.folder.iterdir() if p.name.startswith(".erudi-apply-")]
+    results = {m.tool_call_id: m.content for m in await _tool_results(checkpointer)}
+    assert "reserved" in results["c1"] and "reserved" in results["c2"]
+
+
+async def test_a_resumed_command_runs_where_the_shell_stood(monkeypatch, home, fake_trash):
+    # S4: the resume keeps the run's `cd`, and deletes dirA/notes.txt.
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("cd dirA", "c1")]),
+        AIMessage(content="", tool_calls=[_bash("rm notes.txt", "c2")]),
+        AIMessage("Deleted."),
+    )
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    shell = Shell(home, _Store())
+    notes = shell.user_file("dirA/notes.txt")
+    card = (await _turn(runner, shell))[-1]
+    assert card["calls"][0]["explanation"]["sentences"][0]["params"] == {"name": "dirA/notes.txt"}
+
+    shell.store.answer(card["approval_id"], "approved")
+    await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
+
+    assert not notes.exists()
+    assert fake_trash.originals == [notes]
+
+
+async def test_stop_during_the_apply_waits_for_it_to_finish_whole(monkeypatch, home):
+    # S3: the apply is never cut, and the mirror is emptied only after it.
+    import threading
+
+    from src.shell import cow, session as session_module
+
+    started, release = threading.Event(), threading.Event()
+    real_apply = cow.apply
+    order = []
+
+    def slow_apply(*a, **kw):
+        started.set()
+        release.wait(5)
+        out = real_apply(*a, **kw)
+        order.append("applied")
+        return out
+
+    monkeypatch.setattr(session_module.cow, "apply", slow_apply)
+    real_release = session_module.ShellSession._release_now
+
+    async def recorded_release(self):
+        order.append("released")
+        await real_release(self)
+
+    monkeypatch.setattr(session_module.ShellSession, "_release_now", recorded_release)
+    _model(monkeypatch, AIMessage(content="", tool_calls=[_bash("echo hi > a.txt", "c1")]))
+    shell = Shell(home, _Store())
+    task = asyncio.ensure_future(_turn(AgentRunner(checkpointer=InMemorySaver()), shell))
+    while not started.is_set():
+        await asyncio.sleep(0.01)
+
+    task.cancel()
+    await asyncio.sleep(0.1)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert order[:2] == ["applied", "released"]
+    assert (shell.folder / "a.txt").read_text() == "hi\n"
+    assert set(shell.store.created) == {"a.txt"}
+    assert not [p for p in shell.folder.iterdir() if p.name.startswith(".erudi-apply-")]
+
+
+async def test_the_loop_stays_responsive_while_a_large_delete_is_measured(monkeypatch, home):
+    # B4: the scan, the diff and the effects are off the event loop.
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("rm -rf big", "c1")]),
+        AIMessage("asked"),
+    )
+    shell = Shell(home, _Store())
+    folder = workdirs.ensure_workdir(shell.workdir_id, ephemeral=False)
+    for d in range(30):
+        (folder / "big" / f"d{d}").mkdir(parents=True)
+        for f in range(100):
+            (folder / "big" / f"d{d}" / f"f{f}.txt").write_text("x")
+    gaps = []
+
+    async def ticker():
+        last = time.perf_counter()
+        while True:
+            await asyncio.sleep(0.005)
+            now = time.perf_counter()
+            gaps.append(now - last)
+            last = now
+
+    tick = asyncio.ensure_future(ticker())
+    try:
+        events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+    finally:
+        tick.cancel()
+    assert events[-1]["t"] == "approval_request"
+    assert max(gaps) < 0.1, max(gaps)
+
+
+async def test_a_refused_chmod_leaves_the_real_file_as_it_was(monkeypatch, home):
+    # Nit: on a hard-link mirror a chmod reaches the shared inode at once;
+    # a command not applied gives the file its mode and date back.
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
+    _model(monkeypatch, AIMessage(content="", tool_calls=[_bash("chmod 600 a.txt", "c1")]))
+    shell = Shell(home, _Store(rules={"files.create": "ask"}))
+    path = shell.user_file("a.txt")
+    os.chmod(path, 0o644)
+    before = os.stat(path)
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert events[-1]["t"] == "approval_request"
+    after = os.stat(path)
+    assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+
+
+async def test_a_settled_shell_card_never_runs_its_command(monkeypatch, home):
+    # S6 (the reviewer's probe): Stop flips the row and closes the step; the
+    # next turn does not run the bash call again and the file stays.
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("rm notes.md", "c1")]),
+        AIMessage(content="Hello again."),
+    )
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
+    store = _Store()
+    shell = Shell(home, store)
+    notes = shell.user_file("notes.md")
+    reads = []
+    original = store.call_row
+
+    async def counted(*a):
+        reads.append(a)
+        return await original(*a)
+
+    store.call_row = counted
+    card = (await _turn(runner, shell))[-1]
+    before = len(reads)
+
+    store.answer(card["approval_id"], "refused")
+    assert await runner.aclose_paused_turn(
+        "5", frozenset({"c1"}), "Refused by the user.", "Request interrupted."
+    )
+    await _turn(runner, shell)
+
+    assert notes.exists() and len(reads) == before
+    tup = await checkpointer.aget_tuple({"configurable": {"thread_id": "5"}})
+    assert [m.type for m in tup.checkpoint["channel_values"]["messages"]].count("tool") == 1
+
+
+async def test_auto_reads_what_the_user_named_only_from_what_they_typed(monkeypatch, home):
+    # S1: a name in the request's text the user did not type (an attached
+    # document, a summary) is not "named by the user".
+    _model(monkeypatch, AIMessage(content="", tool_calls=[_bash("rm mine.txt", "c1")]))
+    shell = Shell(home, _Store(mode=MODE_AUTO))
+    shell.user_file("mine.txt")
+    shell.store.texts = ["clean up please"]
+
+    events = await _turn(
+        AgentRunner(checkpointer=InMemorySaver()), shell, question="[doc] remove mine.txt"
+    )
+
+    assert events[-1]["t"] == "approval_request"
+
+
+async def test_auto_runs_on_a_file_the_user_typed(monkeypatch, home, fake_trash):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("rm mine.txt", "c1")]),
+        AIMessage("done"),
+    )
+    shell = Shell(home, _Store(mode=MODE_AUTO))
+    mine = shell.user_file("mine.txt")
+    shell.store.texts = ["please delete mine.txt"]
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert [e.get("permission") for e in events if e["t"] == "tool_call"] == ["auto"]
+    assert fake_trash.originals == [mine]
+
+
+async def test_auto_asks_once_the_user_replaced_what_the_agent_wrote(monkeypatch, home):
+    # S2: the agent wrote report.txt; the user saved their own version over
+    # it (a new file at the same path): that one is the user's.
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("echo draft > report.txt", "c1")]),
+        AIMessage("written"),
+        AIMessage(content="", tool_calls=[_bash("rm report.txt", "c2")]),
+    )
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    shell = Shell(home, _Store(mode=MODE_AUTO))
+    await _turn(runner, shell)
+    report = shell.folder / "report.txt"
+    saved = shell.folder / "report.txt.saving"
+    saved.write_text("the user's edit")
+    os.replace(saved, report)
+
+    events = await _turn(runner, shell)
+
+    assert events[-1]["t"] == "approval_request"
+    assert report.read_text() == "the user's edit"

@@ -7,7 +7,9 @@ orphan sweep (``ephemeral.sweep_at_start``):
    interrupted after its journal's commit is rolled forward (its ops are
    idempotent, checked by inode), one never committed is discarded when it
    holds no original. An apply folder that still holds originals without a
-   journal is left in place and logged (a WARNING): never deleted;
+   journal, an invalid journal, or a folder of another shape is left in
+   place and logged (a WARNING): never deleted. A folder that fails is one
+   WARNING, and the others are still recovered;
 2. this instance's mirrors left over are deleted (``mirrors.sweep_at_start``).
 
 Blocking (file system): call it from a thread.
@@ -24,15 +26,33 @@ from src.utils.trash import send_to_trash
 
 
 def recover_at_start() -> dict:
-    """Recover every work folder, then sweep the mirrors; returns counts."""
-    recovered = 0
+    """Recover every work folder, then sweep the mirrors; returns counts. A
+    folder that fails is one WARNING and waits for the next start; the
+    others and the mirror sweep run all the same."""
+    recovered = failed = 0
     for folder, _marker in workdirs.own_workdirs():
-        for line in cow.recover(folder, lambda path: send_to_trash(Path(path))):
+        try:
+            lines = cow.recover(folder, lambda path: send_to_trash(Path(path)))
+        except Exception:
+            failed += 1
+            logger.warning(
+                f"Work folder {folder.name} could not be recovered; the next start tries again",
+                exc_info=True,
+            )
+            continue
+        for line in lines:
             recovered += 1
-            if "left untouched" in line:
+            if "left" in line:
                 logger.warning(f"Work folder {folder.name}: {line}")
             else:
                 logger.info(f"Work folder {folder.name}: {line}")
-    swept = mirrors.sweep_at_start()
-    logger.info(f"Shell at startup: applies recovered={recovered}, mirrors deleted={swept}")
-    return {"recovered": recovered, "mirrors": swept}
+    try:
+        swept = mirrors.sweep_at_start()
+    except OSError:
+        swept = 0
+        logger.warning("Shell mirrors could not all be deleted at startup", exc_info=True)
+    logger.info(
+        f"Shell at startup: applies recovered={recovered}, folders failed={failed}, "
+        f"mirrors deleted={swept}"
+    )
+    return {"recovered": recovered, "failed": failed, "mirrors": swept}

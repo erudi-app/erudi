@@ -90,7 +90,10 @@ class DbPermissionStore:
             self._run, lambda repo: repo.record_step(conversation_id, message_id, [call])
         )
 
-    async def created_paths(self, conversation_id: int) -> frozenset:
+    async def user_texts(self, conversation_id: int) -> list:
+        return await run_in_threadpool(self._run, lambda repo: repo.user_texts(conversation_id))
+
+    async def created_paths(self, conversation_id: int) -> dict:
         return await run_in_threadpool(self._run, lambda repo: repo.created_paths(conversation_id))
 
     async def update_created_paths(self, conversation_id: int, add, remove, moves) -> None:

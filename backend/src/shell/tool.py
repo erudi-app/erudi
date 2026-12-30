@@ -34,6 +34,8 @@ What the model reads is addressed to it, ASCII.
 from __future__ import annotations
 
 import asyncio
+import os
+import stat
 from pathlib import Path
 from typing import Any, Optional
 
@@ -98,8 +100,8 @@ NEEDS_OWN_STEP = (
     "command of a step can ask for. Call it again on its own."
 )
 NOT_APPLIED_CHANGED = (
-    "Not applied: what the command does now differs from what the user approved "
-    "(the folder changed meanwhile). Nothing was changed; run it again to ask again."
+    "Not applied: run again, the command now does something other than what the "
+    "user approved. Nothing was changed; running it again asks again."
 )
 NOT_APPLIED_CONFLICT = (
     "Not applied: the folder changed while the command ran. Nothing was changed; " "run it again."
@@ -120,26 +122,11 @@ def _message_of(state: Any, call_id: str) -> str:
     return ""
 
 
-def _human_texts(state: Any) -> list:
-    texts = []
-    for message in (state or {}).get("messages") or []:
-        if getattr(message, "type", None) != "human":
-            continue
-        content = message.content
-        if isinstance(content, str):
-            texts.append(content)
-        elif isinstance(content, list):
-            texts.extend(
-                part.get("text", "")
-                for part in content
-                if isinstance(part, dict) and part.get("type") == "text"
-            )
-    return texts
-
-
-def _payload(effects: ShellEffects, keys: dict, asking: list) -> dict:
-    """What a card's row records of a command (``ToolApproval.effects``)."""
+def _payload(effects: ShellEffects, keys: dict, asking: list, pwd: str) -> dict:
+    """What a card's row records of a command (``ToolApproval.effects``),
+    where the shell stood when it ran (``pwd``: the resume starts there)."""
     return {
+        "pwd": pwd,
         "effects": effects.measured.to_dict() if effects.measured is not None else None,
         "unknown": effects.unknown,
         "safe": effects.safe,
@@ -213,14 +200,18 @@ class ShellTurn:
                 if row.status != APPROVAL_APPROVED:
                     return _refusal_text(row.reason)
                 approved = payload or {}
+                self.session.restore_pwd(approved.get("pwd"))
+            pwd = self.session.pwd
             measured = await self.session.measure(command)
             try:
-                return await self._decide_and_run(measured, call_id, message_id, approved, state)
+                return await self._decide_and_run(measured, call_id, message_id, approved, pwd)
             finally:
+                if not measured.applied:
+                    await self.session.undo_metadata(measured)
                 await self.session.release()
 
     async def _decide_and_run(
-        self, measured: Measured, call_id: str, message_id: str, approved, state
+        self, measured: Measured, call_id: str, message_id: str, approved, pwd: str
     ) -> str:
         if measured.error:
             self._log(measured, "not applied")
@@ -249,21 +240,23 @@ class ShellTurn:
                 settings.mode,
                 effects=_file_effects(measured.effects, asking),
                 scope=AutoScope(
-                    created=await self.store.created_paths(self.conversation_id),
-                    named=named_paths(_human_texts(state)),
+                    created=_still_the_agents(
+                        await self.store.created_paths(self.conversation_id), measured.R0
+                    ),
+                    named=named_paths(await self.store.user_texts(self.conversation_id)),
                 ),
             )
             if verdict.action == VERDICT_ASK:
                 if message_id in self._changed_steps:
                     self._log(measured, "not run, needs its own step")
                     return NEEDS_OWN_STEP
-                await self._ask(measured, call_id, message_id, settings, keys, asking)
+                await self._ask(measured, call_id, message_id, settings, keys, asking, pwd)
             permission = verdict.by if verdict.by in ("never_ask", "auto") else None
         self.verdicts[call_id] = CallVerdict(VERDICT_RUN, permission)
         return await self._run(measured, message_id)
 
-    async def _ask(self, measured, call_id, message_id, settings, keys, asking) -> None:
-        payload = _payload(measured.effects, keys, asking)
+    async def _ask(self, measured, call_id, message_id, settings, keys, asking, pwd) -> None:
+        payload = _payload(measured.effects, keys, asking, pwd)
         approval_id = await self.store.record_call(
             self.conversation_id,
             message_id,
@@ -304,10 +297,28 @@ class ShellTurn:
 
     async def _run(self, measured: Measured, message_id: str) -> str:
         if not measured.ran:  # the fallback mode: it runs on the folder now
-            measured = await self.session.run_on_folder(measured)
+            measured = await self.session.run_on_folder(measured, _trash)
+            measured.applied = True
             self._changed_steps.add(message_id)
             self._log(measured, "ran on the folder (fallback mode)")
+            if measured.error:
+                return f"{measured.output()}\n{measured.error}"
             return measured.output()
+        # Shielded: a Stop that lands here waits for the apply and its
+        # record to finish whole (a short, journaled step), never cuts them;
+        # the mirror is emptied only after.
+        task = asyncio.get_running_loop().create_task(self._apply_and_record(measured, message_id))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            while not task.done():
+                try:
+                    await asyncio.wait({task})
+                except asyncio.CancelledError:
+                    continue
+            raise
+
+    async def _apply_and_record(self, measured: Measured, message_id: str) -> str:
         try:
             await self.session.apply(measured, _trash)
         except cow.Conflict:
@@ -319,11 +330,15 @@ class ShellTurn:
                 exc_info=True,
             )
             return f"{measured.output()}\n{APPLY_FAILED.format(reason=type(exc).__name__)}"
+        measured.applied = True
         effects = measured.effects.measured
         if effects is not None and effects.any:
             self._changed_steps.add(message_id)
-            add, remove, moves = created_changes(effects, measured.R0, measured.M1)
-            await self.store.update_created_paths(self.conversation_id, add, remove, moves)
+            add, remove, moves = await asyncio.to_thread(
+                created_changes, effects, measured.R0, measured.M1
+            )
+            identities = await asyncio.to_thread(_identities, self.workdir, add)
+            await self.store.update_created_paths(self.conversation_id, identities, remove, moves)
         self._log(measured, "applied")
         return measured.output()
 
@@ -339,6 +354,41 @@ class ShellTurn:
             f"command={truncate_for_log(measured.command, 200)!r}, exit={measured.exit_code}, "
             f"effects={summary}, outcome={outcome}"
         )
+
+
+def _identity(st) -> tuple:
+    """What tells the agent's version of a path from a later one: the
+    object (inode), and for a file its size and date."""
+    is_dir = stat.S_ISDIR(st.st_mode)
+    return (st.st_ino, 0 if is_dir else st.st_size, 0 if is_dir else st.st_mtime_ns)
+
+
+def _identities(folder: Path, paths) -> dict:
+    out = {}
+    for rel in paths:
+        try:
+            out[rel] = _identity(os.lstat(os.path.join(str(folder), *rel.split("/"))))
+        except OSError:
+            continue
+    return out
+
+
+def _still_the_agents(created: dict, R0: dict) -> frozenset:
+    """The created paths whose object is still the agent's version: a file
+    the user re-saved or replaced there is the user's again."""
+    out = set()
+    for path, identity in created.items():
+        node = R0.get(path)
+        if node is None or identity is None:
+            continue
+        current = (
+            node.ino,
+            0 if node.kind == "d" else node.size,
+            0 if node.kind == "d" else node.mtime_ns,
+        )
+        if tuple(identity) == current:
+            out.add(path)
+    return frozenset(out)
 
 
 def _file_effects(effects: ShellEffects, asking: list) -> Optional[FileEffects]:

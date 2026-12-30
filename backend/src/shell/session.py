@@ -2,7 +2,9 @@
 
 A ``ShellSession`` holds one bashkit instance (``Bash``), created at the
 run's first command and kept for its others, so a ``cd`` or a variable
-lasts from one call to the next within the run. Network is off (bashkit
+lasts from one call to the next within the run. Where the shell stands
+(``pwd``) is read after every command; a card records it, and the resumed
+run starts there again (``restore_pwd``); variables do not survive a card. Network is off (bashkit
 answers ``curl``/``wget`` with "network access not configured" when no
 network is given), embedded Python (Monty) is on, and every call is bounded
 by ``SHELL_TIMEOUT_S``.
@@ -29,18 +31,24 @@ stays in the mirror and is NEVER applied, and the mirror is deleted once it
 returns (``SHELL_TIMEOUT_S`` at most, plus a second).
 
 **Fallback mode** (no mirror possible on the folder's volume: FAT, exFAT,
-some network shares): the instance mounts the work folder itself, and a
-command is classified before it runs (``src.shell.fallback``); a command
-then acts on the folder directly, and a Stop cannot hold back what it
-already did.
+some network shares): a command is classified before it runs, where the
+shell stands (``src.shell.fallback``), and then acts on the folder directly;
+a Stop cannot hold back what it already did. The work folder is mounted only
+once a command that is not a read runs (a read of a folder not created yet
+reads the empty mirror folder). A command that names a name Erudi reserves
+is refused; one that computed such a name and made it at the folder's top
+gets it sent to the Trash at once, and is told so.
 
-Every file system step runs in a thread; the instance's calls are awaited
-on the event loop.
+Every file system step (the mirror, the scans, the diff and its effects,
+the apply) runs in a thread; the instance's calls are awaited on the event
+loop, which they never block.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
+import shlex
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,8 +56,8 @@ from typing import Callable, Optional
 
 from src.core.logging import logger
 from src.shell import cow, mirrors
-from src.shell.effects import ShellEffects
-from src.shell.fallback import classify
+from src.shell.effects import FILES_READ, ShellEffects, destroyed_subtree, folder_file_counts
+from src.shell.fallback import RESERVED, classify
 
 # Bound of one command, in seconds (bashkit's own timeout: exit code 124).
 SHELL_TIMEOUT_S = 30
@@ -74,6 +82,15 @@ def cap_output(text: str, head: int = OUTPUT_HEAD_CHARS, tail: int = OUTPUT_TAIL
     return f"{text[:head]}\n[... {omitted} characters omitted ...]\n{text[-tail:]}"
 
 
+WORKSPACE = "/workspace"
+RESERVED_ERROR = (
+    "Names starting with "
+    + cow.RESERVED_PREFIX
+    + " are reserved at the top of /workspace{detail}; "
+    "nothing the command did was kept."
+)
+
+
 @dataclass
 class Measured:
     """A command as it ran on the mirror (or, in the fallback mode, as it
@@ -91,6 +108,8 @@ class Measured:
     plan: Optional[cow.Plan] = None
     R0: dict = field(default_factory=dict)
     M1: dict = field(default_factory=dict)
+    # Whether its effects reached the folder (applied, or run there).
+    applied: bool = False
 
     def output(self) -> str:
         """What the model reads: the output, capped, then the exit code."""
@@ -120,9 +139,18 @@ class ShellSession:
         self._allowed_root = allowed_root
         self.mode: Optional[str] = None
         self.mirror: Optional[Path] = None
+        self.pwd = WORKSPACE
+        self._restore: Optional[str] = None
         self._bash = None
+        self._on_folder = False
         self._detached: Optional[asyncio.Task] = None
         self._gc = 0
+
+    def restore_pwd(self, pwd: Optional[str]) -> None:
+        """Start the run where a card's step stood (a resume)."""
+        if pwd and pwd != WORKSPACE:
+            self.pwd = pwd
+            self._restore = pwd
 
     # ------------------------------------------------------------ start
 
@@ -132,10 +160,10 @@ class ShellSession:
         self.mirror = await asyncio.to_thread(mirrors.new_mirror_dir)
         self.workdir.parent.mkdir(parents=True, exist_ok=True)
         self.mode = await asyncio.to_thread(probe_mode, self.mirror.parent, self.workdir)
-        if self.mode == MODE_FALLBACK:
-            mounted = await asyncio.to_thread(self._ensure_workdir)
-        else:
-            mounted = self.mirror
+        # The fallback mode mounts the work folder once it exists (S8: a
+        # read never creates it); until then the empty mirror folder.
+        self._on_folder = self.mode == MODE_FALLBACK and self.workdir.is_dir()
+        mounted = self.workdir if self._on_folder else self.mirror
         self._bash = await asyncio.to_thread(self._make_bash, mounted)
         logger.info(f"Shell started: mode={self.mode}, folder={self.workdir.name}")
 
@@ -148,18 +176,30 @@ class ShellSession:
         marker.write_text("ok", encoding="utf-8")
         try:
             bash = Bash(
-                cwd="/workspace",
+                cwd=WORKSPACE,
                 timeout_seconds=SHELL_TIMEOUT_S,
                 python=True,
-                mounts=[{"host_path": str(mounted), "vfs_path": "/workspace", "writable": True}],
+                mounts=[{"host_path": str(mounted), "vfs_path": WORKSPACE, "writable": True}],
                 allowed_mount_paths=[str(self._allowed_root)],
             )
-            check = bash.execute_sync(f"test -f /workspace/{marker.name}")
+            check = bash.execute_sync(f"test -f {WORKSPACE}/{marker.name}")
             if check.exit_code != 0:
                 raise RuntimeError(f"bashkit did not mount {mounted}")
         finally:
             marker.unlink(missing_ok=True)
         return bash
+
+    async def _go_to_pwd(self) -> None:
+        """A resumed run, or a new instance: stand where the shell stood."""
+        if self._restore is not None:
+            await self._bash.execute(f"cd {shlex.quote(self._restore)} 2>/dev/null")
+            self._restore = None
+
+    async def _read_pwd(self) -> None:
+        result = await self._bash.execute("pwd")
+        pwd = (result.stdout or "").strip()
+        if result.exit_code == 0 and pwd.startswith("/"):
+            self.pwd = pwd
 
     # ------------------------------------------------------------ measure
 
@@ -169,10 +209,18 @@ class ShellSession:
         command (see the module docstring)."""
         await self._start()
         if self.mode == MODE_FALLBACK:
+            await self._go_to_pwd()
             analysis = self._bash.analyze(command)
-            safe = classify(analysis, lambda rel: (self.workdir / rel).exists())
-            effects = ShellEffects(unknown=safe is None, safe=safe)
-            return Measured(command, effects, ran=False)
+            verdict = classify(analysis, lambda rel: (self.workdir / rel).exists(), pwd=self.pwd)
+            if verdict == RESERVED:
+                return Measured(
+                    command,
+                    ShellEffects(),
+                    exit_code=1,
+                    ran=False,
+                    error=RESERVED_ERROR.format(detail=""),
+                )
+            return Measured(command, ShellEffects(unknown=verdict is None, safe=verdict), ran=False)
         clone = self.mode == MODE_CLONE
         try:
             R0, M0 = await asyncio.to_thread(
@@ -187,9 +235,9 @@ class ShellSession:
                 ran=False,
                 error=f"The work folder could not be prepared for the command ({exc}).",
             )
+        await self._go_to_pwd()
         result = await self._execute(command)
-        M1 = await asyncio.to_thread(cow.scan, self.mirror, skip_reserved=False)
-        changed = cow.content_changed_in(self.mirror, self.workdir) if clone else None
+        await self._read_pwd()
         measured = Measured(
             command,
             ShellEffects(),
@@ -197,23 +245,24 @@ class ShellSession:
             stdout=result.stdout or "",
             stderr=result.stderr or "",
             R0=R0,
-            M1=M1,
         )
         try:
-            plan = await asyncio.to_thread(cow.diff, R0, M0, M1, None, changed)
+            await asyncio.to_thread(self._measure_effects, measured, M0, clone)
         except cow.ReservedName as exc:
-            measured.error = (
-                f"Names starting with {cow.RESERVED_PREFIX} are reserved at the top of "
-                f"/workspace ({exc}); nothing the command did was kept."
-            )
-            return measured
+            measured.error = RESERVED_ERROR.format(detail=f" ({exc})")
+        return measured
+
+    def _measure_effects(self, measured: Measured, M0: dict, clone: bool) -> None:
+        """In a thread: scan the mirror, diff it, and what the card needs."""
+        measured.M1 = cow.scan(self.mirror, skip_reserved=False)
+        changed = cow.content_changed_in(self.mirror, self.workdir) if clone else None
+        plan = cow.diff(measured.R0, M0, measured.M1, None, changed)
         measured.plan = plan
         measured.effects = ShellEffects(
             measured=plan.effects,
-            folder_files=_folder_files(plan.effects, R0),
-            subtree=_subtree(plan.effects, R0),
+            folder_files=folder_file_counts(plan.effects, measured.R0),
+            subtree=destroyed_subtree(plan.effects, measured.R0),
         )
-        return measured
 
     async def _execute(self, command: str):
         future = asyncio.ensure_future(self._bash.execute(command))
@@ -225,8 +274,9 @@ class ShellSession:
             raise
 
     def _detach(self, future) -> None:
-        """Stop: the command goes on in the mirror until it returns; then
-        the mirror goes, and nothing of it is applied."""
+        """Stop: the command goes on until it returns; then the mirror goes,
+        and nothing of it is applied (the fallback mode: it acts on the
+        folder, which a Stop cannot hold back)."""
         mirror = self.mirror
 
         async def wait_then_delete() -> None:
@@ -245,10 +295,10 @@ class ShellSession:
 
     async def apply(self, measured: Measured, trash) -> None:
         """Apply what ``measured`` did to the work folder (creating it if it
-        does not exist yet). Raises ``cow.Conflict`` when the folder changed
-        during the command (nothing applied), ``cow.ApplyError`` or an
-        ``OSError`` when the apply could not finish (rolled back, or left
-        for ``recover``)."""
+        does not exist yet), in a thread. Raises ``cow.Conflict`` when the
+        folder changed during the command (nothing applied), ``cow.ApplyError``
+        or an ``OSError`` when the apply could not finish (rolled back, or
+        left for ``recover``). The caller shields it from a Stop."""
         if measured.plan is None or not measured.plan.ops:
             return
         await asyncio.to_thread(self._ensure_workdir)
@@ -256,13 +306,39 @@ class ShellSession:
             cow.apply, self.workdir, self.mirror, measured.plan, measured.R0, measured.M1, trash
         )
 
-    async def run_on_folder(self, measured: Measured) -> Measured:
-        """The fallback mode: run the classified command on the folder."""
+    async def undo_metadata(self, measured: Measured) -> None:
+        """A command not applied on a hard-link mirror: its ``touch`` and
+        ``chmod`` reached the real files through the shared inode; give each
+        its mode and date back (only the same object, checked by inode)."""
+        if self.mode != MODE_HARDLINKS or measured.plan is None:
+            return
+        paths = measured.plan.effects.metadata_only
+        if paths:
+            await asyncio.to_thread(_restore_metadata, self.workdir, measured.R0, paths)
+
+    async def run_on_folder(self, measured: Measured, trash) -> Measured:
+        """The fallback mode: run the classified command on the folder. A
+        command that is not a read mounts the folder first (creating it)."""
+        if not self._on_folder and measured.effects.safe != FILES_READ:
+            await asyncio.to_thread(self._ensure_workdir)
+            self._bash = await asyncio.to_thread(self._make_bash, self.workdir)
+            self._on_folder = True
+            self._restore = self.pwd
+            await self._go_to_pwd()
+        before = await asyncio.to_thread(_reserved_names, self.workdir)
         result = await self._execute(measured.command)
+        await self._read_pwd()
         measured.exit_code = result.exit_code
         measured.stdout = result.stdout or ""
         measured.stderr = result.stderr or ""
         measured.ran = True
+        planted = (await asyncio.to_thread(_reserved_names, self.workdir)) - before
+        if planted:
+            for name in sorted(planted):
+                await asyncio.to_thread(trash, str(self.workdir / name))
+            measured.error = RESERVED_ERROR.format(
+                detail=f" ({', '.join(sorted(planted))})"
+            ).replace("nothing the command did was kept", "what it made there went to the Trash")
         return measured
 
     # ------------------------------------------------------------ release
@@ -295,19 +371,26 @@ def _delete(path: Optional[Path]) -> None:
         shutil.rmtree(path, ignore_errors=True)
 
 
-def _subtree(effects: cow.Effects, R0: dict) -> tuple:
-    """Every path the folder held under what the command destroyed or
-    replaced (Auto mode checks each one)."""
-    roots = [*effects.deleted, *effects.modified, *(p for p, _by in effects.overwritten)]
-    return tuple(sorted(p for p in R0 for root in roots if p.startswith(root + "/")))
+def _reserved_names(folder: Path) -> set:
+    """The names at the folder's top that Erudi reserves, the marker and the
+    mount check aside."""
+    if not folder.is_dir():
+        return set()
+    return {
+        name
+        for name in os.listdir(folder)
+        if name.startswith(cow.RESERVED_PREFIX)
+        and name != ".erudi-workdir.json"
+        and not name.startswith(f"{cow.RESERVED_PREFIX}mount-check-")
+    }
 
 
-def _folder_files(effects: cow.Effects, R0: dict) -> tuple:
-    """For each destroyed folder, the files it held (the card counts them)."""
-    out = []
-    for path in effects.deleted:
-        node = R0.get(path)
-        if node is not None and node.kind == "d":
-            count = sum(1 for p, n in R0.items() if n.kind == "f" and p.startswith(path + "/"))
-            out.append((path, count))
-    return tuple(out)
+def _restore_metadata(folder: Path, R0: dict, paths) -> None:
+    for rel in paths:
+        node = R0.get(rel)
+        target = cow._abs(folder, rel)
+        st = cow._lstat(target)
+        if node is None or st is None or st.st_ino != node.ino:
+            continue
+        os.chmod(target, node.mode)
+        os.utime(target, ns=(st.st_atime_ns, node.mtime_ns))

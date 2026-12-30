@@ -25,6 +25,7 @@ overwrite and delete, and the card says Erudi cannot foresee them.
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
@@ -108,24 +109,95 @@ def auto_paths(effects: ShellEffects, asking_keys: Iterable[str]) -> Optional[fr
     return frozenset(paths) or None
 
 
+def _descendants(sorted_paths: list, root: str) -> list:
+    """The paths of ``sorted_paths`` strictly under ``root``: one range of the
+    sorted list ('/' sorts just before '0')."""
+    lo = bisect.bisect_left(sorted_paths, root + "/")
+    hi = bisect.bisect_left(sorted_paths, root + "0")
+    return sorted_paths[lo:hi]
+
+
+def destroyed_subtree(effects: Effects, R0: dict) -> tuple:
+    """Every path the folder held under what the command destroyed or
+    replaced (Auto mode checks each one). O(n log n)."""
+    paths = sorted(R0)
+    roots = [*effects.deleted, *effects.modified, *(p for p, _by in effects.overwritten)]
+    return tuple(sorted({q for root in roots for q in _descendants(paths, root)}))
+
+
+def folder_file_counts(effects: Effects, R0: dict) -> tuple:
+    """For each destroyed folder, the files it held (the card counts them)."""
+    paths = sorted(R0)
+    out = []
+    for path in effects.deleted:
+        node = R0.get(path)
+        if node is not None and node.kind == "d":
+            out.append((path, sum(1 for q in _descendants(paths, path) if R0[q].kind == "f")))
+    return tuple(out)
+
+
 def created_changes(effects: Effects, R0: dict, M1: dict) -> tuple:
     """How a command applied changes the files the agent created in this
     conversation (Auto mode's scope): the paths that now hold the agent's
     own content (``add``: what it created, every path inside, and what it
     replaced), the paths gone (``remove``: deleted, with what they held),
-    and the moves (``moves``: a created path follows its object)."""
+    and the moves (``moves``: a created path follows its object).
+    O(n log n)."""
     new_roots = {*effects.created, *effects.modified, *(p for p, _by in effects.overwritten)}
     new_roots |= {dst for _carrier, dst in effects.linked}
-    add = {q for q in M1 for root in new_roots if q == root or q.startswith(root + "/")}
-    gone = [*effects.deleted, *effects.unlinked]
-    remove = {p for p in R0 for root in gone if p == root or p.startswith(root + "/")}
-    return frozenset(add), frozenset(remove | set(gone)), tuple(effects.moved)
+    m1 = sorted(M1)
+    add = {root for root in new_roots if root in M1}
+    for root in new_roots:
+        add.update(_descendants(m1, root))
+    gone = {*effects.deleted, *effects.unlinked}
+    r0 = sorted(R0)
+    remove = set(gone)
+    for root in gone:
+        remove.update(_descendants(r0, root))
+    return frozenset(add), frozenset(remove), tuple(effects.moved)
+
+
+def _ancestors(path: str):
+    while "/" in path:
+        path = path.rsplit("/", 1)[0]
+        yield path
+
+
+def apply_created_changes(current: dict, add: dict, remove, moves) -> dict:
+    """The agent-created set (path -> identity of the agent's version) after
+    an applied command: ``remove`` first (each path with what it held),
+    then every created path under a moved one follows it, then ``add``.
+    O(n x depth)."""
+    removed = set(remove)
+    after = {
+        p: ident
+        for p, ident in current.items()
+        if p not in removed and not any(a in removed for a in _ancestors(p))
+    }
+    # A path follows the deepest of its own move and its folders' moves
+    # (a child moved out of a moved folder has its own).
+    by_src = dict(moves)
+    if by_src:
+        moved = {}
+        for p, ident in after.items():
+            target = by_src.get(p)
+            if target is None:
+                for a in _ancestors(p):
+                    if a in by_src:
+                        target = by_src[a] + p[len(a) :]
+                        break
+            moved[target if target is not None else p] = ident
+        after = moved
+    after.update(add)
+    return after
 
 
 # What the user names in a message: a quoted or backticked span, or a word
 # that looks like a file name (a dot and an extension) or a path (a slash).
-_QUOTED = re.compile(r"[`\"“”«»']([^`\"“”«»'\n]{1,200})[`\"“”«»']")
+_QUOTED = re.compile(r"[`\"“”«»]([^`\"“”«»\n]{1,200})[`\"“”«»]")
 _WORD = re.compile(r"[^\s`\"“”«»'(),;:!?\[\]{}<>]+")
+# The image markers the stored questions carry (``[image_path:...]``).
+_IMAGE_MARKER = re.compile(r"\[image_path:[^\]]*\]")
 _FILE_LIKE = re.compile(r"(?:/|\.[A-Za-z0-9]{1,10}$)")
 
 
@@ -146,6 +218,7 @@ def named_paths(texts: Iterable[str]) -> frozenset:
     for text in texts:
         if not isinstance(text, str):
             continue
+        text = _IMAGE_MARKER.sub(" ", text)
         for span in _QUOTED.findall(text):
             if span.strip():
                 found.add(_normalized(span))

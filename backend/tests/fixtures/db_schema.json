@@ -8,7 +8,10 @@
       "kind": "table",
       "columns": {
         "conversation_id": "integer not null",
-        "path": "text not null"
+        "ino": "bigint not null",
+        "mtime_ns": "bigint not null",
+        "path": "text not null",
+        "size": "bigint not null"
       },
       "constraints": {
         "agent_created_paths_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",

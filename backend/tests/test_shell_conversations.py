@@ -106,7 +106,22 @@ async def test_the_created_paths_follow_moves_and_deletions(test_db_session, moc
     conversation = service.create_conversation(llm_id=mock_llm.id)
     repo = PermissionRepository(test_db_session)
 
-    repo.update_created_paths(conversation.id, {"out", "out/a.txt", "b.txt"}, set(), [])
-    repo.update_created_paths(conversation.id, set(), {"b.txt"}, [("out", "final")])
+    ident = (1, 2, 3)
+    repo.update_created_paths(
+        conversation.id, {"out": ident, "out/a.txt": ident, "b.txt": ident}, set(), []
+    )
+    repo.update_created_paths(conversation.id, {}, {"b.txt"}, [("out", "final")])
 
-    assert repo.created_paths(conversation.id) == {"final", "final/a.txt"}
+    assert repo.created_paths(conversation.id) == {"final": ident, "final/a.txt": ident}
+
+
+async def test_what_the_user_typed_is_read_from_the_stored_questions(test_db_session, mock_llm):
+    from src.entities.Message import Message
+
+    service = ConversationService(test_db_session, None)
+    conversation = service.create_conversation(llm_id=mock_llm.id)
+    test_db_session.add(Message(conversation_id=conversation.id, sender="user", content="rm a.txt"))
+    test_db_session.add(Message(conversation_id=conversation.id, sender="llm", content="b.txt"))
+    test_db_session.commit()
+
+    assert PermissionRepository(test_db_session).user_texts(conversation.id) == ["rm a.txt"]

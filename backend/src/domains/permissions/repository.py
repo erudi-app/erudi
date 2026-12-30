@@ -17,6 +17,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
+from src.shell.effects import apply_created_changes
 from src.agents.permissions import (
     DEFAULT_PERMISSION_MODE,
     PERMISSION_MODES,
@@ -27,6 +28,7 @@ from src.agents.permissions import (
 from src.core.exceptions import InvalidInputException
 from src.entities.AgentCreatedPath import AgentCreatedPath
 from src.entities.Conversation import Conversation
+from src.entities.Message import Message
 from src.entities.PermissionRule import PermissionRule
 from src.entities.ToolApproval import APPROVAL_PENDING, ToolApproval
 from src.entities.UserSettings import UserSettings
@@ -252,54 +254,52 @@ class PermissionRepository:
 
     # ---------------------------------------------------- agent-created paths
 
-    def created_paths(self, conversation_id: int) -> frozenset:
-        """The paths the agent created in the conversation's work folder."""
-        rows = self.db.query(AgentCreatedPath.path).filter(
-            AgentCreatedPath.conversation_id == conversation_id
-        )
-        return frozenset(row[0] for row in rows)
+    def created_paths(self, conversation_id: int) -> dict:
+        """The paths the agent created in the conversation's work folder,
+        each with the identity of the agent's version."""
+        rows = self.db.query(
+            AgentCreatedPath.path,
+            AgentCreatedPath.ino,
+            AgentCreatedPath.size,
+            AgentCreatedPath.mtime_ns,
+        ).filter(AgentCreatedPath.conversation_id == conversation_id)
+        return {row[0]: (row[1], row[2], row[3]) for row in rows}
 
-    def update_created_paths(
-        self, conversation_id: int, add: Iterable[str], remove: Iterable[str], moves
-    ) -> None:
-        """Keep the set in step with an applied command: ``remove`` first
-        (with what each held), then every created path under a moved one
-        follows it, then ``add``."""
-        current = set(self.created_paths(conversation_id))
-        after = {p for p in current if not any(_under_or_is(p, r) for r in remove)}
-        for src, dst in moves:
-            moved = {p for p in after if _under_or_is(p, src)}
-            after -= moved
-            after |= {dst + p[len(src) :] for p in moved}
-        after |= set(add)
-        gone = current - after
-        if gone:
+    def update_created_paths(self, conversation_id: int, add: dict, remove, moves) -> None:
+        """Keep the set in step with an applied command
+        (``src.shell.effects.apply_created_changes``)."""
+        current = self.created_paths(conversation_id)
+        after = apply_created_changes(current, add, remove, moves)
+        stale = [p for p in current if after.get(p) != current[p]]
+        for i in range(0, len(stale), 1000):
             self.db.query(AgentCreatedPath).filter(
                 AgentCreatedPath.conversation_id == conversation_id,
-                AgentCreatedPath.path.in_(sorted(gone)),
+                AgentCreatedPath.path.in_(stale[i : i + 1000]),
             ).delete(synchronize_session=False)
-        for path in sorted(after - current):
-            self.db.add(AgentCreatedPath(conversation_id=conversation_id, path=path))
+        for path, (ino, size, mtime_ns) in after.items():
+            if current.get(path) != after[path]:
+                self.db.add(
+                    AgentCreatedPath(
+                        conversation_id=conversation_id,
+                        path=path,
+                        ino=ino,
+                        size=size,
+                        mtime_ns=mtime_ns,
+                    )
+                )
         self.db.flush()
 
-    def attach_answer(self, conversation_id: int, approval_id: str, answer_id: int) -> None:
-        """Name the paused turn's answer row on the card's rows."""
-        self.db.execute(
-            update(ToolApproval)
-            .where(
-                ToolApproval.conversation_id == conversation_id,
-                ToolApproval.approval_id == approval_id,
-            )
-            .values(assistant_message_id=answer_id)
-            .execution_options(synchronize_session=False)
+    def user_texts(self, conversation_id: int) -> list:
+        """What the user typed in the conversation (its stored questions)."""
+        rows = (
+            self.db.query(Message.content)
+            .filter(Message.conversation_id == conversation_id, Message.sender == "user")
+            .order_by(Message.id)
         )
+        return [row[0] for row in rows if row[0]]
 
 
 def _rule_keys(tool_key: str, effects) -> tuple:
     if isinstance(effects, dict) and effects.get("asked_keys"):
         return tuple(effects["asked_keys"])
     return (tool_key,)
-
-
-def _under_or_is(path: str, root: str) -> bool:
-    return path == root or path.startswith(root + "/")

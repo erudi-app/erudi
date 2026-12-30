@@ -216,19 +216,23 @@ class Verdict:
 
 
 def named_covers(path: str, named) -> bool:
-    """Whether the user named ``path`` in their messages: by its path, by a
-    folder above it, or by its file name alone."""
+    """Whether the user named ``path`` in their messages: by its path in the
+    work folder, or by a folder above it. A bare file name is a path at the
+    folder's top: ``notes.txt`` names ``notes.txt``, never
+    ``archive/notes.txt``."""
     for name in named:
         name = name.rstrip("/")
         if path == name or path.startswith(name + "/"):
             return True
-    return path.rsplit("/", 1)[-1] in set(named)
+    return False
 
 
 def in_auto_scope(path: str, scope: AutoScope) -> bool:
     """Whether Auto mode lets a call touch ``path``: a file the agent created
-    in this conversation (exactly that path: a folder it created does not
-    cover a file of the user's moved into it), or one the user named."""
+    in this conversation and that is still the agent's version (exactly that
+    path: a folder it created does not cover a file of the user's moved into
+    it; the caller passes only the paths whose object is still the one the
+    agent wrote), or one the user named."""
     return path in scope.created or named_covers(path, scope.named)
 
 

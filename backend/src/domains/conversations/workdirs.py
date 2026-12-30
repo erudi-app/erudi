@@ -45,6 +45,8 @@ CONVERSATIONS_FOLDER = "conversations"
 # Names at a work folder's root that belong to Erudi, never to the agent.
 RESERVED_PREFIX = ".erudi-"
 MARKER_NAME = f"{RESERVED_PREFIX}workdir.json"
+# A work folder being created (``ensure_workdir``).
+CREATING_PREFIX = ".creating-"
 # The file, in the data folder, that names this instance.
 INSTANCE_ID_FILE = "erudi_instance_id"
 
@@ -115,11 +117,21 @@ def ensure_workdir(workdir_id: str, *, ephemeral: bool) -> Path:
         return folder
     ensure_home_dir()
     conversations_dir().mkdir(exist_ok=True)
-    folder.mkdir()
+    # Built with its marker under a name of its own, then renamed into
+    # place: the folder is never visible without its marker (a crash leaves
+    # a ``.creating-`` folder the sweep removes).
+    building = conversations_dir() / f"{CREATING_PREFIX}{folder.name}"
+    building.mkdir(exist_ok=True)
     marker = {"instance": instance_id(), "workdir_id": folder.name, "ephemeral": ephemeral}
-    temp = folder / (MARKER_NAME + ".tmp")
-    temp.write_text(json.dumps(marker), encoding="utf-8")
-    os.replace(temp, folder / MARKER_NAME)
+    (building / MARKER_NAME).write_text(json.dumps(marker), encoding="utf-8")
+    try:
+        os.replace(building, folder)
+    except OSError:
+        if not folder.is_dir():
+            raise
+        # Another call made it meanwhile: this one's draft goes.
+        (building / MARKER_NAME).unlink(missing_ok=True)
+        building.rmdir()
     logger.info(f"Work folder created: {folder.name} (ephemeral={ephemeral})")
     return folder
 
@@ -172,12 +184,30 @@ def own_workdirs() -> list:
     return found
 
 
+def _remove_unfinished_creations() -> None:
+    """A creation a crash stopped holds this instance's marker and nothing
+    else: removed file by file (anything more is left in place)."""
+    root = conversations_dir()
+    if not root.is_dir():
+        return
+    for entry in root.iterdir():
+        if not entry.name.startswith(CREATING_PREFIX) or entry.is_symlink() or not entry.is_dir():
+            continue
+        marker = read_marker(entry)
+        if marker is None or marker.instance != instance_id():
+            continue
+        if [p.name for p in entry.iterdir()] == [MARKER_NAME]:
+            (entry / MARKER_NAME).unlink()
+            entry.rmdir()
+
+
 def sweep_orphans(known_workdir_ids: Iterable[str]) -> dict:
     """Dispose of every work folder of this instance whose conversation is
     gone; returns the counts. A folder that cannot be disposed of stays for
     the next start (one WARNING each)."""
     known = {str(i) for i in known_workdir_ids}
     counts = {DISPOSED_TRASHED: 0, DISPOSED_DELETED: 0, "failed": 0}
+    _remove_unfinished_creations()
     for folder, marker in own_workdirs():
         if marker.workdir_id in known:
             continue

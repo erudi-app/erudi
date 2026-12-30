@@ -266,3 +266,62 @@ class _Unclosed:
 
     def close(self):
         pass
+
+
+class TestShellStartup:
+    def test_recovery_goes_past_a_failing_folder_and_always_sweeps_the_mirrors(
+        self, home, monkeypatch, caplog
+    ):
+        # S5: one WARNING per folder that fails; the others and the mirror
+        # sweep still run.
+        from src.shell import cow, mirrors, startup
+
+        first = workdirs.ensure_workdir(str(uuid.uuid4()), ephemeral=False)
+        second = workdirs.ensure_workdir(str(uuid.uuid4()), ephemeral=False)
+        seen = []
+
+        def recover(folder, trash):
+            seen.append(folder)
+            if len(seen) == 1:
+                raise OSError("in use")
+            return []
+
+        monkeypatch.setattr(cow, "recover", recover)
+        swept = []
+        monkeypatch.setattr(mirrors, "sweep_at_start", lambda: swept.append(True) or 0)
+
+        with caplog.at_level("WARNING"):
+            startup.recover_at_start()
+
+        assert sorted(seen) == sorted([first, second])
+        assert swept == [True]
+        assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+class TestAtomicCreation:
+    def test_a_folder_is_never_visible_without_its_marker(self, home, monkeypatch):
+        # A crash between the folder and its marker leaves no unmarked folder
+        # that would be reused forever and never disposed of.
+        workdir_id = str(uuid.uuid4())
+
+        def crash(*a, **k):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(workdirs.os, "replace", crash)
+        with pytest.raises(OSError):
+            workdirs.ensure_workdir(workdir_id, ephemeral=False)
+        assert not workdirs.workdir_path(workdir_id).exists()
+
+    def test_the_sweep_removes_a_creation_a_crash_left(self, home):
+        workdir_id = str(uuid.uuid4())
+        left = home / "conversations" / f".creating-{workdir_id}"
+        left.mkdir(parents=True)
+        (left / workdirs.MARKER_NAME).write_text(
+            json.dumps(
+                {"instance": workdirs.instance_id(), "workdir_id": workdir_id, "ephemeral": False}
+            )
+        )
+
+        workdirs.sweep_orphans([])
+
+        assert not left.exists()

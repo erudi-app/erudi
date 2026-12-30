@@ -6,13 +6,15 @@ conversation (or what the user named): this table is that set, one row per
 path of the conversation's work folder (relative, '/'-joined), kept in step
 by every applied command (``src.shell.effects.created_changes``): what it
 creates or replaces is added, what it deletes removed, what it moves
-follows its object.
+follows its object. Each row keeps the identity of the agent's version
+(inode; a file's size and date): a path whose object is no longer that one
+(the user re-saved or replaced it) is out of Auto's scope.
 
 Relationships:
     - conversation: many-to-one with Conversation, server-side CASCADE.
 """
 
-from sqlalchemy import Column, ForeignKey, Integer, Text
+from sqlalchemy import BigInteger, Column, ForeignKey, Integer, Text
 
 from src.database.core import Base
 
@@ -26,3 +28,6 @@ class AgentCreatedPath(Base):
         Integer, ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
     )
     path = Column(Text, primary_key=True)
+    ino = Column(BigInteger, nullable=False)
+    size = Column(BigInteger, nullable=False)
+    mtime_ns = Column(BigInteger, nullable=False)

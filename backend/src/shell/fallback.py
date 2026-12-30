@@ -41,27 +41,74 @@ CREATE_COMMANDS = frozenset({"mkdir"})
 _GLOB = set("*?[{")
 
 
-def _resolve(path: str, workspace: str = "/workspace") -> Optional[str]:
-    """A redirect target relative to the work folder, or None outside it."""
-    p = PurePosixPath(path if path.startswith("/") else f"{workspace}/{path}")
-    parts = []
+# ``classify``'s answer for a command that names a path Erudi reserves at the
+# top of the work folder (its marker, its apply folders): refused whole, like
+# the mirror's ``cow.ReservedName``, so no command can forge a journal.
+RESERVED = "reserved"
+_RESERVED_PREFIX = ".erudi-"
+_WORKSPACE = "/workspace"
+
+
+def _absolute(path: str, pwd: str) -> PurePosixPath:
+    """``path`` against ``pwd``, ``.`` and ``..`` folded (the VFS root stops ``..``)."""
+    p = PurePosixPath(path if path.startswith("/") else f"{pwd}/{path}")
+    parts: list = []
     for part in p.parts[1:]:
         if part == "..":
-            if not parts:
-                return None
-            parts.pop()
+            if parts:
+                parts.pop()
         elif part not in (".", ""):
             parts.append(part)
-    if parts[:1] != ["workspace"]:
+    return PurePosixPath("/", *parts)
+
+
+def _relative(path: PurePosixPath) -> Optional[str]:
+    """A VFS path as a path of the work folder, or None outside it."""
+    parts = path.parts[1:]
+    if parts[:1] != ("workspace",):
         return None
     return "/".join(parts[1:])
 
 
-def classify(analysis, exists) -> Optional[str]:
+def _names_reserved(word: str, pwds) -> bool:
+    if _RESERVED_PREFIX in word:
+        for pwd in pwds:
+            rel = _relative(_absolute(word, pwd))
+            if rel is None or rel.split("/")[0].startswith(_RESERVED_PREFIX):
+                return True
+    return False
+
+
+def classify(analysis, exists, pwd: str = _WORKSPACE) -> Optional[str]:
     """``files.read`` or ``files.create`` for a command proven harmless,
-    None for one that may overwrite or delete. ``analysis`` is bashkit's
-    ``ScriptAnalysis``; ``exists(relative path)`` tells whether a path of
-    the work folder exists."""
+    ``RESERVED`` for one that names a path Erudi reserves, None for one that
+    may overwrite or delete. ``analysis`` is bashkit's ``ScriptAnalysis``;
+    ``exists(relative path)`` tells whether a path of the work folder exists;
+    ``pwd`` is where the shell stands when the command starts (a ``cd`` of an
+    earlier call of the run lasts).
+
+    A ``cd`` inside the command moves where its redirects land, and the
+    analysis does not say which redirect comes after which ``cd``: a
+    redirect is a creation only when its target exists from none of the
+    places the command can stand in. A ``cd`` to a computed or missing
+    place, ``pushd`` and ``popd`` make the command unprovable."""
+    words = [
+        word
+        for command in analysis.commands
+        for word in [command.name, *command.args]
+        if isinstance(word, str)
+    ] + [r.path for r in analysis.redirects if isinstance(r.path, str)]
+    pwds = [pwd]
+    for command in analysis.commands:
+        if command.name in ("pushd", "popd"):
+            return None
+        if command.name == "cd":
+            targets = [a for a in command.args if a is None or not a.startswith("-")]
+            if len(targets) != 1 or targets[0] is None:
+                return None
+            pwds = pwds + [str(_absolute(targets[0], p)) for p in pwds]
+    if any(_names_reserved(word, pwds) for word in words):
+        return RESERVED
     if analysis.is_opaque or analysis.has_dynamic_commands or analysis.has_interpreter_reentry:
         return None
     creates = False
@@ -90,8 +137,9 @@ def classify(analysis, exists) -> Optional[str]:
             continue
         if path is None or _GLOB & set(path) or redirect.mode == "append":
             return None
-        relative = _resolve(path)
-        if relative is None or not relative or exists(relative):
-            return None
+        for place in pwds:
+            relative = _relative(_absolute(path, place))
+            if not relative or exists(relative):
+                return None
         creates = True
     return FILES_CREATE if creates else FILES_READ

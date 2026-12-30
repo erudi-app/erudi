@@ -83,7 +83,7 @@ def test_a_folder_the_agent_created_does_not_cover_a_users_file_moved_into_it():
     "named, path",
     [
         ({"Archives"}, "Archives/2024/a.txt"),  # a folder the user named
-        ({"notes.md"}, "drafts/notes.md"),  # a file name alone
+        ({"notes.md"}, "notes.md"),  # a file name: at the folder's top
         ({"drafts/notes.md"}, "drafts/notes.md"),  # the path
     ],
 )
@@ -91,6 +91,15 @@ def test_auto_runs_on_what_the_user_named(named, path):
     scope = AutoScope(named=frozenset(named))
     verdict = decide(RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset({path})), scope=scope)
     assert (verdict.action, verdict.by) == ("run", "auto")
+
+
+def test_a_bare_file_name_never_covers_a_file_of_that_name_elsewhere():
+    # S2: "notes.txt" names the folder's notes.txt, not archive/2019/notes.txt.
+    scope = AutoScope(named=frozenset({"notes.txt"}))
+    verdict = decide(
+        RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset({"archive/2019/notes.txt"})), scope=scope
+    )
+    assert verdict.action == "ask"
 
 
 def test_auto_asks_when_the_effects_touch_no_path():

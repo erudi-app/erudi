@@ -31,7 +31,7 @@ from src.shell.effects import (
     sentences_of,
     strictest,
 )
-from src.shell.fallback import classify
+from src.shell.fallback import RESERVED, classify
 from src.shell.session import cap_output
 
 ALL_KEYS = [FILES_READ, FILES_CREATE, FILES_OVERWRITE, FILES_DELETE]
@@ -166,8 +166,11 @@ def test_auto_has_nothing_to_judge_a_read_or_an_unknown_command_by():
     [
         ("delete `old drafts/notes.md` please", {"old drafts/notes.md"}),
         ("rename report.pdf to final.pdf", {"report.pdf", "final.pdf"}),
+        # An apostrophe is not a quote (French elisions).
+        ("supprime l'export de photos.zip", {"photos.zip"}),
         ("clean /workspace/build/ and ./out/x.log.", {"build", "out/x.log"}),
         ('move "Mes documents" aside', {"Mes documents"}),
+        ("open [image_path:/Users/me/pasted/p.png] and a.txt", {"a.txt"}),
         ("tidy the archives folder", set()),
         ("never ../escape.txt", set()),
     ],
@@ -258,3 +261,93 @@ def test_the_sentence_keys_are_the_ones_the_interface_carries():
     assert list(SENTENCE_KEYS) == table["keys"]
     assert COUNTED_KEYS == set(table["counted"])
     assert table["where"] == [WHERE_CONVERSATION]
+
+
+# ------------------------------------------------------------ review: the fallback's cd and Erudi's names (B3, B2)
+
+
+@pytest.mark.parametrize(
+    "command, pwd, existing",
+    [
+        # The reviewer's case: the redirect lands on dirA/a1.txt.
+        ("cd dirA && echo x > a1.txt", "/workspace", {"dirA/a1.txt"}),
+        # A cd an earlier call of the run made.
+        ("echo x > a1.txt", "/workspace/dirA", {"dirA/a1.txt"}),
+        ("cd .. && echo x > a1.txt", "/workspace/dirA/sub", {"dirA/a1.txt"}),
+        ("cd /workspace/dirA; echo x > a1.txt", "/workspace", {"dirA/a1.txt"}),
+        ("pushd dirA && echo x > new.txt", "/workspace", set()),
+        ("cd $D && echo x > new.txt", "/workspace", set()),
+        ("cd && echo x > new.txt", "/workspace", set()),
+        ("echo x > new.txt", "/tmp", set()),
+    ],
+)
+def test_the_fallback_resolves_a_redirect_where_the_shell_stands(analyze, command, pwd, existing):
+    assert classify(analyze(command), lambda rel: rel in existing, pwd=pwd) is None
+
+
+def test_the_fallback_creates_where_the_shell_stands(analyze):
+    # dirA/new.txt does not exist: a creation, not an overwrite.
+    assert (
+        classify(analyze("echo x > new.txt"), lambda rel: rel == "dirA", pwd="/workspace/dirA")
+        == FILES_CREATE
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "mkdir .erudi-apply-0123456789ab",
+        "printf '{}' > .erudi-apply-0123456789ab/journal.json",
+        "echo x > .erudi-workdir.json",
+        "cd /workspace && touch ./.erudi-x",
+        "cat .erudi-workdir.json",
+    ],
+)
+def test_the_fallback_refuses_any_name_erudi_reserves(analyze, command):
+    assert classify(analyze(command), lambda rel: False) == RESERVED
+
+
+# ------------------------------------------------------------ review: big folders (B4)
+
+
+def test_the_effects_of_a_large_delete_are_computed_in_linear_time():
+    import time as _time
+
+    from src.shell.cow import Node
+    from src.shell.effects import destroyed_subtree, folder_file_counts
+
+    f, d = Node("f", 1, 1, 0, 1), Node("d", 2, 0, 0, 1)
+    R0 = {}
+    for i in range(500):
+        R0[f"dir{i:03d}"] = d
+        for j in range(100):
+            R0[f"dir{i:03d}/f{j:03d}.tmp"] = f
+    deleted = [f"dir{i:03d}/f{j:03d}.tmp" for i in range(500) for j in range(10)]
+    deleted += [f"dir{i:03d}" for i in range(250, 500)]
+    effects = Effects(deleted=deleted, created=[f"new{i}" for i in range(500)])
+    M1 = {f"new{i}": f for i in range(500)}
+
+    started = _time.perf_counter()
+    subtree = destroyed_subtree(effects, R0)
+    counts = dict(folder_file_counts(effects, R0))
+    add, remove, _moves = created_changes(effects, R0, M1)
+    elapsed = _time.perf_counter() - started
+
+    assert elapsed < 2.0, elapsed
+    assert len(subtree) == 250 * 100 and counts["dir300"] == 100
+    assert len(remove) == 5000 + 250 * 101 - 250 * 10 and len(add) == 500
+
+
+def test_the_created_set_follows_moves_and_removals_in_linear_time():
+    import time as _time
+
+    from src.shell.effects import apply_created_changes
+
+    current = {f"a/{i}": (i, 1, 1) for i in range(50_000)}
+    current["keep.txt"] = (1, 1, 1)
+    started = _time.perf_counter()
+    after = apply_created_changes(
+        current, {"n.txt": (9, 1, 1)}, {"a"}, [("keep.txt", "k/keep.txt")]
+    )
+    assert _time.perf_counter() - started < 1.0
+    assert after == {"k/keep.txt": (1, 1, 1), "n.txt": (9, 1, 1)}
