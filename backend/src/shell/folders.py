@@ -165,14 +165,13 @@ def _system_folders() -> tuple[list[Path], list[Path]]:
     and the ones refused for themselves only (what they hold is the
     user's: ``/Volumes``, ``C:\\Users``)."""
     if os.name == "nt":
-        drive = Path(os.environ.get("SystemDrive", "C:") + "\\")
-        named = [
-            os.environ.get(name)
-            for name in (
-                "SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData",
-            )
-        ]  # fmt: skip
-        whole = [Path(p) for p in named if p]
+        import ctypes
+
+        buffer = ctypes.create_unicode_buffer(260)
+        ctypes.windll.kernel32.GetSystemWindowsDirectoryW(buffer, len(buffer))
+        windows = Path(buffer.value or "C:\\Windows")
+        drive = Path(windows.anchor)
+        whole = [windows]
         whole += [drive / "Windows", drive / "Program Files", drive / "Program Files (x86)"]
         whole += [drive / "ProgramData", drive / "Recovery"]
         return whole, [drive / "Users"]
