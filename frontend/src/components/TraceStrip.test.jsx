@@ -151,3 +151,40 @@ describe("TraceStrip rendering", () => {
     expect(screen.getByText(/I should add the numbers\./)).toBeTruthy();
   });
 });
+
+// ── The shell's commands (#541) ──────────────────────────────────────────────
+describe("a shell command in the trace", () => {
+  const events = [
+    { t: "tool_call", name: "bash", args: { command: "mkdir out && echo hi > out/a.txt" } },
+    { t: "tool_result", name: "bash", text: "[exit code 0]" },
+  ];
+
+  it("shows the command as it ran, whole", () => {
+    render(<TraceStrip events={events} live />);
+    const row = screen.getAllByTestId("trace-row").find((r) => r.dataset.kind === "command");
+    expect(row.textContent).toBe("mkdir out && echo hi > out/a.txt");
+  });
+
+  it("offers to open the conversation's folder, and says when it holds nothing yet", async () => {
+    let opened = 0;
+    const onOpenFolder = async () => {
+      opened += 1;
+      return false;
+    };
+    render(<TraceStrip events={events} live onOpenFolder={onOpenFolder} />);
+    fireEvent.click(screen.getByTestId("trace-open-folder"));
+    expect(await screen.findByTestId("trace-no-folder")).toBeTruthy();
+    expect(opened).toBe(1);
+  });
+
+  it("offers no folder for a trace without a shell command", () => {
+    render(
+      <TraceStrip
+        events={[{ t: "tool_call", name: "calculator", args: { expression: "1+1" } }]}
+        live
+        onOpenFolder={async () => true}
+      />
+    );
+    expect(screen.queryByTestId("trace-open-folder")).toBeNull();
+  });
+});

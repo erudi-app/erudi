@@ -37,13 +37,69 @@
     "calculator": {
       "label": "计算器",
       "hint": "进行计算"
+    },
+    "bash": {
+      "label": "Shell",
+      "hint": "在对话的文件夹中运行命令"
+    },
+    "files": {
+      "read": {
+        "label": "读取文件",
+        "hint": "只读取的命令"
+      },
+      "create": {
+        "label": "创建文件",
+        "hint": "新建文件和文件夹、移动和重命名"
+      },
+      "overwrite": {
+        "label": "覆盖文件",
+        "hint": "原内容会移到废纸篓"
+      },
+      "delete": {
+        "label": "删除文件",
+        "hint": "删除的内容会移到废纸篓"
+      }
     }
   },
   "explain": {
     "web_search": "在网络上搜索“{{query}}”：该查询会离开这台电脑。",
     "knowledge_base": "在助手的文档中搜索“{{query}}”。",
     "calculator": "计算 {{expression}}。",
-    "generic": "使用工具“{{tool}}”及上方的参数。"
+    "generic": "使用工具“{{tool}}”及上方的参数。",
+    "shell": {
+      "where": {
+        "conversation": "此对话的文件夹中"
+      },
+      "deleted_file": "删除 {{name}}，它将移到废纸篓。",
+      "deleted_folder_one": "删除文件夹 {{name}} 及其中的 {{count}} 个文件，它们将移到废纸篓。",
+      "deleted_folder_other": "删除文件夹 {{name}} 及其中的 {{count}} 个文件，它们将移到废纸篓。",
+      "deleted_files_one": "删除{{where}}的 {{count}} 个文件，它将移到废纸篓。",
+      "deleted_files_other": "删除{{where}}的 {{count}} 个文件，它们将移到废纸篓。",
+      "deleted_items_one": "删除{{where}}的 {{count}} 个文件或文件夹，它将移到废纸篓。",
+      "deleted_items_other": "删除{{where}}的 {{count}} 个文件和文件夹，它们将移到废纸篓。",
+      "unlinked_one": "移除{{where}}仍保留在别处的文件的 {{count}} 个额外名称；该名称将移到废纸篓。",
+      "unlinked_other": "移除{{where}}仍保留在别处的文件的 {{count}} 个额外名称；这些名称将移到废纸篓。",
+      "overwritten": "用 {{by}} 替换 {{name}}；原来的 {{name}} 将移到废纸篓。",
+      "overwritten_many_one": "替换{{where}}的 {{count}} 个文件；其原版本将移到废纸篓。",
+      "overwritten_many_other": "替换{{where}}的 {{count}} 个文件；它们的原版本将移到废纸篓。",
+      "modified_file": "覆盖 {{name}} 的内容；原版本将移到废纸篓。",
+      "modified_many_one": "修改{{where}}的 {{count}} 个文件；其原版本将移到废纸篓。",
+      "modified_many_other": "修改{{where}}的 {{count}} 个文件；它们的原版本将移到废纸篓。",
+      "created_file": "在{{where}}创建 {{name}}。",
+      "created_many_one": "在{{where}}创建 {{count}} 个文件或文件夹。",
+      "created_many_other": "在{{where}}创建 {{count}} 个文件或文件夹。",
+      "created_unknown": "在{{where}}创建新文件。",
+      "moved_one": "将 {{name}} 移到 {{to}}。",
+      "moved_many_one": "移动或重命名{{where}}的 {{count}} 个文件或文件夹。",
+      "moved_many_other": "移动或重命名{{where}}的 {{count}} 个文件或文件夹。",
+      "linked_one": "为{{where}}的现有文件添加 {{count}} 个名称。",
+      "linked_other": "为{{where}}的现有文件添加 {{count}} 个名称。",
+      "metadata_one": "更改{{where}} {{count}} 个文件的日期或权限。",
+      "metadata_other": "更改{{where}} {{count}} 个文件的日期或权限。",
+      "read": "读取{{where}}的文件，不做修改。",
+      "unknown": "运行一个 Erudi 无法预知其效果的命令：它可能会修改或删除{{where}}的文件。",
+      "changes": "更改{{where}}的文件。"
+    }
   },
   "card": {
     "titleTool": "允许使用此工具？",

@@ -13,6 +13,7 @@ import {
   PASTED_IMAGES_FOLDER,
   HOME_FOLDER_NAME,
   DATA_HOME_FOLDER,
+  isConversationWorkdir,
 } from "./dataLocations.js";
 
 // The table the backend's runtime_paths.py is checked against too
@@ -313,5 +314,35 @@ describe("isSafeToDelete", () => {
       expect(isSafeToDelete(alias, realGuard)).toBe(false);
       expect(isSafeToDelete(path.join(home, "erudi"), realGuard)).toBe(true);
     });
+  });
+});
+
+describe("isConversationWorkdir: what Open the folder may open", () => {
+  const id = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+  it("accepts a work folder of the agent's home", () => {
+    expect(
+      isConversationWorkdir(`/home/me/.erudi/conversations/${id}`, {
+        platform: "linux",
+        erudiHome: "/home/me/.erudi",
+      })
+    ).toBe(true);
+    expect(
+      isConversationWorkdir(`C:\\Users\\me\\.erudi\\conversations\\${id}`, {
+        platform: "win32",
+        erudiHome: "C:\\Users\\me\\.erudi",
+      })
+    ).toBe(true);
+  });
+
+  it("refuses anything else: another folder, a path that climbs out, a non-UUID name", () => {
+    const where = { platform: "linux", erudiHome: "/home/me/.erudi" };
+    expect(isConversationWorkdir("/home/me", where)).toBe(false);
+    expect(isConversationWorkdir(`/home/me/.erudi/conversations/${id}/../../..`, where)).toBe(
+      false
+    );
+    expect(isConversationWorkdir("/home/me/.erudi/conversations/notes", where)).toBe(false);
+    expect(isConversationWorkdir(`/home/me/.erudi/mirrors/${id}`, where)).toBe(false);
+    expect(isConversationWorkdir(`conversations/${id}`, where)).toBe(false);
+    expect(isConversationWorkdir(null, where)).toBe(false);
   });
 });

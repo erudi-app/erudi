@@ -37,13 +37,69 @@
     "calculator": {
       "label": "Calculator",
       "hint": "do a calculation"
+    },
+    "bash": {
+      "label": "Shell",
+      "hint": "run commands in the conversation's folder"
+    },
+    "files": {
+      "read": {
+        "label": "Read files",
+        "hint": "a command that only reads"
+      },
+      "create": {
+        "label": "Create files",
+        "hint": "new files and folders, moves and renames"
+      },
+      "overwrite": {
+        "label": "Overwrite files",
+        "hint": "the previous content goes to the Trash"
+      },
+      "delete": {
+        "label": "Delete files",
+        "hint": "what is deleted goes to the Trash"
+      }
     }
   },
   "explain": {
     "web_search": "Searches the web for “{{query}}”: the query leaves this computer.",
     "knowledge_base": "Searches the assistant's documents for “{{query}}”.",
     "calculator": "Calculates {{expression}}.",
-    "generic": "Uses the tool “{{tool}}” with the arguments above."
+    "generic": "Uses the tool “{{tool}}” with the arguments above.",
+    "shell": {
+      "where": {
+        "conversation": "in this conversation's folder"
+      },
+      "deleted_file": "Deletes {{name}}, which will go to the Trash.",
+      "deleted_folder_one": "Deletes the folder {{name}} and its {{count}} file, which will go to the Trash.",
+      "deleted_folder_other": "Deletes the folder {{name}} and its {{count}} files, which will go to the Trash.",
+      "deleted_files_one": "Deletes {{count}} file {{where}}, which will go to the Trash.",
+      "deleted_files_other": "Deletes {{count}} files {{where}}, which will go to the Trash.",
+      "deleted_items_one": "Deletes {{count}} file or folder {{where}}, which will go to the Trash.",
+      "deleted_items_other": "Deletes {{count}} files and folders {{where}}, which will go to the Trash.",
+      "unlinked_one": "Removes {{count}} extra name of a file kept elsewhere {{where}}; that name will go to the Trash.",
+      "unlinked_other": "Removes {{count}} extra names of files kept elsewhere {{where}}; those names will go to the Trash.",
+      "overwritten": "Replaces {{name}} with {{by}}; the previous {{name}} will go to the Trash.",
+      "overwritten_many_one": "Replaces {{count}} file {{where}}; its previous version will go to the Trash.",
+      "overwritten_many_other": "Replaces {{count}} files {{where}}; their previous versions will go to the Trash.",
+      "modified_file": "Overwrites the content of {{name}}; the previous version will go to the Trash.",
+      "modified_many_one": "Modifies {{count}} file {{where}}; its previous version will go to the Trash.",
+      "modified_many_other": "Modifies {{count}} files {{where}}; their previous versions will go to the Trash.",
+      "created_file": "Creates {{name}} {{where}}.",
+      "created_many_one": "Creates {{count}} file or folder {{where}}.",
+      "created_many_other": "Creates {{count}} files or folders {{where}}.",
+      "created_unknown": "Creates new files {{where}}.",
+      "moved_one": "Moves {{name}} to {{to}}.",
+      "moved_many_one": "Moves or renames {{count}} file or folder {{where}}.",
+      "moved_many_other": "Moves or renames {{count}} files or folders {{where}}.",
+      "linked_one": "Adds {{count}} name to an existing file {{where}}.",
+      "linked_other": "Adds {{count}} names to existing files {{where}}.",
+      "metadata_one": "Changes the date or the permissions of {{count}} file {{where}}.",
+      "metadata_other": "Changes the date or the permissions of {{count}} files {{where}}.",
+      "read": "Reads files {{where}} without changing them.",
+      "unknown": "Runs a command whose effects Erudi cannot foresee: it could modify or delete files {{where}}.",
+      "changes": "Changes files {{where}}."
+    }
   },
   "card": {
     "titleTool": "Allow this tool?",

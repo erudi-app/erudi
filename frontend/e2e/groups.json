@@ -33,8 +33,8 @@
       "budget_seconds": 120
     },
     "assistants": {
-      "description": "One prompt answered by two models side by side in the Arena; a knowledge-base assistant made from a document, whose agentic turns call the knowledge base's search and the calculator.",
-      "specs": ["arena.spec.js", "kb.spec.js"],
+      "description": "One prompt answered by two models side by side in the Arena; a knowledge-base assistant made from a document, whose agentic turns call the knowledge base's search and the calculator; the agent's shell in an assistant's conversation: a command that creates, a delete refused on its card, a new file a card allows, and a Stop that applies nothing.",
+      "specs": ["arena.spec.js", "kb.spec.js", "shell.spec.js"],
       "budget_seconds": 150
     }
   }

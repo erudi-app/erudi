@@ -61,6 +61,7 @@ const { createOverlayDot } = require("./utils/overlayDot");
 const {
   resolveDataLocations,
   listClearTargets,
+  isConversationWorkdir,
   UPDATE_NOTES_FILE,
   LAST_SEEN_VERSION_FILE,
 } = require("./utils/dataLocations");
@@ -1067,6 +1068,22 @@ ipcMain.handle("logs:reveal", (_event, filePath) => {
     logError(`Failed to reveal the log file ${target}`, error);
     return { success: false, error: error.message };
   }
+});
+
+// "Open the folder" (#541): a conversation's work folder in the OS file
+// manager. The path comes from an HTTP response, so it is opened only when it
+// is a work folder of the agent's home (utils/dataLocations.js).
+ipcMain.handle("workdir:open", async (_event, folderPath) => {
+  if (!isConversationWorkdir(folderPath, dataLocations)) {
+    logWarn(`Refused to open a folder outside the work folders: ${folderPath}`);
+    return { success: false };
+  }
+  const failure = await shell.openPath(folderPath);
+  if (failure) {
+    logWarn(`Could not open the work folder: ${failure}`);
+    return { success: false, error: failure };
+  }
+  return { success: true };
 });
 
 // Renderer log bridge: the renderer forwards its logger calls here (fire-and-

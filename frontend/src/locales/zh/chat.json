@@ -361,7 +361,9 @@
     "summaryWithSteps_other": "推理过程 — {{count}} 步",
     "show": "显示推理过程",
     "hide": "隐藏推理过程",
-    "truncated": "（已省略较早的步骤）"
+    "truncated": "（已省略较早的步骤）",
+    "openFolder": "打开文件夹",
+    "noFolderYet": "此对话的文件夹中还没有文件。"
   },
   "prompt": {
     "title": "自定义系统提示词",

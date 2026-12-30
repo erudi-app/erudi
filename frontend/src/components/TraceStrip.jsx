@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import PropTypes from "prop-types";
-import { Brain, Wrench, ChevronRight, ChevronDown } from "lucide-react";
+import { Brain, Wrench, ChevronRight, ChevronDown, FolderOpen, SquareTerminal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 // Live + persisted reasoning/trace strip (#90).
@@ -22,6 +22,8 @@ import { useTranslation } from "react-i18next";
 // name(pretty args); a {"raw": "..."} payload renders the raw string.
 
 const ARROW = "→"; // -> for tool results
+// The shell's tool (backend/src/shell/tool.py).
+export const SHELL_TOOL = "bash";
 
 /**
  * Format a tool_call args object into a compact, brace-free one-liner.
@@ -86,7 +88,14 @@ export function buildRows(events) {
         rows.push({ kind: "thinking", text: ev.text || "" });
       }
     } else if (ev.t === "tool_call") {
-      rows.push({ kind: "tool_call", name: ev.name || "", argsText: formatToolArgs(ev.args) });
+      rows.push({
+        kind: "tool_call",
+        name: ev.name || "",
+        argsText: formatToolArgs(ev.args),
+        // A shell command is shown as it ran (#541).
+        command:
+          ev.name === SHELL_TOOL && typeof ev.args?.command === "string" ? ev.args.command : null,
+      });
     } else if (ev.t === "tool_result") {
       rows.push({ kind: "tool_result", text: ev.text || "" });
     }
@@ -96,10 +105,16 @@ export function buildRows(events) {
   return { truncated, rows, steps };
 }
 
-export default function TraceStrip({ events, live }) {
+export default function TraceStrip({ events, live, onOpenFolder }) {
   const { t } = useTranslation();
   const { truncated, rows, steps } = useMemo(() => buildRows(events), [events]);
   const [expanded, setExpanded] = useState(live);
+  const [noFolder, setNoFolder] = useState(false);
+  const ranShell = rows.some((row) => row.command !== null && row.command !== undefined);
+  const openFolder = async () => {
+    const opened = await onOpenFolder();
+    setNoFolder(opened === false);
+  };
   const prevLive = useRef(live);
   const thinkingRef = useRef(null);
 
@@ -183,6 +198,19 @@ export default function TraceStrip({ events, live }) {
                 </div>
               );
             }
+            if (row.kind === "tool_call" && row.command !== null) {
+              return (
+                <div
+                  key={i}
+                  data-testid="trace-row"
+                  data-kind="command"
+                  className="flex items-start gap-1.5"
+                >
+                  <SquareTerminal className="mt-0.5 w-3.5 h-3.5 shrink-0 text-[var(--ink-faint)]" />
+                  <div className="whitespace-pre-wrap break-all font-mono">{row.command}</div>
+                </div>
+              );
+            }
             if (row.kind === "tool_call") {
               return (
                 <div
@@ -210,6 +238,24 @@ export default function TraceStrip({ events, live }) {
               </div>
             );
           })}
+          {ranShell && onOpenFolder && (
+            <div className="flex items-center gap-2 pl-5">
+              <button
+                type="button"
+                data-testid="trace-open-folder"
+                onClick={openFolder}
+                className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[var(--ink-dim)] hover:bg-white/5 hover:text-[var(--ink)]"
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" aria-hidden />
+                {t("chat:trace.openFolder")}
+              </button>
+              {noFolder && (
+                <span data-testid="trace-no-folder" className="text-[var(--ink-faint)]">
+                  {t("chat:trace.noFolderYet")}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -224,9 +270,13 @@ TraceStrip.propTypes = {
   // True while the strip is the only content of a live turn (expanded default);
   // flips to false on the first answer event to auto-collapse.
   live: PropTypes.bool,
+  // Opens the conversation's work folder when the trace ran a shell command
+  // ("Open the folder"); resolves false when the folder holds no file yet.
+  onOpenFolder: PropTypes.func,
 };
 
 TraceStrip.defaultProps = {
   events: [],
   live: false,
+  onOpenFolder: null,
 };

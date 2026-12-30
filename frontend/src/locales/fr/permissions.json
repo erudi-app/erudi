@@ -37,13 +37,69 @@
     "calculator": {
       "label": "Calculatrice",
       "hint": "faire un calcul"
+    },
+    "bash": {
+      "label": "Shell",
+      "hint": "exécuter des commandes dans le dossier de la conversation"
+    },
+    "files": {
+      "read": {
+        "label": "Lire des fichiers",
+        "hint": "une commande qui ne fait que lire"
+      },
+      "create": {
+        "label": "Créer des fichiers",
+        "hint": "nouveaux fichiers et dossiers, déplacements et renommages"
+      },
+      "overwrite": {
+        "label": "Écraser des fichiers",
+        "hint": "l'ancien contenu va dans la Corbeille"
+      },
+      "delete": {
+        "label": "Supprimer des fichiers",
+        "hint": "ce qui est supprimé va dans la Corbeille"
+      }
     }
   },
   "explain": {
     "web_search": "Recherche « {{query}} » sur le web : la requête quitte cet ordinateur.",
     "knowledge_base": "Cherche « {{query}} » dans les documents de l'assistant.",
     "calculator": "Calcule {{expression}}.",
-    "generic": "Utilise l'outil « {{tool}} » avec les arguments ci-dessus."
+    "generic": "Utilise l'outil « {{tool}} » avec les arguments ci-dessus.",
+    "shell": {
+      "where": {
+        "conversation": "dans le dossier de cette conversation"
+      },
+      "deleted_file": "Supprime {{name}}, qui ira dans la Corbeille.",
+      "deleted_folder_one": "Supprime le dossier {{name}} et {{count}} fichier qu'il contient, qui iront dans la Corbeille.",
+      "deleted_folder_other": "Supprime le dossier {{name}} et ses {{count}} fichiers, qui iront dans la Corbeille.",
+      "deleted_files_one": "Supprime {{count}} fichier {{where}}, qui ira dans la Corbeille.",
+      "deleted_files_other": "Supprime {{count}} fichiers {{where}}, qui iront dans la Corbeille.",
+      "deleted_items_one": "Supprime {{count}} fichier ou dossier {{where}}, qui ira dans la Corbeille.",
+      "deleted_items_other": "Supprime {{count}} fichiers et dossiers {{where}}, qui iront dans la Corbeille.",
+      "unlinked_one": "Retire {{count}} nom supplémentaire d'un fichier qui reste ailleurs {{where}} ; ce nom ira dans la Corbeille.",
+      "unlinked_other": "Retire {{count}} noms supplémentaires de fichiers qui restent ailleurs {{where}} ; ces noms iront dans la Corbeille.",
+      "overwritten": "Remplace {{name}} par {{by}} ; l'ancien {{name}} ira dans la Corbeille.",
+      "overwritten_many_one": "Remplace {{count}} fichier {{where}} ; son ancienne version ira dans la Corbeille.",
+      "overwritten_many_other": "Remplace {{count}} fichiers {{where}} ; leurs anciennes versions iront dans la Corbeille.",
+      "modified_file": "Écrase le contenu de {{name}} ; l'ancienne version ira dans la Corbeille.",
+      "modified_many_one": "Modifie {{count}} fichier {{where}} ; son ancienne version ira dans la Corbeille.",
+      "modified_many_other": "Modifie {{count}} fichiers {{where}} ; leurs anciennes versions iront dans la Corbeille.",
+      "created_file": "Crée {{name}} {{where}}.",
+      "created_many_one": "Crée {{count}} fichier ou dossier {{where}}.",
+      "created_many_other": "Crée {{count}} fichiers ou dossiers {{where}}.",
+      "created_unknown": "Crée de nouveaux fichiers {{where}}.",
+      "moved_one": "Déplace {{name}} vers {{to}}.",
+      "moved_many_one": "Déplace ou renomme {{count}} fichier ou dossier {{where}}.",
+      "moved_many_other": "Déplace ou renomme {{count}} fichiers ou dossiers {{where}}.",
+      "linked_one": "Ajoute {{count}} nom à un fichier existant {{where}}.",
+      "linked_other": "Ajoute {{count}} noms à des fichiers existants {{where}}.",
+      "metadata_one": "Change la date ou les droits de {{count}} fichier {{where}}.",
+      "metadata_other": "Change la date ou les droits de {{count}} fichiers {{where}}.",
+      "read": "Lit des fichiers {{where}} sans les modifier.",
+      "unknown": "Exécute une commande dont Erudi ne peut pas prévoir les effets : elle pourrait modifier ou supprimer des fichiers {{where}}.",
+      "changes": "Modifie des fichiers {{where}}."
+    }
   },
   "card": {
     "titleTool": "Autoriser cet outil ?",

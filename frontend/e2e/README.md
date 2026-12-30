@@ -370,7 +370,8 @@ starts from its run on a development machine and is revisited from its first
 job summaries. Today `fresh-install` and `downloads` come from the hosted
 runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`,
 `relaunch` and `assistants` from a development machine (about 21 s, 95 s, 9 s,
-2.7 s then 4.0 s, and 24 s; `relaunch`'s second launch includes a backend
+2.7 s then 4.0 s, and 24 s, before `shell.spec.js` joined `assistants`, estimated at
+30 s more, its Stop included: to revisit from its first job summaries; `relaunch`'s second launch includes a backend
 restart; `gestures` before `images.spec.js` joined it, which is estimated at
 20 s more), to revisit from their first Windows job summaries. A group of two
 launches has a budget per launch, measured on its slower launch. A budget also

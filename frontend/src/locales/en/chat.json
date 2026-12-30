@@ -361,7 +361,9 @@
     "summaryWithSteps_other": "Reasoning — {{count}} steps",
     "show": "Show reasoning",
     "hide": "Hide reasoning",
-    "truncated": "(earlier steps elided)"
+    "truncated": "(earlier steps elided)",
+    "openFolder": "Open the folder",
+    "noFolderYet": "No file in this conversation's folder yet."
   },
   "prompt": {
     "title": "Customize System Prompt",

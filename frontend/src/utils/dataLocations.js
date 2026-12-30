@@ -301,3 +301,21 @@ export function isSafeToDelete(target, { platform, home, protectedDirs, realpath
     .filter(Boolean)
     .some((dir) => containsOrIs(canonicalTarget, canonicalPath(dir, { platform, realpath }), p));
 }
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Whether `target` names a conversation's work folder: a folder directly in
+ * the agent's home `conversations` folder, named by a UUID
+ * (backend/src/domains/conversations/workdirs.py). "Open the folder" opens
+ * nothing else, whatever path the renderer passes.
+ */
+export function isConversationWorkdir(target, { platform, erudiHome }) {
+  const p = pathFor(platform);
+  if (typeof target !== "string" || !target || !p.isAbsolute(target)) return false;
+  const resolved = p.resolve(target);
+  return (
+    p.dirname(resolved) === p.join(p.resolve(erudiHome), "conversations") &&
+    UUID_PATTERN.test(p.basename(resolved))
+  );
+}

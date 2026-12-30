@@ -1429,6 +1429,16 @@ export default function ConversationPage() {
 
   const errorNotice = (key) => ({ tone: "error", text: t(key) });
 
+  // "Open the folder" (#541): the conversation's work folder in the OS file
+  // manager, read from the backend (it exists once the agent wrote a file);
+  // resolves false when it does not exist yet.
+  const openWorkFolder = useCallback(async () => {
+    const workdir = await apiClient.get(`/conversations/${id}/workdir`);
+    if (!workdir?.exists) return false;
+    await window.workdirAPI?.open(workdir.path);
+    return true;
+  }, [id]);
+
   // /context (#608): GET the usage of the next request and draw it at the end
   // of the thread. Never loads the model. An answer for a conversation the
   // page has left, or read before a send or a re-read since, is dropped. A
@@ -2110,7 +2120,13 @@ export default function ConversationPage() {
                   className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting || dimmedByTakeBack ? "opacity-60" : ""}`}
                 >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
-                  {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
+                  {showTrace && (
+                    <TraceStrip
+                      events={traceEvents}
+                      live={traceLive}
+                      onOpenFolder={openWorkFolder}
+                    />
+                  )}
                   {/* Permission requests and the calls that ran without one,
                       in the answer at their place in its trace. */}
                   {!isUser && (
