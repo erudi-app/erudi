@@ -142,6 +142,12 @@ _TITLE_EXAMPLES_EN = (
     "female of the pig -> Pig Female Name\n"
 )
 _TITLE_EXAMPLE_FR = "combien de pommes me reste-t-il -> Compte De Pommes\n"
+# The titles those examples show: a small model sometimes answers with one of
+# them, whatever it was asked (``_copies_an_example``).
+_TITLE_EXAMPLE_TITLES = frozenset(
+    line.split(" -> ")[1].casefold()
+    for line in (_TITLE_EXAMPLES_EN + _TITLE_EXAMPLE_FR).splitlines()
+)
 
 # The stored name of a conversation with no title (a new one, a greeting, a
 # title that did not come out). One language-neutral value: the frontend
@@ -405,7 +411,8 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
     Tiny local models occasionally emit markdown noise on instruction-style first
     messages (e.g. a repeated ```json fence). Strip code fences / backticks /
     wrapping quotes / list markers and a leading label ("Titre :", "Title:"),
-    keep the first line, collapse consecutive duplicate words, and cap length.
+    keep the first line that does not announce a title ("Here is a title:"),
+    collapse consecutive duplicate words, and cap length.
     Returns "" when nothing usable remains so the caller can fall back to the
     default name.
     """
@@ -413,8 +420,10 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
         return ""
     # Remove fenced-code markers (```lang) and stray backticks.
     text = re.sub(r"```[a-zA-Z0-9]*", " ", raw).replace("`", " ")
-    # Titles are single-line; keep the first non-empty line.
+    # Titles are single-line; keep the first non-empty line. A line ending
+    # with a colon announces the title (or labels it) and is not one.
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    lines = [ln for ln in lines if not ln.rstrip(_TITLE_WRAPPING).endswith((":", "："))]
     text = lines[0] if lines else ""
     # Drop wrapping quotes and leading list/heading punctuation, then a
     # leading label and what wrapped it ("**Titre :** Les Volcans").
@@ -432,17 +441,30 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
     return text
 
 
+def _copies_an_example(title: str, question: str) -> bool:
+    """Whether ``title`` is one of the title prompt's examples and names nothing
+    of the message: copied from the prompt, not drawn from the conversation.
+    Words of one or two letters ("De") name nothing."""
+    if title.casefold() not in _TITLE_EXAMPLE_TITLES:
+        return False
+    asked = set(re.findall(r"\w+", question.casefold()))
+    return not any(len(word) > 2 and word in asked for word in title.casefold().split())
+
+
 def _checked_title(raw: str, question: str) -> str:
     """A generated title once cleaned and checked against the user's message:
     sanitized, then stripped of the letters of any script the message does not
     use. Stripping can leave punctuation behind ("« »", a leading hyphen), so
     a changed title is trimmed and sanitized again, and "" (the caller keeps
-    the default name) is returned unless a letter or a digit remains."""
+    the default name) is returned unless a letter or a digit remains, or when
+    it is one of the prompt's examples copied back."""
     sanitized = _sanitize_title(raw)
     stripped = strip_foreign_scripts(sanitized, question)
     if stripped != sanitized:
         stripped = _sanitize_title(re.sub(r"^[\W_]+|[\W_]+$", "", stripped))
-    return stripped if any(c.isalnum() for c in stripped) else ""
+    if not any(c.isalnum() for c in stripped) or _copies_an_example(stripped, question):
+        return ""
+    return stripped
 
 
 def _no_kb_retrieval() -> list:

@@ -17,7 +17,7 @@ from src.agents.language import (
     language_name,
     strip_foreign_scripts,
 )
-from src.domains.conversations.services import ConversationService
+from src.domains.conversations.services import ConversationService, _checked_title
 
 pytestmark = pytest.mark.unit
 
@@ -443,3 +443,41 @@ class TestTitleStreamFailure:
             service.conversation_repo.get_conversation_by_id(conversation.id).name
             == "New Conversation"
         )
+
+
+class TestTitleThatIsNotOne:
+    """What a small model writes in the place of a title, and the cleaning used
+    to store as one: the line announcing it, or one of the prompt's own
+    examples."""
+
+    @pytest.mark.parametrize(
+        "raw,expected",
+        [
+            ("Here is a title:\nPhotosynthesis Basics", "Photosynthesis Basics"),
+            ("Voici un titre court :\n\n**La Photosynthèse**", "La Photosynthèse"),
+            ("**Titre :**\nLa Photosynthèse", "La Photosynthèse"),
+            ("好的，标题如下：\n光合作用", "光合作用"),
+            # Nothing after the announcement: the default name stands.
+            ("Voici un titre pour votre message :", ""),
+        ],
+    )
+    def test_an_announcing_line_is_not_the_title(self, raw, expected):
+        source = CHINESE if "光" in raw else FRENCH
+        assert _checked_title(raw, source) == expected
+
+    @pytest.mark.parametrize(
+        "example", ["Pizza Recipe", "Google Founding Team", "Japan Capital", "Compte De Pommes"]
+    )
+    def test_a_prompt_example_unrelated_to_the_message_is_refused(self, example):
+        assert _checked_title(example, FRENCH) == ""
+
+    @pytest.mark.parametrize(
+        "example,question",
+        [
+            ("Japan Capital", "What's the capital of Japan?"),
+            ("Pizza Recipe", "Give me a pizza recipe"),
+            ("Compte De Pommes", "Combien de pommes me reste-t-il ?"),
+        ],
+    )
+    def test_an_example_that_names_the_message_is_kept(self, example, question):
+        assert _checked_title(example, question) == example
