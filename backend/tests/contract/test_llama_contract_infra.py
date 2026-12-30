@@ -280,8 +280,7 @@ def test_the_job_asks_for_no_actions_scope(job):
 
 def test_backend_ci_runs_on_release_tags(workflow):
     triggers = workflow.get("on") or workflow[True]
-    assert triggers["push"]["tags"] == ["v*"]
-    assert triggers["push"]["branches"] == ["main"]
+    assert triggers["push"] == {"tags": ["v*"]}
 
 
 def test_backend_ci_restores_the_server_cache_and_never_writes_it(job):

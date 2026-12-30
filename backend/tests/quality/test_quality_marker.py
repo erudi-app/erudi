@@ -26,7 +26,12 @@ def test_pytest_ini_declares_the_quality_marker():
 
 
 def _pytest_commands(text):
-    return [line for line in text.splitlines() if re.search(r"\bpytest tests/", line)]
+    """The lines that run pytest on the suite, a workflow's comments left out."""
+    return [
+        line
+        for line in text.splitlines()
+        if re.search(r"\bpytest tests/", line) and not line.lstrip().startswith("#")
+    ]
 
 
 @pytest.mark.unit
