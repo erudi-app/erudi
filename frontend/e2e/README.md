@@ -377,7 +377,8 @@ job summaries. Today `fresh-install` and `downloads` come from the hosted
 runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`
 and `assistants` from a development machine (about 21 s, 95 s, 9 s and 24 s,
 `assistants` before `shell.spec.js` joined it, estimated at 30 s more, its Stop
-included;
+included, and before `arena.spec.js` asked three prompts of two panels, a model
+swap for each answer, estimated at 20 s more;
 `gestures` before `images.spec.js` joined it, which is estimated at 20 s
 more), to revisit from their first Windows job summaries. `relaunch` took 2.7 s
 then 4.0 s on a development machine before `approvals.spec.js` joined its first
