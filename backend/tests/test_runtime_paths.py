@@ -358,40 +358,49 @@ def test_a_run_from_source_keeps_its_home_in_its_data_folder(monkeypatch, tmp_pa
         mode="dev", backend_root=tmp_path / "backend", packaged_data_dir=None
     )
     assert paths.home_dir == (tmp_path / "backend" / "data" / "home").resolve()
-    assert paths.home_owned_by_name
 
 
 class TestEnsureHomeDir:
-    def _paths(self, monkeypatch, tmp_path, home_dir, owned_by_name):
+    def _paths(self, monkeypatch, tmp_path, home_dir):
         paths = rp.RuntimePaths(
             mode="prod",
             backend_root=tmp_path,
             data_dir=tmp_path / "data",
             log_dir=tmp_path / "logs",
             home_dir=home_dir,
-            home_owned_by_name=owned_by_name,
         )
         monkeypatch.setattr(rp, "_RUNTIME_PATHS", paths)
 
     def test_creates_and_marks_the_home_on_first_write(self, monkeypatch, tmp_path):
-        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi", True)
+        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi")
         folder = rp.ensure_home_dir()
         assert folder == tmp_path / ".erudi"
         assert (folder / rp.OWNERSHIP_SENTINEL).is_file()
 
-    def test_marks_a_default_home_an_earlier_start_created(self, monkeypatch, tmp_path):
+    def test_never_marks_a_default_home_erudi_did_not_create(self, monkeypatch, tmp_path):
+        # S5 (round 2): a ~/.erudi that was there before Erudi is not
+        # Erudi's: no marker, so Clear All Data leaves it alone.
+        monkeypatch.setenv("HOME", str(tmp_path))
         (tmp_path / ".erudi").mkdir()
-        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi", True)
+        (tmp_path / ".erudi" / "theirs.txt").write_text("not Erudi's")
+        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi")
+        folder = rp.ensure_home_dir()
+        assert not (folder / rp.OWNERSHIP_SENTINEL).exists()
+        assert (folder / "theirs.txt").read_text() == "not Erudi's"
+
+    def test_a_home_erudi_created_keeps_its_marker(self, monkeypatch, tmp_path):
+        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi")
+        rp.ensure_home_dir()
         assert (rp.ensure_home_dir() / rp.OWNERSHIP_SENTINEL).is_file()
 
     def test_never_marks_an_existing_folder_named_by_erudi_home_dir(self, monkeypatch, tmp_path):
         # A folder of the user's own: Clear All Data must skip it.
         (tmp_path / "mine").mkdir()
-        self._paths(monkeypatch, tmp_path, tmp_path / "mine", False)
+        self._paths(monkeypatch, tmp_path, tmp_path / "mine")
         assert not (rp.ensure_home_dir() / rp.OWNERSHIP_SENTINEL).exists()
 
     def test_marks_a_folder_erudi_home_dir_names_when_erudi_creates_it(self, monkeypatch, tmp_path):
-        self._paths(monkeypatch, tmp_path, tmp_path / "new-home", False)
+        self._paths(monkeypatch, tmp_path, tmp_path / "new-home")
         assert (rp.ensure_home_dir() / rp.OWNERSHIP_SENTINEL).is_file()
 
 

@@ -72,10 +72,6 @@ class RuntimePaths:
     log_dir: Path
     # The agent's home (see the module docstring); not created at start.
     home_dir: Optional[Path] = None
-    # Whether Erudi owns the home by its location (the default ones), or
-    # only when it creates it (an ERUDI_HOME_DIR that may name a folder of
-    # the user's).
-    home_owned_by_name: bool = True
 
 
 _RUNTIME_PATHS: Optional[RuntimePaths] = None
@@ -157,13 +153,16 @@ def home_dir() -> Path:
 
 
 def ensure_home_dir() -> Path:
-    """The agent's home, created (and marked as Erudi's when Erudi owns it)
-    if it does not exist yet."""
-    paths = ensure_runtime_paths_initialized()
+    """The agent's home, created if it does not exist yet. It is marked as
+    Erudi's (``OWNERSHIP_SENTINEL``, which Clear All Data requires) only when
+    this call creates it: a folder that was there before, at the default
+    place or where ``ERUDI_HOME_DIR`` points, is never claimed."""
     folder = home_dir()
-    created = not folder.exists()
-    folder.mkdir(parents=True, exist_ok=True)
-    _claim_folder(folder, owned=created or paths.home_owned_by_name)
+    try:
+        folder.mkdir(parents=True)
+    except FileExistsError:
+        return folder
+    _claim_folder(folder, owned=True)
     return folder
 
 
@@ -177,9 +176,7 @@ def _home_override() -> Optional[Path]:
 
 def _with_home(paths: RuntimePaths, default: Path) -> RuntimePaths:
     override = _home_override()
-    if override is not None:
-        return replace(paths, home_dir=override, home_owned_by_name=False)
-    return replace(paths, home_dir=default, home_owned_by_name=True)
+    return replace(paths, home_dir=override if override is not None else default)
 
 
 def _compute_runtime_paths(

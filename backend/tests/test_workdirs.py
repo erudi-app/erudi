@@ -32,7 +32,6 @@ def home(tmp_path, monkeypatch):
         data_dir=tmp_path / "data",
         log_dir=tmp_path / "logs",
         home_dir=folder,
-        home_owned_by_name=True,
     )
     (tmp_path / "data").mkdir()
     monkeypatch.setattr(rp, "_RUNTIME_PATHS", paths)
