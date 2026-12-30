@@ -404,7 +404,8 @@ The model never reads the image the thread shows. Every image a turn sends goes 
   side; the copy carries no metadata (no EXIF, no colour profile);
 - in its own format: a JPEG stays a JPEG (quality 85), a PNG stays a PNG with its transparency (the
   colour and the alpha are resampled apart, so a transparent pixel keeps its colour for an engine
-  that drops the alpha), a 16-bit grey PNG stays 16-bit, a BMP stays a BMP. A GIF sends its first frame, and a WebP is sent as a PNG, losslessly: a GIF's
+  that drops the alpha), a 16-bit grey PNG stays 16-bit. A BMP is sent as a PNG, losslessly (the
+  cloud providers read no BMP). A GIF sends its first frame, and a WebP is sent as a PNG, losslessly: a GIF's
   256-colour palette cannot hold the resampled colours without a second, lossy step, and
   llama-server decodes images with stb_image, which reads no WebP. A multi-picture JPEG (what many
   phones write) sends its first picture as a JPEG.
