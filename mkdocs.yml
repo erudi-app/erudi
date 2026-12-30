@@ -78,7 +78,6 @@ nav:
       - Conversations: reference/conversations.md
       - Models: reference/llms.md
       - Knowledge base: reference/knowledge_base.md
-      - Arena: reference/arena.md
       - Hardware: reference/hardware.md
       - User settings: reference/user_settings.md
       - Permissions: reference/permissions.md

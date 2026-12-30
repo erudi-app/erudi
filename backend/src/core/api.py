@@ -26,7 +26,6 @@ Architecture:
     │  - /erudi/llms          → Model management                  │
     │  - /erudi/conversations → Chat/streaming                    │
     │  - /erudi/knowledge_base → RAG/vectorization                │
-    │  - /erudi/arena         → Model comparison                  │
     │  - /erudi/hardware      → System monitoring                 │
     │  - /erudi/health        → Health checks                     │
     │  - /erudi/diagnostics   → Bug-report environment summary    │
@@ -106,7 +105,6 @@ from src.agents.checkpoint import open_checkpointer
 
 from src.domains.llms.endpoints import router as llms_router
 from src.domains.llms.services import stop_active_downloads
-from src.domains.arena.endpoints import router as arena_router
 from src.domains.conversations.checkpoint_prunes import (
     cancel_checkpoint_prunes,
     request_checkpoint_prune_cancel,
@@ -270,7 +268,6 @@ def register_routers(app: FastAPI) -> None:
 
     app.include_router(llms_router, prefix="/erudi")
     app.include_router(hardware_router, prefix="/erudi")
-    app.include_router(arena_router, prefix="/erudi")
     app.include_router(knowledge_base_router, prefix="/erudi")
     app.include_router(conversations_router, prefix="/erudi")
     app.include_router(health_router, prefix="/erudi")

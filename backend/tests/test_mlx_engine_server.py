@@ -2654,7 +2654,7 @@ class TestThinkingModelRegression:
                 system_prompt="You are a helpful assistant.",
                 params=GenParams(temperature=0.0, top_p=1.0, max_tokens=1500),
                 thread_id="think-regression",
-                summarize=False,
+                compaction_threshold=80,
             ):
                 if event["t"] == "answer":
                     answer += event["text"]

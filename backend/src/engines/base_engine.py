@@ -94,7 +94,6 @@ UNLOAD_REASON_MANUAL = "manual"
 
 # Who can hold the generation lock (``GenerationHolder.kind``).
 HOLDER_CONVERSATION = "conversation"
-HOLDER_ARENA = "arena"
 HOLDER_TITLE = "title"
 HOLDER_COMPACT = "compact"
 HOLDER_UNLOAD = "unload"
@@ -558,7 +557,7 @@ def request_load_stop() -> None:
     then ends at its next check, so a title loading the model never holds
     the shutdown's conversation drain; the lifespan waits for it later
     (``stop_pending_load``), bounded from this moment. It is remembered:
-    a load that would start afterwards (a title, a compaction or an arena
+    a load that would start afterwards (a title, a compaction or a
     turn queued on the lock) is refused (``run_load_detached``)."""
     global _shutdown_requested_at
     if _shutdown_requested_at is None:
@@ -836,7 +835,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
     @classmethod
     def claim_prefix(cls, owner: str) -> None:
         """Make the loaded child's prefix cache belong to ``owner``
-        (``conv:<thread id>`` or ``arena``), resetting it when it held
+        (``conv:<thread id>``), resetting it when it held
         something else. No-op here."""
         return None
 
@@ -866,7 +865,7 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         ``started_at`` (``time.monotonic()``), ended normally. No-op here."""
         return None
 
-    # The MLX child's memory is MEASURED around every conversation and Arena
+    # The MLX child's memory is MEASURED around every conversation
     # turn (``src.engines.memory_observations``); the llama.cpp engines
     # allocate their KV cache in full at load and measure nothing (the CPU
     # engine's ``begin_memory_window`` only tells its memory brake a turn
@@ -903,8 +902,8 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         cls, token: Any, *, abandoned: bool = False, compaction_threshold: Optional[int] = None
     ) -> Any:
         """Close the window ``token`` opened and record what the turn used,
-        with the compaction threshold of the conversation that ran it
-        (``None``: an arena turn). No-op here."""
+        with the compaction threshold of the conversation that ran it.
+        No-op here."""
         return None
 
     # The memory brake (``src.engines.memory_brake``): MLX gives memory back

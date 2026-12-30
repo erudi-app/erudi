@@ -136,6 +136,7 @@ async def _failure(monkeypatch, exc, thread_id):
             system_prompt="s",
             params=_PARAMS,
             thread_id=thread_id,
+            compaction_threshold=80,
         )
     ]
     return [e for e in events if e["t"] == "answer"][-1]

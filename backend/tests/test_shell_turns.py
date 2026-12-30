@@ -188,11 +188,11 @@ async def _turn(runner, shell, *, resume=None, question="go", tools=(bash,)):
             system_prompt="s",
             params=_PARAMS,
             thread_id="5",
-            summarize=False,
             tools=list(tools),
             context=TurnToolContext(shell=shell.turn),
             permissions=TurnPermissions(5, shell.store),
             resume=resume,
+            compaction_threshold=80,
         ):
             events.append(e)
     finally:
@@ -1078,23 +1078,6 @@ async def test_a_resume_whose_folder_is_gone_stands_where_the_shell_really_is(mo
     session.restore_pwd("/workspace/gone")
     await session.measure("ls")
     assert session.pwd == "/workspace"
-
-
-async def test_a_turn_that_cannot_pause_refuses_a_command_that_would_ask(monkeypatch, home):
-    # N9 (round 2): without a checkpointer there is no card; the shell, like
-    # the permission step, refuses what would ask, and records no row.
-    _model(
-        monkeypatch,
-        AIMessage(content="", tool_calls=[_bash("rm notes.md", "c1")]),
-        AIMessage("Refused."),
-    )
-    shell = Shell(home, _Store())
-    notes = shell.user_file("notes.md")
-
-    events = await _turn(AgentRunner(checkpointer=None), shell)
-
-    assert "approval_request" not in [e["t"] for e in events]
-    assert notes.exists() and shell.store.rows == {}
 
 
 @pytest.mark.parametrize(

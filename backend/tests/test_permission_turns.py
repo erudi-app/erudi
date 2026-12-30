@@ -5,9 +5,8 @@ pauses the turn on one interrupt; the card's answer flips the step's rows and
 resumes it, and the resumed step takes each call's fate from its row -- a
 refused call never runs (E1); a mixed step runs its allowed call and refuses
 the asked one in call order; a pause skips the curated empty turn and the #90
-fallback (X2); the tool-step count survives the resumes (E2); the Arena has
-no permission step, a turn without a checkpointer refuses what would ask
-(fail closed) and a pausing step refuses to run without one (X3); a name
+fallback (X2); the tool-step count survives the resumes (E2); the step refuses
+to run without a checkpointer (X3); a name
 the model invented is no permission matter (B1); the rules are read again
 at the resume (S4).
 The model is scripted, the store in memory; the graph and the checkpointer
@@ -26,7 +25,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import runner as runner_module
 from src.agents.permission_middleware import (
-    NOT_AUTHORIZED,
     REFUSED_BY_RULE,
     REFUSED_SHARED_ID,
     _PermissionMiddleware,
@@ -145,10 +143,10 @@ async def _turn(runner, store, *, resume=None, question="go", tools=(delete_file
             system_prompt="s",
             params=_PARAMS,
             thread_id="5",
-            summarize=False,
             tools=list(tools),
             permissions=TurnPermissions(5, store),
             resume=resume,
+            compaction_threshold=80,
         )
     ]
 
@@ -597,44 +595,6 @@ async def test_a_call_a_rule_refused_at_the_pause_keeps_the_rule_s_text(monkeypa
     messages = await _messages(checkpointer)
     assert messages[2].content == REFUSED_BY_RULE
     assert _answer(events) == "Done."
-
-
-@pytest.mark.parametrize("rule", ["ask", "refuse"])
-async def test_a_turn_without_a_checkpointer_refuses_what_would_ask(monkeypatch, rule):
-    """S7: a turn that cannot pause (no checkpointer) fails closed: a call
-    that would ask, or a rule refuses, never runs, and no card is shown.
-    (The Arena passes no permissions at all: tests/test_arena.py.)"""
-    model = ToolableFakeChatModel(
-        messages=iter(
-            [
-                AIMessage(content="", tool_calls=[_call("delete_file", "x.txt", "c1")]),
-                AIMessage(content="Done."),
-            ]
-        )
-    )
-    _patch_model(monkeypatch, model)
-    store = _Store(rules={"delete_file": rule})
-
-    events = [
-        e
-        async for e in AgentRunner(checkpointer=None).astream_text(
-            llm=_Llm(),
-            user_message="go",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id=None,
-            summarize=False,
-            tools=[delete_file],
-            permissions=TurnPermissions(5, store),
-        )
-    ]
-
-    assert RUNS == []
-    assert not any(e["t"] == "approval_request" for e in events)
-    assert store.rows == {}
-    assert _answer(events) == "Done."
-    results = [e["text"] for e in events if e["t"] == "tool_result"]
-    assert results == [NOT_AUTHORIZED if rule == "ask" else REFUSED_BY_RULE]
 
 
 async def test_the_permission_step_refuses_to_run_without_a_checkpointer():

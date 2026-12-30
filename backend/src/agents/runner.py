@@ -1,18 +1,13 @@
-"""AgentRunner — the shared conversation/arena streaming primitive.
+"""AgentRunner — the conversation turns' streaming primitive.
 
 One ``create_agent`` per turn. The turn is captured as STRUCTURED EVENTS (#90):
 ``_astream_events`` yields dicts — ``{"t":"answer",...}``, ``{"t":"thinking",...}``,
 ``{"t":"tool_call",...}``, ``{"t":"tool_result",...}`` — so thinking and tool
 activity are surfaced instead of dropped. ``astream_text`` yields them as they
 come: the conversation service frames them as NDJSON and persists a replayable
-trace, the arena service frames its ``answer`` and ``answer_retracted`` events
-(and the ``error`` of a failed turn) as NDJSON.
-
-  - Conversation: ``thread_id`` set + ``summarize=True`` + a checkpointer →
-    history is restored from the checkpointer (only the new message is sent),
-    and old turns are summarized in the agent state.
-  - Arena: ``thread_id=None`` + ``summarize=False`` + no checkpointer → a
-    stateless single-model call.
+trace. The history is restored from the checkpointer (only the new message is
+sent), and old turns are summarized in the agent state. An Arena panel is an
+ephemeral conversation: its turns are these.
 
 Thinking events come from two sources (#554). The primary one is the dedicated
 reasoning channel: both local servers extract each family's chain-of-thought
@@ -20,11 +15,9 @@ server-side (llama-server's default ``--reasoning-format auto``, mlx_vlm's
 native split) and ``Erudi_Chat_OpenAI`` re-attaches it to every streamed chunk
 as ``additional_kwargs["reasoning_content"]``. The fallback is the streaming
 ThinkSplitter on the content channel, for families whose markers the server
-parser does not know -- and the Arena, which shows answer events only, depends
-on it to keep inline ``<think>`` out of its panels. A turn that ends with reasoning but no
-answer text (and no tool result to fall back to, #90) yields a curated
+parser does not know. A turn that ends with reasoning but no answer text (and no tool result to fall back to, #90) yields a curated
 empty-answer line -- a NORMAL answer picked by ``finish_reason``, never the
-ERROR sentinel, so the trace survives persistence -- and, on stateful runs,
+ERROR sentinel, so the trace survives persistence -- and
 writes that line into the thread state in place of the empty assistant message.
 
 On tool-carrying turns (#297), text a model hop streams BEFORE its tool call is
@@ -52,7 +45,7 @@ stopped while its model loads leaves at once, and the load finishes in the
 background for the next holder of the lock (#818).
 
 LangChain imports are deferred to the methods that use them (issue #160):
-this module is imported at boot by the conversation/arena services, but the
+this module is imported at boot by the conversation services, but the
 agent stack is only needed on the FIRST turn, so keeping the imports
 function-scoped keeps ``import src.main`` fast. ``build_chat_model`` stays a
 module-level name — tests monkeypatch ``runner.build_chat_model`` — and is
@@ -136,7 +129,6 @@ from src.core.exceptions import (
 from src.core.logging import logger
 from src.core.request_context import get_request_id
 from src.engines.base_engine import (
-    HOLDER_ARENA,
     HOLDER_COMPACT,
     HOLDER_CONVERSATION,
     HOLDER_TITLE,
@@ -613,10 +605,10 @@ def summarization_triggers(working_window: Optional[int], pct: int) -> list:
 
 
 def _close_memory_window(
-    engine: Any, token: Any, *, abandoned: bool, compaction_threshold: Optional[int]
+    engine: Any, token: Any, *, abandoned: bool, compaction_threshold: int
 ) -> None:
     """Close the turn's memory measurement window, with the compaction
-    threshold the turn ran at (``None``: an arena turn) -- the memory brake
+    threshold the turn ran at -- the memory brake
     judges the turn's largest request against that trigger. A failure costs
     the observation, never the turn (one WARNING)."""
     if token is None:
@@ -637,7 +629,7 @@ def _memory_bound_of(engine: Any) -> Optional[int]:
     return probe() if callable(probe) else None
 
 
-# The ``memory_warning`` event a brake notice becomes (a stateful turn end
+# The ``memory_warning`` event a brake notice becomes (a turn end
 # consumes the notice): a shrink means the conversation is now summarized
 # earlier; pressure the conversation does not cause changes nothing for it.
 _BRAKE_WARNINGS = {
@@ -2538,7 +2530,7 @@ ERROR_MESSAGE = (
     "a response. Please try asking your question again."
 )
 
-# What closes a stateful turn the client interrupted before anything was
+# What closes a turn the client interrupted before anything was
 # streamed (a disconnect, Stop, a closed tab): the model node was cancelled
 # before it wrote an answer, and the history must still alternate -- strict
 # chat templates (Gemma, Mistral) reject two user messages in a row. When
@@ -3143,13 +3135,12 @@ def _record_unanswered_failure(thread_id: str, failure: BaseException) -> None:
 
 
 class AgentRunner:
-    """Streams an agent turn as structured events. Shared by conversation and arena.
+    """Streams a conversation's agent turn as structured events.
 
     ``_astream_events`` is the single capture loop (answer / thinking / tool_call /
     tool_result); ``astream_text`` hands its events to the caller (see the module
-    docstring). Pass a
-    ``checkpointer`` (the app-wide ``AsyncPostgresSaver``) for stateful
-    conversations; arena constructs it with ``checkpointer=None``.
+    docstring). ``checkpointer`` (the app-wide ``AsyncPostgresSaver``) holds the
+    conversations' threads; without one only ``astream_oneshot`` runs.
     """
 
     def __init__(self, checkpointer: Optional[BaseCheckpointSaver] = None):
@@ -3162,15 +3153,14 @@ class AgentRunner:
         user_message: str | list,
         system_prompt: str,
         params: GenParams,
-        thread_id: Optional[str] = None,
-        summarize: bool = False,
+        thread_id: str,
+        compaction_threshold: int,
         kb_context_block: Optional[str] = None,
         kb_language_line: str = "",
         tools: Optional[list] = None,
         context: Optional[Any] = None,
         supports_vision: Optional[bool] = None,
         effort_plan: Optional[EffortPlan] = None,
-        compaction_threshold: Optional[int] = None,
         announce_idle_reload: bool = False,
         turn_id: Optional[str] = None,
         mid_turn: Optional[MidTurnSource] = None,
@@ -3180,17 +3170,16 @@ class AgentRunner:
         """The turn's event stream (:meth:`_astream_events`), closed with its
         consumer.
 
-        The conversation service frames the events as NDJSON, the arena its
-        ``answer`` events. Error paths ride an ``answer`` event carrying the
-        ERROR sentinel string, which both services map to an ``error`` event on
-        the wire (DB persistence unchanged). A curated turn's answer event also
+        The conversation service frames the events as NDJSON. Error paths ride
+        an ``answer`` event carrying the ERROR sentinel string, which it maps
+        to an ``error`` event on the wire (DB persistence unchanged). A
+        curated turn's answer event also
         carries ``curated_error`` (``src.agents.curated_turns``).
 
         ``compaction_threshold`` is the conversation's compaction threshold
-        (#607, a whole percent): required with ``summarize=True``, where it
-        sizes the trigger, the keep and the futility guard; it also reaches
-        the memory brake with the turn's measurement. ``None`` on a turn that
-        never compacts (arena).
+        (#607, a whole percent): it sizes the trigger, the keep and the
+        futility guard, and reaches the memory brake with the turn's
+        measurement.
 
         ``announce_idle_reload``: whether this turn may tell the user the model
         reloads because the idle delay or the Unload button unloaded it (a
@@ -3211,16 +3200,14 @@ class AgentRunner:
         ``mid_turn``: where the messages sent while this turn answers come
         from (a conversation's queue, ``src.agents.mid_turn``): each one
         slips in at the next tool boundary, announced as ``user_injected``.
-        Needs ``summarize=True`` (the compaction middleware takes them in);
-        None: nothing slips in.
+        The compaction middleware takes them in; None: nothing slips in.
 
         ``permissions``: the conversation's permission step
-        (``TurnPermissions``); None: every call runs (the Arena, which
-        decides what it offers instead). Only the calls of the tools the
+        (``TurnPermissions``); None: every call runs. Only the calls of the
+        tools the
         turn offers are decided; a name the model invented gets the agent's
-        unknown-tool error. A turn without a checkpointer cannot pause, so
-        its step refuses what would ask (fail closed). A step that asks pauses the turn: the
-        stream ends on ``{"t": "approval_request", ...}`` (the card), the
+        unknown-tool error. A step that asks pauses the turn: the stream ends
+        on ``{"t": "approval_request", ...}`` (the card), the
         thread keeps the pending step, and nothing closes the turn.
         ``resume``: the value a card's answer resumes the paused turn with
         (``user_message`` is then not read): the run continues the thread's
@@ -3235,7 +3222,6 @@ class AgentRunner:
                 system_prompt=system_prompt,
                 params=params,
                 thread_id=thread_id,
-                summarize=summarize,
                 kb_context_block=kb_context_block,
                 kb_language_line=kb_language_line,
                 tools=tools,
@@ -3260,15 +3246,14 @@ class AgentRunner:
         user_message: str | list,
         system_prompt: str,
         params: GenParams,
-        thread_id: Optional[str] = None,
-        summarize: bool = False,
+        thread_id: str,
+        compaction_threshold: int,
         kb_context_block: Optional[str] = None,
         kb_language_line: str = "",
         tools: Optional[list] = None,
         context: Optional[Any] = None,
         supports_vision: Optional[bool] = None,
         effort_plan: Optional[EffortPlan] = None,
-        compaction_threshold: Optional[int] = None,
         announce_idle_reload: bool = False,
         turn_id: Optional[str] = None,
         mid_turn: Optional[MidTurnSource] = None,
@@ -3293,13 +3278,8 @@ class AgentRunner:
         each one saying what actually happened. Callers map it: the
         conversation service turns a sentinel-prefixed answer into an ``error``
         wire event while still accumulating the sentinel STRING for persistence
-        (DB behavior unchanged per #225-D4); the arena service frames it as an
-        ``error`` event too.
+        (DB behavior unchanged per #225-D4).
         """
-        if summarize and compaction_threshold is None:
-            # A caller contract, not a turn failure: a compacting turn must
-            # say at which share of the window it compacts.
-            raise ValueError("compaction_threshold is required when summarize=True")
         # Deferred (#160): first turn pays the agent-stack import, boot doesn't.
         from langchain.agents import create_agent
         from langchain_core.messages import HumanMessage
@@ -3321,7 +3301,6 @@ class AgentRunner:
         from src.engines.system_role_capability import model_supports_system_role
 
         engine = config.LLM_Engine
-        stateful = thread_id is not None and self.checkpointer is not None
         # The question's id in the thread (``astream_text``, ``turn_id``).
         question_id = turn_id or str(uuid.uuid4())
         # The messages that slip into this turn at its tool boundaries
@@ -3330,19 +3309,17 @@ class AgentRunner:
         # recursion_limit bounds a runaway agent (#277); it rides at the top level
         # of the run config, alongside (not inside) ``configurable``, computed
         # from the agent once it is built (``recursion_limit_for``).
-        run_config: dict = {"recursion_limit": 3 * (MAX_TOOL_HOPS + 1)}
+        run_config: dict = {
+            "recursion_limit": 3 * (MAX_TOOL_HOPS + 1),
+            "configurable": {"thread_id": thread_id},
+        }
         # The verdict of each call of the turn (the permission step's), read
         # when its ``tool_call`` event goes out; ``permission_step`` is set
         # once the turn's agent carries the step.
         verdicts: dict = {}
         permission_step: Optional[TurnPermissions] = None
-        if stateful:
-            run_config["configurable"] = {"thread_id": thread_id}
 
-        holder = GenerationHolder(
-            HOLDER_CONVERSATION if stateful else HOLDER_ARENA,
-            _conversation_id_of(thread_id) if stateful else None,
-        )
+        holder = GenerationHolder(HOLDER_CONVERSATION, _conversation_id_of(thread_id))
         # The turn's model: a load another request left running in the
         # background is waited for when it is this one, stopped otherwise.
         turn_model = ModelRef.of(llm)
@@ -3403,12 +3380,9 @@ class AgentRunner:
                 # said now, before the answer the user would otherwise wait
                 # for unwarned. Read, never sampled here. Only when the loaded
                 # child serves this turn's model: another model's contention
-                # says nothing about the one this turn loads. Stateful turns
-                # only, like the turn-end check, which then does not say it
-                # again.
-                contention_said = (
-                    stateful and _serves_turn_model(engine, llm) and _gpu_contention_active(engine)
-                )
+                # says nothing about the one this turn loads. The turn-end
+                # check then does not say it again.
+                contention_said = _serves_turn_model(engine, llm) and _gpu_contention_active(engine)
                 if contention_said:
                     yield dict(_GPU_CONTENTION_WARNING)
                 sampling = resolve_sampling_defaults(llm)
@@ -3438,8 +3412,7 @@ class AgentRunner:
                         top_p=params.top_p,
                         max_tokens=params.max_tokens,
                         # Per-model extra sampling keys (#388); the user-facing
-                        # three above still come from the conversation row /
-                        # arena panel.
+                        # three above still come from the conversation row.
                         sampling=sampling,
                         # The turn's reasoning effort (1.1.2): its wire value,
                         # when the artifact has a native lever for it.
@@ -3450,11 +3423,7 @@ class AgentRunner:
                         record_usage=True,
                         # One INFO line per model call of the turn
                         # (``Model call:``).
-                        call_log_label=(
-                            f"thread_id={thread_id}"
-                            if thread_id
-                            else f"thread_id=arena:{getattr(llm, 'id', '?')}"
-                        ),
+                        call_log_label=f"thread_id={thread_id}",
                     ),
                     turn_model,
                     holder,
@@ -3482,28 +3451,24 @@ class AgentRunner:
                 # The compaction (memory accounting, windows, summary client
                 # and middleware), built AFTER build_chat_model so the child
                 # is up; also what ``acompact`` builds.
-                if summarize:
-                    compaction = await self._compaction_setup(
-                        llm,
-                        params=params,
-                        sampling=sampling,
-                        overhead=overhead,
-                        compaction_threshold=compaction_threshold,
-                        images=images,
-                        mid_turn=mid_turn if stateful else None,
-                        slipped=slipped,
-                    )
-                    budget = compaction.budget
-                    allocated_window = compaction.allocated_window
-                    working_window = compaction.working_window
-                    from src.agents.middleware import _PendingMessagesNoteMiddleware
+                compaction = await self._compaction_setup(
+                    llm,
+                    params=params,
+                    sampling=sampling,
+                    overhead=overhead,
+                    compaction_threshold=compaction_threshold,
+                    images=images,
+                    mid_turn=mid_turn,
+                    slipped=slipped,
+                )
+                budget = compaction.budget
+                allocated_window = compaction.allocated_window
+                working_window = compaction.working_window
+                from src.agents.middleware import _PendingMessagesNoteMiddleware
 
-                    # The messages that slip in come through the compaction
-                    # middleware: the request then names every one to answer.
-                    middleware = [*compaction.middleware, _PendingMessagesNoteMiddleware()]
-                else:
-                    budget, allocated_window, working_window = None, None, None
-                    middleware = []
+                # The messages that slip in come through the compaction
+                # middleware: the request then names every one to answer.
+                middleware = [*compaction.middleware, _PendingMessagesNoteMiddleware()]
                 # What the user stopped is sent as stopped: a question
                 # before any answer, an answer mid-way.
                 middleware = [*middleware, _StopNotesMiddleware()]
@@ -3561,14 +3526,12 @@ class AgentRunner:
                 if permissions is not None and (effective_tools or resume):
                     from src.agents.permission_middleware import _PermissionMiddleware
 
-                    # A turn without a checkpointer cannot pause: its step
-                    # refuses what would ask, and never shows a card.
-                    permission_step = permissions if stateful else None
+                    permission_step = permissions
                     # The shell decides its own calls (``src.shell.tool``):
                     # this run's session, and the verdicts its calls go out with.
                     shell = getattr(context, "shell", None)
                     if shell is not None:
-                        shell.begin_run(verdicts, pausable=stateful)
+                        shell.begin_run(verdicts, pausable=True)
                     # Outermost: a refused call never reaches another
                     # tool wrapper (the KB-before-web guard would search).
                     middleware = [
@@ -3578,7 +3541,6 @@ class AgentRunner:
                             max_hops=MAX_TOOL_HOPS,
                             verdicts=verdicts,
                             offered=frozenset(getattr(t, "name", None) for t in effective_tools),
-                            pausable=stateful,
                         ),
                         *middleware,
                     ]
@@ -3586,7 +3548,7 @@ class AgentRunner:
                     model,
                     tools=effective_tools,
                     system_prompt=system_prompt,
-                    checkpointer=self.checkpointer if stateful else None,
+                    checkpointer=self.checkpointer,
                     middleware=middleware,
                     context_schema=type(context) if context is not None else None,
                 )
@@ -3595,7 +3557,6 @@ class AgentRunner:
                     f"Agent built: llm={getattr(llm, 'id', '?')} "
                     f"({getattr(llm, 'name', '?')}), "
                     f"tools={[getattr(t, 'name', str(t)) for t in effective_tools]}, "
-                    f"stateful={stateful}, summarize={summarize}, "
                     f"kb_context={'yes' if kb_context_block else 'no'}"
                     + (", resumed=yes" if resume is not None else "")
                 )
@@ -3629,7 +3590,7 @@ class AgentRunner:
             abandon_hook = getattr(model, "abandon_hook", None)
             memory_token = None
             # The answer text this turn has handed to its consumer -- what the
-            # conversation service persists. An interrupted stateful turn is
+            # conversation service persists. An interrupted turn is
             # closed in the thread state with it (``_close_interrupted_turn``),
             # marked as cut unless a model hop had reported the end of the
             # answer (``finish_reason``, below).
@@ -3667,13 +3628,13 @@ class AgentRunner:
 
             try:
                 # The prefix cache belongs to ONE conversation (MLX; a no-op
-                # on llama.cpp): claim it for this thread -- or for the arena --
-                # now that the child is resolved and before the agent sends
-                # anything. A reset it needs runs shielded: the guard is never
+                # on llama.cpp): claim it for this thread now that the child is
+                # resolved and before the agent sends anything. A reset it needs runs shielded: the guard is never
                 # left while it still talks to the child.
                 if _engine_overrides(engine, "claim_prefix"):
-                    owner = f"conv:{thread_id}" if stateful else "arena"
-                    await run_reset_shielded(functools.partial(engine.claim_prefix, owner))
+                    await run_reset_shielded(
+                        functools.partial(engine.claim_prefix, f"conv:{thread_id}")
+                    )
                 # What this turn really uses is measured on the child (MLX):
                 # the window opens after the claim (its reset is not this
                 # turn's memory) and closes at the end of the turn, inside
@@ -3945,34 +3906,30 @@ class AgentRunner:
                                 f"reasoning_chars={reasoning_chars}; yielding the curated turn"
                             )
                             char_count += len(curated["text"])
-                            if stateful:
-                                # State BEFORE the yield: a client that disconnects
-                                # right after receiving the curated event closes this
-                                # generator at the yield, and code after it never runs
-                                # -- while the conversation service's finally still
-                                # persists the curated line to SQL. Writing first keeps
-                                # the checkpointer consistent with what a reload shows;
-                                # the reverse window (state written, client already
-                                # gone) is covered by the service's interrupted-turn
-                                # handling. Without the write at all, the checkpointer
-                                # keeps the EMPTY AIMessage the model node committed
-                                # and the next turn replays an empty assistant turn.
-                                # The model reads the English line; only the
-                                # interface translates it (``curated_error``).
-                                await self._write_curated_empty_turn(
-                                    agent, run_config, curated["text"]
-                                )
+                            # State BEFORE the yield: a client that disconnects
+                            # right after receiving the curated event closes this
+                            # generator at the yield, and code after it never runs
+                            # -- while the conversation service's finally still
+                            # persists the curated line to SQL. Writing first keeps
+                            # the checkpointer consistent with what a reload shows;
+                            # the reverse window (state written, client already
+                            # gone) is covered by the service's interrupted-turn
+                            # handling. Without the write at all, the checkpointer
+                            # keeps the EMPTY AIMessage the model node committed
+                            # and the next turn replays an empty assistant turn.
+                            # The model reads the English line; only the
+                            # interface translates it (``curated_error``).
+                            await self._write_curated_empty_turn(agent, run_config, curated["text"])
                             yield _record(curated)
-                        # The turn's memory ends here (Arena turns too): the
-                        # window closes and the memory brake takes its
+                        # The turn's memory ends here: the window closes and
+                        # the memory brake takes its
                         # turn_end sample, before the warning check below
                         # reads what the brake decided.
                         await _finish_turn_memory()
                         # Amber warning check, at end of turn on the POST-turn
-                        # thread state, stateful turns only: at most one
+                        # thread state: at most one
                         # ``memory_warning`` event. The memory brake's notice
-                        # comes first (consumed here, so an Arena turn never
-                        # takes it): a shrink is ``pressure`` -- the bound
+                        # comes first (consumed here): a shrink is ``pressure`` -- the bound
                         # criterion is not evaluated then, its window would be
                         # the one before the shrink --, pressure from other
                         # apps is ``pressure_external``. Then, as long as
@@ -3991,36 +3948,35 @@ class AgentRunner:
                         # statement about NOW, on THIS machine). Its start and
                         # end per conversation are one INFO line each
                         # (``_track_memory_warning``).
-                        if stateful:
-                            notice = _consume_brake_notice(engine)
-                            warning = (
-                                dict(_BRAKE_WARNINGS[notice]) if notice in _BRAKE_WARNINGS else None
+                        notice = _consume_brake_notice(engine)
+                        warning = (
+                            dict(_BRAKE_WARNINGS[notice]) if notice in _BRAKE_WARNINGS else None
+                        )
+                        if warning is None and _gpu_contention_active(engine):
+                            warning = dict(_GPU_CONTENTION_WARNING)
+                        if warning is None:
+                            warning = await self._memory_warning_event(
+                                agent,
+                                run_config,
+                                budget,
+                                working_window,
+                                # The KB block of the turn just answered is not
+                                # in the next request: the fixed part only.
+                                overhead=RequestOverhead(
+                                    fixed_est=overhead.fixed_est,
+                                    fixed_text=overhead.fixed_text,
+                                ),
+                                allocated_window=allocated_window,
+                                engine=engine,
+                                compaction_threshold=compaction_threshold,
+                                images=images,
                             )
-                            if warning is None and _gpu_contention_active(engine):
-                                warning = dict(_GPU_CONTENTION_WARNING)
-                            if warning is None and budget is not None:
-                                warning = await self._memory_warning_event(
-                                    agent,
-                                    run_config,
-                                    budget,
-                                    working_window,
-                                    # The KB block of the turn just answered is not
-                                    # in the next request: the fixed part only.
-                                    overhead=RequestOverhead(
-                                        fixed_est=overhead.fixed_est,
-                                        fixed_text=overhead.fixed_text,
-                                    ),
-                                    allocated_window=allocated_window,
-                                    engine=engine,
-                                    compaction_threshold=compaction_threshold,
-                                    images=images,
-                                )
-                            if budget is not None and budget.used_fraction(0) is not None:
-                                _track_memory_warning(engine, thread_id, warning is not None)
-                            if warning is not None and not (
-                                contention_said and warning == _GPU_CONTENTION_WARNING
-                            ):
-                                yield warning
+                        if budget.used_fraction(0) is not None:
+                            _track_memory_warning(engine, thread_id, warning is not None)
+                        if warning is not None and not (
+                            contention_said and warning == _GPU_CONTENTION_WARNING
+                        ):
+                            yield warning
                         duration_ms = (time.perf_counter() - stream_start_s) * 1000
                         logger.info(
                             f"Agent stream completed: llm={getattr(llm, 'id', '?')}, "
@@ -4041,12 +3997,11 @@ class AgentRunner:
                             f"prompt_tokens={refusal.params.get('prompt_tokens')}, "
                             f"context_tokens={refusal.params.get('context_tokens')}"
                         )
-                        if stateful:
-                            await self._repair_alternation(agent, run_config, slipped)
-                            if refusal.state_update:
-                                await self._write_compaction_state(
-                                    agent, run_config, refusal.state_update
-                                )
+                        await self._repair_alternation(agent, run_config, slipped)
+                        if refusal.state_update:
+                            await self._write_compaction_state(
+                                agent, run_config, refusal.state_update
+                            )
                         yield _record(curated_answer(refusal.kind, **refusal.params))
                     except (
                         GraphRecursionError,
@@ -4086,8 +4041,7 @@ class AgentRunner:
                                 yield _record({"t": "answer", "text": last_tool_result})
                             else:
                                 yield _record(curated_answer("loop_limit"))
-                        if stateful:
-                            await self._repair_alternation(agent, run_config, slipped)
+                        await self._repair_alternation(agent, run_config, slipped)
                     except GenerationTimeoutException as exc:
                         # #573: the stream stayed silent past its budget. Nothing
                         # crashed -- the watchdog ended the turn on a budget WE chose --
@@ -4100,8 +4054,7 @@ class AgentRunner:
                             f"phase={exc.phase}, budget_s={exc.budget_s:.0f}, "
                             f"est_prompt_tokens={exc.estimated_prompt_tokens}"
                         )
-                        if stateful:
-                            await self._repair_alternation(agent, run_config, slipped)
+                        await self._repair_alternation(agent, run_config, slipped)
                         # Text streamed before the timeout stays ahead of the
                         # curated turn.
                         yield _record(_stream_timeout_answer(exc))
@@ -4119,8 +4072,7 @@ class AgentRunner:
                                 f"context_tokens={overflow.context_tokens}, "
                                 f"alone_share={_share_field(overflow.alone_share)}"
                             )
-                            if stateful:
-                                await self._repair_alternation(agent, run_config, slipped)
+                            await self._repair_alternation(agent, run_config, slipped)
                             yield _record(
                                 _context_overflow_answer(overflow, _memory_bound_of(engine))
                             )
@@ -4142,8 +4094,7 @@ class AgentRunner:
                                 f"llm={getattr(llm, 'id', '?')} ({getattr(llm, 'name', '?')}), "
                                 f"thread_id={thread_id}, ceiling_s={ceiling:.0f}"
                             )
-                            if stateful:
-                                await self._repair_alternation(agent, run_config, slipped)
+                            await self._repair_alternation(agent, run_config, slipped)
                             # Reuse the parent watchdog's curated first-chunk turn.
                             yield _record(_prefill_timeout_answer(ceiling))
                         else:
@@ -4176,8 +4127,7 @@ class AgentRunner:
                             if death is None:
                                 death = await _await_child_death(engine, exc)
                             child_death = death.cause if death is not None else None
-                            if stateful:
-                                await self._repair_alternation(agent, run_config, slipped)
+                            await self._repair_alternation(agent, run_config, slipped)
                             if metal_line:
                                 # #504: the model is probably too large for this
                                 # machine's graphics memory right now. The curated
@@ -4212,21 +4162,20 @@ class AgentRunner:
                     abandoned=True,
                     compaction_threshold=compaction_threshold,
                 )
-                if stateful:
-                    # The cancelled model node never committed this turn's
-                    # answer: close the turn in the thread state, inside the
-                    # guard, or the next question makes two user messages in
-                    # a row. A cancellation absorbed while that write ran is
-                    # not lost: re-raised, unless one is already in flight.
-                    absorbed = await self._close_interrupted_turn(
-                        agent,
-                        run_config,
-                        "".join(streamed_answer),
-                        slipped,
-                        cut=finish_reason not in ("stop", "length"),
-                    )
-                    if absorbed and not isinstance(exit_in_flight, asyncio.CancelledError):
-                        raise asyncio.CancelledError()
+                # The cancelled model node never committed this turn's
+                # answer: close the turn in the thread state, inside the
+                # guard, or the next question makes two user messages in
+                # a row. A cancellation absorbed while that write ran is
+                # not lost: re-raised, unless one is already in flight.
+                absorbed = await self._close_interrupted_turn(
+                    agent,
+                    run_config,
+                    "".join(streamed_answer),
+                    slipped,
+                    cut=finish_reason not in ("stop", "length"),
+                )
+                if absorbed and not isinstance(exit_in_flight, asyncio.CancelledError):
+                    raise asyncio.CancelledError()
                 raise
             # A turn that recovered from an error ends its memory here (a
             # no-op when the success path already did).
@@ -4245,7 +4194,7 @@ class AgentRunner:
         """Stateless one-shot stream (no agent/checkpointer), e.g. title generation.
 
         Still routed through ``engine.generation_guard`` so it serializes with
-        conversation/arena generations and keeps the model pinned while streaming.
+        conversation generations and keeps the model pinned while streaming.
         Failures are swallowed (the caller falls back to a default).
 
         Yields ANSWER text only (#266): inline ``<think>`` reasoning is stripped
@@ -5488,7 +5437,7 @@ class AgentRunner:
         *,
         cut: bool = False,
     ) -> bool:
-        """Close an interrupted stateful turn in the thread state, shielded;
+        """Close an interrupted turn in the thread state, shielded;
         returns whether a native cancellation arrived meanwhile.
 
         Runs while a cancellation or a ``GeneratorExit`` is in flight, inside

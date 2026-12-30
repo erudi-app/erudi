@@ -338,8 +338,8 @@ async def _turn(monkeypatch, thread_id="t"):
             system_prompt="s",
             params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
             thread_id=thread_id,
-            summarize=False,
             tools=[web_search],
+            compaction_threshold=80,
         )
     ]
 

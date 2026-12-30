@@ -1,7 +1,7 @@
 """LangChain/LangGraph agent layer for Erudi.
 
-A thin transverse layer (consumed by ``domains/conversations`` and
-``domains/arena`` services) that wraps the engine behind LangChain primitives:
+A thin transverse layer (consumed by the ``domains/conversations``
+services) that wraps the engine behind LangChain primitives:
 
   - ``model_factory`` — build a ``ChatOpenAI`` pointed at the local engine server
     and the engine-level serialization/idle-marker guard.

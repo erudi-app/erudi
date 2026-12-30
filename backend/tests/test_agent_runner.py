@@ -1,4 +1,4 @@
-"""P3 — AgentRunner: happy path, multi-turn persistence, arena mode, error policy.
+"""P3 — AgentRunner: happy path, multi-turn persistence, error policy.
 
 Uses a real ``GenericFakeChatModel`` (not an AsyncMock — ``create_agent``
 validates the model type and runs it through the LangGraph runtime) injected by
@@ -66,11 +66,21 @@ async def test_multi_turn_restores_context_from_checkpointer(monkeypatch):
     cfg = {"configurable": {"thread_id": "c1"}}
 
     async for _ in runner.astream_text(
-        llm=_Llm(), user_message="q1", system_prompt="s", params=_PARAMS, thread_id="c1"
+        llm=_Llm(),
+        user_message="q1",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="c1",
+        compaction_threshold=80,
     ):
         pass
     async for _ in runner.astream_text(
-        llm=_Llm(), user_message="q2", system_prompt="s", params=_PARAMS, thread_id="c1"
+        llm=_Llm(),
+        user_message="q2",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="c1",
+        compaction_threshold=80,
     ):
         pass
 
@@ -78,24 +88,6 @@ async def test_multi_turn_restores_context_from_checkpointer(monkeypatch):
     probe = create_agent(ToolableFakeChatModel(messages=iter([])), tools=[], checkpointer=cp)
     snap = await probe.aget_state(cfg)
     assert [m.type for m in snap.values["messages"]] == ["human", "ai", "human", "ai"]
-
-
-async def test_arena_mode_runs_without_checkpointer(monkeypatch):
-    fake = ToolableFakeChatModel(messages=iter([AIMessage(content="duel answer")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=None)
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="hi",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id=None,
-            summarize=False,
-        )
-    ]
-    assert _answers(out) == "duel answer"
 
 
 async def test_recursion_limit_loop_falls_back_to_last_tool_result(monkeypatch):
@@ -127,6 +119,7 @@ async def test_recursion_limit_loop_falls_back_to_last_tool_result(monkeypatch):
             params=_PARAMS,
             thread_id="c1",
             tools=[loop_tool],
+            compaction_threshold=80,
         )
     ]
     joined = _answers(out)
@@ -165,6 +158,7 @@ async def test_recursion_limit_loop_no_result_yields_loop_message(monkeypatch, c
                 params=_PARAMS,
                 thread_id="c1",
                 tools=[blank_tool],
+                compaction_threshold=80,
             )
         ]
     answers = [e for e in out if e["t"] == "answer"]
@@ -224,7 +218,6 @@ async def test_summarization_compacts_checkpointer_state(monkeypatch):
             system_prompt="s",
             params=_PARAMS,
             thread_id="c1",
-            summarize=True,
             compaction_threshold=80,
         ):
             pass
@@ -366,11 +359,21 @@ async def test_thread_id_isolation_no_cross_bleed(monkeypatch):
     runner = AgentRunner(checkpointer=cp)
 
     async for _ in runner.astream_text(
-        llm=_Llm(), user_message="alpha", system_prompt="s", params=_PARAMS, thread_id="conv-1"
+        llm=_Llm(),
+        user_message="alpha",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="conv-1",
+        compaction_threshold=80,
     ):
         pass
     async for _ in runner.astream_text(
-        llm=_Llm(), user_message="beta", system_prompt="s", params=_PARAMS, thread_id="conv-2"
+        llm=_Llm(),
+        user_message="beta",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="conv-2",
+        compaction_threshold=80,
     ):
         pass
 
@@ -397,7 +400,12 @@ async def test_astream_holds_generation_lock_across_whole_stream(monkeypatch):
 
     observed_locked = []
     async for _ in runner.astream_text(
-        llm=_Llm(), user_message="hi", system_prompt="s", params=_PARAMS, thread_id="c1"
+        llm=_Llm(),
+        user_message="hi",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="c1",
+        compaction_threshold=80,
     ):
         lock = _FakeEngine._generation_lock
         observed_locked.append(lock is not None and lock.locked())
@@ -446,6 +454,7 @@ async def test_kb_block_is_merged_into_the_model_request(monkeypatch):
         thread_id="c-kb",
         kb_context_block=_BLOCK_1,
         kb_language_line="Réponds en français.",
+        compaction_threshold=80,
     ):
         pass
 
@@ -476,6 +485,7 @@ async def test_kb_block_is_ephemeral_history_stays_clean(monkeypatch):
         params=_PARAMS,
         thread_id="c-kb2",
         kb_context_block=_BLOCK_1,
+        compaction_threshold=80,
     ):
         pass
     async for _ in runner.astream_text(
@@ -485,6 +495,7 @@ async def test_kb_block_is_ephemeral_history_stays_clean(monkeypatch):
         params=_PARAMS,
         thread_id="c-kb2",
         kb_context_block=_BLOCK_2,
+        compaction_threshold=80,
     ):
         pass
 
@@ -509,6 +520,7 @@ async def test_no_kb_block_leaves_messages_untouched(monkeypatch):
         system_prompt="sys",
         params=_PARAMS,
         thread_id="c-plain",
+        compaction_threshold=80,
     ):
         pass
 
@@ -540,6 +552,7 @@ async def test_non_empty_final_with_tool_does_not_append_tool_result(monkeypatch
                 params=_PARAMS,
                 thread_id="c-nonempty",
                 tools=[calculator],
+                compaction_threshold=80,
             )
         ]
     )
@@ -571,6 +584,7 @@ async def test_kb_merge_preserves_image_parts(monkeypatch):
         kb_context_block=_BLOCK_1,
         kb_language_line="Réponds en français.",
         supports_vision=True,
+        compaction_threshold=80,
     ):
         pass
 
@@ -598,7 +612,6 @@ async def test_latest_image_carried_forward_on_followup(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="c-carry",
-        summarize=True,
         supports_vision=True,
         compaction_threshold=80,
     ):
@@ -609,7 +622,6 @@ async def test_latest_image_carried_forward_on_followup(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="c-carry",
-        summarize=True,
         supports_vision=True,
         compaction_threshold=80,
     ):
@@ -651,7 +663,6 @@ async def _two_image_turns(monkeypatch, thread_id, second_images):
             system_prompt="s",
             params=_PARAMS,
             thread_id=thread_id,
-            summarize=True,
             supports_vision=True,
             compaction_threshold=80,
         ):
@@ -693,7 +704,7 @@ async def test_images_stripped_for_non_vision_model(monkeypatch):
     clean text instead of broken/garbage output (#133)."""
     fake = _RecordingModel(messages=iter([AIMessage(content="ok")]))
     _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=None)
+    runner = AgentRunner(checkpointer=InMemorySaver())
 
     async for _ in runner.astream_text(
         llm=_Llm(),
@@ -701,6 +712,8 @@ async def test_images_stripped_for_non_vision_model(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         supports_vision=False,
+        thread_id="1",
+        compaction_threshold=80,
     ):
         pass
 
@@ -718,7 +731,7 @@ async def test_images_kept_for_vision_model(monkeypatch):
     """A vision model (supports_vision=True) keeps the current image attached (#133)."""
     fake = _RecordingModel(messages=iter([AIMessage(content="ok")]))
     _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=None)
+    runner = AgentRunner(checkpointer=InMemorySaver())
 
     async for _ in runner.astream_text(
         llm=_Llm(),
@@ -726,6 +739,8 @@ async def test_images_kept_for_vision_model(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         supports_vision=True,
+        thread_id="1",
+        compaction_threshold=80,
     ):
         pass
 
@@ -740,7 +755,7 @@ async def test_images_stripped_when_vision_capability_unknown(monkeypatch):
     maybe-text-only model never breaks on an attachment."""
     fake = _RecordingModel(messages=iter([AIMessage(content="ok")]))
     _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=None)
+    runner = AgentRunner(checkpointer=InMemorySaver())
 
     async for _ in runner.astream_text(
         llm=_Llm(),
@@ -748,6 +763,8 @@ async def test_images_stripped_when_vision_capability_unknown(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         supports_vision=None,
+        thread_id="1",
+        compaction_threshold=80,
     ):
         pass
 
@@ -804,6 +821,7 @@ async def test_kb_tool_round_trip_searches_with_runtime_context(monkeypatch):
             thread_id="c-kbtool",
             tools=[search_knowledge_base],
             context=TurnToolContext(kb_id=7, kb_token_budget=1000),
+            compaction_threshold=80,
         )
     ]
 
@@ -836,6 +854,7 @@ async def test_kb_tool_returns_not_found_message_on_empty_pool(monkeypatch):
         thread_id="c-empty",
         tools=[search_knowledge_base],
         context=TurnToolContext(kb_id=7, kb_token_budget=1000),
+        compaction_threshold=80,
     ):
         pass
 
@@ -855,9 +874,8 @@ def _thinking(events):
 
 
 async def _events(runner, **kwargs):
-    # A compacting turn carries its compaction threshold (#607): the default.
-    if kwargs.get("summarize"):
-        kwargs.setdefault("compaction_threshold", 80)
+    # The default compaction threshold (#607).
+    kwargs.setdefault("compaction_threshold", 80)
     return [e async for e in runner.astream_text(**kwargs)]
 
 
@@ -877,7 +895,6 @@ async def test_events_split_thinking_from_answer(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="e2",
-        summarize=False,
     )
 
     assert _answers(events) == "Answer text"
@@ -1578,6 +1595,7 @@ async def test_a_tool_carrying_turn_streams_its_answer_live(monkeypatch):
             params=_PARAMS,
             thread_id="n-live",
             tools=[calculator],
+            compaction_threshold=80,
         ):
             events.append(e)
             if e["t"] == "answer":
@@ -1781,31 +1799,6 @@ async def test_each_hop_retracts_only_its_own_narration(monkeypatch):
         "Final answer.",
         "First guess, checking.Second guess, checking again.",
     )
-
-
-async def test_a_stateless_turn_keeps_narration_out_of_the_answer(monkeypatch):
-    """Arena (stateless): the same retraction rides the stream, so the guessing
-    leaves the panel's answer and the final answer is unchanged."""
-    fake = ToolableFakeChatModel(
-        messages=iter([_NARRATION_CALL, AIMessage(content="The result is 9.")])
-    )
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=None)
-
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="4 + 5 ?",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id=None,
-            tools=[calculator],
-        )
-    ]
-
-    assert {"t": "answer_retracted", "text": _NARRATION} in out
-    assert _shown(out)[0] == "The result is 9."
 
 
 # ===== One-shot stream (#266) — thinking must never reach the title =====
@@ -2026,9 +2019,14 @@ async def test_runner_passes_the_resolved_sampling_to_the_factory(monkeypatch):
 
     monkeypatch.setattr(runner_module, "build_chat_model", _capture)
     llm = _HintedLlm(temperature=0.6, top_k=20)
-    runner = AgentRunner(checkpointer=None)
+    runner = AgentRunner(checkpointer=InMemorySaver())
     async for _ in runner.astream_text(
-        llm=llm, user_message="q", system_prompt="s", params=_PARAMS
+        llm=llm,
+        user_message="q",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="1",
+        compaction_threshold=80,
     ):
         pass
     assert captured["sampling"].top_k == 20
@@ -2361,6 +2359,7 @@ async def test_curated_turn_state_is_written_before_the_event_is_emitted(monkeyp
         system_prompt="s",
         params=_PARAMS,
         thread_id="r554-7",
+        compaction_threshold=80,
     )
     async for event in stream:
         if event["t"] == "answer" and event["text"] == curated_text("empty_answer_stop"):
@@ -2539,7 +2538,6 @@ async def test_memory_warning_emitted_once_after_the_answer(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="mw1",
-        summarize=True,
     )
 
     warnings = [e for e in events if e["t"] == "memory_warning"]
@@ -2596,7 +2594,6 @@ async def test_no_memory_warning_when_compaction_could_restore_the_margin(monkey
         system_prompt="s",
         params=_PARAMS,
         thread_id="mw5",
-        summarize=True,
     )
     assert "".join(e["text"] for e in events if e["t"] == "answer") == long_answer
     assert not any(e["t"] == "memory_warning" for e in events)
@@ -2618,7 +2615,6 @@ async def test_no_memory_warning_when_the_projection_is_fine(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="mw2",
-        summarize=True,
     )
     assert not any(e["t"] == "memory_warning" for e in events)
 
@@ -2639,7 +2635,6 @@ async def test_no_memory_warning_when_the_model_window_binds(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="mw3",
-        summarize=True,
     )
     assert not any(e["t"] == "memory_warning" for e in events)
     assert stub.footprint_calls == []
@@ -2659,6 +2654,5 @@ async def test_no_memory_warning_when_the_accounting_is_off(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="mw4",
-        summarize=True,
     )
     assert not any(e["t"] == "memory_warning" for e in events)

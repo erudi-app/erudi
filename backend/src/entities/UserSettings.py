@@ -84,14 +84,12 @@ class UserSettings(Base):
             default new conversations start at on a model without a saved
             level (#609). "medium" by default: the level at which a model that
             reasons naturally behaves exactly as it did before the setting
-            existed. Arena panels, which have no conversation row, read it on
-            every turn under the same rule.
+            existed.
         default_compaction_threshold: One of COMPACTION_THRESHOLDS (50-90,
             step 5), the GLOBAL share of the working window, in percent, at
             which new conversations on a model without a saved threshold
             compact; each copies it at creation. 80
             by default, the value every row that predates the column holds.
-            Arena panels never compact, so nothing else reads it.
         idle_unload_minutes: One of IDLE_UNLOAD_MINUTES: how long the chat
             model stays loaded once unused before it is unloaded, 0 for never
             (#619). 5 by default, the delay every row that predates the column

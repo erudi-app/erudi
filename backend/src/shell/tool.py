@@ -178,8 +178,8 @@ class ShellTurn:
         if getattr(self, "session", None) is not None:
             self.session.close()
         self.verdicts = verdicts
-        # A turn without a checkpointer cannot show a card: what would ask
-        # is refused, as the permission step does.
+        # Fail closed: until the runner begins a run that can pause on a card,
+        # what would ask is refused.
         self.pausable = pausable
         self.session = ShellSession(
             self.workdir, ensure_workdir=self._ensure_workdir, allowed_root=self._home

@@ -41,7 +41,7 @@ database, ingestion, launcher) live outside the domains.
 ## Domains
 
 Routers are mounted under the `/erudi` prefix in `register_routers`
-(`backend/src/core/api.py`): `llms`, `hardware`, `arena`, `knowledge_base`,
+(`backend/src/core/api.py`): `llms`, `hardware`, `knowledge_base`,
 `conversations`, `health`, `startup`, `user_settings`, `permissions`.
 
 ### 1. Conversations
@@ -95,7 +95,7 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   `DELETE /erudi/llms/{id}`, `GET /erudi/llms/{llm_id}/dependents`,
   `POST /erudi/llms/{assistant_id}/rebind`,
   `GET|PUT /erudi/llms/{llm_id}/conversation_defaults` (the conversation values saved for a
-  model with `/config global`, read by conversation creation, the model switch and the Arena),
+  model with `/config global`, read by conversation creation and the model switch),
   `GET /erudi/llms/loaded` and `POST /erudi/llms/loaded/unload` (the model in memory and the
   Unload button of the conversation settings window),
   `GET /erudi/llms/generation/status` (who holds the generation lock and how many wait)
@@ -117,13 +117,7 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   `DELETE /erudi/llms/{llm_id}`
 - [Reference](reference/knowledge_base.md)
 
-### 4. Arena
-
-- **Responsibility**: comparing models on the same prompt
-- **Endpoint**: `POST /erudi/arena/{llm_id}/query` (one call per model, NDJSON stream of `answer` and `error` events)
-- [Reference](reference/arena.md)
-
-### 5. Hardware
+### 4. Hardware
 
 - **Responsibility**: hardware profiling and performance scoring
 - **Endpoints**: `GET /erudi/hardware/app_startup`, `GET /erudi/hardware/detailed`,
@@ -131,7 +125,7 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 - **Entities**: `HardwareProfile`
 - [Reference](reference/hardware.md) · [Hardware guide](guides/hardware.md)
 
-### 6. Startup and user settings
+### 5. Startup and user settings
 
 - `GET /erudi/startup/welcome-popup` drives first-run UI state (`StartupVariables`).
 - `GET /erudi/startup/install_state` reports, read-only, whether the database
@@ -265,8 +259,9 @@ in the agent's home and applies only its measured effects, journaled, what it de
 replaces going to the Trash (except a write that keeps the file on a hard-link mirror, and the
 fallback mode, which runs on the folder itself).
 
-Conversations and Arena share one streaming primitive, `AgentRunner`
-(`backend/src/agents/runner.py`), built on LangChain's `create_agent`:
+Every turn runs through one streaming primitive, `AgentRunner`
+(`backend/src/agents/runner.py`), built on LangChain's `create_agent`. An
+[Arena](guides/conversations.md#the-arena) panel is an ephemeral conversation, so its turns are these:
 
 - **Conversations** run with a `thread_id`, summarization enabled, and the LangGraph
   checkpointer, so history is restored from the checkpointer (only the new message is
@@ -290,8 +285,6 @@ Conversations and Arena share one streaming primitive, `AgentRunner`
   their exact output tokens, new text a script weight of its own (`real_tokens_est`). The
   output budget, the compaction counter and the amber-warning projection all read it; the
   first-chunk watchdog keeps its own one-token-per-byte upper bound (see Streaming budgets).
-- **Arena** runs stateless: no `thread_id`, no summarization, no checkpointer, and no
-  permission step (it cannot pause): it does not offer the tools a global Refuse rule names.
 - **The permission step** (`permission_middleware.py`) decides every tool call of a
   conversation turn that carries tools; a step that asks pauses the turn on one interrupt,
   and the runner then ends the stream on `approval_request` instead of an answer, skipping the
@@ -301,7 +294,7 @@ Conversations and Arena share one streaming primitive, `AgentRunner`
   counts the open turn's steps from the thread, which a resume keeps (see
   [Permissions of the tools](guides/permissions.md)).
 
-Each conversation or Arena turn claims the engine's prefix cache for itself
+Each turn claims the engine's prefix cache for itself
 (`claim_prefix`); on Apple Silicon the cache holds one conversation at a time and is
 reset on a conversation change, after a compaction and at the next claim after a turn is taken
 back (see
@@ -323,9 +316,7 @@ sends a barrier first.
 A turn is captured as structured events — `answer`, `answer_retracted`, `thinking`,
 `tool_call`, `tool_result` — which the conversation service frames as NDJSON. Every model
 step's answer text streams live; a step that calls a tool retracts the text it streamed
-(`answer_retracted`: narration, moved to the reasoning). Arena frames the same stream as
-NDJSON too, down to its `answer` and `answer_retracted` events and the `error` event of a
-failed turn.
+(`answer_retracted`: narration, moved to the reasoning).
 
 Other modules in the layer:
 
@@ -660,7 +651,7 @@ table are logged either way.
 The pools are sized for one user too. Each connection a pool keeps open is a server
 process of 5 to 9 MB, so few are kept: the business engine keeps 2 and opens up to 10
 more under load, the Knowledge Base `PGEngine` keeps 1 and opens up to 2 more. A
-streamed answer (chat, arena, title) holds its request's session, and the connection
+streamed answer (chat, title) holds its request's session, and the connection
 under it (`idle in transaction`), for its whole generation, waiting turns included, so
 the business pool is sized on the connections in a transaction at once
 (`pg_stat_activity`, `state <> 'idle'`, sampled every 50 ms):
@@ -668,7 +659,7 @@ the business pool is sized on the connections in a transaction at once
 | Session | In a transaction at once, peak | Open at once, peak |
 |---|---|---|
 | A Knowledge Base assistant: a question, its title, a long question, two compactions, the renderer polling on three threads | 4 | 6 |
-| The worst one-user case: a Knowledge Base ingestion, two arena answers, two titles and a chat answer at once, the renderer polling on three threads | 10 | 12 |
+| The worst one-user case: a Knowledge Base ingestion, two Arena answers, two titles and a chat answer at once, the renderer polling on three threads | 10 | 12 |
 
 The worst case exhausted a business pool of 8 (`QueuePool limit ... reached` after the
 pool timeout); with 12 it waited for no connection. A request that waits
@@ -747,7 +738,7 @@ The `query:` and `passage:` prefixes required by the e5 model family are mandato
 applied by `ChildE5Embeddings`; skipping them silently degrades retrieval.
 
 `DocumentReader` has a second caller: `backend/src/utils/attachment_utils.py`, which turns the
-documents and folders attached to a single chat or arena question into delimited text blocks for
+documents and folders attached to a single question into delimited text blocks for
 that turn. It stops at the reader — no chunking, no embedding, no storage — so the app keeps exactly
 one document parser.
 
@@ -803,7 +794,7 @@ reaped mid-stream.
 
 Generation lock holder: every acquisition of the generation lock (`generation_guard`,
 `try_generation_guard`, `_acquire_generation_lock`) carries an optional `GenerationHolder`
-label (`kind`: `conversation`, `arena`, `title`, `compact`, `unload` or `maintenance`, plus the
+label (`kind`: `conversation`, `title`, `compact`, `unload` or `maintenance`, plus the
 `conversation_id` when the work belongs to a conversation). The label is set once the lock is
 held and cleared when the holder leaves, whether its body ends, raises or is cancelled; a
 `try_generation_guard` that is refused changes nothing. Unlabelled takers (the idle, memory
@@ -840,7 +831,7 @@ load, behind it; a model delete re-checks under the lock that its model is the l
 (the lock may have waited for another model's load); and `try_generation_guard` refuses with
 409 while it runs, except for the unload that stops it. The shutdown stops it too: the request
 tells it to stop right after the turns are interrupted (`request_load_stop`, from any thread,
-set on the load's loop), and from then on no load starts: a title, a compaction or an arena
+set on the load's loop), and from then on no load starts: a title, a compaction or a
 turn that takes the lock afterwards gets `ModelLoadCancelledException` at once (a default
 title, a 409, an interrupted turn), so nothing loads into the drain. The lifespan waits for a
 load still running before the engine cleanup (`stop_pending_load`, at most 5 s counted from the
@@ -896,7 +887,7 @@ Conversation turns stream as **NDJSON** (`application/x-ndjson`): one JSON event
 line, typed `turn`, `answer`, `answer_retracted`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`,
 or `done`. `turn` opens the turn once its question is persisted (its row id and the
 request's `client_turn_id`); `done` closes it with the ids of the question and answer rows
-(see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer`, `answer_retracted` and `error` events.
+(see [Conversations](guides/conversations.md#event-types)).
 Title generation keeps a plain-text stream.
 
 The renderer keeps the cost of a streamed answer flat in the length of the conversation:
