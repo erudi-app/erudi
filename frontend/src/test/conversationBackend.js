@@ -66,8 +66,8 @@ function controlledStream(signal) {
 }
 
 /**
- * `fetch(url, options)` answers as the backend does; `get`, `post` and `patch`
- * are the API client's over the same state. `turns` lists each turn in the
+ * `fetch(url, options)` answers as the backend does; `get`, `post`, `patch` and
+ * `put` are the API client's over the same state. `turns` lists each turn in the
  * order it was asked: `{conversationId, body, approvalId, signal, start(),
  * say(text), pause(approval), finish(text), refuse(text), cut()}`.
  */
@@ -77,7 +77,7 @@ export function makeConversationBackend({ models = [] } = {}) {
   const calls = [];
   let nextId = 100;
   let nextRow = 1;
-  const state = { models, failCreate: false, refuseTurns: new Set() };
+  const state = { models, failCreate: false, refuseTurns: new Set(), compacting: false };
 
   const conversationOf = (id) => conversations.get(String(id));
   const publicRow = (c) => ({
@@ -181,7 +181,7 @@ export function makeConversationBackend({ models = [] } = {}) {
     if (path === "/llms/local") return json(state.models);
     if (path === "/conversations/" && method === "POST") {
       if (state.failCreate) return json({ error: { type: "DATABASE_BUSY" } }, 503);
-      const { llm_id, ephemeral, ...values } = body;
+      const { llm_id, ephemeral, permission_mode = null, ...values } = body;
       const conversation = {
         id: String(nextId++),
         llm_id,
@@ -189,6 +189,7 @@ export function makeConversationBackend({ models = [] } = {}) {
         settings: { ...DEFAULTS, ...values },
         rows: [],
         pending: null,
+        permissions: { mode: permission_mode, rules: [] },
       };
       conversations.set(conversation.id, conversation);
       return json(publicRow(conversation), 201);
@@ -197,6 +198,8 @@ export function makeConversationBackend({ models = [] } = {}) {
     const match = path.match(/^\/conversations\/([\w-]+)(\/.*)?$/);
     if (!match || match[1] === "queue") return json({ deleted: true });
     const conversation = conversationOf(match[1]);
+    // As the backend: no row, whether the conversation exists or not.
+    if (!conversation && match[2] === "/fetch_messages") return json([]);
     if (!conversation) return json({ error: { type: "CONVERSATION_NOT_FOUND" } }, 404);
     const rest = match[2] ?? "";
     if (rest === "/query") {
@@ -205,6 +208,22 @@ export function makeConversationBackend({ models = [] } = {}) {
     }
     if (rest === "/fetch_messages") return json(conversation.rows);
     if (rest === "/queue") return method === "GET" ? json([]) : json({}, 201);
+    if (rest === "/context") {
+      return json({ categories: { messages: 100, free: 900 }, window: { working: 1000 } });
+    }
+    if (rest === "/compact") {
+      // The engine summarizes for one conversation at a time.
+      if (state.compacting) return json({ error: { type: "ENGINE_BUSY" } }, 409);
+      state.compacting = true;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      state.compacting = false;
+      return json({ summarized: 2 });
+    }
+    if (rest === "/permissions") {
+      const held = conversation.permissions;
+      if (method === "PUT" && body.mode) held.mode = body.mode;
+      return json({ ...held, effective_mode: held.mode ?? "ask", settled: false });
+    }
     const approval = rest.match(/^\/approvals\/([\w-]+)(\/stop)?$/);
     if (approval) {
       if (!approval[2]) return openTurn(conversation, body, options, approval[1]);
@@ -249,6 +268,7 @@ export function makeConversationBackend({ models = [] } = {}) {
     get: client("GET"),
     post: client("POST"),
     patch: client("PATCH"),
+    put: client("PUT"),
     /** The turns asked of a conversation. */
     turnsOf: (id) => turns.filter((turn) => turn.conversationId === String(id)),
     /** The backend restarted: it holds no ephemeral conversation any more. */

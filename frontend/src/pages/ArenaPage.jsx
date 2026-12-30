@@ -35,7 +35,7 @@ const log = createLogger("ArenaPage");
 // page keeps only the panel animations.
 export default function ArenaPage() {
   const { t } = useTranslation();
-  const { models, panels, running, waitingForApproval, startedTurns, sentSeq, notice, cleared } =
+  const { models, panels, running, waitingForApproval, keptTurns, sentSeq, notice, cleared } =
     useArena();
   const backendReadyCount = useBackendReadyCount();
 
@@ -158,7 +158,7 @@ export default function ArenaPage() {
               panel={panel}
               models={models}
               running={running}
-              keptTurns={startedTurns}
+              keptTurns={keptTurns}
               sentSeq={sentSeq}
               removable={livePanels > 1 && !running}
               onRemove={() => handleDeletePanel(panel.id)}

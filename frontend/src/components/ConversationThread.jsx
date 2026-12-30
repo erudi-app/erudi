@@ -60,7 +60,7 @@ const answerIsOnlyPermissions = (msg) =>
  * thread, on the conversation page and in each panel of the Arena. `thread`
  * is its `useConversationThread`, `actions` its `useThreadGestures`,
  * `scrollRef` its `useFollowBottom`'s. `onTakeBack(turnId)` takes back the
- * message being answered; `onPullBack(turnId)` brings a queued one back into
+ * message being answered and `onPullBack(turnId)` brings a queued one back into
  * the composer, except those `keptTurns` names (their turn ids, separated by
  * spaces). `children` follow the messages.
  */
@@ -496,17 +496,21 @@ export default function ConversationThread({
                         answer is being written. Never on an edit's or a
                         regenerate's message: the turn rewrites the
                         conversation from it, and Stop is its way out. */}
-                  {isUser && liveHere && !turnSnapshot.live.rewrite && isLiveUserMessage(msg) && (
-                    <button
-                      type="button"
-                      data-testid="message-take-back"
-                      onClick={() => onTakeBack(liveTurnId)}
-                      className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
-                    >
-                      <Pencil size={14} aria-hidden />
-                      {t("chat:message.takeBack")}
-                    </button>
-                  )}
+                  {isUser &&
+                    liveHere &&
+                    !turnSnapshot.live.rewrite &&
+                    !kept.includes(liveTurnId) &&
+                    isLiveUserMessage(msg) && (
+                      <button
+                        type="button"
+                        data-testid="message-take-back"
+                        onClick={() => onTakeBack(liveTurnId)}
+                        className="flex items-center gap-1 text-xs text-gray-400 hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
+                      >
+                        <Pencil size={14} aria-hidden />
+                        {t("chat:message.takeBack")}
+                      </button>
+                    )}
                   {/* Copy button */}
                   <button
                     onClick={() => {

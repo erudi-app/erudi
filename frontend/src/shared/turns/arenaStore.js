@@ -27,20 +27,20 @@ import { getSlotHolder } from "./engineSlot";
 import {
   cancelQueuedRewrite,
   claimForArena,
+  clearEngineFailure,
   discardQueued,
   dropConversation,
   getSnapshot as getTurnSnapshot,
   newTurnId,
   onTurnEnded,
-  restoreToComposer,
   retract,
-  returnQueuedItem,
   send,
   stop,
   stopApproval,
   stopWhenStarted,
   subscribe as subscribeTurns,
   takeBackLast,
+  withdrawQueued,
 } from "./turnStore";
 
 const log = createLogger("arenaStore");
@@ -48,15 +48,8 @@ const log = createLogger("arenaStore");
 export const MAX_PANELS = 4;
 const INITIAL_PANELS = 2;
 
-// The settings a panel's next conversation starts from, by API name.
-const SETTING_FIELDS = [
-  "reasoning_effort",
-  "temperature",
-  "top_p",
-  "compaction_threshold",
-  "web_search_enabled",
-  "custom_prompt",
-];
+// The values a new model replaces with its own, whatever the user had set.
+const SAMPLING_FIELDS = ["temperature", "top_p"];
 
 // ---------------------------------------------------------------------------
 // State. Every value the snapshot exposes is replaced, never mutated.
@@ -66,15 +59,22 @@ let models = [];
 // side's conversation is being created, or when no model is installed.
 let panels = [];
 let nextPanelId = 0;
-// The settings each side has now, by panel id (`rememberSettings`): what a
-// new comparison starts from.
-const settingsOf = new Map();
+// What the user set on each panel, by panel id, as `{field: value}`
+// (`rememberSetting`): what its next conversation is created with. Every other
+// value is left to the backend, which resolves it as for any new conversation
+// (the model's saved value, else the global setting).
+const chosenOf = new Map();
 // The prompts of the comparison, in the order they were sent:
-// `{seq, started, returned, content, turns: Map(conversationId -> turnId),
-// outcomes: Map(conversationId -> outcome)}`. The turn store shares each one
-// as the `ticket` of its sends.
+// `{seq, started, slipped, returned, settled, content,
+// turns: Map(conversationId -> turnId), outcomes: Map(conversationId ->
+// outcome)}`. The turn store shares each one as the `ticket` of its sends, and
+// writes `started` and `slipped` (the sides where it slipped into the answer
+// to an earlier prompt).
 let prompts = [];
 let nextSeq = 0;
+// What comes back into the composer, one after the other in the order it was
+// taken out (`giveBack`).
+let handBacks = Promise.resolve();
 // The answers of the latest prompt (or regenerated answer), in the order they
 // ended, until the Arena has nothing left to answer.
 let round = { of: null, answers: [] };
@@ -123,9 +123,11 @@ function buildSnapshot() {
     waitingForApproval,
     // The number of the last prompt sent, null before the first.
     sentSeq: prompts.at(-1)?.seq ?? null,
-    // The turns waiting on their side while another side answers their prompt:
-    // no longer the composer's to take back one by one.
-    startedTurns: startedTurns(sides),
+    // The turns no click takes back into the composer.
+    keptTurns: keptTurns(sides),
+    // The failure of a side the app can act on, one at a time: two sides
+    // that failed for the same reason show one dialog.
+    engineFailure: sides.map((side) => side?.engineFailure).find(Boolean) ?? null,
     notice,
     cleared,
     status,
@@ -134,14 +136,26 @@ function buildSnapshot() {
 
 const NO_TURNS = "";
 
-// The turn ids, as one string: compared by value, so the snapshot keeps its
-// identity while a side streams.
-function startedTurns(sides) {
+const inArena = (conversationId) => panels.some((panel) => panel.conversationId === conversationId);
+
+// A prompt that slipped into a side's answer to an earlier one is part of that
+// answer: it cannot leave every side any more, and Stop is its way out.
+const isMixedIn = (prompt) => [...prompt.slipped].some(inArena);
+
+// A turn waiting on its side while another side answers its prompt, and the
+// turn of a prompt mixed into another side's earlier answer. As one string of
+// turn ids: compared by value, so the snapshot keeps its identity while a side
+// streams.
+function keptTurns(sides) {
   const waiting = new Set(sides.flatMap((side) => side?.queue.map((item) => item.turnId) ?? []));
+  const live = new Set(sides.map((side) => side?.live?.turnId));
   const ids = prompts
     .filter((prompt) => prompt.started)
-    .flatMap((prompt) => [...prompt.turns.values()])
-    .filter((turnId) => waiting.has(turnId));
+    .flatMap((prompt) =>
+      [...prompt.turns.values()].filter(
+        (turnId) => waiting.has(turnId) || (isMixedIn(prompt) && live.has(turnId))
+      )
+    );
   return ids.length > 0 ? ids.join(" ") : NO_TURNS;
 }
 
@@ -176,11 +190,7 @@ async function openSide(panelId) {
   const model =
     models.find((each) => each.id === own && !hasMissingWeights(each)) ?? replacementModel(panelId);
   if (model && own !== null && model.id !== own) {
-    settingsOf.set(panelId, {
-      ...settingsOf.get(panelId),
-      temperature: undefined,
-      top_p: undefined,
-    });
+    forget(panelId, (field) => SAMPLING_FIELDS.includes(field));
   }
   const llmId = model?.id ?? null;
   const opening = {};
@@ -195,7 +205,7 @@ async function openSide(panelId) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        ...(settingsOf.get(panelId) ?? {}),
+        ...chosenOf.get(panelId),
         llm_id: llmId,
         ephemeral: true,
       }),
@@ -274,10 +284,12 @@ export function removePanel(panelId) {
     return;
   }
   panels = panels.filter((other) => other !== panel);
-  settingsOf.delete(panelId);
+  chosenOf.delete(panelId);
   if (panel.conversationId) {
     leaveConversation(panel.conversationId);
   }
+  // The prompts it had not answered are now the other sides' alone.
+  prompts.forEach(settlePrompt);
   publish();
 }
 
@@ -288,19 +300,44 @@ export function reopenPanel(panelId) {
   }
 }
 
-/** The settings a panel's conversation has now (its `useConversationSettings`). */
-export function rememberSettings(panelId, values) {
-  if (!findPanel(panelId)) {
+const forget = (panelId, isGone) =>
+  chosenOf.set(
+    panelId,
+    Object.fromEntries(
+      Object.entries(chosenOf.get(panelId) ?? {}).filter(([field]) => !isGone(field))
+    )
+  );
+
+/** The user set `field` (an API name of the conversation's creation) on a panel. */
+export function rememberSetting(panelId, field, value) {
+  if (findPanel(panelId)) {
+    chosenOf.set(panelId, { ...chosenOf.get(panelId), [field]: value });
+  }
+}
+
+/**
+ * The model a panel's conversation has now, with its `values`. A new model
+ * brings its own creativity and diversity and the values saved for it: what the
+ * user had set and it replaced is no longer theirs.
+ */
+export function rememberModel(panelId, { llm_id: llmId, ...values }) {
+  const panel = findPanel(panelId);
+  if (!panel || llmId === null || llmId === panel.llmId) {
     return;
   }
-  settingsOf.set(
-    panelId,
-    Object.fromEntries(SETTING_FIELDS.map((field) => [field, values[field] ?? undefined]))
-  );
-  if (values.llm_id !== null && values.llm_id !== findPanel(panelId).llmId) {
-    changePanel(panelId, { llmId: values.llm_id });
-    publish();
-  }
+  forgetReplaced(panelId, values);
+  forget(panelId, (field) => SAMPLING_FIELDS.includes(field));
+  changePanel(panelId, { llmId });
+  publish();
+}
+
+/**
+ * What the user set on a panel and its conversation does not hold (its save
+ * failed, another model's values replaced it) is not kept for the next one.
+ */
+export function forgetReplaced(panelId, values) {
+  const chosen = chosenOf.get(panelId) ?? {};
+  forget(panelId, (field) => Object.hasOwn(values, field) && values[field] !== chosen[field]);
 }
 
 const startOver = () => {
@@ -311,8 +348,8 @@ const startOver = () => {
 };
 
 /**
- * A new comparison: every side starts over on its model with its settings, and
- * the conversations of the previous one are deleted.
+ * A new comparison: every side starts over on its model with what the user set
+ * on it, and the conversations of the previous one are deleted.
  */
 export function newComparison() {
   const left = panels.map((panel) => panel.conversationId).filter(Boolean);
@@ -389,7 +426,9 @@ export function sendArena({ question = "", images = [], imagePaths = [], attachm
   const prompt = {
     seq: nextSeq,
     started: false,
+    slipped: new Set(),
     returned: false,
+    settled: false,
     content,
     turns: new Map(panels.map((panel) => [panel.conversationId, newTurnId()])),
     outcomes: new Map(),
@@ -405,55 +444,79 @@ export function sendArena({ question = "", images = [], imagePaths = [], attachm
 const promptOfTurn = (turnId) =>
   prompts.find((prompt) => [...prompt.turns.values()].includes(turnId));
 
-// A prompt no side has started leaves every side and comes back once.
-const returnPrompt = (prompt) =>
-  prompt.turns.forEach((turnId, conversationId) => returnQueuedItem(conversationId, turnId));
+const waitingPrompts = () => prompts.filter((prompt) => !prompt.started && !prompt.returned);
 
-const returnWaiting = () =>
-  prompts.filter((prompt) => !prompt.started && !prompt.returned).forEach(returnPrompt);
+// Restores what `contents` resolves to (composer items) in one piece, after
+// whatever was taken out before it.
+function giveBack(contents) {
+  handBacks = handBacks
+    .then(() => contents)
+    .then((items) => {
+      if (items.length > 0) {
+        queueRestore(ARENA_DRAFT_KEY, composerContentOf(items));
+      }
+    })
+    .catch((error) => log.error("The Arena's prompts could not be given back", error));
+}
+
+// Prompts no side has started leave every side and come back once, in the
+// order they were sent, after `lead` (what comes back with them). One that
+// slipped into an answer meanwhile on every side stays there.
+function returnPrompts(returning, lead = []) {
+  if (returning.length + lead.length === 0) {
+    return;
+  }
+  returning.forEach((prompt) => {
+    prompt.returned = true;
+  });
+  const decisions = returning.map((prompt) =>
+    Promise.all([...prompt.turns].map(([id, turnId]) => withdrawQueued(id, turnId)))
+  );
+  giveBack(
+    Promise.all(decisions).then((sides) => [
+      ...lead,
+      ...returning.filter((_, i) => sides[i].includes(true)).map((prompt) => prompt.content),
+    ])
+  );
+}
+
+// The edits waiting their turn, on every side: cancelled, their text comes back.
+const cancelEdits = () =>
+  panels.flatMap((panel) =>
+    panel.conversationId ? cancelQueuedRewrite(panel.conversationId) : []
+  );
 
 /** A queued prompt clicked: it leaves every side and comes back into the composer. */
 export function returnArenaPrompt(turnId) {
   const prompt = promptOfTurn(turnId);
-  if (prompt && !prompt.started) {
-    returnPrompt(prompt);
+  if (prompt && !prompt.started && !prompt.returned) {
+    returnPrompts([prompt]);
   }
 }
 
 /** Arrow Up in the empty composer: the last queued prompt. False when none waits. */
 export function returnLastArenaPrompt() {
-  const last = prompts.filter((prompt) => !prompt.started && !prompt.returned).at(-1);
-  if (!last) {
-    return false;
-  }
-  returnPrompt(last);
-  return true;
+  const last = waitingPrompts().slice(-1);
+  returnPrompts(last);
+  return last.length > 0;
 }
 
 /**
  * Stop: every side ends, keeping what it wrote (a card waiting is refused). A
  * prompt another side has started stays in the thread of the sides that had
- * not, with an interrupted answer to regenerate; the prompts no side had
- * started come back into the composer.
+ * not, with an interrupted answer to regenerate; the edits that waited and the
+ * prompts no side had started come back into the composer.
  */
 export function stopArena() {
   round = { of: null, answers: [] };
-  returnWaiting();
+  returnPrompts(waitingPrompts(), cancelEdits());
   panels.forEach((panel) => {
     const { conversationId } = panel;
     const side = sideOf(panel);
     if (!side) {
       return;
     }
-    side.queue.forEach((item) => {
-      if (!item.regenerate && !item.edit) {
-        stopWhenStarted(conversationId, item.turnId);
-      }
-    });
-    const edits = cancelQueuedRewrite(conversationId);
-    if (edits.length > 0) {
-      restoreToComposer(conversationId, edits);
-    }
+    side.queue.forEach((item) => stopWhenStarted(conversationId, item.turnId));
     if (side.live) {
       stop(conversationId);
     } else if (side.pendingApproval) {
@@ -465,11 +528,13 @@ export function stopArena() {
 /**
  * Takes back the prompt whose answer a side is writing (`turnId`): it leaves
  * every side, answered or not, and comes back into the composer followed by
- * the prompts sent after it. Resolves whether every side confirmed.
+ * the edits that waited and the prompts sent after it. Resolves whether every
+ * side confirmed. A prompt mixed into another side's earlier answer is not
+ * taken back (`keptTurns`).
  */
 export async function takeBackArena(turnId) {
   const prompt = promptOfTurn(turnId);
-  if (!prompt || prompt.returned) {
+  if (!prompt || prompt.returned || isMixedIn(prompt)) {
     return true;
   }
   const taken = prompts.filter((other) => other.seq >= prompt.seq && !other.returned);
@@ -478,30 +543,32 @@ export async function takeBackArena(turnId) {
   });
   prompts = prompts.filter((other) => !taken.includes(other));
   round = { of: null, answers: [] };
+  const [first, ...behind] = taken.map(({ content }) => content);
+  const contents = [first, ...cancelEdits(), ...behind];
   const results = await Promise.all(
-    [...prompt.turns].map(async ([conversationId, sideTurnId]) => {
-      const side = getTurnSnapshot(conversationId);
-      const waiting = side.queue.some((item) => item.turnId === sideTurnId);
-      discardQueued(conversationId);
-      if (waiting) {
-        return null;
-      }
-      return side.live?.turnId === sideTurnId
-        ? retract(conversationId, sideTurnId)
-        : takeBackLast(conversationId, { clientTurnId: sideTurnId });
-    })
+    [...prompt.turns]
+      .filter(([conversationId]) => inArena(conversationId))
+      .map(async ([conversationId, sideTurnId]) => {
+        const side = getTurnSnapshot(conversationId);
+        const waiting = side.queue.some((item) => item.turnId === sideTurnId);
+        discardQueued(conversationId);
+        if (waiting) {
+          return null;
+        }
+        return side.live?.turnId === sideTurnId
+          ? retract(conversationId, sideTurnId)
+          : takeBackLast(conversationId, { clientTurnId: sideTurnId });
+      })
   );
   // The backend deleted the pasted images' files with the exchange: the
   // composer saves them again from their bytes.
   const removed = results.some((result) => result?.removed);
   queueRestore(
     ARENA_DRAFT_KEY,
-    composerContentOf(
-      taken.map(({ content }) => (removed ? withoutPastedImageFiles(content) : content))
-    )
+    composerContentOf(removed ? contents.map(withoutPastedImageFiles) : contents)
   );
   publish();
-  return !results.some((result) => result?.failed);
+  return !results.some((result) => result?.failed || result?.refused);
 }
 
 // ---------------------------------------------------------------------------
@@ -509,8 +576,30 @@ export async function takeBackArena(turnId) {
 
 const isSeen = () => viewing && !(typeof document !== "undefined" && document.hidden);
 
-function onSideEnded({ id, outcome, content, ticket, lost }) {
-  if (!panels.some((panel) => panel.conversationId === id)) {
+// A prompt every side has ended on. As in a conversation, a failure stops the
+// queue, once it is every side's: the prompts behind come back, after the
+// prompt itself when no backend wrote its question.
+function settlePrompt(prompt) {
+  const outcomes = [...prompt.turns.keys()].filter(inArena).map((id) => prompt.outcomes.get(id));
+  if (prompt.settled || prompt.returned || outcomes.length === 0 || outcomes.includes(undefined)) {
+    return;
+  }
+  prompt.settled = true;
+  if (outcomes.includes("answered")) {
+    return;
+  }
+  const lost = outcomes.every((outcome) => outcome === "lost");
+  prompt.returned = lost;
+  returnPrompts(waitingPrompts(), lost ? [prompt.content] : []);
+}
+
+function onSideEnded({ id, outcome, content, ticket, lost, stopped = false }) {
+  if (!inArena(id)) {
+    return;
+  }
+  if (stopped) {
+    ticket?.outcomes.set(id, "lost");
+    prompts.forEach(settlePrompt);
     return;
   }
   if (outcome === "approval") {
@@ -525,16 +614,14 @@ function onSideEnded({ id, outcome, content, ticket, lost }) {
   }
   round.answers.push({ content, failed });
   ticket?.outcomes.set(id, lost ? "lost" : outcome);
-  // As in a conversation, a failure stops the queue, once every side of the
-  // prompt failed; one whose question no backend wrote comes back too.
-  const outcomes = ticket ? [...ticket.outcomes.values()] : [outcome];
-  const sides = ticket ? ticket.turns.size : 1;
-  if (outcomes.length === sides && !outcomes.includes("answered")) {
-    if (ticket && !ticket.returned && outcomes.every((each) => each === "lost")) {
-      ticket.returned = true;
-      queueRestore(ARENA_DRAFT_KEY, composerContentOf([ticket.content]));
-    }
-    returnWaiting();
+  // The prompts that slipped into this answer end with it.
+  prompts
+    .filter((prompt) => prompt.slipped.has(id) && !prompt.outcomes.has(id))
+    .forEach((prompt) => prompt.outcomes.set(id, outcome));
+  prompts.forEach(settlePrompt);
+  if (failed && !ticket) {
+    // A regenerated or edited answer, its panel's alone.
+    returnPrompts(waitingPrompts());
   }
   if (panels.some((panel) => isAnswering(sideOf(panel)))) {
     return;
@@ -587,6 +674,16 @@ if (typeof window !== "undefined") {
   }
 }
 
+/** The dialog of an engine failure was closed: for every side that failed so. */
+export function dismissEngineFailure() {
+  const { code } = snapshot.engineFailure ?? {};
+  panels.map(sideOf).forEach((side, i) => {
+    if (side?.engineFailure && side.engineFailure.code === code) {
+      clearEngineFailure(panels[i].conversationId);
+    }
+  });
+}
+
 /** The note that a restart cleared the comparison was read. */
 export function dismissCleared() {
   cleared = false;
@@ -635,7 +732,8 @@ export function resetArenaStore() {
   models = [];
   panels = [];
   nextPanelId = 0;
-  settingsOf.clear();
+  chosenOf.clear();
+  handBacks = Promise.resolve();
   startOver();
   viewing = false;
   cleared = false;

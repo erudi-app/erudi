@@ -14,7 +14,8 @@ import EngineFailureModal from "./modals/EngineFailureModal";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
 import useFollowBottom from "../shared/hooks/useFollowBottom";
 import {
-  rememberSettings,
+  rememberModel,
+  rememberSetting,
   reopenPanel,
   replacementModel,
   returnArenaPrompt,
@@ -126,10 +127,13 @@ function ArenaSide({ panel, model, models, running, keptTurns, sentSeq, removal 
   const [editingPrompt, setEditingPrompt] = useState(false);
   const [notice, setNotice] = useState(null);
 
-  // The side's settings are its conversation's: the store keeps a copy for the
-  // next comparison.
+  // What the user sets here is what the panel's next comparison starts from.
+  const set = (field, value) => {
+    rememberSetting(panel.id, field, value);
+    setField(field, value);
+  };
   useEffect(() => {
-    if (loaded) rememberSettings(panel.id, values);
+    if (loaded) rememberModel(panel.id, values);
   }, [loaded, panel.id, values]);
 
   // Its model is no longer installed (or its weights are gone): the side goes
@@ -162,10 +166,10 @@ function ArenaSide({ panel, model, models, running, keptTurns, sentSeq, removal 
     if (!confirmed) setNotice({ tone: "error", text: t("chat:message.takeBackFailed") });
   };
 
-  const savePrompt = (prompt) => setField("custom_prompt", prompt);
+  const savePrompt = (prompt) => set("custom_prompt", prompt);
   const changeSampling = ({ temperature, topP }) => {
-    if (temperature !== values.temperature) setField("temperature", temperature);
-    if (topP !== values.top_p) setField("top_p", topP);
+    if (temperature !== values.temperature) set("temperature", temperature);
+    if (topP !== values.top_p) set("top_p", topP);
   };
 
   return (

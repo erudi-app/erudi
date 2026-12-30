@@ -785,17 +785,6 @@ function returnQueueToComposer(record) {
   handBack(record, takeQueue(record));
 }
 
-// Whether a message handed back goes into the composer: one prompt sent to
-// several sides of the Arena shares a ticket, and comes back once.
-const claimReturn = (item) => {
-  if (!item.ticket) {
-    return true;
-  }
-  const first = !item.ticket.returned;
-  item.ticket.returned = true;
-  return first;
-};
-
 const sameStatusEntry = (a, b) =>
   a &&
   b &&
@@ -1025,6 +1014,7 @@ function injectQueued(record, live, items) {
     const queued = queueId ? record.queue.find((item) => item.queueId === queueId) : undefined;
     if (queued) {
       markStarted(queued);
+      queued.ticket?.slipped.add(record.id);
       queued.cancelled = true;
       record.queue = record.queue.filter((item) => item !== queued);
     }
@@ -1606,6 +1596,16 @@ function finalizeTurn(record, item, aborted) {
       titleDraft: record.titleDraft,
       ...(isChat ? {} : { ticket: item.ticket ?? null, lost }),
     });
+  } else if (!isChat && lost && !backendGate) {
+    // Stopped before its first event, then refused: a conversation gave the
+    // message back above; the Arena decides over all the sides.
+    announceEnd(record.scope, {
+      id: record.id,
+      outcome: "failed",
+      ticket: item.ticket ?? null,
+      lost,
+      stopped: true,
+    });
   }
 }
 
@@ -1756,9 +1756,9 @@ async function dispatch(record, item) {
  * queued and is mirrored to the backend before it can be sent.
  *
  * A prompt of the Arena goes to several sides: each send names its turn
- * (`turnId`) and carries the prompt's `ticket`, `{started, returned}`, shared
- * by its sides: `started` once one side answers it, `returned` once it came
- * back into the composer.
+ * (`turnId`) and carries the prompt's `ticket`, `{started, slipped}`, shared
+ * by its sides: `started` once one side answers it, `slipped` the ids of the
+ * sides where it slipped into the answer being written (`user_injected`).
  */
 export function send(
   id,
@@ -2475,7 +2475,7 @@ function handBack(record, items, lead = []) {
   const decisions = items.map((item) => decideOne(record, item));
   const contentsOf = (outcomes) => [
     ...lead,
-    ...items.filter((item, i) => comesBack(outcomes[i]) && claimReturn(item)).map(composerItemOf),
+    ...items.filter((item, i) => comesBack(outcomes[i])).map(composerItemOf),
   ];
   if (!record.handBacks && decisions.every((decision) => decision === "back")) {
     const back = contentsOf(decisions);
@@ -2533,6 +2533,23 @@ export function returnQueuedItem(id, turnId) {
   publish(record.id);
   handBack(record, [item]);
   return true;
+}
+
+/**
+ * One message leaves this conversation's queue, and the caller gives it back:
+ * a prompt of the Arena, queued on several sides, comes back once. Resolves
+ * whether it comes back (false once it slipped into an answer, or when
+ * `turnId` names no message queued here).
+ */
+export async function withdrawQueued(id, turnId) {
+  const record = records.get(String(id));
+  const item = record?.queue.find((queued) => queued.turnId === turnId);
+  if (!item) {
+    return false;
+  }
+  record.queue = record.queue.filter((queued) => queued !== item);
+  publish(record.id);
+  return comesBack(await decideOne(record, item));
 }
 
 /**

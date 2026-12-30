@@ -15,13 +15,15 @@ vi.mock("../../services/api/client", () => ({
 
 import {
   addPanel,
+  dismissEngineFailure,
   getArenaSnapshot,
   getArenaStatus,
   initArena,
   leaveArena,
   newComparison,
   onArenaEnded,
-  rememberSettings,
+  rememberModel,
+  rememberSetting,
   removePanel,
   reopenArenaAfterRestart,
   reopenPanel,
@@ -35,6 +37,7 @@ import {
 } from "./arenaStore";
 import {
   answerApproval,
+  edit,
   getSnapshot,
   getStatuses,
   holdForBackendRestart,
@@ -44,7 +47,12 @@ import {
   send,
 } from "./turnStore";
 import { getSlotHolder } from "./engineSlot";
-import { ARENA_DRAFT_KEY, resetComposerDrafts, takeRestores } from "../composerDrafts";
+import {
+  ARENA_DRAFT_KEY,
+  mergeRestoredText,
+  resetComposerDrafts,
+  takeRestores,
+} from "../composerDrafts";
 import { createConversationAttentionSource } from "../attention/conversationAttentionSource";
 import { makeConversationBackend } from "../../test/conversationBackend";
 
@@ -63,6 +71,8 @@ const settle = async () => {
 };
 const sides = () => getArenaSnapshot().panels.map((panel) => panel.conversationId);
 const restored = () => takeRestores(ARENA_DRAFT_KEY).map((content) => content.text);
+// What the composer ends up with (QuestionInput puts each restore on top).
+const composerText = () => restored().reduce((text, back) => mergeRestoredText(text, back), "");
 const lastTurn = () => backend.turns.at(-1);
 
 async function openArena(models = MODELS) {
@@ -146,14 +156,11 @@ describe("the sides", () => {
     expect(sides()[0]).toBeTruthy();
   });
 
-  it("starts a new comparison on the same models and settings, the old one deleted", async () => {
+  it("starts a new comparison on the same models, with what the user set and nothing else", async () => {
     const before = await openArena();
-    rememberSettings(getArenaSnapshot().panels[0].id, {
-      llm_id: 2,
-      temperature: 1.4,
-      top_p: 0.5,
-      custom_prompt: "Be brief.",
-    });
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    rememberSetting(first.id, "permission_mode", "never_ask");
     sendArena({ question: "q" });
     await settle();
     lastTurn().finish("one");
@@ -161,16 +168,40 @@ describe("the sides", () => {
     lastTurn().finish("two");
     await settle();
 
+    backend.calls.length = 0;
     newComparison();
     await settle();
 
     expect(before.some((id) => backend.conversations.has(id))).toBe(false);
-    expect(backend.conversations.get(sides()[0])).toMatchObject({
-      llm_id: 2,
-      settings: { temperature: 1.4, top_p: 0.5, custom_prompt: "Be brief." },
-      rows: [],
-    });
+    const created = backend.calls.filter((call) => call.method === "POST").map((call) => call.body);
+    expect(created).toEqual([
+      { llm_id: 1, ephemeral: true, temperature: 1.4, permission_mode: "never_ask" },
+      { llm_id: 2, ephemeral: true },
+    ]);
     expect(getArenaSnapshot().sentSeq).toBe(null);
+  });
+
+  it("forgets what another model's values replaced", async () => {
+    await openArena();
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    rememberSetting(first.id, "reasoning_effort", "high");
+    rememberSetting(first.id, "custom_prompt", "Be brief.");
+    // The new model has an effort saved for it, and no instructions.
+    rememberModel(first.id, {
+      llm_id: 2,
+      temperature: 1.4,
+      reasoning_effort: "low",
+      custom_prompt: "Be brief.",
+    });
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    expect(backend.calls.find((call) => call.method === "POST").body).toEqual({
+      llm_id: 2,
+      ephemeral: true,
+      custom_prompt: "Be brief.",
+    });
   });
 
   it("deletes every side when the window closes", async () => {
@@ -351,7 +382,7 @@ describe("Stop", () => {
     await settle();
     // The other side holds the running prompt, which no click takes back.
     const waitingTurn = getSnapshot(b).queue[0].turnId;
-    expect(getArenaSnapshot().startedTurns).toBe(waitingTurn);
+    expect(getArenaSnapshot().keptTurns).toBe(waitingTurn);
     returnArenaPrompt(waitingTurn);
     expect(getSnapshot(b).queue).toHaveLength(2);
 
@@ -367,6 +398,50 @@ describe("Stop", () => {
     expect(restored()).toEqual(["waiting"]);
     expect(getArenaSnapshot().running).toBe(false);
     expect(getArenaStatus()).toBe("idle");
+  });
+
+  it("gives a waiting edit and the prompts behind it back in one piece, in order", async () => {
+    const [a] = await openArena();
+    sendArena({ question: "one" });
+    await settle();
+    lastTurn().finish("A1");
+    await settle();
+    lastTurn().start();
+    await settle();
+    edit(a, {
+      editOfMessageId: backend.conversations.get(a).rows[0].id,
+      question: "my long edit",
+      baselineRowId: 99,
+    });
+    sendArena({ question: "two" });
+    sendArena({ question: "three" });
+    await settle();
+    stopArena();
+    await settle();
+    expect(getSnapshot(a).queue).toHaveLength(0);
+    expect(backend.turnsOf(a)).toHaveLength(1);
+    expect(composerText()).toBe("my long edit\n\ntwo\n\nthree");
+  });
+
+  it("gives back a prompt stopped before anything and then refused by every side", async () => {
+    const [a, b] = await openArena();
+    let answer;
+    const held = new Promise((resolve) => {
+      answer = resolve;
+    });
+    client.fetch = async (url, options) => {
+      if (!String(url).endsWith("/query")) return backend.fetch(url, options);
+      await held;
+      return { ok: false, status: 500, json: async () => ({}), text: async () => "" };
+    };
+    sendArena({ question: "lost" });
+    await settle();
+    stopArena();
+    answer();
+    await settle();
+    expect(getSnapshot(a).live).toBe(null);
+    expect(getSnapshot(b).queue).toHaveLength(0);
+    expect(composerText()).toBe("lost");
   });
 
   it("refuses a waiting card", async () => {
@@ -430,7 +505,172 @@ describe("prompts coming back into the composer", () => {
   });
 });
 
+describe("a take-back", () => {
+  it("keeps the text of an edit waiting on another side", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    await settle();
+    lastTurn().finish("A1");
+    await settle();
+    lastTurn().start();
+    await settle();
+    edit(a, {
+      editOfMessageId: backend.conversations.get(a).rows[0].id,
+      question: "my long edit",
+      baselineRowId: 99,
+    });
+    await settle();
+    await takeBackArena(getSnapshot(b).live.turnId);
+    await settle();
+    expect(composerText()).toBe("one\n\nmy long edit");
+  });
+
+  it("says so when a side refused it", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    await settle();
+    lastTurn().finish("A1");
+    await settle();
+    lastTurn().start();
+    await settle();
+    client.fetch = async (url, options) =>
+      String(url).includes(`/conversations/${a}/turns/`)
+        ? {
+            ok: false,
+            status: 409,
+            json: async () => ({ error: { detail: { reason: "summarized_zone" } } }),
+          }
+        : backend.fetch(url, options);
+    expect(await takeBackArena(getSnapshot(b).live.turnId)).toBe(false);
+  });
+
+  // The second prompt slips into A's answer at a tool step, stored under the
+  // name of its queue row, then B answers both.
+  const slipIntoTheFirstSide = async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    sendArena({ question: "two" });
+    sendArena({ question: "three" });
+    await settle();
+    const turn = lastTurn();
+    turn.start();
+    await settle();
+    const { queueId } = getSnapshot(a).queue[0];
+    const conversation = backend.conversations.get(a);
+    conversation.rows = [
+      ...conversation.rows,
+      { id: 900, sender: "user", content: "two", client_turn_id: queueId, trace: null },
+    ];
+    turn.event({
+      t: "user_injected",
+      items: [{ queue_id: queueId, user_message_id: 900, content: "two", notices: [] }],
+    });
+    await settle();
+    return { a, b, turn };
+  };
+
+  it("is not offered on a prompt mixed into another side's answer", async () => {
+    const { a, b, turn } = await slipIntoTheFirstSide();
+    turn.finish("A answers both");
+    await settle();
+    // The first prompt leaves with what slipped into its answer.
+    expect(getArenaSnapshot().keptTurns).not.toContain(getSnapshot(b).live.turnId);
+    lastTurn().finish("B1");
+    await settle();
+    const { turnId } = getSnapshot(b).live;
+    lastTurn().start();
+    await settle();
+    expect(getArenaSnapshot().keptTurns).toContain(turnId);
+    await takeBackArena(turnId);
+    await settle();
+    expect(restored()).toEqual([]);
+    expect(getSnapshot(b).live.turnId).toBe(turnId);
+    expect(backend.conversations.get(a).rows.map((row) => row.content)).toEqual([
+      "one",
+      "two",
+      "A answers both",
+    ]);
+  });
+
+  it("counts the answer a prompt slipped into as that side's answer to it", async () => {
+    const { turn } = await slipIntoTheFirstSide();
+    turn.refuse("[ERROR_MESSAGE_SYSTEM] boom");
+    await settle();
+    lastTurn().finish("B1");
+    await settle();
+    lastTurn().refuse("[ERROR_MESSAGE_SYSTEM] boom");
+    await settle();
+    // Both sides failed on "two": the prompt behind it comes back.
+    expect(composerText()).toBe("three");
+  });
+});
+
 describe("failures", () => {
+  it("counts the sides still there: a prompt the last of them lost comes back", async () => {
+    const [, b] = await openArena();
+    sendArena({ question: "one" });
+    sendArena({ question: "two" });
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+    backend.state.refuseTurns = new Set([b]);
+    lastTurn().finish("B1");
+    await settle();
+    expect(composerText()).toBe("");
+    removePanel(getArenaSnapshot().panels[0].id);
+    await settle();
+    expect(composerText()).toBe("two");
+  });
+
+  it("never touches the conversations' queues, the engine's failure included", async () => {
+    const [a, b] = await openArena();
+    const { id } = await backend.post("/conversations/", { llm_id: 1 });
+    sendArena({ question: "compare" });
+    await settle();
+    send(String(id), { question: "hello" });
+    const fail = (turn) => {
+      turn.start();
+      turn.event({
+        t: "error",
+        text: "[ERROR_MESSAGE_SYSTEM] x",
+        code: "CUDA_DRIVER_TOO_OLD",
+        raw: "r",
+      });
+      turn.done(turn.store("[ERROR_MESSAGE_SYSTEM] x"));
+    };
+    fail(lastTurn());
+    await settle();
+    expect(getSnapshot(String(id)).queue).toHaveLength(1);
+    fail(lastTurn());
+    await settle();
+    expect(lastTurn().conversationId).toBe(String(id));
+    // One dialog for the two sides, and closing it closes both.
+    expect(getArenaSnapshot().engineFailure.code).toBe("CUDA_DRIVER_TOO_OLD");
+    dismissEngineFailure();
+    expect(getArenaSnapshot().engineFailure).toBe(null);
+    expect([a, b].map((side) => getSnapshot(side).engineFailure)).toEqual([null, null]);
+  });
+
+  it("is not touched by a conversation's engine failure", async () => {
+    const [a, b] = await openArena();
+    const { id } = await backend.post("/conversations/", { llm_id: 1 });
+    send(String(id), { question: "hello" });
+    await settle();
+    sendArena({ question: "compare" });
+    lastTurn().start();
+    lastTurn().event({
+      t: "error",
+      text: "[ERROR_MESSAGE_SYSTEM] x",
+      code: "CUDA_DRIVER_TOO_OLD",
+      raw: "r",
+    });
+    lastTurn().done(null);
+    await settle();
+    expect(restored()).toEqual([]);
+    expect(lastTurn()).toMatchObject({ conversationId: a, body: { question: "compare" } });
+    expect(getSnapshot(b).queue).toHaveLength(1);
+  });
+
   it("goes on when one side fails, and stops the queue when they all do", async () => {
     const [a, b] = await openArena();
     sendArena({ question: "one" });
