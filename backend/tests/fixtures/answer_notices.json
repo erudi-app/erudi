@@ -59,8 +59,16 @@
     },
     {
       "kind": "attachments_not_kept",
-      "params": { "files": ["film.mov", "disk.img"] },
-      "english": "Too large to be kept with this conversation, or the disk is nearly full: film.mov and disk.img. Moving or deleting the original takes it away from this conversation."
+      "params": {
+        "files": [
+          { "name": "film.mov", "reason": "too_large" },
+          { "name": "b.pdf", "reason": "conversation_full" },
+          { "name": "c.pdf", "reason": "disk_full" },
+          { "name": "d.pdf", "reason": "no_access" },
+          { "name": "e.pdf", "reason": "not_saved" }
+        ]
+      },
+      "english": "Not kept with this conversation: film.mov (too large), b.pdf (this conversation already keeps as many files as it can), c.pdf (the disk is nearly full), d.pdf (it could not be read), and e.pdf (its copy could not be saved). Moving or deleting the original takes it away from this conversation."
     }
   ]
 }

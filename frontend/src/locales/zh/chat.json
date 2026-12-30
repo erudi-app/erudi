@@ -391,7 +391,7 @@
     "images_ignored": "此模型不支持图片：已忽略你的图片。",
     "attachments_unreadable": "部分附件无法读取：{{files}}。",
     "attachments_truncated": "附加内容已缩短，以适应此模型的上下文：{{files}}。",
-    "attachments_not_kept": "文件过大，无法随此对话保存，或磁盘空间几乎已满：{{files}}。移动或删除原文件后，此对话将无法再读取它。"
+    "attachments_not_kept": "未随此对话保存：{{files}}。移动或删除原文件后，此对话将无法再读取它。"
   },
   "noticeUnknown": "此消息的部分内容未能传给模型。",
   "noticeFile": "{{name}}（{{reason}}）",

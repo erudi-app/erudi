@@ -106,7 +106,12 @@
     "unsupported": "type de fichier non pris en charge",
     "failed": "l'application n'a pas pu en extraire le texte",
     "empty_folder": "aucun document pris en charge dans ce dossier",
-    "too_many": "seuls les {{limit}} premiers fichiers ont été joints"
+    "too_many": "seuls les {{limit}} premiers fichiers ont été joints",
+    "too_large": "trop volumineux",
+    "conversation_full": "cette conversation garde déjà autant de fichiers qu'elle le peut",
+    "disk_full": "le disque est presque plein",
+    "no_access": "il n'a pas pu être lu",
+    "not_saved": "sa copie n'a pas pu être enregistrée"
   },
   "relative": {
     "yesterday": "hier",

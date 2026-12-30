@@ -22,7 +22,7 @@ import { answerNoticesOf } from "./traceEvents";
 
 const CODE = /^[a-z][a-z0-9_]*$/;
 
-// One unreadable file: "scan.pdf (no extractable text...)", or the reason
+// One file and why it was not read, or not kept: "scan.pdf (no extractable text...)", or the reason
 // alone for an entry without a name (the file cap). Null for a reason this
 // interface does not know.
 function unreadableFile(file, lng) {
@@ -45,7 +45,7 @@ function filesValue(kind, params, lng) {
     return null;
   }
   const items =
-    kind === "attachments_unreadable"
+    kind === "attachments_unreadable" || kind === "attachments_not_kept"
       ? files.map((file) => unreadableFile(file, lng))
       : files.map((name) => (typeof name === "string" && name ? name : null));
   if (items.some((item) => item === null)) {

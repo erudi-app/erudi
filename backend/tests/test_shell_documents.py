@@ -17,6 +17,7 @@ import pytest
 from PIL import Image
 
 from src.domains.conversations import workdirs
+from src.ingestion import bounds
 from src.ingestion.extractors import pdf
 from src.shell import documents, folders
 from src.shell.documents import Documents
@@ -32,7 +33,7 @@ pytestmark = pytest.mark.unit
 class Shell:
     """A session on a conversation's work folder, or on ``chosen``."""
 
-    def __init__(self, home, *, chosen=None, vision=False):
+    def __init__(self, home, *, chosen=None, vision=False, one_image=False):
         self.workdir_id = str(uuid.uuid4())
         self.folder = workdirs.ensure_workdir(self.workdir_id, ephemeral=False)
         self.attachments = self.folder / "attachments"
@@ -42,7 +43,7 @@ class Shell:
             ensure_workdir=lambda: chosen or self.folder,
             allowed_root=home,
             chosen=ChosenSpace(folders.mount_point(chosen)) if chosen else None,
-            documents=Documents(self.attachments, vision=vision),
+            documents=Documents(self.attachments, vision=vision, one_image=one_image),
             hidden=frozenset() if chosen else frozenset({"attachments"}),
         )
 
@@ -127,7 +128,7 @@ async def test_doc_prints_the_lines_asked_for_and_says_how_to_go_on(shell):
     then = await s.run('doc "/erudi/attachments/my notes.txt" 2999-')
     assert then.stdout == "line 2999\nline 3000\n[lines 2999-3000 of 3000: the end]\n"
     one = await s.run("cd /erudi/attachments && doc 'my notes.txt' 7")
-    assert one.stdout.startswith("line 7\n[lines 7-7 of 3000.")
+    assert one.stdout.startswith("line 7\n[line 7 of 3000.")
     assert one.effects.safe == FILES_READ or not one.effects.measured.any
 
 
@@ -219,7 +220,7 @@ async def test_a_stop_ends_the_parser_too(shell, monkeypatch):
 
 async def test_what_unzips_to_too_much_is_not_opened(shell, monkeypatch):
     s = shell()
-    monkeypatch.setattr(documents, "MAX_UNZIPPED_BYTES", 1000)
+    monkeypatch.setattr(bounds, "MAX_UNZIPPED_BYTES", 1000)
     with zipfile.ZipFile(s.attachments / "bomb.xlsx", "w", zipfile.ZIP_DEFLATED) as made:
         made.writestr("xl/workbook.xml", b"0" * 100_000)
     read = await s.run("doc /erudi/attachments/bomb.xlsx")
@@ -270,6 +271,32 @@ async def test_look_is_bounded_and_refuses_what_is_no_image(shell):
     assert "not an image" in seen.stderr and seen.images == ()
     many = await s.run("cd /erudi/attachments; look 0.png 1.png 2.png 3.png 4.png")
     assert len(many.images) == documents.MAX_IMAGES and "at most" in many.stderr
+
+
+async def test_a_model_that_reads_one_image_is_shown_one_and_told_so(shell):
+    s = shell(vision=True, one_image=True)
+    _png(s.attachments / "a.png")
+    _png(s.attachments / "b.png", (60, 20))
+    seen = await s.run("cd /erudi/attachments; look a.png b.png")
+    assert len(seen.images) == 1
+    assert "a.png: shown to you" in seen.stdout and "b.png" not in seen.stdout
+    assert "one image at a time" in seen.stdout and "one image at a time" in seen.stderr
+    assert len((await s.run("look /erudi/attachments/b.png")).images) == 1
+
+
+@pytest.mark.parametrize("words", ["-p 7 n.txt", "7 n.txt", "n.txt --lines 7", "n.txt 7"])
+async def test_the_range_may_come_first(shell, words):
+    s = shell()
+    (s.attachments / "n.txt").write_text("\n".join(f"line {i}" for i in range(1, 11)))
+    read = await s.run(f"cd /erudi/attachments; doc {words}")
+    assert read.stdout.startswith("line 7\n[line 7 of 10.")
+
+
+async def test_one_line_is_said_in_the_singular(shell):
+    s = shell()
+    (s.attachments / "n.txt").write_text("only")
+    assert (await s.run("doc /erudi/attachments/n.txt")).stdout == "only\n[line 1 of 1: the end]\n"
+    assert "it has 1 line\n" in (await s.run("doc /erudi/attachments/n.txt 5")).stderr
 
 
 async def test_both_read_the_folder_the_user_chose(shell, tmp_path):

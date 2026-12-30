@@ -7,6 +7,10 @@ import base64
 import io
 import os
 import stat
+import subprocess
+import sys
+import threading
+import time
 import unicodedata
 import uuid
 from pathlib import Path
@@ -99,7 +103,9 @@ def test_a_copy_sent_again_is_used_as_it_is(workdir_id, tmp_path):
     "name, stored",
     [
         ("Rapport annuel.pdf", "Rapport annuel.pdf"),
-        ("l'avenant [v2].docx", "l'avenant [v2].docx"),
+        ("l'avenant [v2].docx", "l'avenant (v2).docx"),
+        ("a\u2028b\u2029c.txt", "a_b_c.txt"),
+        ("COM¹.txt", "_COM¹.txt"),
         (unicodedata.normalize("NFD", "été.pdf"), unicodedata.normalize("NFC", "été.pdf")),
         ('a"b$(rm)`c`.txt', "a_b_(rm)_c_.txt"),
         ("a\nb\u202ec.txt", "a_bc.txt"),
@@ -134,7 +140,7 @@ def test_past_a_bound_the_original_is_used_and_said(workdir_id, tmp_path, monkey
 
     assert kept[0] == big and kept[2] == last
     assert kept[1].parent == attachments.attachments_folder(workdir_id)
-    assert keeper.not_kept == ["big.txt", "last.txt"]
+    assert keeper.not_kept == [("big.txt", "too_large"), ("last.txt", "conversation_full")]
 
 
 def test_a_full_disk_leaves_the_question_its_file(workdir_id, tmp_path, monkeypatch):
@@ -142,7 +148,7 @@ def test_a_full_disk_leaves_the_question_its_file(workdir_id, tmp_path, monkeypa
     original = _file(tmp_path / "docs", "a.txt")
     keeper = _keeper(workdir_id)
     assert keeper.files([original]) == [original]
-    assert keeper.not_kept == ["a.txt"]
+    assert keeper.not_kept == [("a.txt", "disk_full")]
     assert _kept(workdir_id) == []
 
 
@@ -155,7 +161,7 @@ def test_a_write_that_fails_leaves_nothing_behind(workdir_id, tmp_path, monkeypa
     original = _file(tmp_path / "docs", "a.txt")
     keeper = _keeper(workdir_id)
     assert keeper.files([original]) == [original]
-    assert keeper.not_kept == ["a.txt"]
+    assert keeper.not_kept == [("a.txt", "disk_full")]
     assert _kept(workdir_id) == []
 
 
@@ -229,3 +235,110 @@ def test_a_locked_original_is_copied_and_its_copy_can_go(workdir_id, tmp_path):
     assert stat.S_IMODE(original.stat().st_mode) == 0o400
     assert tidy(workdir_id, []) == 1
     assert not copy.exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="a macOS file flag")
+def test_a_file_macos_compressed_keeps_its_content(workdir_id, tmp_path):
+    plain = _file(tmp_path / "docs", "plain.csv", "name,amount\n" + "alice,10\n" * 20_000)
+    original = tmp_path / "docs" / "compressed.csv"
+    subprocess.run(["ditto", "--hfsCompression", str(plain), str(original)], check=True)
+    assert original.stat().st_flags & stat.UF_COMPRESSED
+    (copy,) = _keeper(workdir_id).files([original])
+    assert copy.parent == attachments.attachments_folder(workdir_id)
+    assert copy.read_bytes() == plain.read_bytes()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="a macOS file flag")
+def test_the_lock_of_an_original_does_not_hold_its_copy(workdir_id, tmp_path):
+    original = _file(tmp_path / "docs", "a.txt")
+    os.chflags(original, stat.UF_IMMUTABLE)
+    try:
+        keeper = _keeper(workdir_id)
+        (copy,) = keeper.files([original])
+        assert not copy.stat().st_flags & stat.UF_IMMUTABLE
+        assert original.stat().st_flags & stat.UF_IMMUTABLE
+        keeper.release()
+        assert tidy(workdir_id, []) == 1
+    finally:
+        os.chflags(original, 0)
+
+
+@pytest.mark.parametrize("wrong", [b"", b"X" * 300_000, b"a" * 299_999 + b"X"])
+def test_a_clone_that_is_not_the_original_is_replaced_by_its_bytes(
+    workdir_id, tmp_path, monkeypatch, wrong
+):
+    original = _file(tmp_path / "docs", "a.txt", "a" * 300_000)
+    monkeypatch.setattr(
+        attachments.cow, "clonefile", lambda _source, target: Path(target).write_bytes(wrong)
+    )
+    (copy,) = _keeper(workdir_id).files([original])
+    assert copy.read_bytes() == b"a" * 300_000
+
+
+def test_a_slow_copy_holds_no_other_conversation(workdir_id, tmp_path, monkeypatch):
+    copying, go = threading.Event(), threading.Event()
+    real = attachments._copy_file
+
+    def slow(source, target):
+        if source.name == "slow.txt":
+            copying.set()
+            go.wait(10)
+        real(source, target)
+
+    monkeypatch.setattr(attachments, "_copy_file", slow)
+    docs = tmp_path / "docs"
+    keeper = _keeper(workdir_id)
+    kept: list = []
+    sending = threading.Thread(target=lambda: kept.extend(keeper.files([_file(docs, "slow.txt")])))
+    sending.start()
+    try:
+        assert copying.wait(5)
+        began = time.monotonic()
+        other = _keeper(str(uuid.uuid4()))
+        assert other.files([_file(docs, "b.txt")])[0].is_file()
+        other.release()
+        # Nor does a turn that starts take the draft being written.
+        assert tidy(workdir_id, []) == 0
+        assert time.monotonic() - began < 2
+    finally:
+        go.set()
+        sending.join(10)
+    assert kept[0].read_text() == "hello"
+
+
+def test_a_release_takes_no_lock(workdir_id, tmp_path):
+    keeper = _keeper(workdir_id)
+    keeper.files([_file(tmp_path / "docs", "a.txt")])
+    with attachments._lock:
+        keeper.release()  # on the event loop: it must never wait
+    assert tidy(workdir_id, []) == 1
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="POSIX modes")
+def test_a_file_that_cannot_be_read_says_so(workdir_id, tmp_path, monkeypatch):
+    monkeypatch.setattr(attachments.cow, "clonefile", None)
+    original = _file(tmp_path / "docs", "a.txt")
+    original.chmod(0)
+    keeper = _keeper(workdir_id)
+    assert keeper.files([original]) == [original]
+    assert keeper.not_kept == [("a.txt", "no_access")]
+
+
+def test_a_folder_that_cannot_be_written_says_so(workdir_id, tmp_path, monkeypatch):
+    def fails(_source, _target):
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(attachments, "_copy_file", fails)
+    keeper = _keeper(workdir_id)
+    keeper.files([_file(tmp_path / "docs", "a.txt")])
+    assert keeper.not_kept == [("a.txt", "not_saved")]
+
+
+def test_an_image_is_on_the_disk_before_its_name(workdir_id, monkeypatch):
+    synced: list = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(os.fstat(fd).st_mode), real(fd))[1])
+    _keeper(workdir_id).images([_url(_png())], ["/gone/pasted-images/paste-1.png"])
+    assert stat.S_ISREG(synced[0])
+    if os.name != "nt":
+        assert stat.S_ISDIR(synced[-1])

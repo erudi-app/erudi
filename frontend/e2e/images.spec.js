@@ -230,7 +230,7 @@ test.describe("what is attached to a conversation", () => {
     );
     await send(api, e2e, id, "And now? [MOCK:tokens=2]", null, 10);
     const summary = lastRequest(controlDir).find((m) => m.role === "user").content;
-    expect(summary).toContain("still there to read in /erudi/attachments");
+    expect(summary).toContain("attached to this conversation, kept with it:");
     expect(summary).toContain('- "photo.png"\n- "report.txt"');
   });
 });

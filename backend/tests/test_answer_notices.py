@@ -68,7 +68,7 @@ def test_the_shared_lines_cover_every_kind_and_reason():
     reasons = {
         file["reason"]
         for case in cases
-        if case["kind"] == "attachments_unreadable"
+        if case["kind"] in ("attachments_unreadable", "attachments_not_kept")
         for file in case["params"]["files"]
     }
     assert reasons == set(REASON_TEXT)

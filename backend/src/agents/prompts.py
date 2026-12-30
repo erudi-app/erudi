@@ -476,7 +476,7 @@ def answer_language_line(question: str) -> str:
 
 
 # What follows a summary when files are attached to the conversation (#890).
-ATTACHMENTS_LISTING_OPENING = "\n\n[Files and images the user attached to this conversation, "
+ATTACHMENTS_LISTING_OPENING = "\n\n[Files and images the user attached to this conversation"
 ATTACHMENTS_SHOWN = 20
 ATTACHMENTS_LISTING_CHARS = 800
 
@@ -484,7 +484,9 @@ ATTACHMENTS_LISTING_CHARS = 800
 def attachments_listing(names: list) -> str:
     """The attached files named to the model, in the order given, each quoted
     on a line of its own; ``""`` without any. Bounded, the same bytes for the
-    same names."""
+    same names. It says neither where they are nor how to read them: it stays
+    in the thread for models that may have no shell, whose description says
+    both to the ones that have it (``src.shell.tool``)."""
     if not names:
         return ""
     lines: list = []
@@ -494,9 +496,6 @@ def attachments_listing(names: list) -> str:
             break
         lines.append(line)
     if len(names) > len(lines):
-        lines.append(f"and {len(names) - len(lines)} more: ls /erudi/attachments")
+        lines.append(f"and {len(names) - len(lines)} more")
     shown = "\n".join(lines)
-    return (
-        f"{ATTACHMENTS_LISTING_OPENING}still there to read in /erudi/attachments with the bash "
-        f"tool:\n{shown}]"
-    )
+    return f"{ATTACHMENTS_LISTING_OPENING}, kept with it:\n{shown}]"

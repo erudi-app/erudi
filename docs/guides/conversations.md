@@ -283,7 +283,8 @@ message can still not fit; the turn is then refused with the "this message alone
 
 On a turn that carries the [shell](shell.md), a block cut short also says how long the file is and
 the command that reads on, from the page (a PDF) or the line where it stopped, and the block of a
-type the reader does not know says where the file is, for `cat`:
+type the reader does not know says where the file is, for `cat` (the first five files, then one
+line for the others):
 
 ```
 [truncated: file too large to include fully]
@@ -298,25 +299,31 @@ Every document and image a message carries is copied into
 the message is sent, slipped into an answer, edited, or regenerated if it had no copy yet. The
 message names its copy: the markers and the record below hold the copy's path, so a file you move,
 change or delete afterwards takes nothing away from the conversation, on the screen, for a
-regenerate or for the agent. A queued message is copied when it is sent.
+regenerate or for the agent. A queued message is copied when it is sent; one put back in the conversation
+after a restart, without an answer, names the originals until it is regenerated.
 
 - **How.** A clone on APFS, else a copy; never a hard link, which would follow your later edits. It
-  is read-only. An image is written from the bytes the model is sent.
+  is read-only. A clone whose size, beginning or end is not the original's is thrown away and the
+  bytes are copied. An image is written from the bytes the model is sent.
 - **Pasted images** are one file: once the message is written, the one in `pasted-images/` goes,
-  unless another message or a queued one still names it.
+  unless another message or a queued one still names it, and only when the copy is on the disk for good (`fsync`).
 - **Bounds.** 200 MB a file, 1 GB a conversation, and 1 GB must stay free on the disk. Past one of them,
   or when the disk refuses, the question goes on from the original, whose path the message then
-  keeps, and the notice `attachments_not_kept` says it.
+  keeps, and the notice `attachments_not_kept` says why.
 - **Names.** The original's, composed (NFC), without control characters nor the ones Windows or a
-  quoted word of the shell mind (replaced by `_`), 100 characters at most. The same file sent again is the
+  quoted word of the shell mind (replaced by `_`) nor square brackets (by round ones), 100 characters at most. The same file sent again is the
   copy already there; another content under the same name gets a number (`report-2.pdf`).
-- **When it goes.** With the conversation. And when a turn starts, a copy no message or queued
-  message names any more is deleted before the agent runs: the one of a message taken back or edited out. Not
-  at the take-back itself, since the composer gets the message with its copies and may send it again.
+- **When it goes.** With the conversation. And when you **send a message from the message box**: a copy no
+  message or queued message names any more (its message was taken back, or edited without it) is
+  deleted before the agent runs. No other turn deletes any, neither a regenerate, an edit, a queued
+  message that leaves by itself nor an answer resumed after a card: the message box may hold the
+  message taken back, and the copy may be all that is left of the file.
 
 When a summary absorbs the messages that carried them, the names of the conversation's attachments (20 at most,
-then their count) are written after it, in the thread's summary message, with their folder: the
-model knows they are still there. They are not part of the summary the interface shows, and the next
+then their count) are written after it, in the thread's summary message: only those a message still
+names, never those of one taken back. The line says no more, since a model without the shell may
+read it; where the files are and how to read them is in the shell's own description, on the turns
+that have it. They are not part of the summary the interface shows, and the next
 summary does not read them: it gets the ones of its own time.
 
 A file that cannot be read never fails the turn: its block says so in the model's view, and the
@@ -331,9 +338,9 @@ Each notice (`src/agents/answer_notices.py`) is one `answer` event carrying
 | Kind | `params` | Notice |
 |------|----------|--------|
 | `images_ignored` | — | The turn carries images and the model is not positively vision-capable |
-| `attachments_unreadable` | `files`: `[{"name", "reason"}]`, `reason` a key of `attachment_utils.REASON_TEXT`: `missing`, `unsupported`, `pending_vision`, `empty`, `unreadable`, `failed`, `empty_folder`, `too_many` (no `name`, with `limit`, the file cap); optional `more` | Files the reader could not turn into text |
+| `attachments_unreadable` | `files`: `[{"name", "reason"}]`, `reason` a key of `attachment_utils.REASON_TEXT`: `missing`, `unsupported`, `pending_vision`, `empty`, `unreadable`, `failed`, `empty_folder`, `too_large` (see [the reader's bounds](knowledge_base.md#supported-formats)), `too_many` (no `name`, with `limit`, the file cap); optional `more` | Files the reader could not turn into text |
 | `attachments_truncated` | `files`: the names; optional `more` | Files shortened to fit the budget |
-| `attachments_not_kept` | `files`: the names; optional `more` | Files and images the conversation keeps no copy of |
+| `attachments_not_kept` | `files`: `[{"name", "reason"}]`, `reason` one of `too_large`, `conversation_full`, `disk_full`, `no_access`, `not_saved`; optional `more` | Files and images the conversation keeps no copy of |
 
 `files` names at most the first 20 files (`NOTICE_FILES_SHOWN`); `more` counts the others, said
 "and 3 more". The model never sees a notice: it is added to the answer the database stores, not to
