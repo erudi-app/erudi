@@ -248,13 +248,12 @@ A verdict says what was observed; the engine does not decide whether a failing v
 
 ## Model-written text
 
-Three kinds of `answer` event carry words the app wrote, not the model, and the checks that judge the model's answer (R1, R3, R4, R5, R6, R7, O2, O5b, O8, C3, V2, V3, V4, B4) leave them out:
+Two kinds of `answer` event carry words the app wrote, not the model, and the checks that judge the model's answer (R1, R3, R4, R5, R6, R7, O2, O5b, O8, C3, V2, V3, V4, B4) leave them out:
 
 - a **curated line**, an `answer` event carrying `curated_error` (the empty-answer kinds of `src/agents/curated_turns.py`: the model stopped during its reasoning, or ended its turn without text);
-- a **notice**, an `answer` event carrying `notice` (`src/agents/answer_notices.py`: images ignored, attachments unreadable or shortened);
-- the **tool-result fallback** (#90): when the model ends its turn without text after a tool ran, the runner streams the last tool result as the answer, whole, or for a guarded knowledge-base-then-web result as its excerpts and snippets without the frame. The engine recognises it as the one non-blank answer event after the last non-blank tool result whose paragraphs all come from that result. A model answer that is nothing but one paragraph copied verbatim from the result reads as the fallback too.
+- a **notice**, an `answer` event carrying `notice` (`src/agents/answer_notices.py`: images ignored, attachments unreadable or shortened).
 
-When the model wrote nothing, R1 fails and names what the app wrote instead. R3 to R7 and O2 are then `not_measured` for that sample: they judge properties of a text that does not exist, and the defect is counted by R1, which is a Σ check. (A Σ verdict that measured no sample at all still fails, as every Σ verdict does.) Passing O2 on the fallback would credit the model with a fact the tool returned; failing it would count the same defect a second time against a capacity.
+When the model wrote nothing, R1 fails and names what the app wrote instead. R3 to R7 and O2 are then `not_measured` for that sample: they judge properties of a text that does not exist, and the defect is counted by R1, which is a Σ check. (A Σ verdict that measured no sample at all still fails, as every Σ verdict does.) Failing O2 there would count the same defect a second time against a capacity.
 
 The checks that guard what the user sees (R2, R8, S3, S7) read every answer event.
 

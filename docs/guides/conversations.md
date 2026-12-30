@@ -530,7 +530,7 @@ which opens again when the answer is left empty. A step that ends without a tool
 and is never retracted. The conversation stores the answer without the retracted text and the text
 as a `thinking` event of the trace, at its place, so a reload shows what the live turn ended with;
 an Arena panel drops it from its answer. Retracted text never counts as the model's answer: a turn
-whose last step writes nothing after a tool ran still answers with the tool's result (#90).
+whose last step writes nothing after a tool ran is asked for its answer again (#90, below).
 
 ### A model that cannot stop calling tools
 
@@ -541,7 +541,7 @@ the request so the server stops generating, on a call already made in the comple
 arguments whatever the case and spacing), on a sixth call, or on arguments past 4,000 characters
 (20,000 for the shell's `bash`, whose command holds the file it writes: `TOOL_ARGUMENT_CHARS`). The
 complete calls received before the cut run, and the turn goes on with their results. With none to run,
-the turn ends on the last tool result, else on the `loop_limit` line. mlx_vlm.server reports its calls
+the turn ends on the `loop_limit` line. mlx_vlm.server reports its calls
 once the generation is over: the excess ones are dropped and nothing is cut.
 
 A call is handed on once its arguments are complete JSON, so the bound never runs a call it cut
@@ -638,8 +638,14 @@ model on the next turn:
 The model reads that English line back; the interface shows it in its own language (kinds
 `empty_answer_length` and `empty_answer_stop`, see [Curated turns](#curated-turns)).
 
-On agentic turns a successful tool result takes precedence: it is delivered as the answer instead of
-either line.
+When a tool ran, the model is asked for its answer once more first (#90): some models end their turn
+empty after a tool result, or write the answer inside their reasoning. The same request goes again
+without reasoning (`_AnswerAfterToolsMiddleware`, `backend/src/agents/middleware.py`), so its prompt
+is still in the server's cache; the empty message leaves no trace in the thread. The model may
+answer, or call a tool and go on. It is asked once per run of the turn: a second empty answer ends
+the turn on `empty_answer_after_tools`:
+`The model used its tools, then finished its turn without writing an answer. What the tools did is kept. Send a follow-up asking what it did or found.`
+What a tool returned is in the steps of the answer and is never shown as the answer itself.
 
 ### When the prompt no longer fits the context window
 
@@ -728,10 +734,11 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `summary_failed` | `prompt_tokens`, `context_tokens` | The summary that would make room failed or was rejected, and the request does not fit; suggests a new conversation or Compact in the conversation's settings |
 | `prefill_timeout` | `minutes` | No first token within the budget |
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
-| `loop_limit` | — | The tool-loop limit, or a tool call whose arguments never end, with no tool result to fall back to |
+| `loop_limit` | — | The tool-loop limit, or a tool call whose arguments never end, with no answer written |
 | `metal_out_of_memory` | — | The MLX child's GPU ran out of memory (Metal); keeps its Details |
 | `empty_answer_length` | — | Cut during reasoning, no answer written (a normal answer, not red) |
 | `empty_answer_stop` | — | The turn closed without an answer (a normal answer, not red) |
+| `empty_answer_after_tools` | — | Tools ran, and the model wrote no answer, asked twice (a normal answer, not red) |
 
 The English line is what the database stores as the message content and what an older interface
 shows. The model reads back an English line too: the empty-answer line itself, and, for a red

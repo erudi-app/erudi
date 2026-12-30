@@ -49,6 +49,7 @@ describe("curatedTurnText", () => {
       metal_out_of_memory: {},
       empty_answer_length: {},
       empty_answer_stop: {},
+      empty_answer_after_tools: {},
     };
     for (const [kind, params] of Object.entries(kinds)) {
       const text = curatedTurnText({ t: "curated_error", kind, params });

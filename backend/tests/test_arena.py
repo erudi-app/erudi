@@ -286,14 +286,14 @@ class TestArenaService:
         # param_size=7 → medium tier → its KB token budget reaches retrieval.
         assert mock_kb.call_args.kwargs["token_budget"] == 1000
 
-    async def test_query_llm_stream_empty_final_falls_back_to_tool_result(
+    async def test_query_llm_stream_empty_final_is_asked_for_again(
         self, test_db_session, mock_llm_with_kb, monkeypatch
     ):
         """#90/#84: the arena shares the conversation ``AgentRunner``, so the
-        empty-final fallback applies here too. A tool-capable model calls
-        search_knowledge_base, the tool returns grounded text, then the model
-        emits an EMPTY final answer — the last tool result must be streamed to
-        the user instead of nothing."""
+        second request after an empty final answer applies here too. A
+        tool-capable model calls search_knowledge_base, the tool returns
+        grounded text, then the model emits an EMPTY final answer: it is
+        asked again, and the excerpts are never the answer."""
         llm, _kb = mock_llm_with_kb
         llm.supports_tools = True
         test_db_session.commit()
@@ -305,7 +305,7 @@ class TestArenaService:
             content="",
             tool_calls=[{"name": "search_knowledge_base", "args": {"query": "x"}, "id": "k1"}],
         )
-        msgs = iter([tool_call, AIMessage(content="")])
+        msgs = iter([tool_call, AIMessage(content=""), AIMessage(content="From the notes.")])
         monkeypatch.setattr(
             agent_runner, "build_chat_model", lambda llm, **kw: ToolableFakeChatModel(messages=msgs)
         )
@@ -317,7 +317,7 @@ class TestArenaService:
             result = [t async for t in service.query_llm_stream(llm.id, payload)]
 
         streamed = _arena_text(result)
-        assert "Relevant KB context" in streamed
+        assert streamed == "From the notes."
         assert ERROR_SENTINEL not in streamed
 
     async def test_query_llm_stream_forwards_the_retraction_of_narration(

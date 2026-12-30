@@ -231,7 +231,7 @@ to the Arena's models (a refused web search turns the panel's search off).
   (`[Waiting for the user's approval.]`, never shown; a paragraph of its own after the notices
   that opened the answer) with the card in its trace. The card's rows name that row and the
   turn's question, which the resumed turn answers. Nothing
-  closes the turn in the thread: no fallback answer, no empty-answer line.
+  closes the turn in the thread: no second request for an answer, no empty-answer line.
 - **The answer** (`POST /erudi/conversations/{id}/approvals/{approval_id}`) checks that
   the card still waits (a 409 `approval_not_pending` otherwise, nothing changed), then
   streams the resumed turn like a turn (`turn` with `resumed: true`, `approval_decision`,
@@ -258,7 +258,7 @@ to the Arena's models (a refused web search turns the panel's search off).
   recursion limit is computed from the agent each turn builds (one superstep per node a
   step crosses), and since each resume starts that budget again, the permission step also
   counts the open turn's steps from the thread and ends the turn past the budget, like the
-  recursion limit (the last tool result, or the loop-limit line).
+  recursion limit (the loop-limit line).
 
 Routes: `GET`/`PUT /erudi/permissions/` (the global mode and rules), `GET`/`PUT
 /erudi/conversations/{id}/permissions` (a conversation's own mode and rules; a change of the

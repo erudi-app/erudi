@@ -98,9 +98,10 @@ async def test_arena_mode_runs_without_checkpointer(monkeypatch):
     assert _answers(out) == "duel answer"
 
 
-async def test_recursion_limit_loop_falls_back_to_last_tool_result(monkeypatch):
+async def test_recursion_limit_loop_ends_on_the_loop_line(monkeypatch):
     """#277: a model that loops forever on the same tool call is bounded by the
-    recursion limit and degrades to the last tool result instead of hanging."""
+    recursion limit and ends on the curated line instead of hanging: the
+    tool's result is never the answer."""
     import itertools
 
     from langchain_core.tools import tool
@@ -131,13 +132,14 @@ async def test_recursion_limit_loop_falls_back_to_last_tool_result(monkeypatch):
     ]
     joined = _answers(out)
     # It terminated (no 16-minute hang, no unhandled GraphRecursionError) and
-    # delivered what was gathered rather than the generic streaming error.
-    assert "stuck result" in joined
+    # says why rather than the generic streaming error.
+    assert joined == curated_text("loop_limit")
+    assert any(e["t"] == "tool_result" and e["text"] == "stuck result" for e in out)
     assert runner_module.ERROR_MESSAGE not in joined
 
 
 async def test_recursion_limit_loop_no_result_yields_loop_message(monkeypatch, caplog):
-    """#277: loop with nothing usable to fall back to -> curated loop-limit turn."""
+    """#277: a loop on a tool that returns nothing -> curated loop-limit turn."""
     import itertools
 
     from langchain_core.tools import tool
@@ -520,8 +522,7 @@ async def test_no_kb_block_leaves_messages_untouched(monkeypatch):
 
 async def test_non_empty_final_with_tool_does_not_append_tool_result(monkeypatch):
     """#90 guard: when the model DOES produce a real final answer after a tool
-    call, the fallback must not fire — the raw tool result is never appended to
-    a valid answer."""
+    call, the raw tool result is never appended to it."""
     tool_call_msg = AIMessage(
         content="",
         tool_calls=[{"name": "calculator", "args": {"expression": "2 + 2"}, "id": "c1"}],
@@ -545,8 +546,6 @@ async def test_non_empty_final_with_tool_does_not_append_tool_result(monkeypatch
     )
 
     assert out == "The answer is four."
-    # calculator("2 + 2") == "4"; if the fallback wrongly fired it would be
-    # appended here. Its absence proves the fallback stayed dormant.
     assert "4" not in out
 
 
@@ -932,11 +931,9 @@ async def test_events_tool_call_then_result_then_answer(monkeypatch):
     assert tool_messages and tool_messages[-1].text == "5763"
 
 
-async def test_events_empty_final_fallback_arrives_as_answer(monkeypatch):
-    """#90: the empty-final fallback (last tool result) is emitted as an
-    ``answer`` event -- not a raw string, never an error."""
-    tool_call_msg = AIMessage(
-        content="",
+def _calculator_call(content=""):
+    return AIMessage(
+        content=content,
         tool_calls=[
             {
                 "name": "calculator",
@@ -945,23 +942,137 @@ async def test_events_empty_final_fallback_arrives_as_answer(monkeypatch):
             }
         ],
     )
-    fake = _RecordingModel(messages=iter([tool_call_msg, AIMessage(content="")]))
-    _patch_model(monkeypatch, fake)
-    runner = AgentRunner(checkpointer=InMemorySaver())
 
-    events = await _events(
-        runner,
+
+class _BoundKwargsModel(ToolableFakeChatModel):
+    """Notes what each request binds beside its tools, and what it sends."""
+
+    bound: ClassVar[list] = []
+    sent: ClassVar[list] = []
+
+    def bind_tools(self, tools, **kwargs):
+        type(self).bound.append(([t.name for t in tools], kwargs))
+        return self
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        type(self).sent.append([(m.type, m.text) for m in messages])
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+async def _after_a_tool(monkeypatch, *messages, checkpointer=None, thread_id="again"):
+    _BoundKwargsModel.bound, _BoundKwargsModel.sent = [], []
+    _patch_model(monkeypatch, _BoundKwargsModel(messages=iter(list(messages))))
+    return await _events(
+        AgentRunner(checkpointer=checkpointer),
         llm=_Llm(),
         user_message="1240 + 1378 + 1456 ?",
         system_prompt="s",
         params=_PARAMS,
-        thread_id="e5",
+        thread_id=thread_id if checkpointer else None,
         tools=[calculator],
     )
 
-    assert _answers(events).strip() == "4074"
+
+@pytest.mark.parametrize("stateful", [True, False], ids=["conversation", "arena"])
+@pytest.mark.parametrize(
+    "empty, thought",
+    [("", ""), ("\n ", ""), ("<think>The total is 4074.", "The total is 4074.")],
+)
+async def test_an_empty_answer_after_a_tool_is_asked_for_again_without_reasoning(
+    monkeypatch, stateful, empty, thought
+):
+    """#90: a model that called its tool and then wrote nothing (or wrote its
+    answer in its reasoning) is asked once more, the same request without
+    reasoning. A tool's result is never its answer."""
+    checkpointer = InMemorySaver() if stateful else None
+    events = await _after_a_tool(
+        monkeypatch,
+        _calculator_call(),
+        AIMessage(content=empty),
+        AIMessage(content="It is 4074 kg."),
+        checkpointer=checkpointer,
+    )
+
+    assert _answers(events).strip() == "It is 4074 kg."
+    assert _thinking(events) == thought
+    # The same request (its prompt stays cached), told not to reason.
+    assert [names for names, _ in _BoundKwargsModel.bound] == [["calculator"]] * 3
+    assert [kw.get("reasoning_effort") for _, kw in _BoundKwargsModel.bound] == [None, None, "none"]
+    assert _BoundKwargsModel.sent[2] == _BoundKwargsModel.sent[1]
+    if stateful:
+        state = await checkpointer.aget({"configurable": {"thread_id": "again"}})
+        messages = state["channel_values"]["messages"]
+        assert [m.type for m in messages] == ["human", "ai", "tool", "ai"]
+        assert messages[-1].text == "It is 4074 kg."
+
+
+async def test_the_answer_is_asked_for_again_once_and_then_the_turn_says_so(monkeypatch):
+    checkpointer = InMemorySaver()
+    events = await _after_a_tool(
+        monkeypatch,
+        _calculator_call(),
+        AIMessage(content=""),
+        AIMessage(content=""),
+        AIMessage(content="never asked for"),
+        checkpointer=checkpointer,
+    )
+
+    answers = [e for e in events if e["t"] == "answer" and e["text"]]
+    assert [a["curated_error"]["kind"] for a in answers] == ["empty_answer_after_tools"]
+    assert ERROR_SENTINEL not in _answers(events) and "4074" not in _answers(events)
     assert any(e["t"] == "tool_result" and e["text"] == "4074" for e in events)
-    assert all(ERROR_SENTINEL not in e.get("text", "") for e in events)
+    state = await checkpointer.aget({"configurable": {"thread_id": "again"}})
+    # The next question reads the line, never an empty answer.
+    assert state["channel_values"]["messages"][-1].text == curated_text("empty_answer_after_tools")
+
+
+async def test_asked_again_the_model_may_call_a_tool_and_go_on(monkeypatch):
+    events = await _after_a_tool(
+        monkeypatch,
+        _calculator_call(),
+        AIMessage(content=""),
+        _calculator_call("Let me check."),
+        AIMessage(content=""),
+        checkpointer=InMemorySaver(),
+    )
+    kinds = [e["t"] for e in events if e["t"] in ("tool_call", "tool_result")]
+    assert kinds == ["tool_call", "tool_result"] * 2
+    # Bounded to one for the turn: the second empty answer ends it.
+    (last,) = [e for e in events if e["t"] == "answer" and "curated_error" in e]
+    assert last["curated_error"]["kind"] == "empty_answer_after_tools"
+
+
+async def test_an_empty_answer_without_a_tool_is_not_asked_for_again(monkeypatch):
+    events = await _after_a_tool(
+        monkeypatch, AIMessage(content=""), AIMessage(content="never asked for")
+    )
+    (answer,) = [e for e in events if e["t"] == "answer" and e["text"]]
+    assert answer["curated_error"]["kind"] == "empty_answer_stop"
+    # A tool of an earlier turn, answered since, is not this turn's.
+    checkpointer = InMemorySaver()
+    await _after_a_tool(
+        monkeypatch,
+        _calculator_call(),
+        AIMessage(content="4074."),
+        checkpointer=checkpointer,
+    )
+    events = await _after_a_tool(
+        monkeypatch, AIMessage(content=""), AIMessage(content="no"), checkpointer=checkpointer
+    )
+    (answer,) = [e for e in events if e["t"] == "answer" and e["text"]]
+    assert answer["curated_error"]["kind"] == "empty_answer_stop"
+
+
+def test_a_request_told_not_to_reason_says_so_on_the_wire():
+    """What the second request binds wins over the turn's own effort."""
+    from src.agents.chat_model import erudi_chat_openai_class
+
+    client = erudi_chat_openai_class()(
+        base_url="http://127.0.0.1:1/v1", api_key="k", model="m", reasoning_effort="high"
+    )
+    bound = client.bind_tools([calculator], reasoning_effort="none")
+    payload = client._get_request_payload([HumanMessage("q")], **bound.kwargs)
+    assert payload["reasoning_effort"] == "none" and payload["tools"]
 
 
 async def test_events_generic_construction_error_carries_the_cleaned_detail(monkeypatch):
@@ -1645,10 +1756,10 @@ async def test_tools_bound_no_tool_call_is_never_retracted(monkeypatch):
     assert _shown(events) == ("Direct answer, no tool needed.", "")
 
 
-async def test_narration_does_not_defeat_empty_final_fallback(monkeypatch):
+async def test_narration_is_not_the_answer_an_empty_final_lacks(monkeypatch):
     """narration + tool result + EMPTY final answer: the narration was
-    retracted, so it does not count as answer text -- the #90 fallback still
-    delivers the tool result as the answer."""
+    retracted, so it does not count as answer text -- the model is still
+    asked for its answer again."""
     narrating_call = AIMessage(
         content="Maybe around one thousand kilograms.",
         tool_calls=[
@@ -1659,7 +1770,9 @@ async def test_narration_does_not_defeat_empty_final_fallback(monkeypatch):
             }
         ],
     )
-    fake = ToolableFakeChatModel(messages=iter([narrating_call, AIMessage(content="")]))
+    fake = ToolableFakeChatModel(
+        messages=iter([narrating_call, AIMessage(content=""), AIMessage(content="4074 kg.")])
+    )
     _patch_model(monkeypatch, fake)
     runner = AgentRunner(checkpointer=InMemorySaver())
 
@@ -1674,7 +1787,7 @@ async def test_narration_does_not_defeat_empty_final_fallback(monkeypatch):
     )
 
     answer, thinking = _shown(events)
-    assert answer.strip() == "4074"
+    assert answer.strip() == "4074 kg."
     assert "one thousand" in thinking
     assert {"t": "answer_retracted", "text": "Maybe around one thousand kilograms."} in events
     assert all(ERROR_SENTINEL not in e.get("text", "") for e in events)
@@ -2343,6 +2456,35 @@ async def test_the_curated_turn_keeps_the_replaced_messages_usage_and_stamp():
     assert written.usage_metadata["output_tokens"] == 0
     assert written.usage_metadata["total_tokens"] == 900
     assert written.response_metadata["erudi_request_est"] == 1000
+
+
+async def test_a_stop_while_the_answer_is_asked_for_again_leaves_a_cut_answer(monkeypatch):
+    """The empty message ended by itself (``stop``); the one that follows did
+    not: stopped mid-way, it is stored as cut."""
+    saver = InMemorySaver()
+    fake = _raw_chunk_model(
+        [_raw_chunk(tool_calls=_calc_tool_call_chunk("2 + 2"), finish_reason="tool_calls")],
+        [_raw_chunk(reasoning="It is four.", finish_reason="stop")],
+        [_raw_chunk(content="It "), _raw_chunk(content="is four.", finish_reason="stop")],
+    )
+    _patch_model(monkeypatch, fake)
+    stream = AgentRunner(checkpointer=saver).astream_text(
+        llm=_Llm(),
+        user_message="2 + 2 ?",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="r90-stop",
+        tools=[calculator],
+    )
+    async for event in stream:
+        if event["t"] == "answer":
+            await stream.aclose()
+            break
+
+    tup = saver.get_tuple({"configurable": {"thread_id": "r90-stop"}})
+    last = tup.checkpoint["channel_values"]["messages"][-1]
+    assert last.text.strip() == "It"
+    assert last.additional_kwargs.get(runner_module.CUT_ANSWER_KWARG) is True
 
 
 async def test_curated_turn_state_is_written_before_the_event_is_emitted(monkeypatch):

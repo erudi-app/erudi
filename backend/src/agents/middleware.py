@@ -20,6 +20,7 @@ from langchain_core.messages import HumanMessage, ToolMessage
 from typing_extensions import NotRequired
 
 from src.agents.prompts import ANSWER_LANGUAGE_LINES
+from src.agents.think_splitter import ThinkSplitter
 from src.agents.token_accounting import SUMMARY_SOURCE_MARKER, last_human_index
 from src.agents.tools import LIGHT_COPY_TOOLS, past_result_text
 from src.core.logging import logger
@@ -749,6 +750,64 @@ class _AlternationSeparatorMiddleware(AgentMiddleware):
 
     async def awrap_model_call(self, request, handler):
         return await handler(self._separate(request))
+
+
+# On the turn's custom stream, between an empty answer and the request that
+# asks for it again: what the runner reads next is another message.
+ANSWER_ASKED_AGAIN = {"answer_asked_again": True}
+
+
+def _after_a_tool(messages) -> bool:
+    """Whether a tool ran since the last answer (an AI message with text and
+    no call)."""
+    for message in reversed(messages):
+        if message.type == "tool":
+            return True
+        if message.type == "ai" and message.text.strip() and not message.tool_calls:
+            return False
+    return False
+
+
+def _wrote_nothing(response) -> bool:
+    """Whether the model neither called a tool nor wrote an answer: no text,
+    or only an inline ``<think>`` the runner shows as reasoning."""
+    message = response.result[-1]
+    if message.type != "ai" or message.tool_calls:
+        return False
+    splitter = ThinkSplitter()
+    events = splitter.feed(message.text) + splitter.flush()
+    return not any(e["t"] == "answer" and e["text"].strip() for e in events)
+
+
+class _AnswerAfterToolsMiddleware(AgentMiddleware):
+    """Ask a model that wrote nothing after its tools for its answer, once.
+
+    Some models end their turn empty after a tool result, or write the answer
+    inside their reasoning (#90: Gemma; Qwen3.5 4B on 4 file tasks of 20).
+    The result itself is no answer (``[exit code 0]``, a page of excerpts), so
+    the same request goes again with no reasoning
+    (``reasoning_effort="none"``, what titles and summaries use): the prompt
+    is in the server's cache, only the end of it differs. The model may answer
+    or call a tool and go on; the turn is bounded to one such request, and
+    one that is empty too ends it on the runner's curated line.
+
+    Innermost, on the request as it goes: the empty message never reaches the
+    thread, which holds the second one alone.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self._asked = False
+
+    async def awrap_model_call(self, request, handler):
+        response = await handler(request)
+        if self._asked or not _after_a_tool(request.messages) or not _wrote_nothing(response):
+            return response
+        self._asked = True
+        logger.info("Empty answer after a tool result; asking for it again without reasoning")
+        request.runtime.stream_writer(ANSWER_ASKED_AGAIN)
+        settings = {**request.model_settings, "reasoning_effort": "none"}
+        return await handler(request.override(model_settings=settings))
 
 
 class UnusedChatModel(BaseChatModel):

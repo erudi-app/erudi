@@ -22,7 +22,7 @@ as ``additional_kwargs["reasoning_content"]``. The fallback is the streaming
 ThinkSplitter on the content channel, for families whose markers the server
 parser does not know -- and the Arena, which shows answer events only, depends
 on it to keep inline ``<think>`` out of its panels. A turn that ends with reasoning but no
-answer text (and no tool result to fall back to, #90) yields a curated
+answer text (asked for once more when a tool ran, #90) yields a curated
 empty-answer line -- a NORMAL answer picked by ``finish_reason``, never the
 ERROR sentinel, so the trace survives persistence -- and, on stateful runs,
 writes that line into the thread state in place of the empty assistant message.
@@ -2890,20 +2890,6 @@ def _parse_tool_args(raw: str) -> dict:
     return parsed if isinstance(parsed, dict) else {"raw": raw}
 
 
-def _fallback_text(message: Any, text: str) -> str:
-    """What the #90 empty-answer fallback shows for a tool result: its text,
-    except for a web result the KB-before-web guard framed (#707), whose
-    content is shown without the headers and instructions written for the
-    model (``kb_then_web_answer``) -- the excerpts and snippets, with their
-    sources, are what the model had to answer from."""
-    from src.agents.middleware import KB_FIRST_ARTIFACT
-    from src.agents.tools import kb_then_web_answer
-
-    if getattr(message, "artifact", None) == KB_FIRST_ARTIFACT:
-        return kb_then_web_answer(text)
-    return text
-
-
 def _drain_tool_calls(pending: dict, verdicts: Optional[dict] = None) -> list:
     """Emit one complete ``tool_call`` event per accumulated call (index order),
     then clear the buffer so the next agent step accumulates fresh. A call
@@ -3308,7 +3294,9 @@ class AgentRunner:
         from src.agents.permission_middleware import ToolHopLimitException
 
         from src.agents.middleware import (
+            ANSWER_ASKED_AGAIN,
             _AlternationSeparatorMiddleware,
+            _AnswerAfterToolsMiddleware,
             _FoldSystemIntoUserMiddleware,
             _ImageCostMiddleware,
             _KbBeforeWebMiddleware,
@@ -3558,6 +3546,9 @@ class AgentRunner:
                     # on the final messages. A model without those rules
                     # gets no middleware: its request is unchanged.
                     middleware = [*middleware, _AlternationSeparatorMiddleware(alternation)]
+                if effective_tools:
+                    # Innermost of all: it sends the final request again.
+                    middleware = [*middleware, _AnswerAfterToolsMiddleware()]
                 if permissions is not None and (effective_tools or resume):
                     from src.agents.permission_middleware import _PermissionMiddleware
 
@@ -3698,15 +3689,13 @@ class AgentRunner:
                 chunk_count = 0
                 char_count = 0
                 reasoning_chars = 0
-                # Empty-final fallback bookkeeping (#90): some agentic models call a
-                # tool successfully, then emit an EMPTY final ANSWER (observed with
-                # Gemma: calculator("1240 + 1378 + 1456") -> ToolMessage "4074" ->
-                # empty AIMessage, finish_reason=stop). ``emitted_model_text`` tracks
-                # non-blank ANSWER text ONLY (post-splitter), so a model that only
-                # thinks then calls a tool and returns nothing still triggers the
-                # fallback -- thinking must never mask an empty answer.
+                # An empty final answer after a tool (#90) was asked for again
+                # (``_AnswerAfterToolsMiddleware``); one still empty ends on a
+                # curated line. ``emitted_model_text`` tracks non-blank ANSWER
+                # text ONLY (post-splitter): a model that only thinks wrote
+                # nothing. ``tool_ran`` picks the line.
                 emitted_model_text = False
-                last_tool_result: Optional[str] = None
+                tool_ran = False
                 splitter = ThinkSplitter()
                 pending_tool_calls: dict = {}
                 # Pre-tool narration (#297), tool-carrying turns only: each model
@@ -3718,7 +3707,7 @@ class AgentRunner:
                 # thinking; a ToolMessage resets the flag for the next hop. The
                 # hop that ends the turn is the answer: ``emitted_model_text``
                 # and ``char_count`` count its text at stream end, never a
-                # retracted hop's -- narration must not defeat the #90 fallback.
+                # retracted hop's.
                 agentic = bool(effective_tools)
                 hop_answer: list[str] = []
                 hop_has_tool_call = False
@@ -3780,6 +3769,22 @@ class AgentRunner:
                     try:
                         async for mode, payload in agent_stream:
                             if mode != "messages":
+                                if payload == ANSWER_ASKED_AGAIN:
+                                    # What follows is another message: an
+                                    # unclosed <think> or a call that could
+                                    # not be read ends here.
+                                    for event in splitter.flush():
+                                        if event["t"] != "answer":
+                                            reasoning_chars += len(event["text"])
+                                        yield _record(event)
+                                    splitter = ThinkSplitter()
+                                    for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
+                                        yield tc_event
+                                    hop_has_tool_call = False
+                                    # A Stop from here cuts an answer, however
+                                    # the empty message ended.
+                                    finish_reason = None
+                                    continue
                                 announced = _custom_event(payload)
                                 if announced is not None:
                                     yield announced
@@ -3789,10 +3794,8 @@ class AgentRunner:
                                 # ToolMessage from the tools node: the model node has
                                 # finished streaming this step's tool_call_chunks, so emit
                                 # the complete tool_call event(s) first, then the result.
-                                # Keep the latest non-blank result for the #90 fallback.
                                 tool_text = getattr(token, "text", "") or ""
-                                if tool_text.strip():
-                                    last_tool_result = _fallback_text(token, tool_text)
+                                tool_ran = True
                                 # Defensive (#297): narration not yet retracted (tool
                                 # calls that arrived without streamed chunks) is
                                 # retracted BEFORE the tool_call events.
@@ -3877,7 +3880,7 @@ class AgentRunner:
                                             char_count += len(event["text"])
                                             yield _record(event)
                         # A step that asked paused the turn (the permission step's
-                        # ``interrupt``): no answer, no fallback, no curated turn
+                        # ``interrupt``): no answer, no curated turn
                         # and no closure -- any of them would write over the
                         # pending step and lose the card. Its calls and the card
                         # go out, and the turn ends here, its memory with it.
@@ -3910,32 +3913,22 @@ class AgentRunner:
                             else:
                                 reasoning_chars += len(event["text"])
                             yield _record(event)
-                        # Empty/blank final answer, but a tool produced a result this
-                        # turn: deliver that last tool result AS THE ANSWER (#90) so a
-                        # correct value is streamed and persisted instead of crashing the
-                        # empty-content guard. No tool ran -> the curated empty-answer
-                        # turn below (#554).
-                        if not emitted_model_text and last_tool_result is not None:
-                            logger.info(
-                                f"Empty final answer with a tool result; falling back to "
-                                f"the last tool result: llm={getattr(llm, 'id', '?')}, "
-                                f"tool_result_chars={len(last_tool_result)}"
-                            )
-                            char_count += len(last_tool_result)
-                            yield _record({"t": "answer", "text": last_tool_result})
                         # A tool call that never produced a ToolMessage this turn (rare):
                         # emit it now so the trace still records the attempt.
                         for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
                             yield tc_event
-                        # No answer text and nothing to fall back to (#554): deliver
-                        # the curated empty-answer turn as a NORMAL answer instead of
-                        # yielding nothing (which crashed the downstream empty-content
-                        # guard into a generic error that also dropped the trace). The
-                        # wording follows finish_reason: ``length`` = cut mid-reasoning,
-                        # anything else = the model closed its turn without an answer.
-                        if not emitted_model_text and last_tool_result is None:
+                        # No answer text (#554): deliver the curated empty-answer
+                        # turn as a NORMAL answer instead of yielding nothing (which
+                        # crashed the downstream empty-content guard into a generic
+                        # error that also dropped the trace). After a tool, the line
+                        # says its work is done; else the wording follows
+                        # finish_reason: ``length`` = cut mid-reasoning, anything
+                        # else = the model closed its turn without an answer.
+                        if not emitted_model_text:
                             curated = curated_answer(
-                                "empty_answer_length"
+                                "empty_answer_after_tools"
+                                if tool_ran
+                                else "empty_answer_length"
                                 if finish_reason == "length"
                                 else "empty_answer_stop"
                             )
@@ -4056,9 +4049,8 @@ class AgentRunner:
                         # #277: the agent hit its recursion limit (a small model looping
                         # on the same tool call). Degrade gracefully instead of surfacing a
                         # generic error after a long hang: keep the answer text streamed
-                        # so far, then, if the model never produced usable text, fall back to the
-                        # last tool result (like the #90 empty-final path) or a curated
-                        # loop-limit turn.
+                        # so far, or, if the model never produced usable text, a curated
+                        # loop-limit turn; never a tool's result, which is no answer.
                         # A single call whose arguments never end is cut by the chat
                         # client (``tool_call_bound``) and ends the same way.
                         logger.warning(
@@ -4081,11 +4073,7 @@ class AgentRunner:
                                 char_count += len(event["text"])
                             yield _record(event)
                         if not emitted_model_text:
-                            if last_tool_result is not None:
-                                char_count += len(last_tool_result)
-                                yield _record({"t": "answer", "text": last_tool_result})
-                            else:
-                                yield _record(curated_answer("loop_limit"))
+                            yield _record(curated_answer("loop_limit"))
                         if stateful:
                             await self._repair_alternation(agent, run_config, slipped)
                     except GenerationTimeoutException as exc:

@@ -4,8 +4,8 @@ The runner's half of the T6 recipes (work/160/trial-t6): a step that asks
 pauses the turn on one interrupt; the card's answer flips the step's rows and
 resumes it, and the resumed step takes each call's fate from its row -- a
 refused call never runs (E1); a mixed step runs its allowed call and refuses
-the asked one in call order; a pause skips the curated empty turn and the #90
-fallback (X2); the tool-step count survives the resumes (E2); the Arena has
+the asked one in call order; a pause skips the curated empty turn and the
+second request of #90 (X2); the tool-step count survives the resumes (E2); the Arena has
 no permission step, a turn without a checkpointer refuses what would ask
 (fail closed) and a pausing step refuses to run without one (X3); a name
 the model invented is no permission matter (B1); the rules are read again
@@ -25,6 +25,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import runner as runner_module
+from src.agents.curated_turns import curated_text
 from src.agents.permission_middleware import (
     NOT_AUTHORIZED,
     REFUSED_BY_RULE,
@@ -333,8 +334,8 @@ async def test_an_allow_rule_runs_silently(monkeypatch):
 
 
 async def test_a_pause_after_a_tool_result_does_not_answer_with_that_result(monkeypatch):
-    """X2: a pause at a later step has a tool result in hand; the #90
-    fallback would stream it as the answer and close the turn."""
+    """X2: a pause at a later step has a tool result in hand, and no answer:
+    neither that result nor a curated line may close the turn."""
     model = ToolableFakeChatModel(
         messages=iter(
             [
@@ -377,7 +378,7 @@ async def test_the_tool_step_count_survives_the_resumes(monkeypatch):
     assert not any(e["t"] == "approval_request" for e in events)
     assert RUNS == [("delete_file", "f0"), ("delete_file", "f1")]
     # The loop-limit ending of #277: the last tool result stands as the answer.
-    assert _answer(events) == "deleted f1"
+    assert _answer(events) == curated_text("loop_limit")
     messages = await _messages(checkpointer)
     assert messages[-1].type == "ai" and not messages[-1].tool_calls
 

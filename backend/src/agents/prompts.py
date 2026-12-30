@@ -147,9 +147,7 @@ _SCAFFOLDS = {
         ),
     },
 }
-# Every header ``build_kb_context_block`` can open with, and every reminder it
-# can close with.
-KB_EXCERPT_HEADERS = frozenset(scaffold["header"] for scaffold in _SCAFFOLDS.values())
+# Every reminder ``build_kb_context_block`` can close with.
 KB_REMINDERS = frozenset(scaffold["reminder"] for scaffold in _SCAFFOLDS.values())
 
 
