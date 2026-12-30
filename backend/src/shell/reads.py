@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+from src.memory.shelf import MEMORY_COMMANDS
+
 # Commands that read files or compute on their input.
 _READERS = frozenset(
     {
@@ -30,14 +32,15 @@ _READERS = frozenset(
         "shasum", "sort", "stat", "strings", "tac", "tail", "test", "tr", "tree", "true", "tsort",
         "uniq", "wc", "which", "xxd", "yq",
     }
-) - {"."}  # fmt: skip
-# The ones that open none of the files they are given: names, dates, sizes.
+) - {"."} | MEMORY_COMMANDS  # fmt: skip
+# The ones that open none of the files they are given: names, dates, sizes,
+# and the memory commands (they write no file: ``src.memory.shelf``).
 _NAMES_ALONE = frozenset(
     {
         "[", "basename", "cd", "date", "dirname", "du", "echo", "expr", "false", "find", "ls",
         "printf", "pwd", "readlink", "realpath", "seq", "stat", "test", "tree", "true", "which",
     }
-)  # fmt: skip
+) | MEMORY_COMMANDS  # fmt: skip
 # What makes ``grep`` and ``diff`` open a whole folder (``-d recurse``).
 _WHOLE_FOLDER = re.compile(r"--recursive|--dereference-recursive|--directories.*|-[a-zA-Z]*[rRd].*")
 # What makes one of them write.

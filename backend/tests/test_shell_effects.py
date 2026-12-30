@@ -32,6 +32,7 @@ from src.shell.effects import (
     sentences_of,
     strictest,
 )
+from src.memory import shelf
 from src.shell.fallback import RESERVED, classify
 from src.shell.session import cap_output
 
@@ -405,8 +406,8 @@ def test_the_sentence_keys_are_the_ones_the_interface_carries():
     table = json.loads(
         (Path(__file__).parent / "fixtures" / "shell_sentences.json").read_text(encoding="utf-8")
     )
-    assert list(SENTENCE_KEYS) == table["keys"]
-    assert COUNTED_KEYS == set(table["counted"])
+    assert [*SENTENCE_KEYS, *shelf.SENTENCE_KEYS] == table["keys"]
+    assert COUNTED_KEYS | shelf.COUNTED_KEYS == set(table["counted"])
     assert table["where"] == [WHERE_CONVERSATION, WHERE_FOLDER]
 
 
@@ -497,6 +498,7 @@ _ALLOWED = sorted(
         "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "grep", "head", "ls",
         "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
         "stat", "tail", "test", "tr", "true", "wc",
+        "remember", "note", "forget",
     }
 )  # fmt: skip
 

@@ -70,6 +70,8 @@ from src.agents.tools import TurnToolContext
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
+from src.memory import shelf as memory_shelf
+from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
 from src.shell import cow, mirrors
 from src.shell.effects import (
     WHERE_CONVERSATION,
@@ -136,6 +138,8 @@ APPLY_UNFINISHED = (
     "Not applied whole: the command's changes could not be written to the folder, nor "
     "undone ({reason}). Erudi finishes applying them at the next start."
 )
+MEMORY_FAILED = "The memory could not be changed: {failed}."
+MEMORY_KEYS = frozenset({MEMORY_GLOBAL, MEMORY_CONVERSATION})
 
 
 def _message_of(state: Any, call_id: str) -> str:
@@ -148,12 +152,20 @@ def _message_of(state: Any, call_id: str) -> str:
     return ""
 
 
-def _payload(
-    effects: ShellEffects, keys: dict, asking: list, pwd: str, folder: Optional[str]
-) -> dict:
+def _sentences(measured: Measured, asking: list) -> list:
+    """The card's sentences: the files', then the memories'."""
+    files = [key for key in asking if key not in MEMORY_KEYS]
+    return [
+        *(sentences_of(measured.effects, files) if files else []),
+        *memory_shelf.sentences_of(measured.memory, asking),
+    ]
+
+
+def _payload(measured: Measured, keys: dict, asking: list, pwd: str, folder: Optional[str]) -> dict:
     """What a card's row records of a command (``ToolApproval.effects``),
     where the shell stood when it ran (``pwd``: the resume starts there), and
     the name of the folder the user chose (``folder``), if any."""
+    effects = measured.effects
     return {
         "pwd": pwd,
         "effects": effects.measured.to_dict() if effects.measured is not None else None,
@@ -161,7 +173,7 @@ def _payload(
         "safe": effects.safe,
         "keys": {key: list(paths) for key, paths in keys.items()},
         "asked_keys": list(asking),
-        "sentences": sentences_of(effects, asking),
+        "sentences": _sentences(measured, asking),
         "where": WHERE_FOLDER if folder else WHERE_CONVERSATION,
         "folder": folder,
     }
@@ -199,7 +211,11 @@ class ShellTurn:
         home: Path,
         store,
         chosen: Optional[ChosenSpace] = None,
+        memory: Optional[Shelf] = None,
+        hidden: frozenset = frozenset(),
     ):
+        self.memory = memory
+        self._hidden = hidden
         # The folder the user chose (``workdir`` is then theirs), or None:
         # the conversation's own work folder.
         self.chosen = chosen
@@ -218,6 +234,8 @@ class ShellTurn:
             ensure_workdir=self._ensure_workdir,
             allowed_root=self._home,
             chosen=self.chosen,
+            memory=self.memory,
+            hidden=self._hidden,
         )
         self._lock = asyncio.Lock()
         self._asked = False
@@ -288,7 +306,7 @@ class ShellTurn:
             measured.effects = replace(
                 measured.effects, agents=_still_the_agents(created, measured.R0)
             )
-        keys = keys_of(measured.effects)
+        keys = {**keys_of(measured.effects), **memory_shelf.keys_of(measured.memory)}
         rules = {
             key: effective_rule(key, settings.conversation_rules, settings.global_rules)
             for key in keys
@@ -309,7 +327,10 @@ class ShellTurn:
             verdict = decide(
                 RULE_ASK,
                 settings.mode,
-                effects=_file_effects(measured.effects, asking),
+                # What Auto measures is files: a memory's rule always asks.
+                effects=None
+                if MEMORY_KEYS & set(asking)
+                else _file_effects(measured.effects, asking),
                 scope=AutoScope(
                     created=_still_the_agents(
                         await self.store.created_paths(self.conversation_id), measured.R0
@@ -331,7 +352,7 @@ class ShellTurn:
             online = await self.session.holds_online()
             measured.effects = replace(measured.effects, downloads=online)
         folder = (self.workdir.name or str(self.workdir)) if self.chosen is not None else None
-        payload = _payload(measured.effects, keys, asking, pwd, folder)
+        payload = _payload(measured, keys, asking, pwd, folder)
         approval_id = await self.store.record_call(
             self.conversation_id,
             message_id,
@@ -445,7 +466,12 @@ class ShellTurn:
             )
             identities = await asyncio.to_thread(_identities, self.workdir, add)
             await self.store.update_created_paths(self.conversation_id, identities, remove, moves)
-        self._log(measured, "applied" if not note else "applied, Trash incomplete")
+        if measured.memory:
+            self._changed_steps.add(message_id)
+            failed = await asyncio.to_thread(self.memory.apply, measured.memory)
+            if failed:
+                note += "\n" + MEMORY_FAILED.format(failed=", ".join(failed))
+        self._log(measured, "applied" if not note else "applied in part")
         return measured.output() + note
 
     def _log(self, measured: Measured, outcome: str) -> None:
@@ -458,7 +484,7 @@ class ShellTurn:
         logger.info(
             f"Shell command: conversation={self.conversation_id}, "
             f"command={truncate_for_log(measured.command, 200)!r}, exit={measured.exit_code}, "
-            f"effects={summary}, outcome={outcome}"
+            f"effects={summary}, memories={len(measured.memory)}, outcome={outcome}"
         )
 
 

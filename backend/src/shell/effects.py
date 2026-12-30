@@ -33,6 +33,7 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL
 from src.shell.cow import Effects, _descendants
 
 FILES_READ = "files.read"
@@ -40,8 +41,17 @@ FILES_CREATE = "files.create"
 FILES_MOVE = "files.move"
 FILES_OVERWRITE = "files.overwrite"
 FILES_DELETE = "files.delete"
-# Strictest last: the key a card is filed under when several ask.
-FILE_KEYS = (FILES_READ, FILES_CREATE, FILES_MOVE, FILES_OVERWRITE, FILES_DELETE)
+# Strictest last: the key a card is filed under when several ask, among the
+# file keys and the ones of the memories a command changes (``src.memory``).
+SEVERITY = (
+    FILES_READ,
+    FILES_CREATE,
+    MEMORY_CONVERSATION,
+    FILES_MOVE,
+    MEMORY_GLOBAL,
+    FILES_OVERWRITE,
+    FILES_DELETE,
+)
 
 # Where a command runs, as the card names it: the conversation's own work
 # folder, or the folder the user chose, named.
@@ -115,7 +125,7 @@ def keys_of(effects: ShellEffects) -> dict:
 
 def strictest(keys: Iterable[str]) -> str:
     """The key a card is filed under: the most severe of ``keys``."""
-    ranked = [k for k in FILE_KEYS if k in set(keys)]
+    ranked = [k for k in SEVERITY if k in set(keys)]
     return ranked[-1] if ranked else FILES_READ
 
 

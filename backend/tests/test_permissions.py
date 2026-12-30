@@ -153,6 +153,9 @@ def test_the_decided_defaults_of_todays_tools():
         "files.delete": RULE_ASK,
         "web_search": RULE_ALLOW,
         "knowledge_base": RULE_ALLOW,
+        # The memories (#578): a conversation's notes run, the global one asks.
+        "memory.conversation": RULE_ALLOW,
+        "memory.global": RULE_ASK,
         "calculator": RULE_ALLOW,
     }
     assert tool_key_of("search_knowledge_base") == "knowledge_base"
@@ -204,6 +207,8 @@ def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
         "files.delete",
         "web_search",
         "knowledge_base",
+        "memory.conversation",
+        "memory.global",
         "calculator",
         "zeta",
     ]
@@ -215,6 +220,8 @@ def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
         "files.delete": RULE_ASK,
         "web_search": RULE_ALLOW,
         "knowledge_base": RULE_ALLOW,
+        "memory.conversation": RULE_ALLOW,
+        "memory.global": RULE_ASK,
         "calculator": RULE_ASK,
         "zeta": RULE_REFUSE,
     }

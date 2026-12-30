@@ -1,5 +1,5 @@
 {
-  "_comment": "The templates of a shell command's approval card: every sentence key backend/src/shell/effects.py builds (`counted`: the ones that take a count, with a plural form in every language) and every place a command runs in (`where`). Read by backend/tests/test_shell_effects.py (against SENTENCE_KEYS and COUNTED_KEYS) and by frontend/src/utils/shellSentences.test.js (every locale carries each template, and the whole matrix renders in each).",
+  "_comment": "The templates of a shell command's approval card: every sentence key backend/src/shell/effects.py and backend/src/memory/shelf.py build (`counted`: the ones that take a count, with a plural form in every language) and every place a command runs in (`where`). Read by backend/tests/test_shell_effects.py (against both modules' SENTENCE_KEYS and COUNTED_KEYS) and by frontend/src/utils/shellSentences.test.js (every locale carries each template, and the whole matrix renders in each).",
   "keys": [
     "deleted_file",
     "deleted_folder",
@@ -22,7 +22,15 @@
     "metadata",
     "read",
     "unknown",
-    "may_download"
+    "may_download",
+    "forgets_global",
+    "forgets_global_many",
+    "forgets_note",
+    "forgets_note_many",
+    "remembers",
+    "remembers_many",
+    "notes",
+    "notes_many"
   ],
   "counted": [
     "deleted_folder",
@@ -37,7 +45,14 @@
     "moved_many",
     "moved_items",
     "linked",
-    "metadata"
+    "metadata",
+    "forgets_global_many",
+    "forgets_note_many",
+    "remembers_many",
+    "notes_many"
   ],
-  "where": ["conversation", "folder"]
+  "where": [
+    "conversation",
+    "folder"
+  ]
 }

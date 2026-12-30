@@ -38,6 +38,8 @@ def test_the_global_permissions_list_every_registered_tool_with_its_default(clie
             {"tool_key": "files.delete", "group": "files", "decision": "ask"},
             {"tool_key": "web_search", "group": "search", "decision": "allow"},
             {"tool_key": "knowledge_base", "group": "search", "decision": "allow"},
+            {"tool_key": "memory.conversation", "group": "search", "decision": "allow"},
+            {"tool_key": "memory.global", "group": "search", "decision": "ask"},
             {"tool_key": "calculator", "group": "other", "decision": "allow"},
         ],
     }

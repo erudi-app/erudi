@@ -33,17 +33,19 @@ import re
 from pathlib import PurePosixPath
 from typing import Optional
 
+from src.memory.shelf import MEMORY_COMMANDS
 from src.shell.effects import FILES_READ
 
 # Commands that only read, whatever their options (bashkit's own builtins: no
-# external program). ``printf`` only without an option (``-v`` assigns).
+# external program). ``printf`` only without an option (``-v`` assigns). The
+# memory commands write no file (``src.memory.shelf``).
 READ_ONLY_COMMANDS = frozenset(
     {
         "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "grep", "head",
         "ls", "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
         "stat", "tail", "test", "tr", "true", "wc",
     }
-)  # fmt: skip
+) | MEMORY_COMMANDS  # fmt: skip
 # Characters bash expands into other words (brace expansion, globs) after the
 # check: refused outside quotes.
 _EXPANDING = set("{}*?[]")

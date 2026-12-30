@@ -63,7 +63,6 @@ TOOL_KEY_PATTERN = re.compile(r"^[a-z0-9_][a-z0-9_.:/\-]{0,63}$")
 # The rule groups the screens list rules under.
 GROUP_FILES = "files"
 GROUP_SEARCH = "search"
-GROUP_MEMORY = "memory"
 GROUP_MCP = "mcp"
 GROUP_OTHER = "other"
 
@@ -102,6 +101,11 @@ PERMISSION_TOOLS: tuple = (
     PermissionTool("files.delete", (), RULE_ASK, GROUP_FILES, kind=KIND_COMMAND),
     PermissionTool("web_search", ("web_search",), RULE_ALLOW, GROUP_SEARCH, "query"),
     PermissionTool("knowledge_base", ("search_knowledge_base",), RULE_ALLOW, GROUP_SEARCH, "query"),
+    # The memories (``src.memory``), written by commands of the shell too. The
+    # global one asks: a page or a file the agent read could otherwise leave a
+    # lasting instruction in every later conversation.
+    PermissionTool("memory.conversation", (), RULE_ALLOW, GROUP_SEARCH, kind=KIND_COMMAND),
+    PermissionTool("memory.global", (), RULE_ASK, GROUP_SEARCH, kind=KIND_COMMAND),
     PermissionTool("calculator", ("calculator",), RULE_ALLOW, GROUP_OTHER, "expression"),
 )
 
@@ -334,16 +338,21 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
     shell command's card carries the sentences its measured effects gave
     (``effects``, as its row recorded them: ``src.shell.effects.sentences_of``):
     ``{"key": "shell", "params": {"where": ...}, "sentences": [...]}``
-    (``params.folder``: the name of the folder the user chose)."""
+    (``params.folder``: the name of the folder the user chose; ``tool_keys``:
+    every rule key it asks under, when there are several, since "Always
+    allow" answers for all of them)."""
     if tool_name in SELF_DECIDING_TOOLS and isinstance(effects, Mapping):
         params = {"where": effects.get("where") or ""}
         if effects.get("folder"):
             params["folder"] = effects["folder"]
-        return {
+        said = {
             "key": "shell",
             "params": params,
             "sentences": list(effects.get("sentences") or []),
         }
+        if len(effects.get("asked_keys") or []) > 1:
+            said["tool_keys"] = list(effects["asked_keys"])
+        return said
     entry = _BY_TOOL.get(tool_name)
     if entry is not None and entry.explained_by and isinstance(args, Mapping):
         value = args.get(entry.explained_by)

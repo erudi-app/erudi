@@ -86,6 +86,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.core.logging import logger
+from src.memory.shelf import MEMORY_COMMANDS, Shelf
 from src.shell import applies, compose, cow, folders, mirrors
 from src.shell.effects import (
     FILES_READ,
@@ -248,6 +249,8 @@ class Measured:
     applied: bool = False
     # The command may give a file a new date (``cow._saved_since``).
     touches: bool = False
+    # The memories it adds or forgets (``src.memory.shelf.Change``), none written yet.
+    memory: tuple = ()
     # What the output alone would hide from the model.
     notes: list = field(default_factory=list)
 
@@ -266,7 +269,9 @@ class Measured:
 class ShellSession:
     """See the module docstring. ``ensure_workdir`` creates the work folder
     (marked) and returns it; ``allowed_root`` is the folder bashkit may
-    mount from (the agent's home)."""
+    mount from (the agent's home). ``memory``: what the shell reads and keeps
+    of the conversation's memory, or None. ``hidden``: the names of the work
+    folder's top that are Erudi's, never the agent's (its notes)."""
 
     def __init__(
         self,
@@ -275,8 +280,13 @@ class ShellSession:
         ensure_workdir: Callable[[], Path],
         allowed_root: Path,
         chosen: Optional[ChosenSpace] = None,
+        memory: Optional[Shelf] = None,
+        hidden: frozenset = frozenset(),
     ):
         self.chosen = chosen
+        self.memory = memory
+        self.hidden = hidden
+        self._shelved = None  # the memory folders ``_bash`` has mounted
         # What is Erudi's in it, read with its presence at each command.
         self._parts = folders.ErudiParts()
         self._no_mirror = False
@@ -336,6 +346,7 @@ class ShellSession:
         )
         mounted = self.workdir if self._on_folder else self.mirror
         self._bash = await asyncio.to_thread(self._make_bash, mounted)
+        self._shelved = None
         logger.info(f"Shell started: mode={self.mode}, folder={self.workdir.name}")
 
     def _survey(self) -> None:
@@ -384,13 +395,16 @@ class ShellSession:
             for rel, path in inside or ()
         ]
         roots = [self._allowed_root] + ([self.workdir] if self.chosen is not None else [])
+        builtins = {} if LINKS_WORK else {"ln": _no_links}
+        if self.memory is not None:
+            builtins.update(self.memory.builtins())
         bash = Bash(
             cwd=WORKSPACE,
             timeout_seconds=SHELL_TIMEOUT_S,
             python=True,
             mounts=mounts,
             allowed_mount_paths=[str(root) for root in roots],
-            custom_builtins=None if LINKS_WORK else {"ln": _no_links},
+            custom_builtins=builtins or None,
         )
         # A mount bashkit refuses only warns and leaves /workspace missing.
         if bash.execute_sync(f"test -d {WORKSPACE}").exit_code != 0:
@@ -402,6 +416,9 @@ class ShellSession:
                 bash.mount(path, self._scratch[path])
             if not bash.exists("/home/sandbox"):
                 bash.mkdir("/home/sandbox", recursive=True)
+        elif mounted == self.workdir:  # the fallback mode: no copy leaves them out
+            for name in self.hidden:
+                bash.mount(f"{WORKSPACE}/{name}", FileSystem(), read_only=True)
         return bash
 
     def _open_folder(self, base: Path, writable: bool):
@@ -437,6 +454,8 @@ class ShellSession:
         try:
             self._hand_over(self._bash, bash)
             await self._go_to_pwd(bash)
+            if not writable:
+                self._open_memory()
             result = await self._execute(command, bash)
             if writable or not refused_a_write(result.stderr):
                 self._hand_over(bash, self._bash)
@@ -538,8 +557,18 @@ class ShellSession:
             exit_code=result.exit_code,
             stdout=result.stdout or "",
             stderr=result.stderr or "",
+            memory=self._memory_changes(),
             notes=_left_out_notes(result, composed),
         )
+
+    def _open_memory(self) -> None:
+        """The next command runs to be measured: its memory commands add to
+        the list its call is decided on."""
+        if self.memory is not None:
+            self.memory.open()
+
+    def _memory_changes(self) -> tuple:
+        return self.memory.taken() if self.memory is not None else ()
 
     def _too_many(self, command: str, exc: Exception) -> Measured:
         logger.warning(f"Shell folder {self.workdir.name} not opened: {exc}")
@@ -570,13 +599,27 @@ class ShellSession:
         # is left to the rules.
         if self.chosen is not None or not self._proven_reads_hold():
             verdict = None
+        if verdict == FILES_READ and MEMORY_COMMANDS & set(analysis.command_names):
+            # What it changes of the memory is known only once it ran, and it
+            # writes nothing else.
+            self._open_memory()
+            result = await self._execute(command, self._bash)
+            await self._read_pwd()
+            return Measured(
+                command,
+                ShellEffects(safe=verdict),
+                exit_code=result.exit_code,
+                stdout=result.stdout or "",
+                stderr=result.stderr or "",
+                memory=self._memory_changes(),
+            )
         return Measured(command, ShellEffects(unknown=verdict is None, safe=verdict), ran=False)
 
     async def _measure_on_mirror(self, command: str, analysis) -> Optional[Measured]:
         """Run the command on a mirror; None when the chosen folder turns out
         not to allow one (the fallback mode from now on)."""
         clone = self.mode == MODE_CLONE
-        options = {}
+        options = {"exclude": self.hidden}
         if self.chosen is not None:
             options = {"exclude": self._parts.own, "limit": mirror_limit(self.mode)}
         try:
@@ -612,6 +655,7 @@ class ShellSession:
         self._R0 = R0
         self._online = bool(R0.online)
         await self._go_to_pwd(self._bash)
+        self._open_memory()
         result = await self._execute(command, self._bash)
         try:
             await self._read_pwd()
@@ -623,6 +667,7 @@ class ShellSession:
                 stderr=result.stderr or "",
                 R0=R0,
                 touches=_touches(analysis),
+                memory=self._memory_changes(),
             )
             try:
                 await asyncio.to_thread(self._measure_effects, measured, M0, clone)
@@ -673,6 +718,11 @@ class ShellSession:
         )
 
     async def _execute(self, command: str, bash):
+        if self.memory is not None:
+            if bash is not self._bash:
+                await asyncio.to_thread(self.memory.mount, bash)
+            elif self.memory.state() != self._shelved:
+                self._shelved = await asyncio.to_thread(self.memory.mount, bash)
         self._running = bash
         future = asyncio.ensure_future(bash.execute(command))
         try:
@@ -826,6 +876,7 @@ class ShellSession:
     async def _mount_folder(self) -> None:
         """From the mirror to the work folder itself, standing at the same place."""
         self._bash = await asyncio.to_thread(self._make_bash, self.workdir)
+        self._shelved = None
         self._on_folder = True
         self._restore = self.pwd
         await self._go_to_pwd(self._bash)
