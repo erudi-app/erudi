@@ -75,14 +75,13 @@ from src.shell import cow, mirrors
 from src.shell.effects import (
     WHERE_CONVERSATION,
     WHERE_FOLDER,
-    FILES_DELETE,
     FILES_MOVE,
-    FILES_OVERWRITE,
     IN_THE_TRASH,
     ShellEffects,
     auto_paths,
     changed_line,
     created_changes,
+    files_asked,
     keys_of,
     named_paths,
     sentences_of,
@@ -166,7 +165,7 @@ def _payload(
         "safe": effects.safe,
         "keys": {key: list(paths) for key, paths in keys.items()},
         "asked_keys": list(asking),
-        "folder_lost": _digest(effects.folder_lost),
+        "files_asked": _digest(files_asked(effects, asking)),
         "sentences": sentences_of(effects, asking),
         "where": WHERE_FOLDER if folder else WHERE_CONVERSATION,
         "folder": folder,
@@ -188,9 +187,8 @@ def _within_approval(keys: dict, asking: list, effects: ShellEffects, approved: 
             return False
     # The files its card counted and named in a folder: one put there since
     # was never shown.
-    if {FILES_DELETE, FILES_OVERWRITE} & set(asking):
-        if _digest(effects.folder_lost) != approved.get("folder_lost"):
-            return False
+    if _digest(files_asked(effects, asking)) != approved.get("files_asked"):
+        return False
     if FILES_MOVE in asking and effects.measured is not None:
         # Each item to the place the card said, not only the same places.
         shown = {tuple(pair) for pair in (approved.get("effects") or {}).get("moved") or []}
@@ -299,7 +297,7 @@ class ShellTurn:
             return measured.error
         settings: PermissionSettings = await self.store.settings(self.conversation_id)
         effects = measured.effects.measured
-        if effects is not None and (effects.moved or measured.effects.folder_lost):
+        if effects is not None and (effects.moved or measured.effects.folders_lost):
             # Moving what the agent made here is no move of the user's items,
             # and a card names only theirs among what a folder takes along.
             created = await self.store.created_paths(self.conversation_id)

@@ -1584,11 +1584,18 @@ async def test_the_card_of_a_folder_names_the_users_files_in_it(monkeypatch, hom
     assert IN_THE_TRASH in results[1]
 
 
+@pytest.mark.parametrize(
+    "since, applied",
+    [("b.txt", False), (".env", False), (".DS_Store", True), ("in/Thumbs.db", True)],
+)
 async def test_a_file_put_in_the_folder_since_its_card_is_not_deleted_with_it(
-    monkeypatch, home, fake_trash
+    monkeypatch, home, fake_trash, since, applied
 ):
+    """Theirs is not; what the system writes when they open it to look is no
+    file of theirs, and does not undo their approval."""
     shell = Shell(home, _Store())
     shell.user_file("archive/a.txt")
+    (shell.folder / "archive" / "in").mkdir()
     _model(
         monkeypatch,
         AIMessage(content="", tool_calls=[_bash("rm -r archive", "c1")]),
@@ -1597,11 +1604,11 @@ async def test_a_file_put_in_the_folder_since_its_card_is_not_deleted_with_it(
     checkpointer = InMemorySaver()
     runner = AgentRunner(checkpointer=checkpointer)
     card = (await _turn(runner, shell))[-1]
-    since = shell.user_file("archive/b.txt")
+    since = shell.user_file(f"archive/{since}")
 
     shell.store.answer(card["approval_id"], "approved")
     await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
 
     (result,) = await _tool_results(checkpointer)
-    assert result.content == NOT_APPLIED_CHANGED
-    assert since.exists() and fake_trash.items == []
+    assert (result.content == NOT_APPLIED_CHANGED) is not applied
+    assert since.exists() is not applied and (fake_trash.items == []) is not applied

@@ -91,8 +91,7 @@ from src.shell.effects import (
     FILES_READ,
     ShellEffects,
     destroyed_subtree,
-    folder_file_counts,
-    lost_files,
+    folders_lost,
     moved_folders,
 )
 from src.shell.fallback import RESERVED, classify
@@ -671,12 +670,10 @@ class ShellSession:
         held = cow.held_paths(self.workdir, plan, measured.R0)
         if held:
             measured.error = held_error(held)
-        subtree = destroyed_subtree(plan.effects, measured.R0, plan.lost)
         measured.effects = ShellEffects(
             measured=plan.effects,
-            folder_files=folder_file_counts(plan.effects, measured.R0, plan.lost),
-            subtree=subtree,
-            folder_lost=lost_files(subtree, measured.R0),
+            subtree=destroyed_subtree(plan.effects, measured.R0, plan.lost),
+            folders_lost=folders_lost(plan.effects, measured.R0, plan.lost),
             moved_folders=moved_folders(plan.effects, measured.R0),
         )
 

@@ -186,7 +186,7 @@ test("the card of a folder names the user's files in it (CH-S2)", async ({ appPa
 
   await expect(card(appPage)).toBeVisible({ timeout: 30_000 });
   await expect(appPage.getByTestId("approval-card-explanation")).toHaveText(
-    "Deletes the folder out and its 3 files, which will go to the Trash. Your files in it: out/mine.txt."
+    "Deletes the folder out and its 3 files, which will go to the Trash. Your files inside: out/mine.txt."
   );
   await appPage.getByTestId("approval-refuse").click();
 

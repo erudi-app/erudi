@@ -101,6 +101,8 @@ describe("a shell command's card sentences", () => {
       "overwritten",
       "modified_file",
       "modified_many",
+      "replaced_folder",
+      "replaced_folders",
       "overwritten_many",
       "unlinked",
     ];
