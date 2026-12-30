@@ -109,6 +109,7 @@
       "metadata_other": "Cambia la fecha o los permisos de {{count}} archivos {{where}}.",
       "read": "Lee archivos {{where}} sin modificarlos.",
       "unknown": "Ejecuta un comando cuyos efectos Erudi no puede prever: podría modificar o eliminar archivos {{where}}, que no irían a la Papelera.",
+      "may_download": "Puede que algunos archivos {{where}} estén solo en línea: el comando podría descargarlos.",
       "changes": "Modifica archivos {{where}}."
     }
   },

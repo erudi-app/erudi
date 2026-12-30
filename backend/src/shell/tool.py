@@ -332,6 +332,9 @@ class ShellTurn:
         return await self._run(measured, message_id)
 
     async def _ask(self, measured, call_id, message_id, settings, keys, asking, pwd) -> None:
+        if measured.effects.unknown and self.chosen is not None:
+            online = await self.session.holds_online()
+            measured.effects = replace(measured.effects, downloads=online)
         folder = (self.workdir.name or str(self.workdir)) if self.chosen is not None else None
         payload = _payload(measured.effects, keys, asking, pwd, folder)
         approval_id = await self.store.record_call(

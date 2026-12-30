@@ -21,7 +21,8 @@
     "linked",
     "metadata",
     "read",
-    "unknown"
+    "unknown",
+    "may_download"
   ],
   "counted": [
     "deleted_folder",

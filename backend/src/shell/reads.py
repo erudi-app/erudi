@@ -31,6 +31,15 @@ _READERS = frozenset(
         "uniq", "wc", "which", "xxd", "yq",
     }
 ) - {"."}  # fmt: skip
+# The ones that open none of the files they are given: names, dates, sizes.
+_NAMES_ALONE = frozenset(
+    {
+        "[", "basename", "cd", "date", "dirname", "du", "echo", "expr", "false", "find", "ls",
+        "printf", "pwd", "readlink", "realpath", "seq", "stat", "test", "tree", "true", "which",
+    }
+)  # fmt: skip
+# What makes ``grep`` and ``diff`` open a whole folder (``-d recurse``).
+_WHOLE_FOLDER = re.compile(r"--recursive|--dereference-recursive|--directories.*|-[a-zA-Z]*[rRd].*")
 # What makes one of them write.
 _WRITING_OPTION = {
     "find": re.compile(r"-(delete|exec|execdir|ok|okdir|fls|fprint0?|fprintf)"),
@@ -100,18 +109,16 @@ def reads_only(command: str, analysis) -> bool:
 
 def reads_widely(command: str, analysis) -> bool:
     """Whether a command that only reads opens files it does not name."""
-    if _GLOB & set(_unquoted(command)):
-        return True
+    globs = bool(_GLOB & set(_unquoted(command)))
     for simple in analysis.commands:
         args = [a or "" for a in simple.args]
-        if simple.name == "rg":
+        if simple.name == "rg" or any(a.startswith("--files0-from") for a in args):
             return True
-        if simple.name in ("grep", "egrep", "fgrep", "diff", "file", "wc"):
-            if any(
-                re.fullmatch(r"--recursive|--dereference-recursive|-[a-zA-Z]*[rR].*", a)
-                for a in args
-            ):
+        if simple.name in ("grep", "egrep", "fgrep", "diff"):
+            if any(_WHOLE_FOLDER.fullmatch(a) for a in args):
                 return True
+        if globs and simple.name not in _NAMES_ALONE and any(_GLOB & set(a) for a in args):
+            return True
     return False
 
 

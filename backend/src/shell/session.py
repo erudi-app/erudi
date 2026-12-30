@@ -36,7 +36,9 @@ with what a real folder asks for:
   the fallback mode;
 * a file that is only online is never downloaded by a copy: the mirror holds
   an unreadable stand-in. Naming the file in a command that reads downloads
-  it, as opening it would; a command that would read them all never does;
+  it, as opening it would; one that would read them all is not run there. In
+  the fallback mode a command that is no pure read may download them: its
+  card says so (``holds_online``);
 * Erudi's own folders, inside the user's home folder chosen whole, are left
   out of the mirror, and that folder is never mounted itself: what runs on
   it runs on a composed one without them (``src.shell.compose``).
@@ -343,11 +345,11 @@ class ShellSession:
             if cow.larger_than(self.workdir, limit, self._parts.own):
                 self._give_up_mirrors(cow.TooLarge(f"more than {limit} entries"))
 
-    async def _holds_online(self) -> bool:
+    async def holds_online(self) -> bool:
         """Whether reading the whole chosen folder would download files. A
         survey cut short (too large, a folder it could not list) or not made
         (no copy possible) does not say: the folder is looked through then,
-        for a command that asks for it."""
+        for a command, or a card, that needs to know."""
         if self._online is None:
             look = partial(cow.holds_online, timeout=ONLINE_LOOK_S)
             self._online = await asyncio.to_thread(look, self.workdir, self._parts.own)
@@ -540,7 +542,7 @@ class ShellSession:
         await self._start()
         analysis = self._bash.analyze(command)
         if self.chosen is not None and reads_only(command, analysis):
-            wide = reads_widely(command, analysis) and await self._holds_online()
+            wide = reads_widely(command, analysis) and await self.holds_online()
             if wide and self.mode == MODE_FALLBACK:
                 return self._refused(command, ONLINE_WIDE_ERROR)
             if not wide:

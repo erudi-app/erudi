@@ -22,7 +22,9 @@ The shell's calls are decided from what they DO, measured on the mirror
 
 In the fallback mode (no mirror is possible: ``src.shell.fallback``) the
 effects are unknown before the command runs: the call falls under create,
-move, overwrite and delete, and the card says Erudi cannot foresee them.
+move, overwrite and delete, and the card says Erudi cannot foresee them, and
+that the command could download files when some of the folder's may be only
+online (``may_download``).
 """
 
 from __future__ import annotations
@@ -68,6 +70,8 @@ class ShellEffects:
     # The paths that are the agent's own, created in this conversation and
     # still its version (``tool._still_the_agents``).
     agents: frozenset = frozenset()
+    # An ``unknown`` command's folder holds files that are only online, or may.
+    downloads: bool = False
 
     def moves(self) -> tuple:
         """``(the user's, the agent's)`` moves, each ``(from, to)``: a folder
@@ -298,7 +302,8 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
     (filled by the interface from ``where.<place>``)."""
     asking = set(asking_keys)
     if effects.unknown:
-        return [{"key": "unknown", "params": {}}]
+        keys = ["unknown", "may_download"] if effects.downloads else ["unknown"]
+        return [{"key": key, "params": {}} for key in keys]
     if effects.safe is not None:
         return [{"key": "read" if effects.safe == FILES_READ else "created_unknown", "params": {}}]
     e = effects.measured or Effects()
@@ -378,6 +383,7 @@ SENTENCE_KEYS = (
     "metadata",
     "read",
     "unknown",
+    "may_download",
 )
 # The keys whose sentence takes a ``count`` (a plural form in every language).
 COUNTED_KEYS = frozenset(

@@ -20,7 +20,7 @@ from src.agents.permissions import MODE_NEVER_ASK
 from src.agents.runner import AgentRunner
 from src.shell import applies, cow, folders, mirrors
 from src.shell import session as session_module
-from src.shell.reads import READONLY_ERROR, reads_only
+from src.shell.reads import READONLY_ERROR, reads_only, reads_widely
 from src.shell.session import ChosenSpace, ShellSession
 from src.shell.startup import recover_at_start
 from src.shell.tool import ShellTurn, bash_tool
@@ -592,6 +592,98 @@ async def test_a_wide_read_never_downloads_whatever_the_survey_missed(
         locked.chmod(0o700)
     assert "FAR AWAY" not in results[0]
     assert "FAR AWAY" in results[1]
+
+
+OPENS_ALL = [
+    "grep -r CLOUD z | tee /dev/null",
+    "cat $(find z -name '*.txt')",
+    "find z -type f | xargs cat",
+    "for f in z/*; do cat $f; done",
+    "cp -r z sub/c",
+]
+
+
+@pytest.fixture
+def cloud(folder, monkeypatch):
+    (folder / "z").mkdir()
+    (folder / "z" / "far.txt").write_text("CLOUD")
+    inode = os.lstat(folder / "z" / "far.txt").st_ino
+    monkeypatch.setattr(cow, "online_only", lambda st: st.st_ino == inode)
+
+
+@pytest.mark.parametrize("mode", [*MODES, cow.MODE_FALLBACK])
+@pytest.mark.parametrize("option", ["-d recurse", "-drecurse", "--directories=recurse"])
+async def test_every_way_to_search_a_whole_folder_is_a_wide_read(
+    folder, home, play, monkeypatch, cloud, mode, option
+):
+    _force(monkeypatch, mode)
+    _events, results = await play(Chosen(folder, home), f"grep {option} CLOUD z")
+    assert "CLOUD" not in results[0] and "[exit code 0]" not in results[0]
+
+
+@pytest.mark.parametrize("command", OPENS_ALL)
+async def test_the_card_says_what_a_command_without_a_copy_may_download(
+    folder, home, play, monkeypatch, cloud, command
+):
+    _force(monkeypatch, cow.MODE_FALLBACK)
+    events, _results = await play(Chosen(folder, home), command)
+    sentences = [s["key"] for s in events[-1]["calls"][0]["explanation"]["sentences"]]
+    assert sentences == ["unknown", "may_download"]
+
+
+@pytest.mark.parametrize("case", ["nothing online", "allowed", "not seen whole", "a copy"])
+async def test_the_card_speaks_of_downloads_only_when_there_may_be_some(
+    folder, home, play, monkeypatch, case
+):
+    looked = []
+    holds = cow.holds_online
+    monkeypatch.setattr(cow, "holds_online", lambda *a, **k: looked.append(1) or holds(*a, **k))
+    if case == "not seen whole":
+        monkeypatch.setattr(session_module, "ONLINE_LOOK_S", 0.0)
+    _force(monkeypatch, MODES[-1] if case == "a copy" else cow.MODE_FALLBACK)
+    store = _Store(mode=MODE_NEVER_ASK) if case == "allowed" else None
+    events, _results = await play(Chosen(folder, home, store), "rm -r sub")
+    if case == "allowed":
+        assert not (folder / "sub").exists() and not looked  # nobody to tell
+        return
+    keys = [s["key"] for s in events[-1]["calls"][0]["explanation"]["sentences"]]
+    assert ("may_download" in keys) is (case == "not seen whole")
+
+
+@pytest.mark.parametrize(
+    "command,wide",
+    [
+        ("ls *.txt", False),
+        ("ls sub/*.txt | head -3", False),
+        ("find . -name *.txt", False),
+        ("[ -d sub ] && ls sub", False),
+        ("echo done?", False),
+        ("stat *.txt; du -s *; basename *.txt", False),
+        ("ls *.txt; cat report.txt", False),
+        ("cat *.txt", True),
+        ("cat {report,other}.txt", True),
+        ("ls; head -1 sub/*", True),
+        ("grep -r x .", True),
+        ("grep -d recurse x sub", True),
+        ("grep -id recurse x sub", True),
+        ("egrep --directories recurse x sub", True),
+        ("grep x report.txt", False),
+        ("wc --files0-from=list", True),
+        ("diff -r sub other", True),
+        ("rg x", True),
+    ],
+)
+def test_which_reads_open_files_they_do_not_name(command, wide):
+    from bashkit import Bash
+
+    assert reads_widely(command, Bash().analyze(command)) is wide
+
+
+async def test_a_large_folder_is_listed_by_a_glob(folder, home, play, monkeypatch):
+    _force(monkeypatch, cow.MODE_FALLBACK)
+    monkeypatch.setattr(session_module, "ONLINE_LOOK_S", 0.0)
+    _events, results = await play(Chosen(folder, home), "ls *.txt", "[ -d sub ] && ls sub")
+    assert "report.txt" in results[0] and "notes.txt" in results[1]
 
 
 # ------------------------------------------------- two at once

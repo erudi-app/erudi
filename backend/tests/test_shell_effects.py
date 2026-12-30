@@ -182,6 +182,11 @@ SENTENCE_CASES = [
     (ShellEffects(safe=FILES_READ), [FILES_READ], [("read", {})]),
     (ShellEffects(safe=FILES_CREATE), [FILES_CREATE], [("created_unknown", {})]),
     (ShellEffects(unknown=True), [FILES_OVERWRITE, FILES_DELETE], [("unknown", {})]),
+    (
+        ShellEffects(unknown=True, downloads=True),
+        [FILES_CREATE, FILES_DELETE],
+        [("unknown", {}), ("may_download", {})],
+    ),
     # Most destructive first, and only what asked: the create is allowed.
     (
         _m(created=["x"], modified=["m"], deleted=["d"]),

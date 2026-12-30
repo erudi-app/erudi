@@ -109,9 +109,11 @@ holds the other, take their turn, from the copy to the apply.
 the folder download nothing: such a file is recognised by its status, and the copy holds an
 unreadable stand-in of the same name, so a command can move, replace or delete the file, and
 one that reads it fails and says why. Naming the file in a command that only reads downloads
-it, as opening it would; a command that would read every file (`grep -r`, `cat *`) never
-does: in a folder that holds such a file it runs on the copy, or, where no copy is possible, is
-refused. A folder too large to be copied is looked through for them first, for 5 seconds at most
+it, as opening it would. One that only reads and opens files it does not name (`grep -r`,
+`cat *`; not `ls *.pdf`, which opens none) downloads none: in a folder that holds such a file it
+runs on the copy, or, where no copy is possible, is refused. Where no copy is possible, any other
+command may download them (`cp -r`, a loop, a `grep -r` in a pipe that writes): its card says so,
+and with rules that ask nothing it runs. A folder too large to be copied is looked through for them first, for 5 seconds at most
 (`session.ONLINE_LOOK_S`); one not seen whole by then counts as holding some.
 
 **What Erudi leaves in it: nothing.** An apply works in `.erudi-apply-<token>/` inside the

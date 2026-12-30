@@ -109,6 +109,7 @@
       "metadata_other": "更改{{where}} {{count}} 个文件的日期或权限。",
       "read": "读取{{where}}的文件，不做修改。",
       "unknown": "运行一个 Erudi 无法预知其效果的命令：它可能会修改或删除{{where}}的文件，这些文件不会移到废纸篓。",
+      "may_download": "{{where}}的部分文件可能仅在线保存：该命令可能会下载它们。",
       "changes": "更改{{where}}的文件。"
     }
   },

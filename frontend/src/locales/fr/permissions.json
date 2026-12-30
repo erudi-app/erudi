@@ -109,6 +109,7 @@
       "metadata_other": "Change la date ou les droits de {{count}} fichiers {{where}}.",
       "read": "Lit des fichiers {{where}} sans les modifier.",
       "unknown": "Exécute une commande dont Erudi ne peut pas prévoir les effets : elle pourrait modifier ou supprimer des fichiers {{where}}, qui n'iraient pas dans la Corbeille.",
+      "may_download": "Certains fichiers {{where}} ne sont peut-être qu'en ligne : la commande pourrait les télécharger.",
       "changes": "Modifie des fichiers {{where}}."
     }
   },

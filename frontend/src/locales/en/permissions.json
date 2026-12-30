@@ -109,6 +109,7 @@
       "metadata_other": "Changes the date or the permissions of {{count}} files {{where}}.",
       "read": "Reads files {{where}} without changing them.",
       "unknown": "Runs a command whose effects Erudi cannot foresee: it could modify or delete files {{where}}, which would not go to the Trash.",
+      "may_download": "Some files {{where}} may be only online: the command could download them.",
       "changes": "Changes files {{where}}."
     }
   },
