@@ -94,7 +94,7 @@ class Llm(Base):
     # Structured catalog facts (1.6.0, src.database.catalog_facts): family,
     # line, kind, generation, name size, TOTAL parameters, mixture-of-experts
     # or dense, release date, downloads and likes of the base repository.
-    # Built with the catalog for base rows, copied to the installed row at
+    # Built with the catalog for its rows, copied to the installed row at
     # download, and completed at startup for a row installed before them.
     # SQL NULL or JSON null (an explicit None) = no facts: an installed model
     # with no family.

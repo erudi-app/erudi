@@ -62,8 +62,8 @@ each check it reads the Settings switch (`user_settings.catalog_refresh_enabled`
    arrive and the transfer dropped past the cap.
 2. `open_manifest` authenticates it, with the highest sequence this app ever applied as the lowest it
    accepts. A manifest no newer than the catalog in use ends the check there.
-3. It reads the Settings switch again, then fetches the payload, `open_payload` authenticates it, and one with no row for a
-   format is refused.
+3. It reads the Settings switch again, then fetches the payload, `open_payload` authenticates it,
+   and one with no row for a format is refused.
 4. In a thread, one database transaction reconciles the rows (`Database_Seeder.apply_catalog`), writes
    the two files in `<data>/catalog/`, then records the sequence
    (`startup_variables.catalog_sequence`) and commits. What fails before the commit leaves the database

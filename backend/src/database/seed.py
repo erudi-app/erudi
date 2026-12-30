@@ -265,9 +265,8 @@ class Model_Seeder:
             "nvfp4",
         }
     )
-    # Non-chat task filtering (NONCHAT_FAMILIES substring + pipeline denylist) is
-    # shared with the Hugging Face search and lives in catalog_classify
-    # (is_nonchat_task), so both use one audited list (#242).
+    # Non-chat task filtering by name (is_nonchat_task, catalog_classify) comes on
+    # top of the pipeline_tag the listings ask for (#242).
     # Pipelines we draw the Base catalog from: plain text chat + (per #122) the
     # multimodal VLMs whose primary pipeline is image-text-to-text / any-to-any.
     TEXT_PIPELINES: tuple = ("text-generation",)
@@ -338,7 +337,7 @@ class Model_Seeder:
             tags = list(getattr(m, "tags", None) or [])
             if set(re.split(r"[-_.]", name.lower())) & self.ARTIFACT_TOKENS:
                 return None
-            if is_nonchat_task(name, pipeline_tag):
+            if is_nonchat_task(name):
                 return None
             if is_derivative(tags):
                 return None

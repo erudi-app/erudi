@@ -59,9 +59,10 @@ it in one INFO line.
 
 ### What the catalog holds
 
-The catalog holds the models of the foundation publishers (`Database_Seeder.FOUNDATION_ORGS`),
-discovered from their Hub listings: there is no hand-maintained list of model names. A community
-quant or fine-tune is not in it; the [Hugging Face search](#searching) finds it.
+The catalog holds the publishers' models the discovery finds in the Hub listings of the
+foundation publishers (`Database_Seeder.FOUNDATION_ORGS`): there is no hand-maintained list of
+model names. A community quant or fine-tune is not in it; the
+[Hugging Face search](#searching) finds it.
 
 ### Catalog facts
 
@@ -292,9 +293,9 @@ From top to bottom (`frontend/src/pages/LandingPage.jsx`, the selection and the 
    models that run on this computer and are not installed. A model outside the ranking is never
    recommended.
 4. **The search** over Hugging Face, the only one of the page, with the catalog's domains (`category`,
-   official rows only) as chips under the box. Its results, or the models of the domain clicked, show
+   catalog rows) as chips under the box. Its results, or the models of the domain clicked, show
    under the box in place of the models of the moment until they are closed.
-5. **The models of the moment**: the official main lineup (`catalog_facts.family` set, `kind`
+5. **The models of the moment**: the publishers' main lineup (`catalog_facts.family` set, `kind`
    `general`, no preview) released within the twelve months before the catalog's newest such release,
    without the recommendations. The window follows the catalog's dates, not today's, so a computer
    that stays offline keeps its section.

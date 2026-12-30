@@ -1,7 +1,7 @@
 """The Update state of installed models (``GET /llms/local``).
 
 The rule itself is ``src.database.catalog_facts.update_target``, pure. This
-module feeds it from the database: the installed rows, the catalog base rows
+module feeds it from the database: the installed rows, the catalog rows
 of the active engine format (a release with no build in that format is no
 catalog row, so it is never a target), the computer's recommended model-size
 window, and the user's default reasoning effort for the tie-break.

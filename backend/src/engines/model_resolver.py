@@ -13,9 +13,8 @@ as no quant.
 ``<vendor>_`` prefix (how bartowski names repos, e.g. ``google_gemma-3-1b-it``)
 and any trailing pure-format tokens (``4bit``, ``gguf``, ``mxfp4``, ``q8_0`` …),
 so ``mlx-community/gemma-3-1b-it-4bit`` and ``bartowski/google_gemma-3-1b-it-GGUF``
-both normalize to ``gemma-3-1b-it``. The same ``normalize`` is reused to dedupe
-community finetunes against the base set (a base re-quant normalizes onto a base
-slug; a genuine finetune does not).
+both normalize to ``gemma-3-1b-it``. The same ``normalize`` dedupes the hits of
+the Hugging Face search and the repositories the catalog discovers.
 """
 
 from __future__ import annotations
