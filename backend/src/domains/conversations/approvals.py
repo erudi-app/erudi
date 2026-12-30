@@ -160,8 +160,9 @@ def answer(db, conversation_id: int, approval_id: str, decision: str, reason: Op
     key that can hold one: a row exists only for a tool the turn offered
     (the permission step records nothing else), and its key must be a valid
     rule key (``is_tool_key``); a key that is not gets the one-time answer
-    alone, never a 400 after the flip."""
-    from src.agents.permissions import is_tool_key
+    alone, never a 400 after the flip. A card that installs a skill is allowed
+    once, whatever the answer."""
+    from src.agents.permissions import always_asks, is_tool_key
 
     status, scope = DECISIONS[decision]
     reason = (reason or "").strip() or None if status == APPROVAL_REFUSED else None
@@ -173,10 +174,12 @@ def answer(db, conversation_id: int, approval_id: str, decision: str, reason: Op
         if not flipped:
             db.rollback()
             raise not_pending_conflict()
+        # Every key a shell command's card asked under (``rule_keys``), else the
+        # row's own.
+        keys = {key for row in flipped for key in (row.rule_keys or (row.tool_key,))}
+        if scope is not None and any(map(always_asks, keys)):
+            scope = "once"  # such a card is only ever allowed once
         if scope in ("conversation", "always"):
-            # Every key a shell command's card asked under (``rule_keys``),
-            # else the row's own.
-            keys = {key for row in flipped for key in (row.rule_keys or (row.tool_key,))}
             for key in sorted(key for key in keys if is_tool_key(key)):
                 repo.set_rule(conversation_id if scope == "conversation" else None, key, "allow")
         db.commit()

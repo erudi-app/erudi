@@ -77,7 +77,8 @@ class PermissionTool:
     """One rule key: the tool names it covers, its default rule, the group
     the screens list it under, the argument its card explanation names
     (``None``: the generic sentence), and the kind of call it is (the card's
-    title: "Allow this tool?" or "Allow this command?")."""
+    title: "Allow this tool?" or "Allow this command?"). ``always_asks``: its
+    rule is Ask or Refuse, never Allow, and no mode answers for the user."""
 
     key: str
     tools: tuple
@@ -85,6 +86,7 @@ class PermissionTool:
     group: str
     explained_by: Optional[str] = None
     kind: str = KIND_TOOL
+    always_asks: bool = False
 
 
 # The shell's tool: decided by its own measured effects, under the file keys.
@@ -106,6 +108,9 @@ PERMISSION_TOOLS: tuple = (
     # lasting instruction in every later conversation.
     PermissionTool("memory.conversation", (), RULE_ALLOW, GROUP_SEARCH, kind=KIND_COMMAND),
     PermissionTool("memory.global", (), RULE_ASK, GROUP_SEARCH, kind=KIND_COMMAND),
+    # A skill is a lasting instruction in every conversation, which may carry
+    # scripts: installing one always asks (``src.skills.shelf``).
+    PermissionTool("skill.install", (), RULE_ASK, GROUP_OTHER, kind=KIND_COMMAND, always_asks=True),
     PermissionTool("calculator", ("calculator",), RULE_ALLOW, GROUP_OTHER, "expression"),
 )
 
@@ -180,6 +185,12 @@ def default_rule(tool_key: str) -> str:
     return entry.default if entry is not None else RULE_ASK
 
 
+def always_asks(tool_key: str) -> bool:
+    """Whether a call under this key asks in every mode, with no rule to allow it."""
+    entry = _BY_KEY.get(tool_key)
+    return entry is not None and entry.always_asks
+
+
 def group_of(tool_key: str) -> str:
     entry = _BY_KEY.get(tool_key)
     return entry.group if entry is not None else GROUP_OTHER
@@ -211,6 +222,8 @@ def effective_rule(
     one, else the key's default."""
     for rules in (conversation_rules, global_rules):
         decision = rules.get(tool_key)
+        if decision == RULE_ALLOW and always_asks(tool_key):
+            return RULE_ASK
         if decision in RULE_DECISIONS:
             return decision
     return default_rule(tool_key)
@@ -352,7 +365,8 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
     (``params.folder``: the name of the folder the user chose; ``tool_keys``:
     every rule key it asks under, when there are several, since "Always
     allow" answers for all of them; ``memories``: the memories it adds or
-    forgets, with the very text it would keep)."""
+    forgets, with the very text it would keep; ``skills``: the ones it installs,
+    with their description and files)."""
     if tool_name in SELF_DECIDING_TOOLS and isinstance(effects, Mapping):
         params = {"where": effects.get("where") or ""}
         if effects.get("folder"):
@@ -362,8 +376,9 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
             "params": params,
             "sentences": list(effects.get("sentences") or []),
         }
-        if effects.get("memories"):
-            said["memories"] = list(effects["memories"])
+        for what in ("memories", "skills"):
+            if effects.get(what):
+                said[what] = list(effects[what])
         if len(effects.get("asked_keys") or []) > 1:
             said["tool_keys"] = list(effects["asked_keys"])
         return said

@@ -20,10 +20,13 @@ from __future__ import annotations
 import re
 
 from src.memory.shelf import MEMORY_COMMANDS
+from src.skills.shelf import SKILL_COMMANDS
 
 # What the shell reads that is no plain text (``src.shell.documents``).
 DOC, LOOK = "doc", "look"
 DOCUMENT_COMMANDS = frozenset({DOC, LOOK})
+# What asks for a change and writes none (``src.shell.recorder``).
+RECORDING_COMMANDS = MEMORY_COMMANDS | SKILL_COMMANDS
 # Commands that read files or compute on their input.
 _READERS = frozenset(
     {
@@ -35,7 +38,7 @@ _READERS = frozenset(
         "shasum", "sort", "stat", "strings", "tac", "tail", "test", "tr", "tree", "true", "tsort",
         "uniq", "wc", "which", "xxd", "yq",
     }
-) - {"."} | MEMORY_COMMANDS | DOCUMENT_COMMANDS  # fmt: skip
+) - {"."} | RECORDING_COMMANDS | DOCUMENT_COMMANDS  # fmt: skip
 # The ones that open none of the files they are given: names, dates, sizes,
 # and the memory commands (they write no file: ``src.memory.shelf``).
 _NAMES_ALONE = frozenset(

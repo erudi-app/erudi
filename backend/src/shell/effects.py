@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 
 from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL
+from src.skills.shelf import SKILL_INSTALL
 from src.shell.cow import Effects, _descendants
 
 FILES_READ = "files.read"
@@ -46,7 +47,8 @@ FILES_MOVE = "files.move"
 FILES_OVERWRITE = "files.overwrite"
 FILES_DELETE = "files.delete"
 # Strictest last: the key a card is filed under when several ask, among the
-# file keys and the ones of the memories a command changes (``src.memory``).
+# file keys and the ones of what a command asks for beside its files
+# (``src.shell.recorder``).
 SEVERITY = (
     FILES_READ,
     FILES_CREATE,
@@ -55,6 +57,7 @@ SEVERITY = (
     MEMORY_GLOBAL,
     FILES_OVERWRITE,
     FILES_DELETE,
+    SKILL_INSTALL,
 )
 
 # Where a command runs, as the card names it: the conversation's own work

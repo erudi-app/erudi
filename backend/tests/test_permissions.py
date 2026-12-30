@@ -3,6 +3,7 @@
 import pytest
 
 from src.agents.permissions import (
+    always_asks,
     MODE_ASK,
     MODE_AUTO,
     MODE_NEVER_ASK,
@@ -142,6 +143,15 @@ def test_the_mode_and_the_rule_of_the_conversation_win_in_both_directions():
     )
 
 
+def test_no_rule_allows_what_always_asks():
+    """Installing a skill (#542): Ask or Refuse, whatever a level stored."""
+    allow = {"skill.install": RULE_ALLOW}
+    assert effective_rule("skill.install", allow, {}) == RULE_ASK
+    assert effective_rule("skill.install", {}, allow) == RULE_ASK
+    assert effective_rule("skill.install", {}, {"skill.install": RULE_REFUSE}) == RULE_REFUSE
+    assert always_asks("skill.install") and not always_asks("files.delete")
+
+
 def test_the_decided_defaults_of_todays_tools():
     # The shell's five keys (#541): reading and creating run; moving what the
     # user has, overwriting and deleting ask.
@@ -156,6 +166,7 @@ def test_the_decided_defaults_of_todays_tools():
         # The memories (#578): a conversation's notes run, the global one asks.
         "memory.conversation": RULE_ALLOW,
         "memory.global": RULE_ASK,
+        "skill.install": RULE_ASK,
         "calculator": RULE_ALLOW,
     }
     assert tool_key_of("search_knowledge_base") == "knowledge_base"
@@ -209,6 +220,7 @@ def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
         "knowledge_base",
         "memory.conversation",
         "memory.global",
+        "skill.install",
         "calculator",
         "zeta",
     ]
@@ -222,6 +234,7 @@ def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
         "knowledge_base": RULE_ALLOW,
         "memory.conversation": RULE_ALLOW,
         "memory.global": RULE_ASK,
+        "skill.install": RULE_ASK,
         "calculator": RULE_ASK,
         "zeta": RULE_REFUSE,
     }

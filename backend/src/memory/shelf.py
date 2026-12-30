@@ -6,15 +6,8 @@ whatever the command (a redirection, ``mv``, ``sed -i``, ``python3``;
 ``tests/test_memory_shell.py``).
 
 **Writing.** ``remember``, ``note`` and ``forget`` are builtins of the shell
-that write nothing: each adds a ``Change`` to the list of the command being
-measured. The tool (``src.shell.tool``) then decides on that list as it does
-on the files a command changes, under two rule keys (``keys_of``), and writes
-it (``apply``) in the step that applies the files, after them. So a command
-that is refused, stopped, detached or not applied changes no memory: its list
-is dropped with it.
-
-A command Erudi cannot foresee (the shell's fallback mode) runs only once it
-is allowed; the three commands then refuse to run among others.
+that write nothing (``src.shell.recorder``): each asks for a ``Change``, decided
+under two rule keys and written with the files of its command, after them.
 """
 
 from __future__ import annotations
@@ -22,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
-from typing import Iterable, Optional
+from typing import Iterable
 
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
@@ -30,6 +23,7 @@ from src.memory import files
 from src.memory.access import MemoryAccess
 from src.memory.index import NOTES_MOUNT, SHARED_MOUNT
 from src.shell.readonly import Shown
+from src.shell.recorder import ALONE, Recorder, failed
 
 MEMORY_GLOBAL = "memory.global"
 MEMORY_CONVERSATION = "memory.conversation"
@@ -48,7 +42,6 @@ NO_GLOBAL = (
     'remember: the global memory is off in this conversation; note "title" "detail" keeps it '
     "for this conversation\n"
 )
-ALONE = "{name}: run this command on its own, in a call without any other command\n"
 TOO_LONG = (
     f"{{name}}: too long, a command keeps at most {MAX_COMMAND_BYTES // 1024} KB; "
     "keep the essential\n"
@@ -75,15 +68,6 @@ class Change:
             return f"forget:{self.id}:{self.revision}"
         text = f"{self.title}\0{self.detail}".encode("utf-8", errors="replace")
         return f"add:{hashlib.sha256(text).hexdigest()[:24]}"
-
-
-def keys_of(changes: Iterable[Change]) -> dict:
-    """The rule keys the changes fall under, each with their fingerprints,
-    one per change: two of the same are two memories."""
-    keys: dict = {}
-    for change in changes:
-        keys.setdefault(change.key, []).append(change.fingerprint())
-    return {key: sorted(prints) for key, prints in keys.items()}
 
 
 # (key, forget) -> the card's template (``permissions:explain.shell.<name>``).
@@ -120,7 +104,7 @@ def shown(changes: Iterable[Change], asking_keys: Iterable[str]) -> list:
     asking = set(asking_keys)
     out = []
     for change in changes:
-        if change.key in asking:
+        if isinstance(change, Change) and change.key in asking:
             item = {"key": _SENTENCES[(change.key, change.forget)], "title": change.title}
             out.append(item if change.forget else {**item, "detail": change.detail})
     return out
@@ -134,31 +118,20 @@ def loggable_command(command: str) -> str:
     return truncate_for_log(command, 200)
 
 
-class Shelf:
-    """The memory of one conversation, in its shell. One command at a time
-    records in it (``ShellTurn``'s lock): ``open`` before it runs, ``taken``
-    once it returned. A command a Stop detached goes on adding to a list
-    nobody reads any more."""
+class Shelf(Recorder):
+    """The memory of one conversation, in its shell."""
+
+    keys = frozenset({MEMORY_GLOBAL, MEMORY_CONVERSATION})
 
     def __init__(self, access: MemoryAccess):
+        super().__init__()
         self.access = access
-        self._changes: Optional[list] = None
 
     def folders(self) -> tuple:
-        """What the shell shows of it (``src.shell.readonly``)."""
         shared = self.access.shared
         return (*([Shown("memory", shared)] if shared else []), Shown("notes", self.access.notes))
 
     # ------------------------------------------------------------ writing
-
-    def open(self) -> None:
-        self._changes = []
-
-    def taken(self) -> tuple:
-        """What the command asked for since ``open``; the commands then run
-        only in the next one opened."""
-        changes, self._changes = self._changes or [], None
-        return tuple(changes)
 
     def builtins(self) -> dict:
         return {REMEMBER: self._add, NOTE: self._add, FORGET: self._forget}
@@ -167,21 +140,21 @@ class Shelf:
         name, argv = context.name, list(context.argv)
         changes = self._changes
         if changes is None:
-            return _failed(ALONE.format(name=name))
+            return failed(ALONE.format(name=name))
         if not 1 <= len(argv) <= 2 or argv[0].startswith("--"):
-            return _failed(USAGE.format(name=name))
+            return failed(USAGE.format(name=name))
         if name == REMEMBER and self.access.shared is None:
-            return _failed(NO_GLOBAL)
+            return failed(NO_GLOBAL)
         if len(changes) >= MAX_CHANGES:
-            return _failed(TOO_MANY.format(name=name))
+            return failed(TOO_MANY.format(name=name))
         try:
             title = files.checked_title(files.visible(argv[0]))
         except files.InvalidMemory as exc:
-            return _failed(f"{name}: {exc}\n")
+            return failed(f"{name}: {exc}\n")
         detail = files.visible(argv[1].replace("\r\n", "\n")).strip("\n") if argv[1:] else ""
         kept = sum(len(f"{c.title}{c.detail}".encode()) for c in changes)
         if kept + len(f"{title}{detail}".encode()) > MAX_COMMAND_BYTES:
-            return _failed(TOO_LONG.format(name=name))
+            return failed(TOO_LONG.format(name=name))
         key = MEMORY_GLOBAL if name == REMEMBER else MEMORY_CONVERSATION
         changes.append(Change(key, False, files.new_id(), title, detail))
         return ""  # what is kept is said once it is (``apply``)
@@ -189,9 +162,9 @@ class Shelf:
     def _forget(self, context):
         changes = self._changes
         if changes is None:
-            return _failed(ALONE.format(name=FORGET))
+            return failed(ALONE.format(name=FORGET))
         if len(context.argv) != 1:
-            return _failed(FORGET_USAGE)
+            return failed(FORGET_USAGE)
         asked = context.argv[0]
         name = asked.rsplit("/", 1)[-1].removesuffix(files.SUFFIX)
         found = [
@@ -205,28 +178,25 @@ class Shelf:
             if entry is not None
         ]
         if not found:
-            return _failed(f"forget: no memory {name}\n")
+            return failed(f"forget: no memory {name}\n")
         if len(found) > 1:
-            return _failed(
+            return failed(
                 f"forget: {name} is in both memories; name it whole: "
                 f"{NOTES_MOUNT}/{name}.md or {SHARED_MOUNT}/{name}.md\n"
             )
         if len(changes) >= MAX_CHANGES:
-            return _failed(TOO_MANY.format(name=FORGET))
+            return failed(TOO_MANY.format(name=FORGET))
         key, folder, entry = found[0]
         try:
             memory = files.read(folder, entry.id)
         except files.UnknownMemory:
-            return _failed(f"forget: no memory {name}\n")
+            return failed(f"forget: no memory {name}\n")
         change = Change(key, True, entry.id, files.visible(memory.title), "", memory.revision)
         if change not in changes:
             changes.append(change)
         return ""
 
     def apply(self, changes: Iterable[Change]) -> list:
-        """Write what an allowed command asked for; one line for the model on
-        each change, said once it is done. Blocking; the caller shields it
-        from a Stop."""
         said = []
         for change in changes:
             shared = change.key == MEMORY_GLOBAL
@@ -251,9 +221,3 @@ class Shelf:
             else:
                 logger.info(f"Memory {verb}: key={change.key}, id={files.loggable_id(change.id)}")
         return said
-
-
-def _failed(message: str):
-    from bashkit import BuiltinResult
-
-    return BuiltinResult(stdout="", stderr=message, exit_code=1)

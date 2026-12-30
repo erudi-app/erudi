@@ -21,8 +21,10 @@ from src.shell.effects import apply_created_changes
 from src.agents.permissions import (
     DEFAULT_PERMISSION_MODE,
     PERMISSION_MODES,
+    RULE_ALLOW,
     RULE_DECISIONS,
     RecordedCall,
+    always_asks,
     is_tool_key,
     recorded_id,
 )
@@ -110,6 +112,8 @@ class PermissionRepository:
             raise InvalidInputException(f"Invalid tool key: {tool_key!r}")
         if decision is not None and decision not in RULE_DECISIONS:
             raise InvalidInputException(f"Unknown rule decision: {decision!r}")
+        if decision == RULE_ALLOW and always_asks(tool_key):
+            raise InvalidInputException(f"{tool_key} cannot be allowed by a rule")
         query = self.db.query(PermissionRule).filter(PermissionRule.tool_key == tool_key)
         if conversation_id is None:
             query = query.filter(PermissionRule.conversation_id.is_(None))

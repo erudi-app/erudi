@@ -1,7 +1,8 @@
 """What the shell shows beside its folder, read-only: ``/erudi`` (#578, #890).
 
 Folders of Erudi's own, mounted themselves: the memory (``/erudi/memory``,
-``/erudi/notes``, ``src.memory.shelf``) and what is attached to the
+``/erudi/notes``, ``src.memory.shelf``), the skills in use
+(``/erudi/skills/<name>``, ``src.skills.shelf``) and what is attached to the
 conversation (``/erudi/attachments``). The file system refuses every write
 there, whatever the command.
 """
@@ -18,7 +19,8 @@ MOUNT = "/erudi"
 
 @dataclass(frozen=True)
 class Shown:
-    """``folder`` at ``/erudi/<name>``, empty while it does not exist."""
+    """``folder`` at ``/erudi/<name>`` (a name, or a path of several), empty
+    while it does not exist."""
 
     name: str
     folder: Path
@@ -59,7 +61,19 @@ def refresh(bash, folders: Iterable[Shown], root: Path, mounted: Optional[tuple]
         allowed_mount_paths=[str(root), *places.values()],
     )
     for shown in folders:
+        # ``ls`` and a glob see no folder above a mount until it is made.
+        above = shown.name.rpartition("/")[0]
+        if above:
+            holder.mkdir(f"/{above}", recursive=True)
         if shown.name not in places:
-            holder.mkdir(f"/{shown.name}")
+            holder.mkdir(f"/{shown.name}", recursive=True)
     bash.mount(MOUNT, holder.fs(), read_only=True)
     return state
+
+
+def hide(bash) -> None:
+    """Show nothing at ``/erudi`` any more: the folders shown are let go
+    (Windows moves no folder that is open)."""
+    from bashkit import FileSystem
+
+    bash.mount(MOUNT, FileSystem(), read_only=True)
