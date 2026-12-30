@@ -1751,14 +1751,16 @@ class Database_Seeder:
         load) and persist it. A None verdict (engine unavailable, unreadable
         artifact) leaves the row NULL so a transient failure is retried on the
         next boot instead of being pinned to False. Shared links (a KB
-        assistant and its base) are computed once. Defensive like
+        assistant and its base) are computed once. A row whose template was
+        never read either (``supports_tools`` NULL: a download the start
+        completed) gets that too. Defensive like
         ``backfill_local_model_sizes``: any per-row error is swallowed so the
         backfill never takes the app down.
 
         Returns:
             Number of rows whose wire capability was persisted.
         """
-        from src.domains.llms.repository import detect_wire_tools
+        from src.domains.llms.repository import detect_supports_tools, detect_wire_tools
 
         updated = 0
         verdict_cache: Dict[str, Optional[bool]] = {}
@@ -1778,6 +1780,8 @@ class Database_Seeder:
                 else:
                     verdict = detect_wire_tools(link)
                     verdict_cache[link] = verdict
+                if llm.supports_tools is None:
+                    llm.supports_tools = detect_supports_tools(link)
                 if verdict is None:
                     continue
                 llm.supports_tools_wire = verdict
@@ -1788,8 +1792,7 @@ class Database_Seeder:
                 )
                 continue
 
-        if updated:
-            db.commit()
+        db.commit()
         logger.info(f"Wire-capability backfill: {updated} local model(s) verified")
         return updated
 
