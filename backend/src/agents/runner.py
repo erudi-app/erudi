@@ -3806,8 +3806,8 @@ class AgentRunner:
                                     "name": getattr(token, "name", "") or "",
                                     "text": tool_text,
                                 }
-                                # The hop ended with tools: the next model hop buffers
-                                # fresh (#297).
+                                # The hop ended with tools: the next model hop starts
+                                # with no call seen (#297).
                                 hop_has_tool_call = False
                                 continue
                             if meta.get("langgraph_node") == "model":
@@ -3848,8 +3848,8 @@ class AgentRunner:
                                         )
                                     chunk_count += 1
                                 if reasoning_delta:
-                                    # Never buffered by the #297 narration logic:
-                                    # reasoning is thinking by definition, on every hop.
+                                    # Reasoning is thinking by definition, on every
+                                    # hop: never answer text a tool call retracts (#297).
                                     reasoning_chars += len(reasoning_delta)
                                     yield {"t": "thinking", "text": reasoning_delta}
                                 if text:
@@ -4055,8 +4055,8 @@ class AgentRunner:
                     ) as exc:
                         # #277: the agent hit its recursion limit (a small model looping
                         # on the same tool call). Degrade gracefully instead of surfacing a
-                        # generic error after a long hang: flush any buffered answer text,
-                        # then, if the model never produced usable text, fall back to the
+                        # generic error after a long hang: keep the answer text streamed
+                        # so far, then, if the model never produced usable text, fall back to the
                         # last tool result (like the #90 empty-final path) or a curated
                         # loop-limit turn.
                         # A single call whose arguments never end is cut by the chat
