@@ -190,8 +190,8 @@ export default function SkillsSettingsCard() {
     try {
       await apiClient.post("/skills/import", { path, replace });
     } catch (error) {
-      if (error?.detail?.reason === "already_installed") {
-        setReplacing({ path, name: error.detail.name });
+      if (error?.reason === "already_installed") {
+        setReplacing({ path, name: error.data.error.detail.name });
       } else {
         setNotice(refusalText(error));
       }
@@ -227,7 +227,7 @@ export default function SkillsSettingsCard() {
       await apiClient.delete(skillPath(name));
     } catch (error) {
       if (error?.status !== 404) {
-        setNotice(error?.detail?.reason ? refusalText(error) : t("skills:errors.delete"));
+        setNotice(error?.reason ? refusalText(error) : t("skills:errors.delete"));
       }
     }
     await load();

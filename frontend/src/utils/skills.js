@@ -11,7 +11,7 @@ const said = (group, code, otherwise) => {
 export const problemText = (problem) => said("problems", problem, "unknown");
 
 /** Why an import, a switch or a deletion was refused. */
-export const refusalText = (error) => said("refused", error?.detail?.reason, "failed");
+export const refusalText = (error) => said("refused", error?.reason, "failed");
 
 /** One skill's route: its name is a folder's, any letter. */
 export const skillPath = (name) => `/skills/${encodeURIComponent(name)}`;

@@ -3,11 +3,13 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "../../i18n";
+import en from "../../locales/en/skills.json";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() }));
 vi.mock("../../services/api/client", () => ({ default: api }));
 
 import SkillsSettingsCard from "./SkillsSettingsCard";
+import { apiErrorDetail, apiErrorReason } from "../../utils/apiErrors";
 
 const skill = (name, more = {}) => ({
   name,
@@ -19,8 +21,17 @@ const skill = (name, more = {}) => ({
   scripts: 0,
   ...more,
 });
-const refusal = (status, detail) =>
-  Object.assign(new Error("refused"), { status, detail, data: { error: { detail } } });
+// What the API client throws: the reason, the backend's sentence, the whole body.
+const refusal = (status, detail) => {
+  const data = { success: false, error: { type: "REFUSED", message: "In English.", detail } };
+  return Object.assign(new Error("The request failed."), {
+    status,
+    code: `HTTP_${status}`,
+    data,
+    reason: apiErrorReason(data),
+    detail: apiErrorDetail(data),
+  });
+};
 
 let items;
 const row = (name) => screen.getAllByTestId("skill-row").find((r) => r.dataset.skill === name);
@@ -141,6 +152,23 @@ describe("the Skills card", () => {
       expect(api.delete).toHaveBeenCalledWith(`/skills/${encodeURIComponent("été")}`)
     );
     await waitFor(() => expect(screen.queryAllByTestId("skill-row")).toHaveLength(0));
+  });
+
+  it("says why a deletion is refused, and nothing for one already gone", async () => {
+    await shown();
+    const remove = async () => {
+      fireEvent.click(within(row("report")).getByTestId("skill-delete"));
+      fireEvent.click(await screen.findByTestId("skill-delete-dialog-confirm"));
+    };
+    api.delete.mockRejectedValueOnce(refusal(409, { reason: "no_trash" }));
+    await remove();
+    expect((await screen.findByRole("alert")).textContent).toBe(en.refused.no_trash);
+    api.delete.mockRejectedValueOnce(refusal(500));
+    await remove();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe(en.errors.delete));
+    api.delete.mockRejectedValueOnce(refusal(404));
+    await remove();
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   it("opens the folder, says when it could not, and reads the list again on focus", async () => {
