@@ -2,7 +2,8 @@
 
 Of the required checks of `main`, three come from these workflows: the
 Linux and Windows legs of backend-ci and the Windows leg of app-build-smoke
-(the fourth, frontend-ci, is out of this file's scope). No macOS job of these
+(the fourth is frontend-ci; test_ci_macos_runners.py holds that all four
+report). No macOS job of these
 two workflows runs on a pull request, in the merge queue or on a push to
 `main` (GitHub's hosted macOS runners are scarce, and a job that gets none
 turns its run red): backend-ci's runs at release tags and on dispatch,
@@ -126,18 +127,6 @@ def test_app_smoke_runs_its_macos_leg_on_dispatch_only():
     assert _check_names(workflow, "pull_request", draft=False) == gates
     assert _check_names(workflow, "pull_request", draft=True) == set()
     assert _check_names(workflow, "workflow_dispatch") == gates | {SMOKE_MACOS}
-
-
-def test_every_required_check_reports_in_the_merge_queue_and_on_a_ready_pull_request():
-    for event in ("merge_group", "pull_request"):
-        names = _check_names(_load("backend-ci.yml"), event) | _check_names(
-            _load("app-build-smoke.yml"), event
-        )
-        assert REQUIRED_CHECKS <= names, event
-    # Nothing a required leg waits on can skip it or fail before it starts.
-    for name in ("backend-ci.yml", "app-build-smoke.yml"):
-        for job in _load(name)["jobs"].values():
-            assert "needs" not in job, name
 
 
 @pytest.mark.parametrize(
