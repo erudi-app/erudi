@@ -287,17 +287,22 @@ def _compute_storage_paths(
 def _electron_dirs() -> tuple[Path, ...]:
     """Electron's userData folder: ``<root>/electron`` under ERUDI_DATA_ROOT,
     else in the platform's folder for settings, named after the app
-    (``Erudi`` installed, ``erudi`` from source: two folders on Linux)."""
+    (``Erudi`` installed, ``erudi`` from source: two folders on Linux). None
+    where the home folder it is in cannot be determined."""
     root = _data_root_override()
     if root is not None:
         return (root / "electron",)
     system = platform.system()
     if system == "Darwin":
-        place = Path.home() / "Library" / "Application Support"
+        named, in_home = None, ("Library", "Application Support")
     elif system == "Windows":
-        place = _env_dir("APPDATA", Path.home() / "AppData" / "Roaming")
+        named, in_home = os.getenv("APPDATA"), ("AppData", "Roaming")
     else:
-        place = _env_dir("XDG_CONFIG_HOME", Path.home() / ".config")
+        named, in_home = os.getenv("XDG_CONFIG_HOME"), (".config",)
+    try:
+        place = Path(named) if named else Path.home().joinpath(*in_home)
+    except RuntimeError:
+        return ()
     return (place / "Erudi", place / APP_NAME)
 
 

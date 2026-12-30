@@ -85,6 +85,23 @@ def test_a_folder_that_holds_erudis_data_is_refused(places, above):
     assert _reason(places / above) == folders.REFUSED_HOLDS_ERUDI
 
 
+def test_an_unknown_home_opens_nothing_and_fails_nothing(places, monkeypatch):
+    def unknown(_cls):
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.undo()
+    data = places / "Library" / "App" / "erudi" / "data"
+    paths = rp.RuntimePaths("prod", places, data_dir=data, log_dir=places / "Library" / "Logs")
+    monkeypatch.setattr(rp, "_RUNTIME_PATHS", paths)
+    monkeypatch.setattr(Path, "home", classmethod(unknown))
+    folders.remember_erudi_folders()
+    assert _reason(places) == folders.REFUSED_HOLDS_ERUDI  # no home to allow whole
+    assert _reason(data) == folders.REFUSED_ERUDI
+    assert _reason(SYSTEM[0]) == folders.REFUSED_SYSTEM
+    shown = folders.display(places / "Documents")
+    assert shown == {"name": "Documents", "parent": str(places)}
+
+
 def test_the_folder_above_the_home_is_refused(places):
     assert _reason(places.parent) == folders.REFUSED_HOLDS_ERUDI
 

@@ -162,8 +162,13 @@ def mount_point(path: Path) -> str:
 # --------------------------------------------------------------------------- refused places
 
 
-def _user_home() -> Path:
-    return Path.home()
+def _user_home() -> Optional[Path]:
+    """The user's home folder; None where it cannot be determined, and then
+    no folder is allowed for being it or in it."""
+    try:
+        return Path.home()
+    except RuntimeError:
+        return None
 
 
 def _stored(path: Path) -> Path:
@@ -287,7 +292,8 @@ def _users_places() -> list[Path]:
     """What is the user's although a system folder holds it: their home (at
     ``/var/home`` or ``/root`` on some Linux systems), the temporary folders,
     a volume the desktop mounts."""
-    places = [_user_home()]
+    home = _user_home()
+    places = [home] if home is not None else []
     if sys.platform == "darwin":
         places.append(Path("/private/var/folders"))
     elif os.name != "nt":
@@ -316,7 +322,7 @@ def _refusal(path: Path) -> Optional[str]:
     if any(is_inside(path, folder) for folder in erudi):
         return REFUSED_ERUDI
     home = _user_home()
-    if same_folder(path, home):
+    if home is not None and same_folder(path, home):
         return None
     whole, alone = _system_folders()
     if any(same_folder(path, folder) for folder in [*whole, *alone]):
@@ -480,7 +486,7 @@ def display(path: Path) -> dict:
     if path == home:
         return {"name": path.name or str(path), "parent": str(path.parent)}
     parent = path.parent
-    if parent == home or home in parent.parents:
+    if home is not None and (parent == home or home in parent.parents):
         rel = parent.relative_to(home)
         shown = "~" if str(rel) == "." else "~" + os.sep + str(rel)
     else:
