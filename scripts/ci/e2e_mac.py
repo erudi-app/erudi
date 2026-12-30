@@ -3,8 +3,9 @@
 whether a tag's suite runs on macOS, and the status its run leaves.
 
     python scripts/ci/e2e_mac.py ready --tag vX.Y.Z --commit <sha> --manifest <file>
-    python scripts/ci/e2e_mac.py status --root <e2e root> --tag vX.Y.Z --commit <sha> \\
-        --run-id <id> --run-attempt <n> --out <dir> [--build-outcome <o>] [--suite-outcome <o>]
+    python scripts/ci/e2e_mac.py status --root <e2e root> --manifest <file> --tag vX.Y.Z \\
+        --commit <sha> --run-id <id> --run-attempt <n> --out <dir> \\
+        [--build-outcome <o>] [--suite-outcome <o>]
 
 **ready** reads the tag's `frontend/e2e/groups.json` (`--manifest`, a copy the
 job took from the tag's tree; absent when the tag has none) and prints
@@ -19,8 +20,9 @@ but cannot be read (a defect of the tag), 2 on a usage error.
 **status** turns the run into the job's status, `e2e-mac-status.json`, the
 shape every reader of a release stage takes
 (`backend/tests/quality/session/status.py`, `read_status`): PASS when the
-runner's result (`<root>/e2e-result.json`) holds every group passed, GATE_RED
-otherwise, with one reason per group that did not pass (what happened to it,
+runner's result (`<root>/e2e-result.json`) holds every group of the tag's
+`groups.json` (`--manifest`), each passed, GATE_RED otherwise, with one reason
+per group that is missing or did not pass (what happened to it,
 scripts/ci/run_e2e_suite.py `describe`), or why there is no result (the test
 build failed, or the suite ended before it wrote one). Beside it,
 `e2e-mac-binding.json` says what it judged: the tag, the commit the test app
@@ -119,8 +121,9 @@ def cmd_ready(args) -> int:
 # --------------------------------------------------------------- status
 
 
-def judge(root: Path, build_outcome: str, suite_outcome: str) -> dict:
-    """The status of the run under `root`, from the runner's result."""
+def judge(root: Path, manifest: Path, build_outcome: str, suite_outcome: str) -> dict:
+    """The status of the run under `root`, from the runner's result, which must
+    hold every group of the tag's `manifest` (a partial run is not the suite)."""
     reasons = []
     groups = []
     try:
@@ -148,6 +151,13 @@ def judge(root: Path, build_outcome: str, suite_outcome: str) -> dict:
             groups.append({"name": name, "passed": passed, "outcome": what})
             if not passed:
                 reasons.append(f"group {name}: {what}")
+        try:
+            expected = list(suite.load_groups(manifest))
+        except (OSError, ValueError) as error:
+            expected = []
+            reasons.append(f"the tag's groups.json cannot be read: {error}")
+        ran = {group["name"] for group in groups}
+        reasons += [f"group {name}: not in the result" for name in expected if name not in ran]
         if not reasons and suite_outcome not in ("", "success"):
             reasons.append(f"the suite step ended {suite_outcome} with every group passed")
     return {
@@ -163,7 +173,7 @@ def cmd_status(args) -> int:
     if not TAG_RE.fullmatch(args.tag or "") or not COMMIT_RE.fullmatch(args.commit or ""):
         print("e2e_mac: --tag must be vX.Y.Z and --commit a full sha", file=sys.stderr)
         return USAGE
-    status = judge(Path(args.root), args.build_outcome, args.suite_outcome)
+    status = judge(Path(args.root), Path(args.manifest), args.build_outcome, args.suite_outcome)
     binding = {
         "schema": SCHEMA,
         "leg": LEG,
@@ -190,6 +200,7 @@ def _parser() -> argparse.ArgumentParser:
     ready.set_defaults(handler=cmd_ready)
     status = commands.add_parser("status", help="the job's status and its binding")
     status.add_argument("--root", required=True, help="the runner's --root")
+    status.add_argument("--manifest", required=True, help="the tag's groups.json")
     status.add_argument("--tag", required=True)
     status.add_argument("--commit", required=True)
     status.add_argument("--run-id", required=True)
