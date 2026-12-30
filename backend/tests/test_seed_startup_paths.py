@@ -999,9 +999,14 @@ class TestCatalogSnapshotHelpers:
         target.mkdir(parents=True)
         monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
         monkeypatch.setattr(config, "LLM_Engine", None)
-        monkeypatch.setattr(config, "get_hf_api", lambda: MagicMock(), raising=False)
+        hf_api = MagicMock()
+        monkeypatch.setattr(config, "catalog_hf_api", lambda: hf_api)
         rows = [Llm(name=n, local=0, link=f"{n}/x-gguf", type="x") for n in ("a", "b")]
-        with patch.object(Database_Seeder, "build_fresh_catalog", return_value=rows):
+        with patch.object(
+            Database_Seeder, "build_fresh_catalog", autospec=True, return_value=rows
+        ) as build:
             path = snapshot_mod.generate_snapshot("gguf")
+        # The client that sits out a passing failure of the Hub.
+        assert build.call_args.args[1].hf_api is hf_api
         data = json.loads(Path(path).read_text())
         assert [e["link"] for e in data] == ["a/x-gguf", "b/x-gguf"]

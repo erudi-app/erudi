@@ -4,7 +4,8 @@ The model catalog (which pre-built quant exists for each foundation model, its f
 [benchmark ranking](../guides/llms.md#benchmark-ranking)) is the same for every user. One workflow,
 `.github/workflows/catalog-publish.yml`, builds it for both engine formats and publishes it,
 signed, on a fixed GitHub release named `catalog`. It runs every Monday at 06:00 UTC and on
-dispatch, from `main` only.
+dispatch, from `main` only; a [build-only run](#judging-a-change-before-it-is-merged) takes any
+branch and publishes nothing.
 
 The app ships with two snapshots of the catalog
 (`backend/src/database/catalog_snapshot_mlx.json` and `catalog_snapshot_gguf.json`), which the
@@ -145,6 +146,7 @@ The job summary and an error annotation say why. Nothing is published by a run t
 | Message | What to do |
 |---|---|
 | `Publication guard: BLOCKED` | Read the reasons in the build's summary, each with its code. A regression of the reader is a bug to fix, a Hub outage is waited out. When a loss is right (a corrected reader drops wrong values), dispatch the workflow with `accept_regression`: see below |
+| `CatalogListingError: Could not list the models of <publisher>` (the build's log) | Hugging Face did not answer, after the client's retries: dispatch a new run once it does |
 | `no public key is committed`, `has no secret CATALOG_SIGNING_KEY`, `the maintainer creates it once` | The publication is not [set up](#setting-it-up) |
 | `do not go together` | The secret holds another key than the committed ones: `catalog_key.py public` tells which |
 | `a newer catalog is published`, `another catalog is published with the sequence`, `first started more than a day ago` | An old run, or one of its jobs, was run again: dispatch a new run |
@@ -159,6 +161,29 @@ why. It holds for that run only.
 gh workflow run catalog-publish.yml --ref main
 gh workflow run catalog-publish.yml --ref main \
   -f accept_regression="gguf/ranked-lost: the reader no longer takes base scores; mlx/publisher-yi: Yi deleted its quants"
+```
+
+### Judging a change before it is merged
+
+A change of the discovery, the resolver or the ranking is judged on a real build. The input
+`build_only` runs the job `build` alone, from any branch: no key is needed, nothing is signed nor
+published, and the guard compares with the snapshots the branch carries. Both catalogs are kept as
+artifacts, `catalog-built-mlx` and `catalog-built-gguf`.
+
+```bash
+gh workflow run catalog-publish.yml --ref <branch> -f build_only=true
+gh run download <run id> --pattern 'catalog-built-*' --dir built
+```
+
+A build the guard blocks keeps no artifact; its summary names the codes to pass as
+`accept_regression`. Compare the models each format gains and loses, and give every loss a reason:
+
+```bash
+for format in mlx gguf; do
+  models() { jq -r '.[] | [.catalog_facts.base_repo // .link, .name, .link] | @tsv' "$1" | sort; }
+  diff <(models "backend/src/database/catalog_snapshot_$format.json") \
+    <(models "built/catalog-built-$format/catalog_snapshot_$format.json")
+done
 ```
 
 ### Starting over

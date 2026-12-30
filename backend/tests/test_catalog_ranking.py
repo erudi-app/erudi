@@ -510,7 +510,7 @@ def snapshot_dir(monkeypatch, tmp_path):
     (tmp_path / "src" / "database").mkdir(parents=True)
     monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
     monkeypatch.setattr(config, "LLM_Engine", None)
-    monkeypatch.setattr(config, "get_hf_api", lambda: MagicMock(), raising=False)
+    monkeypatch.setattr(config, "catalog_hf_api", lambda: MagicMock())
     monkeypatch.setattr(cr, "HubCardSource", lambda _api: RecordedCards())
     return tmp_path / "src" / "database" / "catalog_snapshot_gguf.json"
 
