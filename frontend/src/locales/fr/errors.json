@@ -137,7 +137,11 @@
       "internal": "Un problème est survenu dans Erudi. Réessayez ; si cela se reproduit, signalez-le depuis la page Diagnostic.",
       "modelLoading": "Le modèle n'a pas pu être chargé.",
       "insufficientMemory": "La mémoire ne suffit pas pour ce modèle. Fermez d'autres applications ou choisissez un modèle plus petit.",
-      "engineFailure": "Le modèle a cessé de fonctionner. Réessayez ; si cela se reproduit, signalez-le depuis la page Diagnostic."
+      "engineFailure": "Le modèle a cessé de fonctionner. Réessayez ; si cela se reproduit, signalez-le depuis la page Diagnostic.",
+      "embeddingIndexing": "Des documents sont en cours d'indexation. Supprimez le modèle une fois l'indexation terminée.",
+      "embeddingDownloading": "Le modèle est en cours de téléchargement. Supprimez-le une fois le téléchargement terminé.",
+      "embeddingBundled": "Ce modèle fait partie d'Erudi et ne peut pas être supprimé.",
+      "embeddingDeleteFailed": "Certains fichiers du modèle n'ont pas pu être supprimés. Cette carte montre ce qu'il en reste."
     }
   },
   "engine": {

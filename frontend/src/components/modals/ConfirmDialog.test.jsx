@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createRoot } from "react-dom/client";
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
@@ -96,5 +97,55 @@ describe("ConfirmDialog", () => {
     dismiss();
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("paints the confirm button red when what it does destroys something", () => {
+    renderDialog({ danger: true });
+    expect(screen.getByRole("button", { name: "Do it" }).className).toContain("bg-red-500");
+  });
+
+  it("keeps the confirm button green otherwise", () => {
+    renderDialog();
+    expect(screen.getByRole("button", { name: "Do it" }).className).toContain("bg-emerald-500");
+  });
+
+  it("takes a click made as soon as it is on screen", async () => {
+    const onConfirm = vi.fn();
+    const clicked = new Promise((resolve) => {
+      // Told right after the commit, before the browser gives back control.
+      const observer = new MutationObserver(() => {
+        const button = document.querySelector('[data-testid="early-confirm"]');
+        if (!button) return;
+        observer.disconnect();
+        button.click();
+        resolve();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    globalThis.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const dialog = (isOpen) => (
+        <ConfirmDialog
+          isOpen={isOpen}
+          title="Delete it?"
+          message="For good."
+          confirmLabel="Delete"
+          onConfirm={onConfirm}
+          onClose={() => {}}
+          testId="early"
+        />
+      );
+      root.render(dialog(false));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      root.render(dialog(true));
+      await clicked;
+      expect(onConfirm).toHaveBeenCalledTimes(1);
+    } finally {
+      root.unmount();
+      container.remove();
+      globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    }
   });
 });

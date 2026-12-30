@@ -41,6 +41,25 @@
     "minutes": "{{minutes}} minutos",
     "never": "Nunca"
   },
+  "embeddingModel": {
+    "title": "Modelo de embeddings de las bases de conocimiento",
+    "description": "multilingual-e5-small convierte tus documentos y preguntas en embeddings, para que una base de conocimiento encuentre los pasajes que te responden.",
+    "present": "En este ordenador, {{size}} en disco.",
+    "absent": "No está en este ordenador. La página Base de conocimiento ofrece descargarlo.",
+    "incomplete": "Incompleto en este ordenador: hay {{size}} de archivos en disco. La página Base de conocimiento ofrece descargarlo.",
+    "downloading": "Descargando…",
+    "deleting": "Eliminando…",
+    "deleteLabel": "Eliminar el modelo de embeddings",
+    "bundled": "Forma parte de Erudi en este ordenador, {{size}} en disco.",
+    "bundledMissing": "Forma parte de Erudi, pero falta en esta instalación. Reinstala Erudi para recuperarlo.",
+    "confirm": {
+      "title": "¿Eliminar el modelo de embeddings?",
+      "message": "Esto libera {{size}}. {{consequence}}",
+      "knowledgeBases_one": "{{count}} base de conocimiento volverá a necesitar el modelo; ella y sus documentos se conservan.",
+      "knowledgeBases_other": "{{count}} bases de conocimiento volverán a necesitar el modelo; ellas y sus documentos se conservan.",
+      "noKnowledgeBase": "Ninguna base de conocimiento lo usa todavía."
+    }
+  },
   "updatePreferences": {
     "title": "Actualizaciones",
     "description": "Lo que Erudi hace por su cuenta cuando se publica una versión nueva. La tarjeta «Actualizar Erudi» de abajo busca, descarga e instala cuando lo pides, elijas lo que elijas aquí.",

@@ -39,6 +39,7 @@ from sqlalchemy.orm import Session
 
 from src.core.exceptions import (
     USER_FILE_REASONS,
+    EmbeddingModelConflictException,
     EmbeddingModelMissingException,
     NothingIndexedException,
     StateConflictException,
@@ -49,7 +50,11 @@ from src.entities.KBJob import KBJobModel
 from src.ingestion import embedder_child, phase_timings
 from src.ingestion.chunking import chunk_document
 from src.ingestion.embedder_child import ingestion_lease
-from src.ingestion.embeddings import embedding_artifact_missing
+from src.ingestion.embeddings import (
+    delete_embedding_artifact,
+    embedding_artifact_missing,
+    embedding_artifact_status,
+)
 from src.ingestion.reader import DocumentReader
 from src.ingestion.types import ExtractedDocument
 from src.ingestion.vector_store import add_kb_chunks
@@ -395,6 +400,34 @@ class KB_Service:
 
         return base_llm.id, kb_job.id
 
+    def embedding_model_details(self, db: Session) -> dict:
+        """The embedding model's state, size and use (the Settings card)."""
+        state = embedding_artifact_status()
+        return {
+            "available": state["available"],
+            "downloading": state["downloading"],
+            "bundled": not embedder_child.artifact_downloadable(),
+            "size_bytes": embedder_child.artifact_size_bytes(),
+            "knowledge_bases": self.repo.count_knowledge_bases(db),
+        }
+
+    def delete_embedding_model(self, db: Session) -> dict:
+        """Delete the downloaded embedding model and return its new details.
+
+        Knowledge Bases and their documents stay.
+
+        Raises:
+            EmbeddingModelConflictException: A job is pending or running, the
+                model is being downloaded or it ships with the app.
+            EmbeddingModelDeleteFailedException: Some of it is still on disk.
+        """
+        if embedder_child.artifact_downloadable() and self.repo.has_unfinished_kb_job(db):
+            raise EmbeddingModelConflictException("EMBEDDING_MODEL_INDEXING")
+        # The deletion may wait for a child start: hand the connection back.
+        db.commit()
+        delete_embedding_artifact()
+        return self.embedding_model_details(db)
+
     def process_and_index_documents(
         self, db: Session, kb_job_id: int, file_paths: List[str], is_update: bool = False
     ) -> None:
@@ -422,31 +455,33 @@ class KB_Service:
             if not kb:
                 raise ValueError(f"KnowledgeBase {kb_job.kb_id} not found")
 
-            # Refuse UP FRONT when the platform's embedder cannot run without
-            # the e5 artifact (#594): one clear job failure with the state's
-            # message, instead of parsing every file and failing them one by
-            # one at the embed step.
-            if embedding_artifact_missing():
-                raise EmbeddingModelMissingException()
-
-            logger.info(
-                f"KB job {kb_job_id} started "
-                f"({'update' if is_update else 'creation'}, kb_id={kb.id}, "
-                f"{len(file_paths)} file(s))"
-            )
-
-            ledger = _JOB_LEDGERS.setdefault(kb_job_id, _JobFileLedger())
-            while len(_JOB_LEDGERS) > _JOB_LEDGERS_KEPT:
-                del _JOB_LEDGERS[next(iter(_JOB_LEDGERS))]
-
-            counts = dict.fromkeys(("indexed", "skipped", "failed", *USER_FILE_REASONS), 0)
-            embedder = _JobEmbedderStart()
             # The lease keeps the dedicated embedding child alive for the
             # whole job (#594): its idle reaper never terminates it between
-            # two files, however long a file takes to parse.
-            with ingestion_lease(), phase_timings.collect() as tally:
-                for raw_path in file_paths:
-                    counts[self._ingest_one_file(db, kb.id, raw_path, ledger, embedder)] += 1
+            # two files, however long a file takes to parse. It also excludes
+            # a deletion of the model, so the check under it holds for the job.
+            with ingestion_lease():
+                # Refuse UP FRONT when the platform's embedder cannot run without
+                # the e5 artifact (#594): one clear job failure with the state's
+                # message, instead of parsing every file and failing them one by
+                # one at the embed step.
+                if embedding_artifact_missing():
+                    raise EmbeddingModelMissingException()
+
+                logger.info(
+                    f"KB job {kb_job_id} started "
+                    f"({'update' if is_update else 'creation'}, kb_id={kb.id}, "
+                    f"{len(file_paths)} file(s))"
+                )
+
+                ledger = _JOB_LEDGERS.setdefault(kb_job_id, _JobFileLedger())
+                while len(_JOB_LEDGERS) > _JOB_LEDGERS_KEPT:
+                    del _JOB_LEDGERS[next(iter(_JOB_LEDGERS))]
+
+                counts = dict.fromkeys(("indexed", "skipped", "failed", *USER_FILE_REASONS), 0)
+                embedder = _JobEmbedderStart()
+                with phase_timings.collect() as tally:
+                    for raw_path in file_paths:
+                        counts[self._ingest_one_file(db, kb.id, raw_path, ledger, embedder)] += 1
 
             duration_s = time.perf_counter() - start_s
             duration_ms = duration_s * 1000
