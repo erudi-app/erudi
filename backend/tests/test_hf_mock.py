@@ -100,6 +100,19 @@ def _journal(control):
     return records
 
 
+def test_the_published_catalog_is_what_the_test_put_in_the_control_directory(server, control):
+    # ERUDI_MOCK_CATALOG_URL points here in an end-to-end run: nothing is
+    # published until a spec writes the release's files.
+    url = f"{server.base_url}/catalog"
+    assert _get(f"{url}/catalog-manifest.signed")[0] == 404
+    (control / "catalog").mkdir()
+    (control / "catalog" / "catalog-manifest.signed").write_bytes(b"ed25519 x")
+    assert _get(f"{url}/catalog-manifest.signed")[::2] == (200, b"ed25519 x")
+    assert _get(f"{url}/..%2Fjournal")[0] == 404
+    asked = [r for r in _journal(control) if r.get("path", "").startswith("/catalog/")]
+    assert [r["event"] for r in asked] == ["request"] * 3
+
+
 # ── The fixture repositories ───────────────────────────────────────────────
 
 

@@ -27,6 +27,10 @@ Hub's own shapes (held to the real Hub by
   other file to the resolve cache, ``/api/resolve-cache/...``); both serve
   the bytes with ``ETag``, ``Content-Length`` and ``Range``.
 
+One route is not the Hub's: ``GET /catalog/<file>``, the published model
+catalog (``ERUDI_MOCK_CATALOG_URL``), a file a test wrote into ``catalog/``
+of the control directory, or a 404 while nothing is published.
+
 Two repositories of each format (GGUF for the llama.cpp engines, MLX for the
 MLX engine) script a behaviour: the rate-limited one answers 429 to the
 first ``--rate-limited-requests`` GETs of its weights, then serves them; the
@@ -82,6 +86,8 @@ _HERE = Path(__file__).resolve().parent
 #: The variable naming the control directory (holds and journal), the
 #: inference mock's own.
 CONTROL_DIR_ENV = "ERUDI_MOCK_CONTROL_DIR"
+#: The names of the files of the GitHub release ``catalog`` (docs/dev/catalog-publication.md).
+CATALOG_FILE = re.compile(r"catalog-(manifest\.signed|\d+\.json\.gz)")
 
 ORG = "erudi-e2e"
 #: The reference model of the suite: the template GGUF (tools and wire tools
@@ -861,11 +867,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._resolve_cache(
                     "/".join(segments[3:5]), segments[5], "/".join(segments[6:])
                 )
+            if len(segments) == 2 and segments[0] == "catalog":
+                return self._catalog(segments[1])
             if len(segments) == 4 and segments[0] == "cdn":
                 return self._cdn("/".join(segments[1:3]), segments[3])
             if len(segments) >= 5 and segments[2] == "resolve":
                 return self._resolve("/".join(segments[:2]), segments[3], "/".join(segments[4:]))
         return self._unknown_route()
+
+    # ---- the published model catalog ------------------------------------
+
+    def _catalog(self, name: str) -> None:
+        """A file of the GitHub release `catalog`, which the backend reads here under
+        ``ERUDI_MOCK_CATALOG_URL``: the one a test put in ``<control dir>/catalog/``, a 404
+        (nothing published) otherwise."""
+        folder = self.server.control_dir
+        if folder is not None and CATALOG_FILE.fullmatch(name):
+            try:
+                data = (folder / "catalog" / name).read_bytes()
+            except FileNotFoundError:
+                pass
+            else:
+                return self._send(200, {"Content-Type": "application/octet-stream"}, data)
+        return self._text(404, "Not Found")
 
     # ---- the API --------------------------------------------------------
 

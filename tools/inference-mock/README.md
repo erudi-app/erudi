@@ -39,6 +39,7 @@ needs `ERUDI_DATA_ROOT`.
 | `ERUDI_MOCK_MLX_SERVER` | `<repo>/tools/inference-mock/mock_server.py` | mlx (macOS chat child) |
 | `ERUDI_MOCK_MLX_EMBEDDER` | `<repo>/tools/inference-mock/mock_server.py` | mlx-embeddings (macOS knowledge-base child) |
 | `ERUDI_MOCK_EMBEDDER_ARGV` | `["<python>", "<repo>/backend/tests/fixtures/fake_llama_embedding_server.py"]` | the Windows/Linux embedding double (not this file) |
+| `ERUDI_MOCK_CATALOG_URL` | `http://127.0.0.1:<port>/catalog` | the Hugging Face mock, for the published model catalog |
 | `ERUDI_MOCK_CONTROL_DIR` | a directory | read by the mock alone: holds and journal |
 
 The `<python>` of the two JSON arrays must have `tokenizers` installed if the
@@ -457,6 +458,7 @@ the hold (`closed`), and the timeout cuts the connection.
 | `GET /api/agent-harnesses` | an empty registry (`huggingface_hub` fetches it to name a coding agent) |
 | `GET`/`HEAD /<repo>/resolve/<rev>/<path>` | 302 to `/cdn/<repo>/<sha256>` for an LFS file (`.gguf`, `.safetensors`, `.bin`, `.model`), 307 to `/api/resolve-cache/models/<repo>/<commit>/<path>` for any other, with `X-Repo-Commit`, `X-Linked-Etag`, `X-Linked-Size`, `Accept-Ranges` |
 | `GET`/`HEAD /cdn/...`, `/api/resolve-cache/...` | the bytes, with `ETag`, `Content-Length` and a single `Range` (206 and `Content-Range`, 416 when unsatisfiable) |
+| `GET /catalog/<file>` | not the Hub's: the GitHub release `catalog`, which the backend reads here under `ERUDI_MOCK_CATALOG_URL`. The file of that name in `<control dir>/catalog/`, or a 404 while a test published nothing; `publishCatalog` (`frontend/e2e/helpers/catalog.js`) signs one with the test key |
 
 A revision is `main` or the commit. The Hub's errors: an unknown repository
 is a 401 `Invalid username or password.`, an unknown revision a 404
