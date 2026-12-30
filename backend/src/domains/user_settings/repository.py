@@ -57,15 +57,6 @@ class User_Settings_Repository:
         """
         return self.db.query(UserSettings).first()
 
-    def get_web_search_enabled(self) -> bool:
-        """The global web-search default (False until the user opts in).
-
-        Read-only: callers on hot paths (conversation creation)
-        must not write; a missing singleton row IS the default.
-        """
-        settings = self.db.query(UserSettings).first()
-        return bool(settings.web_search_enabled) if settings else False
-
     def set_web_search_enabled(self, settings: UserSettings, value: bool) -> UserSettings:
         """Update the global web-search default (flushed, not committed).
 

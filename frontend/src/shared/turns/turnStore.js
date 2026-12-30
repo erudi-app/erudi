@@ -837,10 +837,10 @@ function publish(id) {
 }
 
 // ---------------------------------------------------------------------------
-// The coalescing window (#618), shared with the Arena store: the first token
+// The coalescing window (#618): the first token
 // paints at once, tokens that arrive inside the window wait for its end, and
 // one paint carries them all; every other event paints now.
-export function makeCoalescer(paint) {
+function makeCoalescer(paint) {
   let window = null;
   let pending = false;
   const paintNow = () => {
