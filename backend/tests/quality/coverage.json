@@ -58,6 +58,13 @@
         "CH-S1", "CH-S2", "CH-S3", "CH-S4", "CH-S5",
         "CH-S9", "CH-S10", "CH-S11", "CH-S12", "CH-S13"
       ]
+    },
+    "model_recommendations": {
+      "description": "The Models page recommends the strongest models that fit this computer, from the catalog's ranking: a league of duels on the benchmarks the official cards of the retained families publish, read when the catalog is built.",
+      "release": "1.6.0",
+      "status": "planned",
+      "activated_by": ["PR-8", "PR-11"],
+      "scenarios": []
     }
   }
 }

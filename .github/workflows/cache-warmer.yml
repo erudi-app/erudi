@@ -9,9 +9,8 @@ name: Cache warmer
 # runner and cache instead of one per ref.
 #
 # On every push to main (a merged pull request), and nothing else: the Linux
-# and Windows legs of backend-ci and frontend-ci no longer run there, since the
-# merge queue already tested that very tree. What those re-tests did for the
-# cache is done here:
+# and Windows legs of backend-ci and frontend-ci do not run there, since the
+# merge queue already tested that very tree, so the caches are filled here:
 #
 # - `plan` names every key (scripts/ci/actions_cache.py: git object ids, the
 #   same on every runner), lists main's entries and names the legs with a key
@@ -20,10 +19,10 @@ name: Cache warmer
 #   first and built and saved only on a miss: pip (the dev entrypoint within
 #   the prod lock, as backend-ci and N1 install it, and the prod lock, as the
 #   smoke gate and the release install it), npm, the e5 GGUF (Linux, Windows)
-#   and the real contract's llama-server (Linux, saved with its sha256). The
-#   macOS leg runs only when its pip or npm key moved (a requirement or
-#   package-lock.json change) or its entry is gone, so a merge costs no macOS
-#   minute otherwise.
+#   and the real contract's llama-server (Linux, saved with its sha256).
+#   There is no macOS leg: hosted macOS runners are scarce, and a push to main
+#   takes none. No macOS entry is written, so the macOS jobs (release tags,
+#   release stages, dispatches) download.
 # - `purge`, after the legs (even when none ran): main's superseded entries
 #   (a pip, npm or CUDA compile one once its successor exists: until then it
 #   is the readers' fallback), every merge-queue and tag entry (those runs restore,

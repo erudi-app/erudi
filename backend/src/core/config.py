@@ -207,7 +207,7 @@ class _RetryingHfApi(HfApi):
     paces metadata calls and retries them on 429. ``list_models`` is materialized
     inside the retry because it paginates lazily — a 429 otherwise surfaces during
     iteration (uncaught), not at call time. Callers therefore MUST pass a bounded
-    ``limit`` (they do). The small file fetches (``hf_hub_download``) ride the
+    ``limit``, or one publisher's ``author``. The small file fetches (``hf_hub_download``) ride the
     same pacing and retries; model downloads take their own path."""
 
     _PACE_SECONDS = 0.1
@@ -231,6 +231,12 @@ class _RetryingHfApi(HfApi):
         # metadata calls: the snapshot generator fires ~300 of them in a burst.
         time.sleep(self._PACE_SECONDS)
         return _call_with_429_retry(super().hf_hub_download, *args, **kwargs)
+
+
+def anonymous_hf_api() -> HfApi:
+    """A Hub client that never sends a token, whatever ``HF_TOKEN`` or a stored login
+    says: for public reads whose result must be the same on every machine."""
+    return _RetryingHfApi(token=False)
 
 
 def get_hf_api() -> HfApi:

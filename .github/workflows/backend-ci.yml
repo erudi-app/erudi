@@ -1,44 +1,39 @@
 name: Backend CI
 
-# `push` is restricted to main. Without that restriction every commit on a PR
-# branch triggered this workflow TWICE -- once as `push`, once as
-# `pull_request` -- and the two runs were identical.
+# `push` takes release tags alone: every commit on a PR branch is tested by
+# `pull_request`, and every commit that lands on main was tested by the merge
+# queue, on the very tree that lands.
 #
-# `merge_group` is what makes the merge queue work now that push no longer
-# matches its `gh-readonly-queue/**` branches. Removing one without adding the
-# other would leave the queue waiting on a check that can never report.
+# `merge_group` is what makes the merge queue work: a `push` restricted to tags
+# does not match its `gh-readonly-queue/**` branches, and the queue would wait
+# on a check that can never report.
 #
 # No `paths` filter on purpose: its Linux and Windows legs are REQUIRED
 # checks, and a required check that does not run because a path filter
 # excluded it never reports at all, which blocks the pull request forever.
 # Always running costs a few minutes that overlap the longer app-build-smoke
-# anyway. The macOS leg is advisory and stays out of the merge queue (the
-# `backend-ci-macos` job below); it runs on pull requests, on pushes to main
-# and on release tags.
-#
-# A push to main runs the macOS leg alone: the merge queue already ran the
-# Linux and Windows legs on the very tree that lands, and the caches the pull
-# requests restore are written by cache-warmer.yml, the only workflow that
-# writes one. Every run here restores and never saves.
+# anyway. The macOS leg runs at release tags and on dispatch alone (the
+# `backend-ci-macos` job below). The caches the runs restore are written by cache-warmer.yml, the only
+# workflow that writes one: every run here restores and never saves.
 #
 # A release tag (`v*`) runs every leg: that is the run that always exercises
 # the real llama-server contract (see the steps at the end of the job). Its
-# concurrency group is its own ref.
+# concurrency group is its own ref and commit. A dispatch runs every leg too:
+# how a branch is run on macOS without a Mac
+# (`gh workflow run backend-ci.yml --ref <branch>`).
 on:
   push:
-    branches: [main]
     tags: ['v*']
   pull_request:
   merge_group:
+  workflow_dispatch:
 
 # A superseded run teaches us nothing: on a pull request, a new commit cancels
-# the running one. GitHub also drops a PENDING run of a group when a newer one
-# queues, whatever cancel-in-progress says, so a push (main or a tag) gets a
-# group of its own commit: every merged commit keeps its run, macOS leg
-# included (the only macOS run a merged commit gets, the queue having none).
-# A queue entry already has a ref of its own.
+# the running one. A queue entry has a ref of its own. A tag's group carries
+# the commit: a tag deleted and pushed again starts its run beside the old
+# commit's, never behind it.
 concurrency:
-  group: backend-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'push' && github.sha || '' }}
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.ref_type == 'tag' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -47,12 +42,9 @@ jobs:
   # keeps the name `backend-ci (<os>)`.
   #
   # Linux and Windows are this job, and their legs are required checks of
-  # `main`: a platform-specific failure blocks the merge like any other. On a
-  # push to main it does not run (the queue tested that tree); on a release
-  # tag it does.
+  # `main`: a platform-specific failure blocks the merge like any other.
   backend-ci:
     name: backend-ci (${{ matrix.os }})
-    if: github.event_name != 'push' || github.ref_type == 'tag'
     runs-on: ${{ matrix.os }}
     # The legs usually take 7 (ubuntu) to 13 (windows, macos) minutes, and the
     # ubuntu leg adds about 6 when it compiles the contract's llama-server; a
@@ -101,16 +93,20 @@ jobs:
 
       # Restore only: cache-warmer.yml writes main's entries, with the keys
       # scripts/ci/actions_cache.py names for this runner. A pull request
-      # whose requirements moved falls back to main's previous entry.
+      # whose requirements moved falls back to main's previous entry. The
+      # warmer writes none for macOS: the macOS leg downloads.
       - name: Cache keys
+        if: runner.os != 'macOS'
         id: cache-keys
         run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Find the pip cache folder
+        if: runner.os != 'macOS'
         id: pip-cache
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the pip cache
+        if: runner.os != 'macOS'
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pip-cache.outputs.dir }}
@@ -173,8 +169,8 @@ jobs:
       # in this pass; the quality engine's own unit tests are unmarked and do run
       # here. The mlx_only tests pull a ~280 MB fixture model (mlx_test_model_path
       # in tests/conftest.py) and run in the `mlx-integration` job of quality.yml,
-      # on the pull requests that touch the MLX surface, on release tags and on
-      # dispatch. That job is not a required check; this one stays the gate on
+      # on release tags and on dispatch. That job is not a required check; this
+      # one stays the gate on
       # the shared suite. `--durations=25` lists the 25 slowest tests of each
       # leg, so the per-test cost of the hosted Mac can be read beside the
       # others.
@@ -320,18 +316,20 @@ jobs:
           cd backend
           venv/bin/python -m pytest tests/contract/test_real_llama_contract.py -q -rs -m "not mlx_only and not quality"
 
-  # macOS runs the same steps on every pull request (advisory: not a required
-  # check), on pushes to main (the only leg that does) and on release tags,
-  # and never in the merge queue: GitHub's hosted macOS runners are scarce,
-  # and a queue waiting for one holds every pull request behind it. Before queuing a pull request, the
-  # maintainer runs the full backend suite on a Mac and notes the run, with its
-  # commit, on the pull request; nothing in CI enforces it. GitHub
-  # cannot drop one `include` entry by event, and a job-level `if` cannot read
-  # `matrix`, hence a job of its own. Its failure fails the job and never the
-  # run (`continue-on-error`): an advisory leg does not turn a run red.
+  # macOS runs the same steps at release tags and on dispatch alone (advisory:
+  # not a required check), never on a pull request, in the merge queue or on a push to main:
+  # GitHub's hosted macOS runners are scarce, and a job that gets none is
+  # cancelled and turns its run red, `continue-on-error` or not. Before queuing
+  # a pull request, the maintainer runs the full backend suite on a Mac, resolves
+  # the macOS lock there (`check_backend_lock.py resolution`; and runs
+  # `pytest tests/ -m mlx_only` when the change touches the MLX engine) and
+  # notes the run, with its commit, on the pull request; nothing in CI enforces
+  # it. GitHub cannot drop one `include` entry by event, and a job-level `if`
+  # cannot read `matrix`, hence a job of its own. A failure of the leg fails
+  # the job and not the run (`continue-on-error`).
   backend-ci-macos:
     name: backend-ci (${{ matrix.os }})
-    if: github.event_name != 'merge_group'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: *timeout
