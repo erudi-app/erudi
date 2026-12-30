@@ -252,9 +252,11 @@ All inference engines run an OpenAI-compatible HTTP server in a child process an
 
 | Platform | Log location |
 |---|---|
-| Windows | `%TEMP%\erudi-backend.log` |
-| macOS | `$TMPDIR/erudi-backend.log` (a per-user folder under `/var/folders/…`, not `/tmp`) |
-| Linux | `/tmp/erudi-backend.log` |
+| Windows | `%LOCALAPPDATA%\erudi\logs\` |
+| macOS | `~/Library/Logs/erudi/` |
+| Linux | `~/.local/state/erudi/logs/` (under `$XDG_STATE_HOME` when set) |
+
+The app's log is `erudi-backend.log` and the backend's `backend.log`; see [docs/logging.md](docs/logging.md).
 
 ---
 

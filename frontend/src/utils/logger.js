@@ -4,7 +4,7 @@
  * File persistence: EVERY call (log/info, warn, error — debug in dev only) is
  * additionally forwarded, fire-and-forget, to the main process through the
  * window.logAPI preload bridge when it exists, so renderer logs land in the
- * shared log file (os.tmpdir()/erudi-backend.log) even in production builds.
+ * app log (erudi-backend.log, utils/appLog.js) even in production builds.
  *
  * @usage
  * const log = createLogger("ComponentName");

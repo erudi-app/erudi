@@ -61,3 +61,21 @@ class KnowledgeBaseResponse(BaseModel):
 
     msg: str
     model_id: int
+
+
+class EmbeddingModelDetails(BaseModel):
+    """What the Settings card shows about the embedding model.
+
+    Attributes:
+        available: Every file the embedding child reads is on this computer.
+        downloading: A download is in progress.
+        bundled: The model ships with the app and cannot be deleted.
+        size_bytes: What it takes on disk, a partial download included.
+        knowledge_bases: How many Knowledge Bases use it.
+    """
+
+    available: bool
+    downloading: bool
+    bundled: bool
+    size_bytes: int
+    knowledge_bases: int

@@ -15,6 +15,7 @@ files.
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -131,6 +132,7 @@ def test_an_unreadable_manifest_at_the_tag_is_a_defect(tmp_path, monkeypatch, ca
 def test_the_commands_refuse_a_bad_tag_or_commit(tmp_path, argv):
     assert e2e_mac.main(["ready", *argv, "--manifest", str(GROUPS_FILE)]) == 2
     status = ["status", "--root", str(tmp_path), "--run-id", "1", "--run-attempt", "1"]
+    status += ["--manifest", str(GROUPS_FILE)]
     assert e2e_mac.main([*status, *argv, "--out", str(tmp_path / "out")]) == 2
     assert not (tmp_path / "out").exists()
 
@@ -157,15 +159,45 @@ def _result(root: Path, *groups):
     (root / suite.RESULT_FILE).write_text(json.dumps({"groups": list(groups)}), encoding="utf-8")
 
 
-def _status(tmp_path, build="success", suite_outcome="success", attempt=1):
+def _status(tmp_path, build="success", suite_outcome="success", attempt=1, expect=None):
+    """The status command on the runner's result, the tag's manifest holding the
+    groups of `expect` (the result's own without it)."""
     out = tmp_path / "out"
+    if expect is None:
+        try:
+            result = json.loads((tmp_path / "root" / suite.RESULT_FILE).read_text("utf-8"))
+            expect = [g["name"] for g in result["groups"]]
+        except (OSError, ValueError):
+            expect = []
+    manifest = tmp_path / "tag-manifest.json"
+    group = {"description": "d", "specs": ["boot.spec.js"], "budget_seconds": 120}
+    manifest.write_text(
+        json.dumps({"platforms": ["macOS"], "groups": {n: group for n in expect or ["a"]}})
+    )
     argv = ["status", "--root", str(tmp_path / "root"), "--tag", TAG, "--commit", COMMIT]
     argv += ["--run-id", "4242", "--run-attempt", str(attempt), "--out", str(out)]
     argv += ["--build-outcome", build, "--suite-outcome", suite_outcome]
+    argv += ["--manifest", str(manifest)]
     assert e2e_mac.main(argv) == 0
     status = json.loads((out / "e2e-mac-status.json").read_text(encoding="utf-8"))
     binding = json.loads((out / "e2e-mac-binding.json").read_text(encoding="utf-8"))
     return out, status, binding
+
+
+def test_a_result_that_misses_a_group_of_the_manifest_is_red(tmp_path):
+    # A partial run (--group) passes its groups; it is not the suite.
+    _result(tmp_path / "root", {"name": "fresh-install", "exit": 0, "result": _passed()})
+    _, status, _ = _status(tmp_path, expect=["fresh-install", "gestures"])
+    assert status["status"] == "GATE_RED"
+    assert status["reasons"] == ["group gestures: not in the result"]
+
+
+def test_no_workflow_runs_some_groups_only():
+    github = GROUPS_FILE.parents[2] / ".github"
+    files = [p for p in github.rglob("*.y*ml") if "run_e2e_suite" in p.read_text("utf-8")]
+    assert {p.name for p in files} >= {"e2e-mac.yml", "app-build-smoke.yml"}
+    for path in files:
+        assert not re.search(r"--group(?![s\w-])", path.read_text("utf-8")), path.name
 
 
 def test_every_group_passed_is_a_pass_bound_to_the_tag_its_commit_and_the_run(tmp_path):
@@ -297,6 +329,9 @@ def test_the_status_reads_the_build_outcome_of_its_last_step():
     env = _step(steps, "Write the status")["env"]
     assert env["BUILD_OUTCOME"] == "${{ steps.signature.outcome }}"
     assert env["SUITE_OUTCOME"] == "${{ steps.e2e.outcome }}"
+    # The groups the result must hold are the tag's own (the workspace's
+    # checkout, not the release tooling's).
+    assert "--manifest frontend/e2e/groups.json" in _step(steps, "Write the status")["run"]
 
 
 def test_the_suite_step_runs_every_group_on_the_test_app_and_gates():

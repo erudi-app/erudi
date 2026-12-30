@@ -41,6 +41,25 @@
     "minutes": "{{minutes}} 分钟",
     "never": "从不"
   },
+  "embeddingModel": {
+    "title": "知识库嵌入模型",
+    "description": "multilingual-e5-small 将您的文档和问题转换为嵌入向量，使知识库能够找到回答您问题的段落。",
+    "present": "已在此电脑上，占用磁盘 {{size}}。",
+    "absent": "此电脑上没有该模型。知识库页面可下载它。",
+    "incomplete": "此电脑上的模型不完整：磁盘上有 {{size}} 的文件。知识库页面可下载它。",
+    "downloading": "正在下载…",
+    "deleting": "正在删除…",
+    "deleteLabel": "删除嵌入模型",
+    "bundled": "此电脑上 Erudi 自带该模型，占用磁盘 {{size}}。",
+    "bundledMissing": "该模型是 Erudi 的一部分，但此安装中缺失。请重新安装 Erudi 以恢复。",
+    "confirm": {
+      "title": "删除嵌入模型？",
+      "message": "将释放 {{size}}。{{consequence}}",
+      "knowledgeBases_one": "{{count}} 个知识库将需要重新下载该模型；知识库及其文档会保留。",
+      "knowledgeBases_other": "{{count}} 个知识库将需要重新下载该模型；知识库及其文档会保留。",
+      "noKnowledgeBase": "目前没有知识库使用它。"
+    }
+  },
   "updatePreferences": {
     "title": "更新",
     "description": "有新版本或更新的模型目录发布时 Erudi 自行执行的操作。无论您在此处如何选择，下方的“更新 Erudi”卡片都可以按需检查、下载和安装。",

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { Bell, Brain, Cpu, Globe, Languages, ScrollText, ShieldCheck, Timer } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import EmbeddingModelCard from "../components/EmbeddingModelCard";
 import SettingsCard from "../components/SettingsCard";
 import ToggleSwitch from "../components/ToggleSwitch";
 import UpdatePreferencesCard from "../components/UpdatePreferencesCard";
@@ -58,6 +59,7 @@ export function showsInferenceEngineSetting(backendType, inferenceBackend) {
  * "All the rules in Settings" link lands here scrolled to it), the defaults new
  * conversations copy (reasoning effort, compaction threshold #607), how long
  * an unused model stays loaded (#619, applied by the backend at once), the
+ * Knowledge Base's embedding model (`EmbeddingModelCard`, #929), the
  * System notifications switch (handed to the Electron main process, which
  * shows them; on by default, the badges ignore it), the
  * three update switches (#563), the manual update controls (#571), the inference
@@ -287,6 +289,8 @@ export default function SettingsPage() {
               </select>
             }
           />
+
+          <EmbeddingModelCard />
 
           <SettingsCard
             icon={<Bell className="w-5 h-5 text-[var(--fit-good)]" />}

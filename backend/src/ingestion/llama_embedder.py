@@ -4,7 +4,8 @@ GGUF that ships INSIDE the installers.
 
 This module implements the platform-adapter protocol `embedder_child`
 consumes (``server_name``, ``artifact_available``, ``artifact_downloadable``,
-``resolve_model``, ``model_value``, ``prepare_log``, ``spawn``,
+``artifact_size_bytes``, ``resolve_model``, ``model_value``, ``prepare_log``,
+``spawn``,
 ``terminate``, ``is_alive``, ``exit_code``, ``read_tail``, ``discard_log``)
 — the sibling of the macOS `mlx_embedder`.
 
@@ -105,6 +106,11 @@ def gguf_path() -> Path:
 def artifact_available() -> bool:
     """Whether the bundled GGUF is on disk (the gate/banner's answer)."""
     return gguf_path().is_file()
+
+
+def artifact_size_bytes() -> int:
+    """What the bundled GGUF takes on disk (0 when it is absent)."""
+    return gguf_path().stat().st_size if artifact_available() else 0
 
 
 def resolve_model() -> Path:
