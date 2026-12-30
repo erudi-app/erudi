@@ -22,6 +22,8 @@ from pathlib import Path
 import pytest
 
 from src.database.benchmark_reader import (
+    PLAUSIBLE,
+    Value,
     _is_section_row,
     _name_column,
     best_values,
@@ -29,7 +31,7 @@ from src.database.benchmark_reader import (
     flat,
     non_text,
     orient,
-    parse_value,
+    parse_cell,
     publisher_context,
     read_card,
     resolve_benchmark,
@@ -98,13 +100,23 @@ def test_the_assumed_aliases_are_the_unversioned_names_and_marked_so():
     [
         ("82.5", 82.5),
         ("82.5%", 82.5),
+        ("0.9%", 0.9),
+        ("85.0 (+2.1)", 85.0),
         ("**85.0**<sup>*</sup>", 85.0),
         ("1,659", 1659.0),  # an Elo: the comma groups thousands
         ("82,5", 82.5),  # a decimal comma
+        ("0,812", 0.812),  # one too: no number groups thousands after a leading zero
         ("\u2014", None),
         ("-", None),
         ("N/A", None),
         ("42.7 / 60.0", "?"),
+        ("<1", "?"),
+        (">90", "?"),
+        ("~70", "?"),
+        ("\u224870", "?"),
+        ("70-75", "?"),
+        ("70 \u2013 75", "?"),
+        ("85.0 (3)", "?"),  # a rank, a run count or a second score
         ("Pass@1 20.4 Score 42.9", "?"),
         ("\u221212.5", -12.5),
     ],
@@ -112,7 +124,57 @@ def test_the_assumed_aliases_are_the_unversioned_names_and_marked_so():
 def test_a_cell_is_one_number_a_declared_hole_or_unreadable(cell, value):
     from src.database.benchmark_reader import cell_text
 
-    assert parse_value(cell_text(cell)) == value
+    got = parse_cell(cell_text(cell))
+    assert (got.number if isinstance(got, Value) else got) == value
+
+
+def values_of(rows: str, models: str = "Qwen3.5-9B | GPT-5") -> dict:
+    head = f"| Benchmark | {models} |\n|---|{'---|' * (models.count('|') + 1)}\n"
+    return best_values(read_card("Qwen/Qwen3.5-9B", f"## Results\n\n{head}{rows}"))
+
+
+def test_a_bound_is_a_hole_and_never_rescaled():
+    # "<1" beside 0.5 used to read 100.0
+    assert values_of("| SimpleQA | <1 | 0.5 |\n| MMLU-Pro | 0.8 | 0.7 |\n") == {"MMLU-Pro": 80.0}
+
+
+def test_a_percent_sign_wins_over_the_rescale():
+    # "0.9%" used to read 90.0
+    assert values_of("| HLE | 0.9% | 0.4% |\n| MMLU-Pro | 80% | 70% |\n") == {
+        "HLE": 0.9,
+        "MMLU-Pro": 80.0,
+    }
+
+
+def test_a_small_score_in_a_table_of_percentages_is_a_hole():
+    """0.9 beside 82.5 is a low score or a fraction: nothing in the row tells which."""
+    assert values_of("| HLE | 0.9 | 0.4 |\n| MMLU-Pro | 82.5 | 70 |\n") == {"MMLU-Pro": 82.5}
+    assert values_of("| HLE | 0.12 | 0.4 |\n| MMLU-Pro | 0.825 | 0.7 |\n") == {
+        "HLE": 12.0,
+        "MMLU-Pro": 82.5,
+    }
+
+
+@pytest.mark.parametrize(
+    "bench, value, kept",
+    [
+        ("MMLU-Pro", "100", True),
+        ("MMLU-Pro", "812", False),
+        ("MMLU-Pro", "-3", False),
+        ("Codeforces", "1,659", True),
+        ("Codeforces", "51.6", False),  # a percentile under the bare name
+        ("GDPval", "70.9%", False),  # a win rate, not the Elo
+        ("WildBench", "-12.4", True),
+        ("WildBench", "1210", False),  # its Elo, not its score
+    ],
+)
+def test_a_value_out_of_its_kind_s_range_is_a_hole(bench, value, kept):
+    values = values_of(f"| {bench} | {value} | |\n| IFEval | 80 | 70 |\n")
+    assert (len(values) == 2) is kept, values
+
+
+def test_every_kind_has_a_range():
+    assert set(PLAUSIBLE) == {kind for _c, _a, kind in VOCAB.values()}
 
 
 # ---------------------------------------------------------------- the oracle
@@ -191,7 +253,7 @@ def _gold_rows(text: str, table: int, headers, excluded) -> list:
         name = flat(r[nc])
         if skip or name in excluded:
             continue
-        if any(parse_value(r[j]) is not None for j in cols):
+        if any(parse_cell(r[j]) is not None for j in cols):
             rows.append(name)
     return rows
 
@@ -436,7 +498,8 @@ def test_an_effort_column_is_ranked_only_when_it_is_the_only_one():
 
 def test_a_multi_value_cell_is_a_hole():
     res = read("moonshotai/Kimi-K3")
-    assert res.unreadable_cells > 0
+    assert "43.5 / 56.0" in card_text("moonshotai/Kimi-K3")
+    assert not any(r.raw_name.startswith("HLE") for r in res.readings)
     assert "HLE" not in best_values(res)  # "43.5 / 56.0": without and with tools
 
 

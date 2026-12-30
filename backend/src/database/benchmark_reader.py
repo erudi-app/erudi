@@ -767,23 +767,60 @@ _HOLE = re.compile(
     re.I,
 )
 _NUM = re.compile(
-    r"^[<>~≈]?\s*(-?\d+(?:[.,]\d+)?)\s*(%|pts?)?\s*(?:\(\s*[-+±]?\d+(?:\.\d+)?\s*%?\s*\))?\s*[*†‡§]*$"
+    r"^(-?\d+(?:[.,]\d+)?)\s*(%)?\s*(?:pts?)?\s*(?:\(\s*[-+±]\d+(?:\.\d+)?\s*%?\s*\))?\s*[*†‡§]*$"
 )
 
 
-def parse_value(cell: str) -> float | None | str:
-    """A float; ``None`` for a declared hole; ``"?"`` when the cell is not exactly one number."""
+@dataclass(frozen=True)
+class Value:
+    """The one number of a cell, and whether the cell writes it as a percentage."""
+
+    number: float
+    percent: bool = False
+
+
+def parse_cell(cell: str) -> Value | None | str:
+    """A ``Value``; ``None`` for a declared hole; ``"?"`` when the cell is not exactly one
+    number (two values, a range, a bound or an approximation: ``<1``, ``>90``, ``~70``)."""
     s = flat(cell).replace("\u2212", "-").replace("\u00a0", " ").strip()
     s = re.sub(r"\s*±\s*\d+(?:\.\d+)?", "", s)
-    # "1,659" (an Elo) groups thousands; a comma before anything but three digits is a
-    # decimal comma ("82,5").
-    s = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)
+    # "1,659" (an Elo) groups thousands; any other comma, a leading "0," included, is a
+    # decimal comma ("82,5", "0,812").
+    s = re.sub(r"^(-?[1-9]\d{0,2}),(\d{3})(?!\d)", r"\1\2", s)
     if _HOLE.match(s):
         return None
     m = _NUM.match(s)
     if not m:
         return "?"
-    return float(m.group(1).replace(",", "."))
+    return Value(float(m.group(1).replace(",", ".")), bool(m.group(2)))
+
+
+# What a score of each kind can be. A value outside its range is another quantity under the
+# benchmark's name (a percentile under "Codeforces", an Elo under "WildBench"): a hole.
+PLAUSIBLE: dict[str, tuple[float, float]] = {
+    "pct": (0.0, 100.0),
+    "elo": (100.0, 5000.0),
+    "raw": (-100.0, 100.0),  # judge scores: WildBench goes from -100 to 100
+    "lower": (0.0, float("inf")),  # read, never ranked
+}
+
+
+def plausible(benchmark: str | None, value: float) -> bool:
+    if benchmark is None:
+        return True
+    low, high = PLAUSIBLE[KIND_OF[benchmark]]
+    return low <= value <= high
+
+
+def fraction_scale(cells: Iterable[Value]) -> bool | None:
+    """Whether percentage scores are written on a 0-1 scale: ``True`` when none is above 1
+    and none carries a ``%``, ``False`` when none could be a fraction, ``None`` when some
+    could and others say otherwise: "0.9" beside "82.5" is a low score or a fraction."""
+    cells = [c for c in cells if c.number != 0]
+    small = [c for c in cells if abs(c.number) <= 1 and not c.percent]
+    if not small:
+        return False
+    return True if len(small) == len(cells) else None
 
 
 # =========================================================================== reading
@@ -812,7 +849,6 @@ class CardResult:
     tables_seen: int = 0
     tables_benchmark: int = 0
     tables_subject_found: int = 0
-    unreadable_cells: int = 0
     notes: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict:
@@ -862,7 +898,7 @@ def _name_column(head: list[str], body: list[list[str]]) -> int:
     best, best_score = 0, (-1, -1)
     for j in range(min(3, len(head))):
         cells = [r[j] for r in body if j < len(r) and r[j].strip()]
-        if not cells or sum(1 for c in cells if isinstance(parse_value(c), float)) > len(cells) / 2:
+        if not cells or sum(1 for c in cells if isinstance(parse_cell(c), Value)) > len(cells) / 2:
             continue
         score = (sum(1 for c in cells if resolve_benchmark(c).canonical), len(set(cells)))
         if score > best_score:
@@ -947,6 +983,14 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
         )
         return
     res.tables_subject_found += 1
+    # the scale of the table's percentages, over every model's cells
+    fractions = fraction_scale(
+        cell
+        for row, bn in zip(body, names)
+        if bn.canonical is not None and KIND_OF[bn.canonical] == "pct"
+        for k, c in enumerate(row)
+        if k not in (nc, *qual_cols) and isinstance(cell := parse_cell(c), Value)
+    )
     skip_section = False
     section_mode: str | None = None
     last_name = ""
@@ -974,27 +1018,22 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
             if qual:
                 bn = resolve_benchmark(f"{row[nc]} ({qual})")
                 bn.raw = flat(row[nc])
-        numeric = [
-            v
-            for v in (parse_value(c) for k, c in enumerate(row) if k not in (nc, *qual_cols))
-            if isinstance(v, float)
-        ]
-        rescale = (
-            bn.canonical is not None
-            and KIND_OF.get(bn.canonical) == "pct"
-            and numeric
-            and all(0 <= v <= 1.0 for v in numeric)
-            and any(v > 0 for v in numeric)
-        )
+        is_pct = bn.canonical is not None and KIND_OF[bn.canonical] == "pct"
         for j, mode in cols:
-            v = parse_value(row[j])
-            if v is None:
+            cell = parse_cell(row[j])
+            if not isinstance(cell, Value):
                 continue
-            if v == "?":
-                res.unreadable_cells += 1
+            v, rescale = cell.number, False
+            if is_pct and abs(v) <= 1 and v != 0 and not cell.percent:
+                if not fractions:
+                    res.notes.append(
+                        f"table {t.index}: hole, {flat(bn.raw)} {v:g} is a fraction or a low score"
+                    )
+                    continue
+                v, rescale = round(v * 100, 4), True
+            if not plausible(bn.canonical, v):
+                res.notes.append(f"table {t.index}: hole, {flat(bn.raw)} {v:g} is out of range")
                 continue
-            if rescale:
-                v = round(v * 100, 4)
             res.readings.append(
                 Reading(
                     repo,
@@ -1010,7 +1049,7 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
                     "table",
                     t.index,
                     t.heading,
-                    bool(rescale),
+                    rescale,
                 )
             )
 
