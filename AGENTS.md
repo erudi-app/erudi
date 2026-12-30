@@ -297,12 +297,13 @@ the draft's installers.
 
 Not a gate either: **`catalog-publish.yml`** (weekly and on dispatch, `main`
 only) builds the model catalog of both formats on Linux
-(`src/database/catalog_snapshot.py --format mlx|gguf`), holds its ranking to the
-last published one, and publishes it signed (Ed25519) on the fixed prerelease
+(`src/database/catalog_snapshot.py --format mlx|gguf`), holds it to the
+last published one (`catalog_guard.py`, `catalog_ranking.guard`), and publishes it signed (Ed25519) on the fixed prerelease
 `catalog`, which must never become the repository's latest release: the app's
 updater reads that one. The private key is a secret of the environment
-`catalog-publish`, read by one step of the `sign` job, which runs only the
-runner's `openssl`; `publish` is the only job that may write. The public keys and
+`catalog-publish`, read by the only step of the `sign` job, which uses no action
+and runs only the runner's `openssl`; `publish` is the only job that may write.
+Until a public key is committed, the weekly run ends green without building. The public keys and
 the one verifier are `src/core/catalog_trust.py` (`cryptography` and the standard
 library only); a catalog is never read another way. The bundled
 `catalog_snapshot_*.json` are refreshed from it by the maintainer

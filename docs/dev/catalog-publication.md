@@ -42,39 +42,49 @@ holds the previous manifest.
 in the app as in the scripts. It depends on `cryptography` and the standard library alone, and reads
 nothing it has not authenticated: the manifest's size (4 KiB at most), then its Ed25519 signature,
 then its JSON; the payload's size (5 MiB at most), then its sha256, then its content (64 MiB at most
-decompressed). It refuses an unknown schema and a sequence lower than the one its caller already
-holds. The signature covers a fixed prefix (`erudi-catalog-manifest-v1`) and the manifest, so a
+decompressed), whose every field the app reads must have its type. It refuses an unknown schema, a
+sequence lower than the one its caller already holds, and one more than 48 hours ahead of the
+reader's clock. The signature covers a fixed prefix (`erudi-catalog-manifest-v1`) and the manifest, so a
 signature this key makes for anything else is worth nothing here.
 
 ## How a run goes
 
-1. **build** (one job per format, both on Linux). The build only calls the Hugging Face API and
+1. **ready** looks for a committed public key. Without one, nothing can be published and nothing is
+   built: the weekly run ends there, green, with a notice, and a dispatch fails with the same words.
+2. **build** (one job per format, both on Linux). The build only calls the Hugging Face API and
    names its format, so no Mac and no engine is involved. It first runs
    `scripts/dev/pull_catalog.py --if-published`, which puts the last published catalog in place of
    the bundled snapshots: that is what the
    [publication guard](../guides/llms.md#benchmark-ranking) compares the new catalog with. Before the
    first publication, the bundled snapshots stand. A published catalog that does not verify stops
    the run: it is never taken for an absent one.
-2. **pack** writes the payload and the manifest.
-3. **sign** signs the manifest with the private key, the secret `CATALOG_SIGNING_KEY` of the
+3. **pack** writes the payload and the manifest.
+4. **sign** signs the manifest with the private key, the secret `CATALOG_SIGNING_KEY` of the
    environment `catalog-publish`. This job alone names the environment, and one step reads the
-   secret. The job checks out no code, installs nothing and runs only the runner's `openssl`: the
-   manifest is bytes to sign.
-4. **publish**, the only job that may write to the repository, holds no key. It verifies the
+   secret. The job is that one step: no checkout, no action, no package, only the runner's own tools.
+   The bytes to sign come in, and the signature goes out, as job outputs. The step refuses to sign
+   anything that is not a catalog manifest.
+5. **publish**, the only job that may write to the repository, holds no key. It verifies the
    signature with the public key committed in the repository, checks the release, uploads the payload
-   then the numbered manifest, downloads both back and verifies them, replaces
-   `catalog-manifest.signed`, and checks what the public address serves. Then it deletes the assets
+   then the numbered manifest, replaces `catalog-manifest.signed`, and checks what the public address
+   serves. Every upload is read back; an asset that does not hold the bytes sent is sent again, then
+   deleted. The new `catalog-manifest.signed` waits on the release as `catalog-manifest.next`, so its
+   name is missing only between the deletion of the old one and one renaming call. Then it deletes the assets
    older than the last three publications.
 
 **The release is a prerelease, and never the latest one.** The app's updater reads GitHub's "latest"
-release: with `catalog` there, every update check of every installed app would fail. Both the first
-step of a build and the publication refuse a release that is a draft, is not a prerelease, or is the
+release: with `catalog` there, every update check of every installed app would fail. Each build,
+before it starts, and the publication refuse a release that is a draft, is not a prerelease, or is the
 latest.
 
 **The sequence** is the build time of the older of the two formats, taken before its first request.
 No counter has to be kept, and running a job again cannot publish old content as new: the same build
 carries the same sequence. `publish` refuses one lower than what the release holds, and one equal to
 it unless the content is the same, in which case it finishes what was cut.
+
+**A run is published within a day of its first start.** "Re-run all jobs" on an old run builds again
+with the code, the public keys and the accepted regressions it had, under a new sequence. `publish`
+refuses it by the date the run was created, which GitHub keeps through re-runs: dispatch a new run.
 
 ## When a run fails
 
@@ -83,22 +93,40 @@ The job summary and an error annotation say why. Nothing is published by a run t
 
 | Message | What to do |
 |---|---|
-| `Ranking guard: BLOCKED` | Read the reasons in the build's summary. A regression of the reader is a bug to fix. When the loss is right (a corrected reader drops wrong values), dispatch the workflow with `accept_regression` and the reason, which the summary keeps: it holds for that run only |
+| `Publication guard: BLOCKED` | Read the reasons in the build's summary, each with its code. A regression of the reader is a bug to fix, a Hub outage is waited out. When a loss is right (a corrected reader drops wrong values), dispatch the workflow with `accept_regression`: see below |
 | `no public key is committed`, `has no secret CATALOG_SIGNING_KEY`, `the maintainer creates it once` | The publication is not [set up](#setting-it-up) |
 | `do not go together` | The secret holds another key than the committed ones: `catalog_key.py public` tells which |
-| `a newer catalog is published`, `another catalog is published with the sequence` | An old run, or one of its jobs, was run again: dispatch a new run |
-| A network error in **publish** | "Re-run failed jobs": the publication resumes where it stopped |
+| `a newer catalog is published`, `another catalog is published with the sequence`, `first started more than a day ago` | An old run, or one of its jobs, was run again: dispatch a new run |
+| A network error in **publish**, `does not read back` | "Re-run failed jobs", the same day: the publication resumes where it stopped |
+| Every run stops at `Published catalog` with a signature or a sha256 refused | What the release holds was altered after its publication, or is signed by a key no longer committed. Find out which first, then [start over](#starting-over) |
+
+`accept_regression` lifts the reasons it names and no other: `<format>/<code>: <why>`, several
+separated by `;`. A reason it does not name still blocks, on either format. The summary keeps each
+why. It holds for that run only.
 
 ```bash
 gh workflow run catalog-publish.yml --ref main
-gh workflow run catalog-publish.yml --ref main -f accept_regression="DeepSeek-V3 loses its base scores"
+gh workflow run catalog-publish.yml --ref main \
+  -f accept_regression="gguf/ranked-lost: the reader no longer takes base scores; mlx/publisher-yi: Yi deleted its quants"
+```
+
+### Starting over
+
+Deleting the catalog's assets makes the next run a first publication, held to the bundled snapshots.
+Installed apps keep their catalog meanwhile, and its sequence, a time, is above every honest one
+before it.
+
+```bash
+gh release view catalog --repo erudi-app/erudi --json assets --jq '.assets[].name' | grep '^catalog-' |
+  while read -r name; do gh release delete-asset catalog "$name" --repo erudi-app/erudi --yes; done
+gh workflow run catalog-publish.yml --ref main
 ```
 
 ## Setting it up
 
 The maintainer does this once, from the repository's root, with the backend's venv and an
 administrator's `gh`. Until it is done, `CATALOG_PUBLIC_KEYS` is empty: the verifier trusts nothing
-and the workflow stops at its first check.
+and the workflow builds nothing.
 
 1. Create the key pair. The private key goes to a file outside the repository, readable by its owner
    only, and is never printed. The command prints the public key.
@@ -168,12 +196,14 @@ signs:
    one: `CATALOG_PUBLIC_KEYS = ("<current>", "<next>")`. Ship it in a release.
 2. Leave users the time to update. An app that knows the current key only stops refreshing its
    catalog at step 3, and keeps the one it has.
-3. Give the environment the next private key (`gh secret set`, as above) and dispatch a run.
-4. Remove the old public key in a later release.
+3. Give the environment the next private key (`gh secret set`, as above), dispatch a run and wait for
+   it to be **green**: from then on the published manifest carries the new key's signature.
+4. Remove the old public key in a later release. Removed while the published manifest still carries
+   the old signature, it stops every run.
 
 **A leaked private key** cannot wait for step 2. Delete the secret, create a new pair, commit its
 public key **alone** and release. Installed apps go on trusting the leaked key until they update: the
 catalog names Hugging Face repositories, it carries no code. The published manifest is signed by a
-key the repository no longer trusts, so the workflow refuses it: delete the assets of the release
-`catalog`, and the next run is a first publication, held to the bundled snapshots. Its sequence is a
-time, so it is still above every earlier one.
+key the repository no longer trusts, so the workflow refuses it: [start over](#starting-over). An app
+refuses a sequence more than 48 hours ahead of its clock, so a thief who also got a catalog to it can
+hold it back from the honest ones for two days at most, not for good.
