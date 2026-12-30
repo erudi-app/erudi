@@ -164,6 +164,11 @@ TURN_ID_REUSED_MESSAGE = (
 # endpoint, or this ``refused`` reason on the stream's ``error`` event when
 # the queued message went after the endpoint looked).
 QUEUE_ITEM_GONE = "queue_item_gone"
+# The line of a message refused because the conversation holds a waiting
+# card or an open step while earlier work still runs on it: nothing written.
+TURN_IN_PROGRESS_MESSAGE = (
+    f"{ERROR_SENTINEL} The conversation is still busy; this message was not sent."
+)
 # The line of a card's answer refused because the card no longer waits (an
 # answer, a Stop or a gesture got there first): nothing was changed.
 APPROVAL_GONE_MESSAGE = f"{ERROR_SENTINEL} This request was already answered; nothing was changed."
@@ -2116,12 +2121,19 @@ class ConversationService:
                         kind != "title"
                         for kind in conversation_turns.open_before(conversation_id, turn)
                     ):
-                        logger.warning(
+                        # A conflict the client caused (another window still
+                        # works on the conversation): nothing is written.
+                        logger.info(
                             f"Query refused: conversation {conversation_id} holds an approval "
                             f"card or an open step while earlier work still runs"
                         )
                         yield _ndjson(
-                            {"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()}
+                            {
+                                "t": "error",
+                                "text": TURN_IN_PROGRESS_MESSAGE,
+                                "refused": TURN_IN_PROGRESS,
+                                "request_id": get_request_id(),
+                            }
                         )
                         yield _ndjson(_done_event(None, None))
                         return

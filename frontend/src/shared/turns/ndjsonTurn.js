@@ -22,6 +22,12 @@ const RELOAD_REASONS = ["memory", "idle", "manual"];
 // `isReusedTurnRefusal`).
 export const TURN_ID_REUSED = "turn_id_reused";
 
+// A message refused before anything is written because the conversation is
+// still busy: an approval card or an open step while earlier work still runs
+// on it (backend/src/domains/conversations/services.py, the `refused` reason
+// of the stream's `error` event).
+const TURN_IN_PROGRESS = "turn_in_progress";
+
 // The red line of a failed turn goes below whatever the model had already
 // written, as the backend stores it (a paragraph of its own).
 export const joinFailure = (partial, failure) => {
@@ -139,6 +145,14 @@ export function createTurnAccumulator({ conversationId } = {}) {
         // turn of this conversation (TURN_ID_REUSED in
         // backend/src/domains/conversations/services.py). The app's own
         // answer, not a defect (WARNING), said in the interface language.
+        if (evt.refused === TURN_IN_PROGRESS) {
+          log.info(`Message to conversation ${conversationId} refused: the conversation is busy`);
+          content = joinFailure(
+            content,
+            `${ERROR_SENTINEL} ${i18n.t("chat:errors.turnInProgress")}`
+          );
+          break;
+        }
         if (evt.refused === TURN_ID_REUSED) {
           log.warn(
             `Message to conversation ${conversationId} refused: its turn id was already used`

@@ -761,6 +761,31 @@ async def test_a_refuse_rule_on_the_knowledge_base_stops_its_systematic_retrieva
     assert seen["excerpts"] == retrieved
 
 
+async def test_a_new_message_is_refused_while_earlier_work_still_runs_beside_a_card(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2-S3: with a card waiting and earlier work still open past the wait,
+    the message is refused (``turn_in_progress``) and writes nothing; the
+    card still waits."""
+    from src.domains.conversations import turns as turns_module
+    from src.domains.conversations.turns import conversation_turns
+
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    await _paused(service, cid, monkeypatch)
+    monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.05)
+    compaction = conversation_turns.begin(cid, kind="compact")
+    try:
+        events = await _send(service, cid, "meanwhile", TURN_2)
+    finally:
+        conversation_turns.end(cid, compaction)
+
+    assert events[0]["t"] == "error" and events[0]["refused"] == "turn_in_progress"
+    assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
+    assert [r.content for r in _rows(service, cid) if r.sender == "user"] == ["compute"]
+    assert approvals.pending_approval_of(test_db_session, cid) is not None
+    assert _types(await _thread(checkpointer, cid)) == ["human", "ai"]
+
+
 async def test_a_settle_gives_its_cause_to_a_call_whose_id_is_longer_than_recorded(
     test_db_session, mock_llm, monkeypatch
 ):

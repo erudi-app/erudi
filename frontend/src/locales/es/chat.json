@@ -383,7 +383,8 @@
     "createConversation": "No se pudo crear la conversación",
     "generationFailed": "Lo siento, se produjo un error al generar la respuesta. Vuelve a hacer tu pregunta.",
     "connectionInterrupted": "La conexión se interrumpió mientras se generaba la respuesta.",
-    "turnIdReused": "Este mensaje ya se envió en esta conversación; no se volvió a enviar."
+    "turnIdReused": "Este mensaje ya se envió en esta conversación; no se volvió a enviar.",
+    "turnInProgress": "La conversación sigue ocupada; este mensaje no se envió. Vuelve a intentarlo en un momento."
   },
   "curated": {
     "context_overflow": "Esta conversación ya no cabe en la ventana de contexto del modelo (la solicitud necesita unos {{prompt_tokens}} tokens; la ventana admite {{context_tokens}}). Empieza una conversación nueva o envía menos texto a la vez.",

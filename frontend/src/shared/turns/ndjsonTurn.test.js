@@ -165,6 +165,24 @@ describe("createTurnAccumulator", () => {
     expect(view.engineFailure).toBe(null);
   });
 
+  it("a message refused while the conversation is busy says so, as an INFO", () => {
+    logMock.info.mockClear();
+    logMock.error.mockClear();
+    const a = acc();
+    a.apply({
+      t: "error",
+      text: `${ERROR_SENTINEL} The line the backend stored.`,
+      refused: "turn_in_progress",
+    });
+    const view = a.view();
+    expect(view.sawError).toBe(true);
+    expect(view.content).toBe(
+      `${ERROR_SENTINEL} The conversation is still busy; this message was not sent. Try again in a moment.`
+    );
+    expect(logMock.info).toHaveBeenCalled();
+    expect(logMock.error).not.toHaveBeenCalled();
+  });
+
   it("refusedTurnReuse (the 409 path) replaces the bubble with the refusal and erases the trace", () => {
     const a = acc();
     // A compaction is what an error turn's trace would keep (finalView below).
