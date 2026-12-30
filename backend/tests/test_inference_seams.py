@@ -905,7 +905,7 @@ def test_a_real_child_process_never_imports_the_seams_with_the_lock_closed(tmp_p
             ("llama", lambda: CPU_Engine._spawn_program()),
             ("embedder", llama_embedder._server_command),
             ("mlx", runner._import_mlx_vlm_server_main),
-            ("keyring", secret_store._backend),
+            ("keyring", lambda: secret_store._choose()[1]),
         ):
             try:
                 results[name] = repr(call())

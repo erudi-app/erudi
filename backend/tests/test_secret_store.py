@@ -6,6 +6,8 @@ import ast
 import asyncio
 import json
 import logging
+import os
+import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,8 +21,10 @@ from src.core.exceptions import (
     SecretStoreException,
     SecretStoreUnavailableException,
 )
+from src.core.secret_file import SecretFile
 
 pytestmark = pytest.mark.unit
+posix = pytest.mark.skipif(sys.platform == "win32", reason="the file is for Linux: POSIX rights")
 
 _SRC = Path(__file__).resolve().parents[1] / "src"
 _SECRET = "sk-the-secret-value"
@@ -156,7 +160,7 @@ class TestWhatIsWrittenElsewhere:
         await secret_store.set("mcp/one", _SECRET * 100)
         (path,) = root("data").iterdir()
         assert _SECRET not in path.read_text(encoding="utf-8")
-        assert "mcp/one" in json.loads(path.read_text(encoding="utf-8"))
+        assert "mcp/one" in json.loads(path.read_text(encoding="utf-8"))["names"]
         await secret_store.delete("mcp/one")
         assert list(root("data").iterdir()) == []
 
@@ -178,20 +182,167 @@ class TestWhatIsWrittenElsewhere:
         assert _SECRET not in f"{raised.value!r}{raised.value.message}{raised.value.trace}"
 
 
-class TestAvailability:
-    async def test_a_system_without_a_store_says_so(self, root, monkeypatch):
-        def none():
-            raise SecretStoreUnavailableException()
+class TestLocation:
+    """Which store is used, on each system, when one is there or not."""
 
-        monkeypatch.setattr(secret_store, "_system_backend", none)
-        assert await secret_store.available() is False
+    @pytest.fixture
+    def service(self, root, memory_keyring, monkeypatch):
+        """The Secret Service of a Linux session, which a test starts and stops."""
+        monkeypatch.setattr(sys, "platform", "linux")
+        state = SimpleNamespace(running=True, error=None, store=memory_keyring, root=root)
+
+        def backend():
+            if state.error is not None:
+                raise state.error
+            if not state.running:
+                raise SecretStoreUnavailableException()
+            return state.store
+
+        monkeypatch.setattr(secret_store, "_system_backend", backend)
+        return state
+
+    @posix
+    @pytest.mark.parametrize("platform", ["darwin", "win32"])
+    async def test_macos_and_windows_never_use_the_file(self, service, platform, monkeypatch):
+        monkeypatch.setattr(sys, "platform", platform)
+        assert await secret_store.location() == "system"
+        service.running = False
         with pytest.raises(SecretStoreUnavailableException) as raised:
             await secret_store.set("mcp/one", _SECRET)
         assert raised.value.erudi_code == "SECRET_STORE_UNAVAILABLE"
         assert raised.value.status_code == 409
+        assert list(service.root("data").iterdir()) == []
 
-    async def test_a_system_with_a_store(self, store):
-        assert await secret_store.available() is True
+    async def test_linux_with_a_secret_service(self, service):
+        assert await secret_store.location() == "system"
+        await secret_store.set("mcp/one", _SECRET)
+        assert service.store.entries
+        assert not (service.root("data") / "secrets.json").exists()
+
+    @posix
+    async def test_linux_without_one_keeps_them_in_the_users_own_file(self, service):
+        service.running = False
+        assert await secret_store.location() == "file"
+        await secret_store.set("mcp/one", _SECRET * 100)
+        assert await secret_store.get("mcp/one") == _SECRET * 100
+        path = service.root("data") / "secrets.json"
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        await secret_store.delete_all()
+        assert list(service.root("data").iterdir()) == []
+
+    @posix
+    async def test_a_secret_service_that_appears_leaves_the_file_in_use(self, service):
+        service.running = False
+        await secret_store.set("mcp/one", "in the file")
+        service.running = True
+        assert await secret_store.location() == "file"
+        assert await secret_store.get("mcp/one") == "in the file"
+        await secret_store.set("mcp/two", "after")
+        assert service.store.entries == {}
+        # The last secret deleted, the next one goes to the Secret Service.
+        await secret_store.delete_all()
+        await secret_store.set("mcp/one", "again")
+        assert await secret_store.location() == "system"
+        assert service.store.entries
+
+    async def test_a_secret_service_that_disappears_is_an_error(self, service):
+        await secret_store.set("mcp/one", _SECRET)
+        service.running = False
+        for call in (
+            secret_store.get("mcp/one"),
+            secret_store.set("mcp/two", _SECRET),
+            secret_store.delete_all(),
+        ):
+            with pytest.raises(SecretStoreUnavailableException):
+                await call
+        assert not (service.root("data") / "secrets.json").exists()
+        service.running = True
+        assert await secret_store.get("mcp/one") == _SECRET
+
+    @pytest.mark.parametrize("locked", [True, False])
+    async def test_one_that_refuses_never_sends_a_secret_to_the_file(self, service, locked):
+        service.store.fail["set"] = (
+            keyring.errors.KeyringLocked("no") if locked else RuntimeError("no")
+        )
+        with pytest.raises(SecretStoreException):
+            await secret_store.set("mcp/one", _SECRET)
+        service.error = SecretStoreException(trace="DBusErrorResponse")
+        with pytest.raises(SecretStoreException):
+            await secret_store.set("mcp/one", _SECRET)
+        assert not (service.root("data") / "secrets.json").exists()
+
+
+@posix
+class TestTheFile:
+    @pytest.fixture
+    def file(self, tmp_path):
+        return SecretFile(tmp_path / "secrets.json")
+
+    def test_it_never_exists_with_wider_rights(self, file, tmp_path, monkeypatch):
+        seen = []
+        real_open, real_replace = os.open, os.replace
+
+        def spy_open(path, flags, mode=0o777, **kwargs):
+            descriptor = real_open(path, flags, mode, **kwargs)
+            if flags & os.O_CREAT:
+                seen.append(stat.S_IMODE(os.fstat(descriptor).st_mode))
+            return descriptor
+
+        def spy_replace(source, target):
+            seen.append(stat.S_IMODE(os.stat(source).st_mode))
+            real_replace(source, target)
+
+        monkeypatch.setattr(os, "open", spy_open)
+        monkeypatch.setattr(os, "replace", spy_replace)
+        before = os.umask(0)
+        try:
+            file.set_password("one", "", _SECRET)
+        finally:
+            os.umask(before)
+        assert seen == [0o600, 0o600]
+        assert [p.name for p in tmp_path.iterdir()] == ["secrets.json"]
+
+    def test_an_interrupted_write_keeps_the_old_file(self, file, tmp_path, monkeypatch):
+        file.set_password("one", "", "old")
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "replace", lambda *_a: (_ for _ in ()).throw(OSError("full")))
+            with pytest.raises(OSError):
+                file.set_password("one", "", "new")
+        assert file.get_password("one", "") == "old"
+        file.set_password("one", "", "new")
+        assert file.get_password("one", "") == "new"
+        assert [p.name for p in tmp_path.iterdir()] == ["secrets.json"]
+
+    def test_a_symlink_is_refused_and_its_target_left_alone(self, file, tmp_path):
+        target = tmp_path / "elsewhere.json"
+        target.write_text("{}")
+        (tmp_path / "secrets.json").symlink_to(target)
+        for call in (
+            lambda: file.get_password("one", ""),
+            lambda: file.set_password("one", "", _SECRET),
+        ):
+            with pytest.raises(OSError):
+                call()
+        assert target.read_text() == "{}"
+        assert (tmp_path / "secrets.json").is_symlink()
+
+    def test_another_accounts_file_is_refused(self, file, tmp_path, monkeypatch):
+        file.set_password("one", "", "theirs")
+        theirs = os.getuid() + 1
+        monkeypatch.setattr(os, "getuid", lambda: theirs)
+        for call in (
+            lambda: file.get_password("one", ""),
+            lambda: file.set_password("one", "", _SECRET),
+        ):
+            with pytest.raises(PermissionError):
+                call()
+        assert _SECRET not in (tmp_path / "secrets.json").read_text()
+
+    def test_wider_rights_are_narrowed(self, file, tmp_path):
+        file.set_password("one", "", _SECRET)
+        (tmp_path / "secrets.json").chmod(0o644)
+        assert file.get_password("one", "") == _SECRET
+        assert stat.S_IMODE((tmp_path / "secrets.json").stat().st_mode) == 0o600
 
 
 class TestTheRealBackendChoice:
@@ -244,6 +395,18 @@ class TestTheRealBackendChoice:
             pass
 
         with pytest.raises(SecretStoreUnavailableException):
+            choose("linux", "keyring.backends.SecretService", "Keyring", Store)
+
+    def test_a_session_bus_that_fails_is_not_the_absence_of_a_store(self, choose):
+        class Meta(type):
+            @property
+            def priority(cls):
+                raise ConnectionResetError("the bus went away")
+
+        class Store(metaclass=Meta):
+            pass
+
+        with pytest.raises(SecretStoreException):
             choose("linux", "keyring.backends.SecretService", "Keyring", Store)
 
 

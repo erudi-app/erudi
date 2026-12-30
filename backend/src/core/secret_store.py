@@ -11,16 +11,26 @@ at most the *name* of one::
 
 **One backend per system, named here.** ``keyring`` would otherwise pick one
 from the packages it finds and from a configuration file of the user, which may
-name a backend that writes plain text. A system without its store raises
-:class:`SecretStoreUnavailableException`: a secret is never written elsewhere.
+name another one. A store that is locked, refuses or fails is an error, never a
+reason to write the secret elsewhere.
+
+**Linux without a Secret Service keeps them in a file** of the data folder only
+the user's account can read (``src.core.secret_file``). ``location`` says which
+it is. The choice is made when the first secret is written, recorded beside the
+names (below) and kept while one secret is left: a Secret Service that appears
+later does not take over from the file, whose secrets stay readable, and one
+that disappears is an error (:class:`SecretStoreUnavailableException`), not a
+second place that would hide what the first one holds. Once the last secret is
+deleted, the next write chooses again. macOS and Windows always have their
+store.
 
 **Entries belong to a data root.** Every entry carries a digest of the data
 folder's path, so two data roots on one session (an installed app, a dev
 backend, a test) never read, replace or delete each other's.
 
 **No store lists its entries**, so the names of those written are kept in
-``secret_names.json`` in the data folder (names, never values), which
-``delete_all`` reads. A name enters the file before its secret is written and
+``secret_names.json`` in the data folder (names, never values, and where they
+are), which ``delete_all`` reads. A name enters the file before its secret is written and
 leaves it once the secret is gone: whatever interrupts a write, nothing is left
 behind that ``delete_all`` does not know.
 
@@ -53,10 +63,16 @@ import keyring.errors
 
 from src.core.build_flags import smoke_build_enabled
 from src.core.exceptions import SecretStoreException, SecretStoreUnavailableException
+from src.core.secret_file import SecretFile
 from src.launcher.runtime_paths import get_runtime_paths
 
 _USER = "erudi"
 _NAMES_FILE = "secret_names.json"
+_SECRETS_FILE = "secrets.json"
+
+#: Where the secrets are kept (``location``).
+SYSTEM = "system"
+FILE = "file"
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9/._-]{0,119}")
 # Characters per entry: at most 2400 bytes in UTF-16, under Windows' 2560 with the head's prefix.
 _PART_CHARS = 600
@@ -72,17 +88,10 @@ class _Backend(Protocol):
     def delete_password(self, service: str, username: str) -> None: ...
 
 
-async def available() -> bool:
-    """Whether this system has a credential store Erudi can use."""
-
-    def probe() -> bool:
-        try:
-            _backend()
-        except SecretStoreUnavailableException:
-            return False
-        return True
-
-    return await _run(probe)
+async def location() -> str:
+    """Where a secret written now is kept, and where the others are: ``SYSTEM``,
+    the system's credential store, or ``FILE``, the file of the data folder."""
+    return await _run(lambda: _choose()[0])
 
 
 async def get(name: str) -> Optional[str]:
@@ -122,14 +131,31 @@ def _checked(name: str) -> str:
 # ---------------------------------------------------------------- the backend
 
 
-def _backend() -> _Backend:
+def _choose() -> tuple[str, _Backend]:
+    """Where the secrets are, and what reads and writes them there."""
     if smoke_build_enabled():
         from src.seams.keyring import mock_keyring
 
         mock = mock_keyring()
         if mock is not None:
-            return mock
-    return _system_backend()
+            return SYSTEM, mock
+    recorded, _names = _read_names()
+    if recorded == FILE:
+        return FILE, _file_backend()
+    try:
+        return SYSTEM, _system_backend()
+    except SecretStoreUnavailableException:
+        if recorded == SYSTEM or sys.platform in ("darwin", "win32"):
+            raise
+        return FILE, _file_backend()
+
+
+def _backend() -> _Backend:
+    return _choose()[1]
+
+
+def _file_backend() -> _Backend:
+    return SecretFile(get_runtime_paths().data_dir / _SECRETS_FILE)
 
 
 def _system_backend() -> _Backend:
@@ -145,6 +171,10 @@ def _system_backend() -> _Backend:
         Store.priority  # noqa: B018
     except (ImportError, RuntimeError) as exc:
         raise SecretStoreUnavailableException(trace=type(exc).__name__) from exc
+    except Exception as exc:
+        # The session bus answered with an error: there may be a store, so
+        # the secrets are not sent to the file.
+        raise SecretStoreException(trace=type(exc).__name__) from exc
     store = Store()
     if sys.platform == "win32":
         # The default roams a credential to the user's other computers of a domain.
@@ -201,33 +231,36 @@ def _get(name: str) -> Optional[str]:
 
 
 def _set(name: str, value: str) -> None:
-    store = _backend()
+    place, store = _choose()
     chunks = [value[i : i + _PART_CHARS] for i in range(0, len(value), _PART_CHARS)] or [""]
     generation = secrets.token_hex(4)
     parts = {_part(name, generation, i): chunk for i, chunk in enumerate(chunks[1:], start=1)}
-    known = _read_names()
+    _place, known = _read_names()
     stale = _parts_of(name, known)
     names = list(dict.fromkeys([*known, name, *parts]))
-    _write_names(names)
+    _write_names(place, names)
     for entry, chunk in parts.items():
         _call(store.set_password, _service(entry), _USER, chunk)
     head = f"{len(chunks)}:{generation}:{chunks[0]}"
     _call(store.set_password, _service(name), _USER, head)
-    _remove_entries(store, stale, names)
+    _remove_entries(place, store, stale, names)
 
 
 def _delete(name: str) -> None:
-    names = _read_names()
-    _remove_entries(_backend(), [name, *_parts_of(name, names)], names)
+    _place, names = _read_names()
+    entries = [name, *_parts_of(name, names)]
+    if not any(entry in names for entry in entries):
+        return
+    _remove_entries(*_choose(), entries, names)
 
 
 def _delete_all() -> None:
-    names = _read_names()
+    _place, names = _read_names()
     if names:
-        _remove_entries(_backend(), names, names)
+        _remove_entries(*_choose(), names, names)
 
 
-def _remove_entries(store: _Backend, entries: list[str], names: list[str]) -> None:
+def _remove_entries(place: str, store: _Backend, entries: list[str], names: list[str]) -> None:
     """Delete ``entries``, then record what is left of ``names``."""
     gone = []
     failure: Optional[SecretStoreException] = None
@@ -238,7 +271,7 @@ def _remove_entries(store: _Backend, entries: list[str], names: list[str]) -> No
             failure = failure or exc
         else:
             gone.append(entry)
-    _write_names([entry for entry in names if entry not in gone])
+    _write_names(place, [entry for entry in names if entry not in gone])
     if failure is not None:
         raise failure
 
@@ -258,18 +291,21 @@ def _names_path() -> Path:
     return get_runtime_paths().data_dir / _NAMES_FILE
 
 
-def _read_names() -> list[str]:
+def _read_names() -> tuple[Optional[str], list[str]]:
+    """Where the secrets are and the names of their entries; ``None`` and no name
+    while there is no secret."""
     try:
-        return json.loads(_names_path().read_text(encoding="utf-8"))
+        recorded = json.loads(_names_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return []
+        return None, []
+    return recorded["location"], recorded["names"]
 
 
-def _write_names(names: list[str]) -> None:
+def _write_names(place: str, names: list[str]) -> None:
     path = _names_path()
     if not names:
         path.unlink(missing_ok=True)
         return
     draft = path.with_suffix(".tmp")
-    draft.write_text(json.dumps(sorted(names)), encoding="utf-8")
+    draft.write_text(json.dumps({"location": place, "names": sorted(names)}), encoding="utf-8")
     os.replace(draft, path)

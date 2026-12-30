@@ -17,7 +17,7 @@ reads its variable:
 * ``llama.mock_embedder_command``: ``llama_embedder._server_command``;
 * ``mlx.mock_server_main``: ``_mlx_vlm_server_runner._import_mlx_vlm_server_main``;
 * ``catalog.arm_catalog_double``: ``catalog_refresh.arm_catalog_seam``;
-* ``keyring.mock_keyring``: ``secret_store._backend``.
+* ``keyring.mock_keyring``: ``secret_store._choose``.
 
 An armed seam (lock open, its variable set) also needs ``ERUDI_DATA_ROOT``:
 without it the seam refuses, says why, and the real path runs.
