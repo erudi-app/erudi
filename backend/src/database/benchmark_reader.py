@@ -675,6 +675,24 @@ def excluded_by_path(path: tuple[str, ...], subject: Ident) -> str | None:
     return None
 
 
+_SECTION_MODE = re.compile(
+    r"^\W*(?P<bare>(?:non|no)[-\s]?think\w*|thinking|reasoning|instruct)\W*$|"
+    r"[(（]\s*(?P<paren>(?:non|no)[-\s]?think\w*|thinking|instruct)\s*[)）]|"
+    r"\b(?P<mode>(?:non|no)[-\s]?think\w*|thinking|reasoning|instruct)\s+mode\b",
+    re.I,
+)
+
+
+def section_mode_of(label: str) -> str | None:
+    """The mode a section row states for the rows below it: "Non-Thinking Mode", "Knowledge &
+    STEM (Thinking)". A topic ("Instruction Following", "Reasoning & Coding") states none."""
+    m = _SECTION_MODE.search(label)
+    if not m or (m.group("bare") or "").lower() == "reasoning":
+        return None  # a bare "Reasoning" row is the topic
+    word = (m.group("bare") or m.group("paren") or m.group("mode")).lower()
+    return "think" if word in ("thinking", "reasoning") else "instruct"
+
+
 def norm_key(name: str) -> str:
     s = name.lower().replace("τ", "tau").replace("𝜏", "tau").replace("³", "3").replace("²", "2")
     return re.sub(r"[^a-z0-9.+]", "", s).strip(".")
@@ -944,11 +962,8 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
         if _is_section_row(row, nc):
             label = flat(row[nc] or row[0])
             skip_section = non_text(label)
-            # "Instruct (Non-Thinking) Mode" / "Knowledge & STEM (Thinking)": the rows below carry that mode
-            if re.search(r"non[-\s]?think|instruct", label, re.I):
-                section_mode = "instruct"
-            elif re.search(r"thinking|reasoning mode", label, re.I):
-                section_mode = "think"
+            # a section that states no mode belongs to the mode section above it
+            section_mode = section_mode_of(label) or section_mode
             continue
         if skip_section:
             continue

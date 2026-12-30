@@ -377,6 +377,40 @@ def test_modes_plain_then_thinking_then_non_thinking_and_tools_never():
     assert any(r.mode == "tools" for r in res.readings)
 
 
+@pytest.mark.parametrize(
+    "repo, ifeval", [("Qwen/Qwen3.5-0.8B", 44.0), ("Qwen/Qwen3.5-2B", 78.6)]
+)
+def test_an_instruction_following_section_is_a_topic_not_the_instruct_mode(repo, ifeval):
+    """These cards have a non-thinking section, then sections named "Instruction Following
+    (Thinking)" (with a full-width closing bracket): IFEval is read in the thinking mode."""
+    res = read(repo)
+    assert best_values(res)["IFEval"] == ifeval
+    assert {r.mode for r in res.readings if r.benchmark == "IFEval"} == {"instruct", "think"}
+
+
+@pytest.mark.parametrize(
+    "section, mode",
+    [
+        ("Instruct (Non-Thinking) Mode", "instruct"),
+        ("Non-Thinking Mode", "instruct"),
+        ("Knowledge & STEM (Thinking)", "think"),
+        ("Reasoning mode", "think"),
+        ("Instruction Following", None),
+        ("Chat & Instruction Following", None),
+        ("Reasoning", None),
+        ("Reasoning & Coding", None),
+        ("Critical Thinking", None),
+    ],
+)
+def test_a_section_row_sets_a_mode_only_when_it_states_one(section, mode):
+    card = (
+        "## Results\n\n| Benchmark | Qwen3.5-9B |\n|---|---|\n"
+        f"| {section} | |\n| IFEval | 80.0 |\n| MMLU-Pro | 70.0 |\n"
+    )
+    res = read_card("Qwen/Qwen3.5-9B", card)
+    assert {r.mode for r in res.readings} == {mode}
+
+
 def test_with_tools_and_heavy_rows_are_never_ranked():
     """Kimi K2 Thinking's rows go on below the benchmark: "no tools", "w/ tools", "heavy"
     (continuation rows of a Setting column): only the plain reading is ranked."""
