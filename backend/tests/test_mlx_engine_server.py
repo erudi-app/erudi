@@ -910,6 +910,101 @@ class TestJsonToolCallTolerancePatch:
             mod.parse_tool_call(text)
 
 
+@pytest.mark.unit
+class TestToolCallEscapesPatch:
+    """`_patch_tool_call_escapes` reads a call whose only fault is a backslash
+    JSON does not know: a shell command's `\\(`, `\\$` or `\\;` written as it is.
+
+    mlx-vlm's JSON parsers raise on it, `process_tool_calls` drops the call,
+    and the turn ends empty. A valid call parses as before; a call with any
+    other fault still raises.
+    """
+
+    _FIND = r"find . \( -name '*.tmp' \) -exec rm {} \;"
+
+    def _install(self, monkeypatch, *names):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        return {
+            name: _install_fake_module(
+                monkeypatch,
+                f"mlx_vlm.tool_parsers.{name}",
+                parse_tool_call=_strict_parse_tool_call,
+                _convert_call=lambda call: call,
+            )
+            for name in names or runner._JSON_TOOL_PARSERS
+        }
+
+    def test_a_shell_command_is_read(self, monkeypatch):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        text = '{"name": "bash", "arguments": {"command": "' + self._FIND + '"}}'
+        for mod in self._install(monkeypatch).values():
+            with pytest.raises(ValueError):
+                mod.parse_tool_call(text)
+        assert runner._patch_tool_call_escapes() is True
+        assert runner._patch_tool_call_escapes() is True  # once, however often applied
+        for name in runner._JSON_TOOL_PARSERS:
+            import sys
+
+            call = sys.modules[f"mlx_vlm.tool_parsers.{name}"].parse_tool_call(text)
+            assert call == {"name": "bash", "arguments": {"command": self._FIND}}
+
+    def test_after_the_doubled_brace_patch_a_call_with_both_faults_is_read(self, monkeypatch):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        mod = self._install(monkeypatch)["json_tools"]
+        assert runner._patch_json_tool_call_tolerance() is True
+        assert runner._patch_tool_call_escapes() is True
+        text = '{{"name": "bash", "arguments": {"command": "' + self._FIND + '"}}}'
+        assert mod.parse_tool_call(text)["arguments"] == {"command": self._FIND}
+        order = runner._IN_CHILD_PATCHES
+        assert order.index("_patch_json_tool_call_tolerance") < order.index(
+            "_patch_tool_call_escapes"
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            '{"name": "f", "arguments": {"a": "x \\\\( y"}}',
+            '{"name": "f", "arguments": {"a": "line\\nline\\t\\u00e9"}}',
+        ],
+    )
+    def test_a_valid_call_parses_as_before(self, monkeypatch, text):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        mod = self._install(monkeypatch)["json_tools"]
+        assert runner._patch_tool_call_escapes() is True
+        assert mod.parse_tool_call(text) == _strict_parse_tool_call(text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            r'{"name": "f", "arguments": {"a": "\("}',  # cut short too
+            r'{"name": "f", "arguments": {"a": "\("}} and prose',
+            r'{"name": "f", "arguments": {"a": "\u12"}}',
+        ],
+    )
+    def test_any_other_fault_still_raises(self, monkeypatch, text):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        mod = self._install(monkeypatch)["json_tools"]
+        assert runner._patch_tool_call_escapes() is True
+        with pytest.raises(ValueError):
+            mod.parse_tool_call(text)
+
+    def test_a_parser_that_moved_is_reported_and_the_others_are_patched(self, monkeypatch):
+        import sys
+
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        mods = self._install(monkeypatch)
+        monkeypatch.setitem(sys.modules, "mlx_vlm.tool_parsers.mistral", None)
+        assert runner._patch_tool_call_escapes() is False
+        text = '{"name": "bash", "arguments": {"command": "' + self._FIND + '"}}'
+        assert mods["json_tools"].parse_tool_call(text)["name"] == "bash"
+
+
 _GRANITE_DECODE_TARGETS = (
     ("mlx_vlm.models.granite.language", "GraniteModel"),
     ("mlx_vlm.models.granitemoe.language", "GraniteMoEModel"),
@@ -1211,6 +1306,118 @@ class TestMlxVlmPatchesOnTheRealModules:
         assert [(c["function"]["name"], c["function"]["arguments"]) for c in calls] == [
             ("get_weather", '{"city": "Paris"}')
         ]
+
+    @pytest.mark.parametrize(
+        "written, command",
+        [
+            (r"find . \( -name x \) -exec rm {} \;", r"find . \( -name x \) -exec rm {} \;"),
+            # Command's own parser drops every backslash before a bar.
+            (r"grep 'a\|b' f \; ls", r"grep 'a\|b' f \; ls"),
+            (r"grep 'a\|b' f", r"grep 'a\|b' f"),
+            (r"grep 'a\\|b' f", r"grep 'a\|b' f"),
+            (r"rm \'my file.txt\'", "rm 'my file.txt'"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "parser, wrap",
+        [
+            ("json_tools", '<tool_call>\n{"name": "bash", "arguments": %s}\n</tool_call>'),
+            ("mistral", "[TOOL_CALLS]bash[ARGS]%s"),
+            (
+                "cohere2_moe",
+                '<|START_ACTION|>[{"tool_name": "bash", "parameters": %s}]<|END_ACTION|>',
+            ),
+        ],
+    )
+    def test_the_real_tool_call_pass_keeps_a_shell_command(
+        self, monkeypatch, parser, wrap, written, command
+    ):
+        import json as _json
+
+        from mlx_vlm.server.responses_state import process_tool_calls
+        from mlx_vlm.tool_parsers import load_tool_module
+
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        assert parser in runner._JSON_TOOL_PARSERS
+        for name in runner._JSON_TOOL_PARSERS:
+            module = load_tool_module(name)
+            original = module.parse_tool_call
+            monkeypatch.setattr(module, "parse_tool_call", original)
+            monkeypatch.setattr(module, "_erudi_escapes_patch", False, raising=False)
+        module = load_tool_module(parser)
+        output = wrap % ('{"command": "' + written + '"}')
+
+        assert runner._patch_tool_call_escapes() is True
+        (call,) = process_tool_calls(output, module, None)["calls"]
+        assert call["function"]["name"] == "bash"
+        assert _json.loads(call["function"]["arguments"]) == {"command": command}
+
+    @pytest.mark.parametrize(
+        "parser, output, name",
+        [
+            # The token cap or the window came first: no closing tag.
+            (
+                "json_tools",
+                'I write.\n<tool_call>\n{"name": "bash", "arguments": {"command": "rm -rf rep',
+                "bash",
+            ),
+            (
+                "qwen3_coder",
+                "<tool_call>\n<function=bash>\n<parameter=command>\nrm -rf rep",
+                "bash",
+            ),
+            ("mistral", '[TOOL_CALLS]bash[ARGS]{"command": "rm -rf rep', "bash"),
+            # Closed, and no JSON whatever is done of it.
+            ("json_tools", '<tool_call>{"name": "bash", "arguments": {ls}}</tool_call>', "bash"),
+            ("json_tools", "<tool_call>ls -la</tool_call>", ""),
+        ],
+    )
+    def test_a_call_the_real_pass_cannot_read_reaches_the_client_as_unreadable(
+        self, monkeypatch, parser, output, name
+    ):
+        """Upstream says nothing of it: the answer was simply empty."""
+        from mlx_vlm.server import openai, responses_state
+        from mlx_vlm.tool_parsers import load_tool_module
+
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        for module in (openai, responses_state):
+            monkeypatch.setattr(module, "process_tool_calls", module.process_tool_calls)
+        monkeypatch.setattr(responses_state, "_erudi_unread_calls_patch", False, raising=False)
+        module = load_tool_module(parser)
+        assert openai.process_tool_calls(output, module, None)["calls"] == []
+
+        assert runner._patch_unread_tool_calls() is True
+        assert runner._patch_unread_tool_calls() is True
+        assert openai.process_tool_calls is responses_state.process_tool_calls
+        (call,) = openai.process_tool_calls(output, module, None)["calls"]
+        assert call["function"] == {"name": name, "arguments": "{"}
+        # A read call and a plain answer are upstream's own.
+        assert openai.process_tool_calls("Hello.", module, None)["calls"] == []
+
+
+@pytest.mark.unit
+class TestUnreadToolCallsPatch:
+    def test_reported_when_upstream_moved(self, monkeypatch):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        _install_fake_module(monkeypatch, "mlx_vlm.server.responses_state")
+        _install_fake_module(monkeypatch, "mlx_vlm.server.openai")
+        assert runner._patch_unread_tool_calls() is False
+
+    def test_the_whole_calls_of_a_completion_are_upstreams_own(self, monkeypatch):
+        import types
+
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        read = {"calls": [{"function": {"name": "a", "arguments": "{}"}}], "remaining_text": ""}
+        names = {"process_tool_calls": lambda model_output, tool_module, tools: read}
+        _install_fake_module(monkeypatch, "mlx_vlm.server.responses_state", **names)
+        module = _install_fake_module(monkeypatch, "mlx_vlm.server.openai", **names)
+        assert runner._patch_unread_tool_calls() is True
+        tags = types.SimpleNamespace(tool_call_start="<tool_call>")
+        assert module.process_tool_calls("<tool_call>x</tool_call><tool_call>y", tags, None) is read
 
 
 @pytest.mark.unit

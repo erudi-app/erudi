@@ -15,14 +15,20 @@ parse as JSON, then releases it whole, and asks for the stream to be cut on:
   only read, so running it twice brings nothing;
 - a call past ``MAX_CALLS_PER_COMPLETION``: what is dropped is not lost, the
   model reads the results next and can call again;
-- arguments past ``MAX_ARGUMENT_CHARS`` without closing: the call is dropped,
-  never released. LangChain repairs partial JSON into a runnable call, which is
-  why the bound never releases a call it cut.
+- arguments past the tool's bound without closing (``argument_bound``): the
+  call is dropped.
 
-A call whose arguments do not parse is still released as written when the
-server itself moves past it: the next call starts, or the completion ends (its
-length cap reached). That is the stock client's behaviour, LangChain repairing
-or rejecting the arguments, and the bound adds nothing to it.
+**A call that is not whole is never released**, whatever ends it: the bound,
+the token cap or the window (``length``), a stream that breaks or stops, the
+model itself. LangChain closes a partial JSON into a runnable call, so a
+command cut in the middle of a path, or of the file it writes, would run. Its
+arguments have to parse, but for one repair: a backslash JSON does not know
+(``\\(``, ``\\$``) is read as a shell's (``src.core.json_escapes``). A completion
+left with no whole call to run raises (``RunawayToolCallException``), and the
+model is told (``src.agents.middleware._AskAgainMiddleware``); a whole call
+made before the cut one runs, and the model goes on from its result. When the
+cut call is the first one its name is out already, so nothing of the completion
+runs: LangChain would read that name as a call without arguments.
 
 A server that reports its calls once the generation is over (all of them in one
 chunk, or with the finish reason: mlx_vlm.server, whose calls carry an
@@ -44,7 +50,7 @@ completion, is read as one; any other text goes through untouched. The answer is
 held back only while it may still be such a call: once the value of its
 ``"name"`` cannot be an offered tool's, it streams. A JSON answer naming an
 offered tool (``{"name": "web_search", "description": ...}``) is held to its end
-or to ``MAX_ARGUMENT_CHARS``, and a Stop during that hold loses it.
+or to that tool's bound, and a Stop during that hold loses it.
 """
 
 from __future__ import annotations
@@ -54,15 +60,26 @@ import re
 import uuid
 from typing import Any, Iterable, Optional
 
+from src.core.json_escapes import loads_with_shell_escapes
+
 MAX_CALLS_PER_COMPLETION = 5
-#: The tools take a query or an expression; about a thousand tokens is far past
+#: Most tools take a query or an expression; about a thousand tokens is far past
 #: both, and half a minute of decoding on a slow machine.
 MAX_ARGUMENT_CHARS = 4000
+#: The shell's command holds the file it writes (``cat > file <<EOF``): about
+#: 5,000 tokens, some 400 lines, two to four minutes of decoding.
+TOOL_ARGUMENT_CHARS = {"bash": 20_000}
+#: Of a window known to be smaller, a third, in characters (four a token): the
+#: call stays in the turn's history, beside the instructions, the question and
+#: the results before it, and the answer still has to be written.
+WINDOW_SHARE_CHARS = 4 / 3
 
 CUT_DUPLICATE = "duplicate call"
 CUT_TOO_MANY = "too many calls"
 CUT_ARGUMENTS = "arguments never closed"
 CUT_WRITTEN_AS_TEXT = "call written as text"
+# No cut of the stream: the call itself is not whole.
+NOT_WHOLE = "arguments cut before their end"
 
 _CLOSING_TAG = "</tool_call>"
 # What an answer may open with and still be a call written as text: the token
@@ -86,12 +103,43 @@ def offered_tool_names(tools: Optional[Iterable[Any]]) -> frozenset:
     return frozenset(f["name"] for f in functions if isinstance(f, dict) and f.get("name"))
 
 
+# An answer that opens like a call and got as far as its arguments: no JSON
+# answer has that shape.
+_CALL_ARGUMENTS = re.compile(
+    r'\s*\u9046?\s*\{\{?\s*"name"\s*:\s*"((?:[^"\\]|\\.)*)"\s*,\s*"arguments"\s*:', re.DOTALL
+)
+
+
+def argument_bound(name: str, window: Optional[int] = None) -> int:
+    """How long the arguments of a call of ``name`` may get, in characters,
+    on a model whose window holds ``window`` tokens (None: not known)."""
+    bound = TOOL_ARGUMENT_CHARS.get(name)
+    if bound is None:
+        return MAX_ARGUMENT_CHARS
+    if window:
+        bound = min(bound, int(window * WINDOW_SHARE_CHARS))
+    return max(bound, MAX_ARGUMENT_CHARS)
+
+
 def _json_object(raw: str) -> Optional[dict]:
     try:
         value = json.loads(raw)
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def _repaired_object(raw: str) -> Optional[dict]:
+    """``_json_object`` for a call that is over, never for one still being
+    written: a line break left raw in a string is read, as LangChain does, and
+    a backslash JSON does not know is a shell's."""
+    for read in (lambda text: json.loads(text, strict=False), loads_with_shell_escapes):
+        try:
+            value = read(raw)
+        except ValueError:
+            continue
+        return value if isinstance(value, dict) else None
+    return None
 
 
 def _names_no_offered_tool(text: str, names: frozenset) -> bool:
@@ -110,10 +158,10 @@ def _names_no_offered_tool(text: str, names: frozenset) -> bool:
 def _call_in_text(text: str, names: frozenset) -> Optional[tuple]:
     """``(name, arguments)`` of the call ``text`` opens with, or ``None``."""
     body = _OPENING.sub("", text.split(_CLOSING_TAG, 1)[0], count=1).strip()
-    call = _json_object(body)
+    call = _repaired_object(body)
     if call is None and body.startswith("{{") and body.endswith("}}"):
         # The doubled braces Qwen2.5's own template shows (#721).
-        call = _json_object(body[1:-1]) or _json_object(body[1:])
+        call = _repaired_object(body[1:-1]) or _repaired_object(body[1:])
     if call is None or call.get("name") not in names:
         return None
     arguments = call.get("arguments")
@@ -135,14 +183,23 @@ class _Call:
         return " ".join(f"{self.name} {args}".casefold().split())
 
 
+# The end of an answer whose text is not to be shown.
+_NO_TEXT = {"content": ""}
+
+
 class ToolCallBound:
     """The state of one completion. ``feed`` every chunk; stop reading once
     ``cut`` is set, then emit ``closing()``. At a normal end, emit ``finish()``."""
 
-    def __init__(self, tool_names: frozenset = frozenset()) -> None:
+    def __init__(self, tool_names: frozenset = frozenset(), window: Optional[int] = None) -> None:
         self.cut: Optional[str] = None
         self.kept = 0
         self.dropped = 0
+        # A call was not whole, and was dropped for it.
+        self.not_whole = False
+        # The server's stream was read to its end: it is free.
+        self.read_whole = False
+        self._window = window
         # A call written as text was read as one.
         self.recovered = False
         self._names = tool_names
@@ -150,6 +207,8 @@ class ToolCallBound:
         self._current: Optional[_Call] = None
         self._last_key: Any = None
         self._seen: set = set()
+        # The first call, whose name is out, was not whole: no other runs.
+        self._void = False
         self._opening: Optional[list] = [] if tool_names else None
         self._opening_text = ""
 
@@ -172,15 +231,37 @@ class ToolCallBound:
             _CLOSING_TAG not in self._opening_text
             and not message.tool_call_chunks
             and not ended
-            and len(self._opening_text) <= MAX_ARGUMENT_CHARS
+            and len(self._opening_text) <= self._text_bound()
             and _MAYBE_CALL.fullmatch(self._opening_text)
             and not _names_no_offered_tool(self._opening_text, self._names)
         ):
             # Blank so far (a role delta, reasoning): nothing to hold back.
             return [] if self._opening_text.strip() else self._release_opening()
+        if self._text_call_not_whole():
+            self._opening = None
+            if not ended:
+                self.cut = CUT_ARGUMENTS
+                return []
+            return [chunk.model_copy(update={"message": message.model_copy(update=_NO_TEXT)})]
         out = self._release_opening()
         self._opening = None
         return out
+
+    def _text_bound(self) -> int:
+        """How long an answer that opens like a call may be held back."""
+        named = _NAME_VALUE.match(self._opening_text)
+        name = named.group(1) if named and named.group(2) else ""
+        return argument_bound(name, self._window)
+
+    def _text_call_not_whole(self) -> bool:
+        """The answer opens with a call written as text that did not get to
+        its end: dropped, never shown as the answer."""
+        call = _CALL_ARGUMENTS.match(self._opening_text)
+        if call is None or call.group(1) not in self._names:
+            return False
+        self.dropped += 1
+        self.not_whole = True
+        return True
 
     def finish(self) -> list:
         """What a stream that ended by itself still owes."""
@@ -189,8 +270,12 @@ class ToolCallBound:
             if call is not None:
                 self._opening = None
                 return self._recover(*call, ending=self._chunk())
+            if self._text_call_not_whole():
+                self._opening = None
+                return []
         out = self._release_opening() if self._opening else []
-        return out + self._settle(self._current)
+        # No finish reason came: the stream broke off.
+        return out + self._settle(self._current, broken=True)
 
     def closing(self) -> list:
         """The end of a cut completion whose complete calls will run. Without
@@ -217,9 +302,10 @@ class ToolCallBound:
 
     def _feed_calls(self, chunk: Any) -> list:
         fragments = chunk.message.tool_call_chunks
-        ended = bool((chunk.generation_info or {}).get("finish_reason"))
+        finish = (chunk.generation_info or {}).get("finish_reason")
+        ended, broken = bool(finish), finish == "length"
         if not fragments:
-            return (self._settle(self._current) if ended else []) + [chunk]
+            return (self._settle(self._current, broken=broken) if ended else []) + [chunk]
         out: list = []
         message = chunk.message
         if ended or message.content or message.additional_kwargs or message.usage_metadata:
@@ -232,7 +318,7 @@ class ToolCallBound:
             if self.cut:
                 break
         if ended:
-            out += self._settle(self._current)
+            out += self._settle(self._current, broken=broken)
         return out
 
     def _feed_fragment(self, fragment: dict, generating: bool) -> list:
@@ -256,7 +342,7 @@ class ToolCallBound:
             and (_json_object(call.args) is not None)
         ):
             return out + self._settle(call, generating)
-        if generating and len(call.args) > MAX_ARGUMENT_CHARS:
+        if generating and len(call.args) > argument_bound(call.name, self._window):
             self._drop(call, CUT_ARGUMENTS, generating)
         elif (
             not call.settled
@@ -271,9 +357,17 @@ class ToolCallBound:
             call.announced = True
         return out
 
-    def _settle(self, call: Optional[_Call], generating: bool = False) -> list:
-        """Release ``call`` whole, or drop it if it was already made."""
+    def _settle(
+        self, call: Optional[_Call], generating: bool = False, broken: bool = False
+    ) -> list:
+        """Release ``call`` whole, or drop it: it is not whole, or it was
+        already made. ``broken``: the completion did not end by itself."""
         if call is None or call.settled:
+            return []
+        if self._void or not self._make_whole(call, broken):
+            self._drop(call, NOT_WHOLE, generating)
+            self.not_whole = True
+            self._void = self._void or call.announced
             return []
         signature = call.signature()
         if signature in self._seen:
@@ -283,6 +377,20 @@ class ToolCallBound:
         self.kept += 1
         call.settled = True
         return [self._chunk(call, args=call.args)]
+
+    @staticmethod
+    def _make_whole(call: _Call, broken: bool) -> bool:
+        """Whether ``call``'s arguments are whole, repaired in place."""
+        if _json_object(call.args) is not None:
+            return True
+        if not call.args.strip():
+            # A tool without arguments, unless they were still to come.
+            return not broken
+        repaired = _repaired_object(call.args)
+        if repaired is None:
+            return False
+        call.args = json.dumps(repaired, ensure_ascii=False)
+        return True
 
     def _drop(self, call: _Call, reason: str, generating: bool) -> None:
         if not call.settled:
