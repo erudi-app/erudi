@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { ChevronDown, Download, RefreshCcw, PenLine, X } from "lucide-react";
+import { ChevronDown, Download, Folder, RefreshCcw, PenLine, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import ErrorModal from "./modals/ErrorModal";
@@ -86,6 +86,7 @@ const deletesInFlight = new Set();
  * Enter or Space). A row shows
  * its conversation's turn (an answer written, waiting, waiting for an approval,
  * ready or failed out of sight) and, while the first answer's title streams, that title.
+ * A conversation that works in a folder (#541) carries an icon and its name.
  *
  * Ownership contract (#228): THIS component issues the single DELETE request;
  * `onDelete` (and `onRename` after the PATCH) only updates what is shown.
@@ -117,6 +118,7 @@ export default function RecentConversations({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   useCloseOnEscape(showDeleteConfirm, () => setShowDeleteConfirm(false));
   const [pendingDeleteId, setPendingDeleteId] = useState(null);
+  const pendingFolder = items.find((conv) => conv.id === pendingDeleteId)?.folder ?? null;
   const [errorMessage, setErrorMessage] = useState("");
 
   const renameConversation = async (id, name) => {
@@ -260,14 +262,26 @@ export default function RecentConversations({
             <Link
               to={conversationPath(conv.id)}
               aria-current={isSelected ? "page" : undefined}
-              title={rowName(conv)}
+              title={conv.folder ? `${rowName(conv)} · ${conv.folder.path}` : rowName(conv)}
               className={`block rounded-lg py-1.5 px-3 ${FOCUS_RING}`}
             >
               <span
                 data-testid="conversation-row-name"
                 className="block truncate group-hover:pr-16 group-focus-within:pr-16"
               >
+                {conv.folder && (
+                  <Folder
+                    aria-hidden
+                    className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-gray-500"
+                  />
+                )}
                 {rowName(conv)}
+                {conv.folder && (
+                  <span data-testid="conversation-row-folder" className="text-xs text-gray-500">
+                    {" · "}
+                    {conv.folder.name}
+                  </span>
+                )}
               </span>
             </Link>
           )}
@@ -379,7 +393,14 @@ export default function RecentConversations({
             <h2 id="delete-conversation-title" className="text-lg font-semibold mb-4">
               {t("chat:history.deleteConfirmTitle")}
             </h2>
-            <p className="text-sm mb-6">{t("chat:history.deleteConfirmBody")}</p>
+            <p className="text-sm mb-6">
+              {t("chat:history.deleteConfirmBody")}
+              {pendingFolder && (
+                <span data-testid="delete-keeps-folder" className="mt-2 block text-gray-300">
+                  {t("chat:folder.keptOnDelete", { name: pendingFolder.name })}
+                </span>
+              )}
+            </p>
             <div className="flex justify-end gap-3">
               <button
                 onClick={() => setShowDeleteConfirm(false)}
@@ -413,6 +434,7 @@ RecentConversations.propTypes = {
       id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
       name: PropTypes.string,
       approval_pending: PropTypes.bool,
+      folder: PropTypes.shape({ name: PropTypes.string, path: PropTypes.string }),
     })
   ),
   selectedId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),

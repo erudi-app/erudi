@@ -356,7 +356,8 @@
     "hide": "Ocultar razonamiento",
     "truncated": "(pasos anteriores omitidos)",
     "openFolder": "Abrir la carpeta",
-    "noFolderYet": "La carpeta de esta conversación aún no contiene archivos."
+    "noFolderYet": "La carpeta de esta conversación aún no contiene archivos.",
+    "folderGone": "La carpeta de esta conversación ya no está en su sitio."
   },
   "prompt": {
     "title": "Personalizar instrucciones del sistema",
@@ -443,5 +444,27 @@
     "failed": "La búsqueda ha fallado. Vuelve a intentarlo.",
     "empty": "Todavía no hay conversaciones.",
     "loading": "Leyendo tus conversaciones…"
+  },
+  "folder": {
+    "where": "Dónde trabaja la conversación",
+    "workIn": "Trabaja en la carpeta {{name}}",
+    "free": "Conversación libre",
+    "freeHint": "Sin acceso a sus archivos",
+    "inAFolder": "Trabajar en una carpeta",
+    "choose": "Elegir una carpeta…",
+    "open": "Abrir la carpeta {{name}}",
+    "missing": "Carpeta no encontrada: {{name}}",
+    "missingNotice": "Carpeta no encontrada: {{path}}. Se ha movido, eliminado o está en un disco que no está conectado. Puede seguir conversando, sin los archivos; vuelven con la carpeta.",
+    "keptOnDelete": "La carpeta {{name}} y sus archivos se quedan donde están.",
+    "refused": {
+      "invalid": "Esto no es la ruta de una carpeta.",
+      "not_found": "Esta carpeta ya no existe.",
+      "not_a_folder": "Esto es un archivo, no una carpeta.",
+      "unreadable": "Erudi no tiene permiso para leer esta carpeta.",
+      "root": "No se puede elegir un disco entero. Elija una carpeta que contenga.",
+      "system": "Esta carpeta pertenece al sistema. Elija una de las suyas.",
+      "erudi": "Erudi guarda sus propios datos en esta carpeta. Elija otra.",
+      "holds_erudi": "Esta carpeta contiene los datos de Erudi. Elija otra, o una carpeta que contenga."
+    }
   }
 }

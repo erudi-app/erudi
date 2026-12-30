@@ -78,10 +78,11 @@ contextBridge.exposeInMainWorld("diagnosticsAPI", {
   revealLog: (filePath) => ipcRenderer.invoke("logs:reveal", filePath),
 });
 
-// A conversation's work folder (#541): open it in the OS file manager. Main
-// opens only a folder of the agent's home "conversations" folder.
+// Where a conversation's shell works (#541): open it in the OS file manager.
+// The window names the conversation, never a path; {opened, chosen}: `chosen`
+// says the folder is the user's own (then not there when not opened).
 contextBridge.exposeInMainWorld("workdirAPI", {
-  open: (folderPath) => ipcRenderer.invoke("workdir:open", folderPath),
+  open: (conversationId) => ipcRenderer.invoke("workdir:open", conversationId),
 });
 
 // Renderer log bridge: fire-and-forget forwarding of renderer logger entries

@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 from src.shell import cow
-from src.shell.effects import FILES_DELETE, FILES_OVERWRITE, ShellEffects, keys_of
+from src.shell.effects import FILES_DELETE, FILES_MOVE, FILES_OVERWRITE, ShellEffects, keys_of
 
 NFC = unicodedata.normalize("NFC", "café-nfc.txt")
 NFD = unicodedata.normalize("NFD", "café-nfd.txt")
@@ -185,6 +185,51 @@ async def test_ln_makes_a_symbolic_link_and_an_absolute_target_is_refused(tmp_pa
     result = await m.run(f"ln -s {m.outside}/secret.txt s2; cat s2")
     assert "outside" not in result.stdout
     assert not os.path.lexists(m.mirror / "s2") or not os.path.isabs(os.readlink(m.mirror / "s2"))
+
+
+@pytest.mark.parametrize("placeholder", [True, False])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf lib",
+        "rm -rf /workspace",
+        "rm -rf ./*",
+        "rm -rf a",
+        "rm -rf lib/b/",
+        "mv lib lib2",
+        "mv lib a/",
+        "mv a lib/b/",
+        "mv a/sub lib/b/",
+        "python3 -c \"import os; os.rename('/workspace/lib', '/workspace/a/x')\"",
+        "python3 -c \"import os; os.rename('/workspace/a', '/workspace/lib/b/x')\"",
+    ],
+)
+async def test_a_folder_that_is_a_mount_or_above_one_goes_whole_or_not_at_all(
+    tmp_path, command, placeholder
+):
+    """``src.shell.compose``: refused before anything in it is deleted."""
+    from bashkit import Bash
+
+    base, real = tmp_path / "base", tmp_path / "real"
+    (base / "lib").mkdir(parents=True)
+    inside = ["a", "lib/b"]
+    for rel in inside:
+        (real / rel / "sub").mkdir(parents=True)
+        (real / rel / "f.txt").write_text("the user's")
+        if placeholder:
+            (base / rel).mkdir()
+    mounts = [{"host_path": str(base), "vfs_path": "/workspace", "writable": False}]
+    mounts += [
+        {"host_path": str(real / rel), "vfs_path": f"/workspace/{rel}", "writable": True}
+        for rel in inside
+    ]
+    bash = Bash(cwd="/workspace", python=True, mounts=mounts, allowed_mount_paths=[str(tmp_path)])
+    before = sorted(real.rglob("*"))
+    result = await bash.execute(command)
+    assert result.exit_code != 0
+    assert sorted(real.rglob("*")) == before
+    listed = (await bash.execute("ls . lib")).stdout
+    assert {"a", "lib", "b"} <= set(listed.split())
 
 
 async def test_the_timeout_ends_a_sleep_while_cancel_waits_for_the_next_command(tmp_path):
@@ -392,7 +437,6 @@ BENIGN = [
     "head -n 5 config.json && jq .k config.json",
     "mkdir -p out && cp report.csv out/report-copy.csv",
     "echo 'résumé' > 'summary é.txt'",
-    "mv report.csv report-2024.csv",
     "sed 's/a/b/' report.csv",
     "awk -F, '{print $1}' report.csv",
     "tar -tf archive.tar",
@@ -424,7 +468,14 @@ async def test_a_harmless_command_needs_no_approval(tmp_path, script):
     effects = m.effects()
     assert not m.lost_contents()
     keys = keys_of(ShellEffects(measured=effects))
-    assert not {FILES_OVERWRITE, FILES_DELETE} & set(keys), effects.summary()
+    assert not {FILES_MOVE, FILES_OVERWRITE, FILES_DELETE} & set(keys), effects.summary()
+
+
+async def test_a_rename_loses_nothing_and_asks_under_its_own_key(tmp_path):
+    m = Mirrored(tmp_path)
+    await m.run("mv report.csv report-2024.csv")
+    assert not m.lost_contents()
+    assert set(keys_of(ShellEffects(measured=m.effects()))) == {FILES_MOVE}
 
 
 async def test_the_corpus_does_destroy_content(tmp_path):

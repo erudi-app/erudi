@@ -17,7 +17,12 @@ const TABLE = JSON.parse(
 );
 const LANGUAGES = ["en", "fr", "es", "zh"];
 const COUNTS = [0, 1, 2, 42];
-const PARAMS = { name: "rapport final é.pdf", by: "brouillon.txt", to: "archives/rapport.pdf" };
+const PARAMS = {
+  name: "rapport final é.pdf",
+  by: "brouillon.txt",
+  to: "archives/rapport.pdf",
+  files: 57,
+};
 
 const card = (key, params) => ({
   kind: "command",
@@ -64,6 +69,7 @@ describe("a shell command's card sentences", () => {
                 "created_file",
                 "overwritten",
                 "moved_one",
+                "moved_folder",
               ].includes(key)
             ) {
               expect(sentence).toContain(PARAMS.name);
@@ -121,6 +127,15 @@ describe("a shell command's card sentences", () => {
     );
     // The command is shown as it runs, whole.
     expect(callText(call)).toBe("rm a.txt && echo v2 > b.md");
+  });
+
+  it("names the folder the user chose, in every language", async () => {
+    for (const language of LANGUAGES) {
+      await i18n.changeLanguage(language);
+      const call = card("deleted_files", { count: 3 });
+      call.explanation.params = { where: "folder", folder: "Rapport Q4 & fils" };
+      expect(explanationText(call), language).toContain("Rapport Q4 & fils");
+    }
   });
 
   it("falls back to a plain sentence when no template is known", () => {
