@@ -461,6 +461,10 @@ class Candidate:
 # The 4-bit footprint per billion parameters, as the hardware window computes it
 # (``src.domains.hardware.services._GB_PER_BILLION_PARAMS_Q4``).
 GB_PER_BILLION_PARAMS_Q4 = 0.6
+# No quant the engines load stores a weight in fewer than about 1.2 bits: a
+# download lighter than this per billion parameters measured an adapter, a
+# draft or a patch, and the catalog build leaves such a row out.
+MIN_GB_PER_BILLION_PARAMS = 0.15
 # The ideal / good boundary of the frontend's fit tiers (``fitForModel`` in
 # ``frontend/src/utils/hardwareFit.js``): "fits this computer" is either tier.
 FIT_GRACE = 1.12

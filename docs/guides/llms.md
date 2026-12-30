@@ -41,7 +41,10 @@ construction; the only exception is a quant known to crash on load for this engi
 repo's file listing and keeps a repo only when the downloader selects a loadable file from it (see
 [The format gate](#the-format-gate)): when several repos quantize the same base model, the
 resolver takes the best-ranked one that passes. A row's size is the bytes of the files a download
-fetches, or an estimate when Hugging Face does not answer.
+fetches, or an estimate when Hugging Face does not answer. A row whose download weighs under
+0.15 GB per billion parameters (about 1.2 bits a weight, lighter than any quant the engines load)
+measured an adapter, a draft or a patch, never the model: the snapshot build leaves it out and lists
+it in one INFO line.
 
 ### Base models vs community models
 

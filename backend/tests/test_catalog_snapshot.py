@@ -356,3 +356,43 @@ def test_seed_initial_catalog_prefers_snapshot(monkeypatch):
     monkeypatch.setattr(seeder, "seed_base_models_offline", _offline)
     assert seeder.seed_initial_catalog() == 42
     assert tried_offline["v"] is False  # snapshot won → offline never tried
+
+
+def test_the_catalog_build_leaves_out_an_implausibly_light_download(caplog):
+    """A row whose download weighs under 0.15 GB per billion parameters
+    (about 1.2 bits a weight) measured an adapter, a draft or a patch, never
+    the model: the build leaves it out and says so, base and derived alike."""
+    import logging
+
+    from src.database.seed import Database_Seeder
+
+    def row(link, size_gb, params_b, is_base, facts=None):
+        return Llm(
+            local=0,
+            name=link,
+            link=link,
+            type="x",
+            param_size=params_b,
+            artifact_size_bytes=int(size_gb * 1e9),
+            is_base=is_base,
+            catalog_facts=facts,
+        )
+
+    base_ok = row("a/base-ok", 5.0, 8.0, True)
+    base_light = row("a/base-light", 9.9, 1.0, True, {"params_total_b": 763.0})
+    derived_ok = row("b/derived-ok", 4.0, 7.0, False)
+    lora = row("b/Muse-30B-LoRA", 0.004, 30.0, False)
+    unknown = Llm(local=0, name="c", link="c/unknown", type="x", is_base=False)
+
+    class Seeder:
+        def build_base_models(self, _orgs):
+            return [base_ok, base_light]
+
+        def build_derived_models(self, *_args, **_kwargs):
+            return [derived_ok, lora, unknown]
+
+    with caplog.at_level(logging.INFO):
+        base, derived = Database_Seeder().build_fresh_catalog(Seeder())
+    assert [r.link for r in base] == ["a/base-ok"]
+    assert [r.link for r in derived] == ["b/derived-ok", "c/unknown"]
+    assert "a/base-light" in caplog.text and "b/Muse-30B-LoRA" in caplog.text

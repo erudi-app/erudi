@@ -62,7 +62,7 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from src.core.logging import logger
-from src.database.catalog_facts import build_catalog_facts
+from src.database.catalog_facts import MIN_GB_PER_BILLION_PARAMS, build_catalog_facts
 from src.database.generation_hints import (
     capture_generation_hints,
     capture_model_config,
@@ -1391,6 +1391,29 @@ class Startup_Initializer:
         return True
 
 
+def _drop_implausible_downloads(rows: List[Llm]) -> List[Llm]:
+    """``rows`` without those whose download weighs under
+    ``MIN_GB_PER_BILLION_PARAMS`` per billion parameters (the total the base
+    states, else the row's count): no quant the engines load is that light, so
+    the selection measured an adapter, a draft or a patch, never the model.
+    The rows left out are logged, one INFO line for the build."""
+    kept, dropped = [], []
+    for row in rows:
+        facts = row.catalog_facts if isinstance(row.catalog_facts, dict) else {}
+        params = facts.get("params_total_b") or row.param_size
+        size = row.artifact_size_bytes
+        if size and params and size / 1e9 < MIN_GB_PER_BILLION_PARAMS * params:
+            dropped.append(f"{row.link} ({size / 1e9:.2f} GB for {params:g}B)")
+        else:
+            kept.append(row)
+    if dropped:
+        logger.info(
+            f"Catalog build: {len(dropped)} row(s) left out, their download is too light "
+            f"for their parameter count: {', '.join(dropped)}"
+        )
+    return kept
+
+
 def _keep_known_architecture(old: Any, new: Dict[str, Any]) -> Dict[str, Any]:
     """``new`` facts, with ``old``'s architecture when ``new`` could not read it
     for the same base repository."""
@@ -1497,7 +1520,7 @@ class Database_Seeder:
         # normalized slug), so each base appears once (as the curated ⭐ entry).
         base_keys = {base_key(m.link) for m in fresh_base}
         fresh_derived = [d for d in fresh_derived if base_key(d.link) not in base_keys]
-        return fresh_base, fresh_derived
+        return _drop_implausible_downloads(fresh_base), _drop_implausible_downloads(fresh_derived)
 
     # Mutable catalog fields refreshed in place on a resync. supports_tools is
     # excluded on purpose: it is detected post-download and must not be clobbered.
