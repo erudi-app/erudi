@@ -37,6 +37,21 @@ clients are untouched until the maintainer promotes it.
 
 ## Before tagging
 
+### Refresh the bundled catalog
+
+The app ships the model catalog of the commit you tag. Take the published one, verified, and land it
+through a pull request before the tag:
+
+```
+backend/venv/bin/python scripts/dev/pull_catalog.py
+git add backend/src/database/catalog_snapshot_*.json
+```
+
+It writes nothing when the published catalog does not verify
+([Catalog publication](catalog-publication.md)). If the last weekly run is red, read it first.
+
+### Check the CUDA compile cache
+
 The CUDA legs compile through `main`'s CUDA compile cache (`BUILD.md`, "The CUDA
 compile cache"), which they read on a tag alone: GitHub evicts an entry nobody
 restored for 7 days, and a missing one costs the CUDA legs their full compile

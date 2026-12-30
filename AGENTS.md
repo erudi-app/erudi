@@ -214,8 +214,7 @@ it is warmed, never skipped): Linux (pip, npm, the e5 GGUF, the contract's
 `llama-server` with its sha256) and Windows (pip, npm, the e5 GGUF). There is no
 macOS leg (a push to `main` takes no macOS runner), so no macOS entry is written
 and the macOS jobs (release tags, release stages, dispatches) download, their
-restore steps skipped; `catalog-snapshot.yml` still looks its pip entry up and
-misses. The warmer compiles the server with the dev venv's cmake
+restore steps skipped. The warmer compiles the server with the dev venv's cmake
 (`meta/dev.txt`), as backend-ci and N1 do on their own misses. Its `purge` job then
 deletes, on `main`, the superseded entries of the keys the script names (matched on
 their whole shape, `MANAGED`; a pip, npm or CUDA compile one once its successor exists), every
@@ -298,6 +297,22 @@ hardware does. The exceptions are in `quality.yml`, below: it runs the MLX engin
 on a real model, and its N1 legs run small real models on the CPU engine and the
 MLX engine, from the sources or, after a release run, on the frozen backend of
 the draft's installers.
+
+Not a gate either: **`catalog-publish.yml`** (weekly and on dispatch, `main`
+only) builds the model catalog of both formats on Linux
+(`src/database/catalog_snapshot.py --format mlx|gguf`), holds it to the
+last published one (`catalog_guard.py`, `catalog_ranking.guard`), and publishes it signed (Ed25519) on the fixed prerelease
+`catalog`, which must never become the repository's latest release: the app's
+updater reads that one. The private key is a secret of the environment
+`catalog-publish`, read by the only step of the `sign` job, which uses no action
+and runs only the runner's `openssl`; `publish` is the only job that may write.
+Until a public key is committed, the weekly run ends green without building. The public keys and
+the one verifier are `src/core/catalog_trust.py` (`cryptography` and the standard
+library only); a catalog is never read another way. The bundled
+`catalog_snapshot_*.json` are refreshed from it by the maintainer
+(`scripts/dev/pull_catalog.py`, release checklist), never by a bot. See
+`docs/dev/catalog-publication.md`; `backend/tests/test_catalog_workflow.py`,
+`test_catalog_release.py` and `test_catalog_trust.py` hold it.
 
 Not a gate either, and it must never become a required check:
 **`quality.yml`**, the tests on real models and against the real Hub. Its
