@@ -56,10 +56,10 @@ checks it itself, when you pick it and again when the conversation is created
 (`src/shell/folders.py`). It refuses, saying why: the root of the computer's disk (on
 Windows, of any fixed disk), the system's folders (`/System`, `/usr`, `C:\Windows`,
 `C:\Program Files`…), Erudi's data and log folders, the folder of its interface (Electron's)
-and the agent's home with all they hold, and the folders that contain Erudi's data. **Your home folder can be chosen whole**, Erudi's
-own folders in it out of the agent's reach
-([Your whole home folder](#your-whole-home-folder)). A network folder or a removable disk, its root
-included, can be chosen.
+and the agent's home with all they hold, and the folders that contain Erudi's data. **Your home folder can be
+chosen whole**, Erudi's own folders in it out of the agent's reach
+([Your whole home folder](#your-whole-home-folder)). A network folder or a removable disk, its
+root included, can be chosen.
 
 **When it is not there** (moved, deleted, its disk not connected), the conversation stays
 readable, the header and a line above the message box say "Folder not found", and the shell
@@ -76,8 +76,8 @@ point of a disk taken away, is not your folder.
 says. `src/shell/reads.py` recognises such commands from their text, which only saves the
 copy: one it takes for a read and that writes is refused by the mount, changes nothing, and
 runs again on a copy like any other; one that could hide that refusal (a glob where an option
-could write, its errors sent to `/dev/null`) is never taken for a read. The shell stands at the same place, with the same
-variables and the same `/tmp`, on both sides.
+could write, its errors sent to `/dev/null`) is never taken for a read. The shell
+stands at the same place, with the same variables and the same `/tmp`, on both sides.
 
 Each such command opens the folder that is at the path at that moment, and holds it open no
 longer than it runs.
@@ -122,11 +122,14 @@ the next start, or the next command there or in a folder above it, finishes it a
 files and is left alone. Deleting the conversation, leaving an ephemeral one and Clear All
 Data never touch the folder.
 
+Sockets, pipes and Windows junctions in the folder are not shown to the agent and never
+followed; they go along when their folder is moved.
+
 ### Your whole home folder
 
 Your home folder holds Erudi's own: its database and the password that protects it, its logs,
 its interface's storage, the other conversations' work folders. No command, in any mode, reads,
-changes, moves or deletes any of it:
+changes, moves or deletes any of these folders:
 
 - **The copy leaves it out**, and a command that would move or delete a folder that holds some
   of it, or put something at its place, is not applied (`cow.protected_paths`).
@@ -148,18 +151,18 @@ it directly, each asking first, and there:
   is touched. A folder cannot be moved from one of them to another; a file can (10 MB at most),
   and is then copied, with a new date and without its tags. The model reads it, and that you can
   start a conversation in a folder inside it, where none of this holds;
-- a level's folders have one name, with its exact case: through a link, or in another case, they
-  answer "Permission denied";
+- a level's folders have one name, with its exact case: read through a link, or in
+  another case, they answer "Permission denied";
 - a file directly in a level that is only online, or that can be neither cloned nor linked (a
   file of another account on Linux, an agent's home on another disk), cannot be read, nor can a
   folder that is only online: the model reads which.
 
+On Windows, one log is outside those folders: the app's own, `erudi-backend.log`, is in the
+temporary folder (`%TEMP%`), where it is a file like another.
+
 Composing costs about 0.1 s per command for 320 folders (measured on an M-series laptop). Each
 mounted folder takes one of the files the process may open: Erudi raises that limit when it is
 too low (256 for a graphical macOS app), and refuses the command when the system does not let it.
-
-Sockets, pipes and Windows junctions in the folder are not shown to the agent and never
-followed; they go along when their folder is moved.
 
 ## Every command runs on a copy first
 
