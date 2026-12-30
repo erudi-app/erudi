@@ -11,6 +11,7 @@ Trash are never reached.
 """
 
 import json
+import os
 import uuid
 
 import pytest
@@ -310,6 +311,24 @@ class TestAtomicCreation:
         with pytest.raises(OSError):
             workdirs.ensure_workdir(workdir_id, ephemeral=False)
         assert not workdirs.workdir_path(workdir_id).exists()
+
+    def test_two_creations_of_one_folder_never_share_a_draft(self, home, monkeypatch):
+        # N4 (round 2): another creation of the same id finishing first leaves
+        # this one's draft alone; the loser discards its own and returns.
+        workdir_id = str(uuid.uuid4())
+        real_replace = os.replace
+        raced = []
+
+        def racing(src, dst):
+            if not raced:
+                raced.append(True)
+                workdirs.ensure_workdir(workdir_id, ephemeral=False)
+            return real_replace(src, dst)
+
+        monkeypatch.setattr(workdirs.os, "replace", racing)
+        folder = workdirs.ensure_workdir(workdir_id, ephemeral=False)
+        assert workdirs.read_marker(folder).workdir_id == workdir_id
+        assert [p.name for p in (home / "conversations").iterdir()] == [workdir_id]
 
     def test_the_sweep_removes_a_creation_a_crash_left(self, home):
         workdir_id = str(uuid.uuid4())

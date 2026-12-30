@@ -120,8 +120,9 @@ def ensure_workdir(workdir_id: str, *, ephemeral: bool) -> Path:
     # Built with its marker under a name of its own, then renamed into
     # place: the folder is never visible without its marker (a crash leaves
     # a ``.creating-`` folder the sweep removes).
-    building = conversations_dir() / f"{CREATING_PREFIX}{folder.name}"
-    building.mkdir(exist_ok=True)
+    # The draft's name is its own: two creations of one id never share it.
+    building = conversations_dir() / f"{CREATING_PREFIX}{folder.name}-{uuid.uuid4().hex[:8]}"
+    building.mkdir()
     marker = {"instance": instance_id(), "workdir_id": folder.name, "ephemeral": ephemeral}
     (building / MARKER_NAME).write_text(json.dumps(marker), encoding="utf-8")
     try:
