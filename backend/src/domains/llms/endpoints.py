@@ -815,7 +815,8 @@ async def get_loaded_llm(llm_repo: Llm_Repository = Depends(get_llm_repository))
     The child's liveness is checked (``loaded_child_for``), not just the
     engine's cached id: a child that died leaves nothing to unload. A child
     whose model row is gone (a delete unloads first, so it does not happen)
-    has nothing to name and reads as null too. A base model and its KB
+    has nothing to name and reads as null too, and so does one whose model
+    was pointed at other weights since (a re-bind). A base model and its KB
     assistant share one child (#755): the name is the model that last used
     it (one child, one name; the unload endpoint accepts the sibling id, so
     a header still showing the other name keeps a working Unload).
@@ -828,7 +829,7 @@ async def get_loaded_llm(llm_repo: Llm_Repository = Depends(get_llm_repository))
     if llm_id is None or not engine.loaded_child_for(llm_id):
         return None
     llm = llm_repo.get_by_id(llm_id)
-    if llm is None:
+    if llm is None or engine.serves_other_weights(llm.link):
         return None
     return LoadedModelResponse(llm_id=llm.id, name=llm.name)
 

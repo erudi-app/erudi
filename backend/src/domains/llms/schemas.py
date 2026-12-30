@@ -235,6 +235,9 @@ class LLMResponse(LLMBase):
             # int ids; compare their string forms so neither shape lies.
             if loaded_id is None or str(loaded_id) != str(self.id):
                 return None
+            moved = getattr(engine, "serves_other_weights", None)
+            if callable(moved) and moved(self.link):
+                return None
             probe = getattr(engine, "effective_context_tokens", None)
             window = probe() if callable(probe) else None
         except Exception:

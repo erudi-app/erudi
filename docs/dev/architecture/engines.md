@@ -1077,7 +1077,13 @@ lock, before the id-keyed probes: the reload announcements, the `turn_start` bra
 sample, the contention check), by `BaseEngine.unload` with the row's link (so the Unload
 button works under either sibling's name), and by `get_model_and_tokenizer` (so switching
 between a base and its assistant, in a conversation or between Arena panels, never pays a
-respawn). Callers outside the generation lock never re-key; they read
+respawn). The reverse holds too: an id is loaded only while the child runs that row's
+weights. A re-bind or a model update points an assistant at another folder and keeps its id;
+`serves_other_weights(link)` then answers True, the next turn un-keys the child
+(`adopt_loaded_model`) and `get_model_and_tokenizer` replaces it. When the two folders cannot
+be compared (no link, a side missing from the disk) the id is trusted, so a healthy child is
+never reloaded for a path; the comparison is by device and inode, so a symlink or another case
+of the same path is the same folder. Callers outside the generation lock never re-key; they read
 `loaded_child_serves(llm_id, link)` (the `/context` gauge) or
 `chat_template_caps(llm_id, link)` (the reasoning lever), which answer by id or by
 weights — the window and the template capabilities belong to the artifact.
