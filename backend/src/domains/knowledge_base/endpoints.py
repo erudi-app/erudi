@@ -7,6 +7,8 @@ Architecture:
     Endpoints -> Services -> Repository -> Database
 
 Endpoints:
+    GET  /knowledge_base/embedding-model - Embedding model state, size and use
+    DELETE /knowledge_base/embedding-model - Delete the downloaded model
     GET  /knowledge_base/{llm_id}/status - Poll KB job status
     POST /knowledge_base/create - Create new KB assistant or update existing
 """
@@ -17,7 +19,11 @@ from sqlalchemy.orm import Session
 
 from src.database.core import get_db, SessionLocal
 from src.domains.knowledge_base.services import KB_Service
-from src.domains.knowledge_base.schemas import KnowledgeBaseCreate, KnowledgeBaseResponse
+from src.domains.knowledge_base.schemas import (
+    EmbeddingModelDetails,
+    KnowledgeBaseCreate,
+    KnowledgeBaseResponse,
+)
 from src.core.logging import logger
 from src.ingestion.embeddings import embedding_artifact_status, start_embedding_artifact_download
 from src.core.exceptions import (
@@ -51,6 +57,19 @@ def post_embedding_model_download():
     """Kick off the embedding-model download in the background (idempotent).
     A no-op where the artifact ships with the installation."""
     return start_embedding_artifact_download()
+
+
+@router.get("/embedding-model", response_model=EmbeddingModelDetails)
+def get_embedding_model(db: Session = Depends(get_db)):
+    """What the Settings show about the embedding model."""
+    return KB_Service().embedding_model_details(db)
+
+
+@router.delete("/embedding-model", response_model=EmbeddingModelDetails)
+def delete_embedding_model(db: Session = Depends(get_db)):
+    """Delete the downloaded embedding model (409 while it is in use by an
+    indexing job or a download, and where it ships with the app)."""
+    return KB_Service().delete_embedding_model(db)
 
 
 @router.get("/{llm_id}/status")

@@ -60,6 +60,8 @@ Lifecycle policy (product decisions on #594):
   joined. A spawn that failed BEFORE a caller arrived is not shared: that
   caller spawns again (the job then logs the first failure as a WARNING
   when its own start succeeds).
+- **Deletion.** `stopped_for_deletion` stops the child and holds the three
+  locks while the user's deletion removes its model (Settings).
 - **Shutdown is terminal.** `shutdown_embedder` sets ``_closed``; any later
   ``ensure_embedder_running`` refuses — a background thread that outlives
   the lifespan must never respawn a child into a stopping backend.
@@ -88,6 +90,7 @@ import requests
 
 from src.core.exceptions import (
     AppBaseException,
+    EmbeddingModelConflictException,
     EmbeddingModelMissingException,
     EngineException,
 )
@@ -220,6 +223,15 @@ def artifact_downloadable() -> bool:
     if adapter is None:
         return True
     return bool(adapter.artifact_downloadable)
+
+
+def artifact_size_bytes() -> int:
+    """What the adapter's embedding artifact takes on disk (0 when the
+    manager is disarmed)."""
+    adapter = _get_adapter()
+    if adapter is None:
+        return 0
+    return int(adapter.artifact_size_bytes())
 
 
 def remove_obsolete_e5_snapshot() -> bool:
@@ -626,6 +638,24 @@ def ingestion_lease() -> Iterator[None]:
         with _state_lock:
             _leases -= 1
             _touch()
+
+
+@contextlib.contextmanager
+def stopped_for_deletion() -> Iterator[None]:
+    """Stop the child and keep it stopped while the caller deletes its model.
+
+    Waits for the request in flight (a search) and for a spawn in flight,
+    then holds all three locks: no request, spawn or ingestion lease starts
+    until the caller is done, and the next one finds the model absent.
+
+    Raises:
+        EmbeddingModelConflictException: An ingestion holds a lease.
+    """
+    with _request_lock, _spawn_lock, _state_lock:
+        if _leases > 0:
+            raise EmbeddingModelConflictException("EMBEDDING_MODEL_INDEXING")
+        _stop_locked(reason="its model is being deleted")
+        yield
 
 
 def reap_if_idle(now: Optional[float] = None) -> bool:

@@ -322,11 +322,35 @@ state below applies. A snapshot left in `models_cache` there by an earlier versi
 (`embedder_child.remove_obsolete_e5_snapshot`, one INFO line with the size freed; a failed delete
 is one WARNING and the next start retries). macOS never deletes it: its child serves it.
 
-A Knowledge Base whose embedding artifact has left the disk (a cleared `models_cache` on macOS, a
+A Knowledge Base whose embedding artifact has left the disk (a deletion from the Settings or a
+cleared `models_cache` on macOS, a
 dev tree without the GGUF elsewhere) is a **state**, not a turn error: a conversation or Arena
 panel whose assistant carries a Knowledge Base shows a banner naming it
 (`KbEmbeddingBanner`); a turn asked meanwhile degrades to answering without the documents, as any
 Knowledge Base search failure does.
+
+### Deleting the model
+
+The Settings page has a card for the model (`EmbeddingModelCard`): what it is for, whether it is
+on this computer and what it takes on disk. On Apple Silicon it deletes the downloaded snapshot,
+after a confirmation that says how many Knowledge Bases will need it again. Knowledge Bases, their
+documents and their chunks stay, and the app is in the missing-model state above. On Windows and
+Linux the card says the model is part of the app and offers nothing to delete.
+
+```bash
+curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/knowledge_base/embedding-model
+# {"available": true, "downloading": false, "bundled": false, "size_bytes": 492000000, "knowledge_bases": 2}
+
+curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/knowledge_base/embedding-model
+# the same shape, "available": false, "size_bytes": 0
+```
+
+`DELETE` answers 409 with `EMBEDDING_MODEL_INDEXING` (a Knowledge Base job is pending or
+running), `EMBEDDING_MODEL_DOWNLOADING` or `EMBEDDING_MODEL_BUNDLED`. Otherwise it waits for the
+embedding request and the child start in progress, stops the child, and deletes the model's folder
+in `models_cache` and its download locks, nothing else; a link is removed, its target is not. The
+`snapshots/` folder, which the presence check reads, goes first: when some file cannot be deleted,
+the answer is 500 `EMBEDDING_MODEL_DELETE_FAILED` and what is left reads as missing.
 
 ## API
 

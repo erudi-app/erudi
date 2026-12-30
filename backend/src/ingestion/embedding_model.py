@@ -29,21 +29,30 @@ Design invariants:
   same list by construction.
 - **The download runs in a background thread**, decoupled from the HTTP request,
   so leaving the KB page never loses it; the UI polls a boolean status.
+- **The user can delete it** (`remove_snapshot_on_request`, the Settings), never
+  while it downloads (`no_download`).
 """
 
 from __future__ import annotations
 
+import contextlib
+import os
 import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from huggingface_hub import try_to_load_from_cache
 
 from src.core import config
+from src.core.exceptions import (
+    EmbeddingModelConflictException,
+    EmbeddingModelDeleteFailedException,
+)
 from src.core.hf_http import is_offline_error
 from src.core.logging import logger
+from src.domains.llms.repository import remove_tree_reporting
 
 EMBEDDING_MODEL_ID = "intfloat/multilingual-e5-small"
 # The files of the multilingual-e5-small snapshot the embedding child reads:
@@ -106,32 +115,65 @@ def download_state() -> dict:
     }
 
 
+def _folder_name() -> str:
+    return "models--" + EMBEDDING_MODEL_ID.replace("/", "--")
+
+
+def snapshot_size_bytes() -> int:
+    """What the snapshot takes on disk, partial downloads included.
+
+    Regular files only: the hub links ``snapshots/<rev>/<file>`` into
+    ``blobs/`` (symlinks), so following links would count twice.
+    """
+    repo = Path(config.CACHE_DIR) / _folder_name()
+    if repo.is_symlink():
+        return 0
+    return sum(
+        f.stat(follow_symlinks=False).st_size
+        for f in repo.rglob("*")
+        if not f.is_symlink() and f.is_file()
+    )
+
+
+def delete_snapshot() -> bool:
+    """Delete the e5 snapshot from ``CACHE_DIR``: its hub repo folder and its
+    download locks, nothing else. Returns True when nothing of it is left.
+
+    ``snapshots/`` goes first: a deletion that stops half-way leaves a model
+    the presence check reads as missing. A link is removed, never followed.
+    """
+    repo = Path(config.CACHE_DIR) / _folder_name()
+    if repo.is_symlink():
+        repo.unlink()
+    else:
+        remove_tree_reporting(repo / "snapshots")
+        remove_tree_reporting(repo)
+    if os.path.lexists(repo):
+        return False
+    shutil.rmtree(Path(config.CACHE_DIR) / ".locks" / _folder_name(), ignore_errors=True)
+    return True
+
+
 def remove_snapshot() -> bool:
-    """Delete the e5 snapshot from ``CACHE_DIR`` (its hub repo folder and its
-    download locks). Returns whether there was one to delete.
+    """Delete an obsolete snapshot. Returns whether there was one to delete.
 
     Never raises: a failed delete is one WARNING and the snapshot stays for
     the next start to retry. The caller decides when the snapshot is
     obsolete (``embedder_child.remove_obsolete_e5_snapshot``).
     """
-    folder = "models--" + EMBEDDING_MODEL_ID.replace("/", "--")
-    repo = Path(config.CACHE_DIR) / folder
-    if not repo.exists():
+    repo = Path(config.CACHE_DIR) / _folder_name()
+    if not os.path.lexists(repo):
         return False
+    cause = "files are left"
     try:
-        # Regular files only: the hub links snapshots/<rev>/<file> into
-        # blobs/ (symlinks on Linux), so following links counts twice.
-        freed = sum(
-            f.stat(follow_symlinks=False).st_size
-            for f in repo.rglob("*")
-            if not f.is_symlink() and f.is_file()
-        )
-        shutil.rmtree(repo)
-        shutil.rmtree(Path(config.CACHE_DIR) / ".locks" / folder, ignore_errors=True)
+        freed = snapshot_size_bytes()
+        removed = delete_snapshot()
     except OSError as exc:
+        removed, cause = False, f"{type(exc).__name__}: {exc}"
+    if not removed:
         logger.warning(
             f"Could not delete the obsolete embedding model snapshot {repo} "
-            f"(the next start retries): {type(exc).__name__}: {exc}"
+            f"(the next start retries): {cause}"
         )
         return False
     logger.info(
@@ -139,6 +181,37 @@ def remove_snapshot() -> bool:
         f"({freed / 1e6:.0f} MB): the knowledge base uses the bundled model file"
     )
     return True
+
+
+def remove_snapshot_on_request() -> None:
+    """Delete the snapshot the user asked to delete.
+
+    Raises:
+        EmbeddingModelDeleteFailedException: Some of it is still on disk.
+    """
+    try:
+        freed = snapshot_size_bytes()
+        removed = delete_snapshot()
+    except OSError as exc:
+        raise EmbeddingModelDeleteFailedException(trace=f"{type(exc).__name__}: {exc}") from exc
+    if not removed:
+        raise EmbeddingModelDeleteFailedException(trace="files are left on disk")
+    logger.info(f"Deleted the embedding model on request ({freed / 1e6:.0f} MB)")
+
+
+@contextlib.contextmanager
+def no_download() -> Iterator[None]:
+    """Keep a download from starting while the caller works on the snapshot.
+
+    Raises:
+        EmbeddingModelConflictException: A download is in progress.
+    """
+    with _lock:
+        if _state["downloading"]:
+            raise EmbeddingModelConflictException("EMBEDDING_MODEL_DOWNLOADING")
+        yield
+        # A past download's failure says nothing about the model now absent.
+        _state["error"] = None
 
 
 def _fetch() -> None:
