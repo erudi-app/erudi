@@ -938,7 +938,7 @@ const createWindow = async () => {
       // images (the logo is bundled, attachments are data: URLs), and allowing the
       // scheme would let a markdown image link written by a model, or carried by a
       // knowledge-base document, fetch a remote host and reveal the user's IP to
-      // it. Keep the scheme out; webpack.config.js pins the same policy for the
+      // it. Keep the scheme out; public/index.html pins the same policy for the
       // packaged file:// document.
       callback({
         responseHeaders: {
