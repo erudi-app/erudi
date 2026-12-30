@@ -24,7 +24,7 @@ const os = require("os");
 
 // Pure, unit-tested startup helpers (shared with the renderer).
 const { confirmBackendHealth } = require("./utils/backendHealth");
-const { classifyStderrLine } = require("./utils/backendStderr");
+const { classifyStderrLine, withoutMountNotices } = require("./utils/backendStderr");
 const { isWaitedOutStartupError } = require("./utils/backendRetry");
 const {
   createBackendSupervisor,
@@ -660,7 +660,7 @@ const startRealBackend = () => {
     });
 
     backendProcess.stderr.on("data", (data) => {
-      const output = stripAnsi(data.toString()).trim();
+      const output = withoutMountNotices(stripAnsi(data.toString())).trim();
       if (!output) return;
       log(`Backend stderr: ${output}`);
       // stderr is advisory only. The backend emits authoritative startup_error

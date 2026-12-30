@@ -66,6 +66,7 @@ import shutil
 import stat
 import sys
 import time
+import unicodedata
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -354,10 +355,12 @@ class Snapshot(dict):
     """A folder as ``scan`` found it: relative path -> ``Node``. ``hidden``:
     what it holds that the command never sees nor touches, and why.
     ``online``: the files and folders that are only online
-    (``online_only``), whose mirror is a stand-in."""
+    (``online_only``), whose mirror is a stand-in. ``erudi``: Erudi's own
+    folders in it, whether or not they are there."""
 
-    def __init__(self, *args):
+    def __init__(self, *args, erudi: frozenset = frozenset()):
         super().__init__(*args)
+        self.erudi = erudi
         self.hidden: dict[str, str] = {}
         self.online: set[str] = set()
 
@@ -479,7 +482,7 @@ def scan(
     mounted inside. ``inner``: ``root`` is a folder of the user's inside the
     work folder, where no name is reserved. Nothing is opened but folders, and an online-only folder
     is not even listed: a scan downloads nothing."""
-    out = Snapshot()
+    out = Snapshot(erudi=exclude)
     root = long_path(root)
     if not os.path.isdir(root):
         return out
@@ -1269,11 +1272,23 @@ def _saved_since(node: Node, size: int, mtime_ns: int, touches: bool) -> bool:
     return size != node.size or (mtime_ns != node.mtime_ns and not touches)
 
 
+def _same_name(rel: str) -> str:
+    """One spelling for the names a volume may take for one."""
+    text = unicodedata.normalize("NFC", rel)
+    return text if sys.platform.startswith("linux") else text.casefold()
+
+
 def protected_paths(plan: Plan, R0: Snapshot) -> list[str]:
-    """The folders ``plan`` moves or deletes that hold a folder of Erudi's
-    own, which goes nowhere."""
-    own = [p for p, why in getattr(R0, "hidden", {}).items() if why == HIDDEN_ERUDI]
-    return sorted(p for p in plan.touched0 if any(_under(q, p) for q in own))
+    """What ``plan`` does to Erudi's own folders in the chosen one: the
+    folders holding one that it moves or deletes, and what it would put at
+    their place or in them."""
+    own = [_same_name(p) for p in getattr(R0, "erudi", ())]
+    if not own:
+        return []
+    held = {p for p in plan.touched0 if any(_under(q, _same_name(p)) for q in own)}
+    made = {op["dst"] for op in plan.ops if op["phase"] == 2}
+    held |= {p for p in made if any(n == q or _under(n, q) for n in [_same_name(p)] for q in own)}
+    return sorted(held)
 
 
 def _check_conflicts(real: Path, plan: Plan, R0: Snapshot, touches: bool = False) -> None:

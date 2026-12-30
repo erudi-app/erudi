@@ -54,13 +54,20 @@ def _unquoted(command: str) -> str:
     return _QUOTED.sub("q", command)
 
 
+def hides_errors(command: str) -> bool:
+    return bool(_ERRORS_ELSEWHERE.search(_unquoted(command)))
+
+
 def _could_hide_a_refusal(command: str, analysis) -> bool:
-    bare = _unquoted(command)
-    return bool(_GLOB & set(bare) and _ERRORS_ELSEWHERE.search(bare)) and any(
-        _GLOB & set(arg or "")
-        for simple in analysis.commands
-        if simple.name in _WRITING_OPTION
-        for arg in simple.args
+    return (
+        bool(_GLOB & set(_unquoted(command)))
+        and hides_errors(command)
+        and any(
+            _GLOB & set(arg or "")
+            for simple in analysis.commands
+            if simple.name in _WRITING_OPTION
+            for arg in simple.args
+        )
     )
 
 

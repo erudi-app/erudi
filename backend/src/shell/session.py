@@ -30,9 +30,7 @@ with what a real folder asks for:
   (``MISSING_ERROR``), and an apply a crash cut short in it is finished first
   (``src.shell.applies``);
 * a command that only reads (``src.shell.reads``) runs on the folder itself,
-  mounted read-only in an instance of its own (``_reader``), and copies
-  nothing; the shell's state (where it stands, its variables) and its scratch
-  folders are the same in both instances. One that turns out to write was
+  mounted read-only, and copies nothing. One that turns out to write was
   refused by the mount, and runs again as any other;
 * past ``mirror_limit`` entries, or on another volume than the home, it gets
   the fallback mode;
@@ -40,7 +38,15 @@ with what a real folder asks for:
   an unreadable stand-in. Naming the file in a command that reads downloads
   it, as opening it would; a command that would read them all never does;
 * Erudi's own folders, inside the user's home folder chosen whole, are left
-  out of the mirror and hidden behind an empty read-only mount.
+  out of the mirror, and that folder is never mounted itself: what runs on
+  it runs on a composed one without them (``src.shell.compose``).
+
+What runs on the chosen folder itself (a read, and in the fallback mode every
+command) gets an instance of its own, opened for that one command
+(``_in_place``): it sees the folder that is at the path now, and holds none of
+the user's folders open between two commands. The run's instance, on the empty
+mirror, keeps the shell's state (where it stands, its variables), given to the
+other and taken back; the scratch folders are the same in both.
 
 **Stop.** Cancelling a call cancels the instance (``Bash.cancel``), which
 takes effect at the next command boundary only: a running ``sleep`` (any
@@ -78,7 +84,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.core.logging import logger
-from src.shell import applies, cow, folders, mirrors
+from src.shell import applies, compose, cow, folders, mirrors
 from src.shell.effects import (
     FILES_READ,
     ShellEffects,
@@ -87,7 +93,7 @@ from src.shell.effects import (
     moved_folders,
 )
 from src.shell.fallback import RESERVED, classify
-from src.shell.reads import reads_only, reads_widely, refused_a_write
+from src.shell.reads import hides_errors, reads_only, reads_widely, refused_a_write
 from src.utils import trash
 
 # Bound of one command, in seconds (bashkit's own timeout: exit code 124).
@@ -120,10 +126,9 @@ def mirror_limit(mode: str) -> int:
 @dataclass(frozen=True)
 class ChosenSpace:
     """The folder the user chose for the conversation: the mount point of its
-    volume, and Erudi's own folders in it (``folders.erudi_parts``)."""
+    volume."""
 
     volume: Optional[str]
-    exclude: frozenset = frozenset()
 
 
 def cap_output(text: str, head: int = OUTPUT_HEAD_CHARS, tail: int = OUTPUT_TAIL_CHARS) -> str:
@@ -164,8 +169,22 @@ MISSING_ERROR = (
     "once the folder is back at its place."
 )
 PROTECTED_ERROR = (
-    "Not applied: {name} holds the app's own data, so it can be neither moved nor deleted. "
-    "Nothing was changed."
+    "Not applied: {name} is or holds the app's own data, so it can be neither created, moved "
+    "nor deleted. Nothing was changed."
+)
+TOO_MANY_ERROR = (
+    "Not run: the folder holds too many folders for this computer to open at once. Nothing was "
+    "changed. Tell the user: a conversation in a folder inside it works."
+)
+LEVELS_NOTE = (
+    "Note: this folder cannot be copied and holds the app's own data, so nothing can be "
+    "created, changed, moved or deleted directly in {levels}, nor can the folders directly in "
+    "them be moved or deleted, nor a folder be moved from one of them to another; what is "
+    "inside each can. For the rest, the user can start a conversation in a folder inside it."
+)
+LEFT_OUT_NOTE = (
+    "Note: {names} cannot be opened from here (only online, or this account may not read or "
+    "link it)."
 )
 ONLINE_WIDE_ERROR = (
     "Not run: this command opens files it does not name, and some files of this folder are "
@@ -256,8 +275,13 @@ class ShellSession:
         chosen: Optional[ChosenSpace] = None,
     ):
         self.chosen = chosen
-        self._reader = None
+        # Erudi's own folders in it, read with its presence at each command.
+        self._own: frozenset = frozenset()
+        self._no_mirror = False
         self._running = None
+        # The composed folder of the command that runs in place, if any.
+        self._base: Optional[Path] = None
+        self._acting = False
         self._scratch: dict = {}
         # Whether the chosen folder holds what is only online; None: not known.
         self._online: Optional[bool] = None
@@ -291,11 +315,16 @@ class ShellSession:
             self.workdir.parent.mkdir(parents=True, exist_ok=True)
         place = self.workdir if self.chosen is not None else self.workdir.parent
         self.mode = await asyncio.to_thread(probe_mode, self.mirror.parent, place)
-        if self.chosen is not None and self.mode != MODE_FALLBACK:
+        if self._no_mirror:
+            self.mode = MODE_FALLBACK
+        elif self.chosen is not None and self.mode != MODE_FALLBACK:
             await asyncio.to_thread(self._survey)
         # The fallback mode mounts the work folder once it exists (S8: a
-        # read never creates it); until then the empty mirror folder.
-        self._on_folder = self.mode == MODE_FALLBACK and self.workdir.is_dir()
+        # read never creates it); until then the empty mirror folder. The
+        # user's folder is mounted for one command at a time (``_in_place``).
+        self._on_folder = (
+            self.chosen is None and self.mode == MODE_FALLBACK and self.workdir.is_dir()
+        )
         mounted = self.workdir if self._on_folder else self.mirror
         self._bash = await asyncio.to_thread(self._make_bash, mounted)
         logger.info(f"Shell started: mode={self.mode}, folder={self.workdir.name}")
@@ -305,15 +334,13 @@ class ShellSession:
         command needs it: too large, or another volume inside, is the
         fallback mode. One that cannot be read says so at its mirror."""
         try:
-            found = cow.survey(
-                self.workdir, exclude=self.chosen.exclude, limit=mirror_limit(self.mode)
-            )
+            found = cow.survey(self.workdir, exclude=self._own, limit=mirror_limit(self.mode))
             self._online = bool(found.online)
         except cow.MirrorUnsupported as exc:
             self._give_up_mirrors(exc)
         except PermissionError:
             limit = mirror_limit(self.mode)
-            if cow.larger_than(self.workdir, limit, self.chosen.exclude):
+            if cow.larger_than(self.workdir, limit, self._own):
                 self._give_up_mirrors(cow.TooLarge(f"more than {limit} entries"))
 
     async def _holds_online(self) -> bool:
@@ -323,28 +350,42 @@ class ShellSession:
         for a command that asks for it."""
         if self._online is None:
             look = partial(cow.holds_online, timeout=ONLINE_LOOK_S)
-            self._online = await asyncio.to_thread(look, self.workdir, self.chosen.exclude)
+            self._online = await asyncio.to_thread(look, self.workdir, self._own)
         return self._online
 
     def _give_up_mirrors(self, reason: Exception) -> None:
         logger.info(f"Shell folder {self.workdir.name} is not copied: {reason}")
         self.mode = MODE_FALLBACK
+        self._no_mirror = True
 
-    def _make_bash(self, mounted: Path, *, writable: bool = True):
+    def _make_bash(self, mounted: Path, *, writable: bool = True, inside: Optional[list] = None):
+        """An instance on ``mounted``. ``inside``: ``mounted`` is a composed
+        folder, read-only, and these are the folders mounted in it."""
         from bashkit import Bash, FileSystem
 
+        mounts = [
+            {
+                "host_path": str(mounted),
+                "vfs_path": WORKSPACE,
+                "writable": writable and inside is None,
+            }
+        ]
+        mounts += [
+            {"host_path": str(path), "vfs_path": f"{WORKSPACE}/{rel}", "writable": writable}
+            for rel, path in inside or ()
+        ]
         roots = [self._allowed_root] + ([self.workdir] if self.chosen is not None else [])
         bash = Bash(
             cwd=WORKSPACE,
             timeout_seconds=SHELL_TIMEOUT_S,
             python=True,
-            mounts=[{"host_path": str(mounted), "vfs_path": WORKSPACE, "writable": writable}],
+            mounts=mounts,
             allowed_mount_paths=[str(root) for root in roots],
             custom_builtins=None if LINKS_WORK else {"ln": _no_links},
         )
         # A mount bashkit refuses only warns and leaves /workspace missing.
         if bash.execute_sync(f"test -d {WORKSPACE}").exit_code != 0:
-            raise RuntimeError(f"bashkit did not mount {mounted}")
+            raise OSError(f"bashkit did not mount {mounted.name}")
         if self.chosen is not None:
             for path in ("/tmp", "/home"):
                 if path not in self._scratch:
@@ -352,10 +393,52 @@ class ShellSession:
                 bash.mount(path, self._scratch[path])
             if not bash.exists("/home/sandbox"):
                 bash.mkdir("/home/sandbox", recursive=True)
-            if mounted == self.workdir:
-                for part in sorted(self.chosen.exclude):
-                    bash.mount(f"{WORKSPACE}/{part}", FileSystem(), read_only=True)
         return bash
+
+    def _open_folder(self, base: Path, writable: bool):
+        """In a thread: ``(instance, composed)`` on the chosen folder as it
+        is now; ``composed`` (into ``base``) when it holds Erudi's own
+        folders, else None."""
+        if not self._own:
+            return self._make_bash(self.workdir, writable=writable), None
+        base.mkdir()
+        composed = compose.compose(self.workdir, self._own, base)
+        compose.make_room(len(composed.mounts))
+        bash = self._make_bash(base, writable=writable, inside=composed.mounts)
+        return bash, composed
+
+    async def _in_place(self, command: str, *, writable: bool):
+        """Run ``command`` on the chosen folder itself, in an instance opened
+        for it; ``(result, composed)``. The shell's state follows, unless the
+        command was a read that tried to write."""
+        self._gc += 1
+        base = self.mirror.parent / f"{self.mirror.name}.base-{self._gc}"
+        opening = asyncio.ensure_future(asyncio.to_thread(self._open_folder, base, writable))
+        try:
+            bash, composed = await asyncio.shield(opening)
+        except asyncio.CancelledError:
+            opening.add_done_callback(lambda _opened: mirrors.discard(base))
+            raise
+        except BaseException:
+            mirrors.discard(base)
+            raise
+        finally:
+            opening = None  # it holds the instance
+        self._base = base
+        try:
+            self._hand_over(self._bash, bash)
+            await self._go_to_pwd(bash)
+            result = await self._execute(command, bash)
+            if writable or not refused_a_write(result.stderr):
+                self._hand_over(bash, self._bash)
+                self._restore = None
+                await self._read_pwd()
+            return result, composed
+        finally:
+            bash = self._running = None  # closed before its folder goes
+            if self._base is not None:  # a Stop took it (``_detach``)
+                self._base = None
+                mirrors.discard(base)
 
     @staticmethod
     def _hand_over(source, target) -> None:
@@ -363,13 +446,14 @@ class ShellSession:
         and functions; never its files."""
         target.restore_snapshot(source.snapshot(exclude_filesystem=True))
 
-    async def _go_to_pwd(self) -> None:
+    async def _go_to_pwd(self, bash) -> None:
         """A resumed run, or a new instance: stand where the shell stood
         (where the shell really is when the folder is gone)."""
         if self._restore is not None:
-            await self._bash.execute(f"cd {shlex.quote(self._restore)} 2>/dev/null")
-            self._restore = None
-            await self._read_pwd()
+            await bash.execute(f"cd {shlex.quote(self._restore)} 2>/dev/null")
+            if bash is self._bash:
+                self._restore = None
+                await self._read_pwd()
 
     async def _read_pwd(self) -> None:
         """Where the shell stands: bashkit's own state, never a ``pwd`` a
@@ -421,40 +505,41 @@ class ShellSession:
         return Measured(command, ShellEffects(), exit_code=1, ran=False, error=error)
 
     async def _missing(self, command: str) -> Optional[Measured]:
-        """A chosen folder that is not there; else what a crash left in it
-        is finished before anything runs."""
-        there = await asyncio.to_thread(folders.reachable, self.workdir, self.chosen.volume)
-        if not there:
+        """A chosen folder that is not there; else what is Erudi's in it is
+        known, and what a crash left there finished, before anything runs."""
+        own = await asyncio.to_thread(folders.look, self.workdir, self.chosen.volume)
+        if own is None:
             return self._refused(command, MISSING_ERROR)
+        self._own = own
         await asyncio.to_thread(applies.finish, self.workdir, _to_trash)
         return None
 
     async def _read_in_place(self, command: str) -> Optional[Measured]:
         """Run a command that only reads on the chosen folder, mounted
         read-only; None when it tried to write (nothing happened)."""
-        if self._reader is None:
-            self._reader = await asyncio.to_thread(
-                partial(self._make_bash, self.workdir, writable=False)
-            )
-        self._hand_over(self._bash, self._reader)
-        result = await self._execute(command, self._reader)
+        try:
+            result, composed = await self._in_place(command, writable=False)
+        except compose.TooManyFolders as exc:
+            return self._too_many(command, exc)
         if refused_a_write(result.stderr):
             return None
-        self._hand_over(self._reader, self._bash)
-        await self._read_pwd()
         return Measured(
             command,
             ShellEffects(safe=FILES_READ),
             exit_code=result.exit_code,
             stdout=result.stdout or "",
             stderr=result.stderr or "",
+            notes=_left_out_notes(result, composed),
         )
+
+    def _too_many(self, command: str, exc: Exception) -> Measured:
+        logger.warning(f"Shell folder {self.workdir.name} not opened: {exc}")
+        return self._refused(command, TOO_MANY_ERROR)
 
     async def _measure(self, command: str) -> Measured:
         await self._start()
         analysis = self._bash.analyze(command)
         if self.chosen is not None and reads_only(command, analysis):
-            await self._go_to_pwd()
             wide = reads_widely(command, analysis) and await self._holds_online()
             if wide and self.mode == MODE_FALLBACK:
                 return self._refused(command, ONLINE_WIDE_ERROR)
@@ -466,7 +551,9 @@ class ShellSession:
             measured = await self._measure_on_mirror(command, analysis)
             if measured is not None:
                 return measured
-        await self._go_to_pwd()
+            await self._start()  # an instance given up with its mirror
+        if self.chosen is None:
+            await self._go_to_pwd(self._bash)
         verdict = classify(command, analysis, pwd=self.pwd)
         if verdict == RESERVED:
             return self._refused(command, RESERVED_ERROR.format(detail=""))
@@ -482,7 +569,7 @@ class ShellSession:
         clone = self.mode == MODE_CLONE
         options = {}
         if self.chosen is not None:
-            options = {"exclude": self.chosen.exclude, "limit": mirror_limit(self.mode)}
+            options = {"exclude": self._own, "limit": mirror_limit(self.mode)}
         try:
             R0, M0 = await asyncio.to_thread(
                 partial(cow.build_mirror, self.workdir, self.mirror, clone=clone, **options)
@@ -504,7 +591,6 @@ class ShellSession:
             await self._release_now()
             if self.chosen is not None:
                 self._give_up_mirrors(exc)
-                await self._mount_folder()
                 return None
             return Measured(
                 command,
@@ -515,7 +601,7 @@ class ShellSession:
             )
         self._R0 = R0
         self._online = bool(R0.online)
-        await self._go_to_pwd()
+        await self._go_to_pwd(self._bash)
         result = await self._execute(command, self._bash)
         try:
             await self._read_pwd()
@@ -590,17 +676,18 @@ class ShellSession:
 
     def acts_after_stop(self) -> bool:
         """Whether a stopped command still acts on the folder itself."""
-        return self._detached is not None and self._on_folder
+        return self._detached is not None and (self._on_folder or self._acting)
 
     def _detach(self, future) -> None:
         """Stop: the command goes on until it returns; then the mirror goes,
         and nothing of it is applied (the fallback mode: it acts on the
         folder, which a Stop cannot hold back)."""
-        mirror = self.mirror
+        left = [folder for folder in (self.mirror, self._base) if folder is not None]
+        self._base = None
         pending = self._pending_restore(self._R0, time.time_ns())
         # The command's own reference: gone with it, before its mirror goes
         # (Windows deletes no folder an instance still has open).
-        running, self._bash, self._reader = [self._running], None, None
+        running, self._bash = [self._running], None
         self._running = None
 
         async def wait_then_delete() -> None:
@@ -611,8 +698,8 @@ class ShellSession:
             running.clear()
             if pending is not None and mirrors.take_restore(pending):
                 await asyncio.to_thread(pending.run)
-            if mirror is not None:
-                await asyncio.to_thread(mirrors.delete, mirror)
+            for folder in left:
+                await asyncio.to_thread(mirrors.delete, folder)
 
         task = asyncio.get_running_loop().create_task(wait_then_delete())
         mirrors.track(task)
@@ -684,25 +771,40 @@ class ShellSession:
 
     async def run_on_folder(self, measured: Measured, trash) -> Measured:
         """The fallback mode: run the classified command on the folder. A
-        command that is not a read mounts the folder first (creating it)."""
-        if not self._on_folder and measured.effects.safe != FILES_READ:
-            try:
-                await asyncio.to_thread(self._ensure_workdir)
-                await self._mount_folder()
-            except OSError as exc:
-                logger.warning(f"Shell folder not opened: {type(exc).__name__}", exc_info=True)
-                measured.exit_code = 1
-                measured.error = UNMEASURED_ERROR.format(reason=type(exc).__name__)
-                return measured
+        command that is not a read mounts the work folder first (creating
+        it); the user's folder is mounted for it alone (``_in_place``)."""
         before = await asyncio.to_thread(_reserved_names, self.workdir)
-        if measured.effects.safe != FILES_READ:
-            self._unproven_ran = True
-        result = await self._execute(measured.command, self._bash)
-        await self._read_pwd()
+        composed = None
+        try:
+            if self.chosen is not None:
+                self._acting = True
+                result, composed = await self._in_place(measured.command, writable=True)
+                self._acting = False
+            else:
+                if not self._on_folder and measured.effects.safe != FILES_READ:
+                    await asyncio.to_thread(self._ensure_workdir)
+                    await self._mount_folder()
+                if measured.effects.safe != FILES_READ:
+                    self._unproven_ran = True
+                result = await self._execute(measured.command, self._bash)
+                await self._read_pwd()
+        except compose.TooManyFolders as exc:
+            return self._too_many(measured.command, exc)
+        except OSError as exc:
+            logger.warning(f"Shell folder not opened: {type(exc).__name__}", exc_info=True)
+            measured.exit_code = 1
+            measured.error = UNMEASURED_ERROR.format(reason=type(exc).__name__)
+            return measured
         measured.exit_code = result.exit_code
         measured.stdout = result.stdout or ""
         measured.stderr = result.stderr or ""
         measured.ran = True
+        measured.notes = _left_out_notes(result, composed)
+        if composed is not None and (
+            measured.exit_code or measured.stderr or hides_errors(measured.command)
+        ):
+            levels = ", ".join(f"{WORKSPACE}/{p}" if p else WORKSPACE for p in composed.levels)
+            measured.notes.append(LEVELS_NOTE.format(levels=levels))
         planted = (await asyncio.to_thread(_reserved_names, self.workdir)) - before
         if planted:
             for name in sorted(planted):
@@ -713,13 +815,11 @@ class ShellSession:
         return measured
 
     async def _mount_folder(self) -> None:
-        """From the mirror to the folder itself, standing at the same place."""
-        before, self._bash = self._bash, await asyncio.to_thread(self._make_bash, self.workdir)
+        """From the mirror to the work folder itself, standing at the same place."""
+        self._bash = await asyncio.to_thread(self._make_bash, self.workdir)
         self._on_folder = True
-        if before is not None and self.chosen is not None:
-            self._hand_over(before, self._bash)
         self._restore = self.pwd
-        await self._go_to_pwd()
+        await self._go_to_pwd(self._bash)
 
     # ------------------------------------------------------------ release
 
@@ -754,7 +854,7 @@ class ShellSession:
         """The run is over: its instance, which keeps the folder it mounts
         open (Windows deletes no open folder), then its mirror folder go (a
         detached command's, once it returns). Called on the event loop."""
-        self._bash = self._reader = self._running = None
+        self._bash = self._running = None
         if self.mirror is not None:
             mirrors.discard(self.mirror)
             self.mirror = None
@@ -771,6 +871,14 @@ def _touches(analysis) -> bool:
         or analysis.has_interpreter_reentry
         or any(simple.name in _TOUCHING for simple in analysis.commands)
     )
+
+
+def _left_out_notes(result, composed) -> list:
+    """What a composed folder does not hold, when the command failed on something."""
+    if composed is None or not composed.left_out or not (result.exit_code or result.stderr):
+        return []
+    names = f"{composed.left_out[0]}{_more(composed.left_out)}"
+    return [LEFT_OUT_NOTE.format(names=names)]
 
 
 def _trashed_bytes(plan: cow.Plan, R0: dict) -> Optional[int]:

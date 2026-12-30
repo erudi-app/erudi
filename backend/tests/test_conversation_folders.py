@@ -119,6 +119,27 @@ def test_the_shell_is_offered_only_while_the_folder_is_there(test_db_session, mo
     assert _shell_turn_for(conversation).chosen is not None
 
 
+def test_counting_the_context_asks_the_disk_nothing(
+    client, test_db_session, mock_llm, folder, monkeypatch
+):
+    """``/context`` builds the shell on the event loop: a network folder whose
+    server is gone would hold every stream and request."""
+    import os
+
+    service = ConversationService(test_db_session, None)
+    conversation = service.create_conversation(llm_id=mock_llm.id, folder_path=str(folder))
+    for name in ("stat", "lstat", "scandir", "listdir"):
+        real = getattr(os, name)
+
+        def asked(path=".", *a, _real=real, **k):
+            assert not str(path).startswith(str(folder.parent)), f"asked the disk for {path}"
+            return _real(path, *a, **k)
+
+        monkeypatch.setattr(os, name, asked)
+    shell = _shell_turn_for(conversation, resumed=True)
+    assert shell.workdir == folder and shell.chosen is not None
+
+
 def test_a_folder_refused_since_is_no_longer_offered(test_db_session, mock_llm):
     service = ConversationService(test_db_session, None)
     with pytest.raises(FolderRefusedException):

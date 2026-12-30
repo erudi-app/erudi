@@ -56,9 +56,9 @@ checks it itself, when you pick it and again when the conversation is created
 (`src/shell/folders.py`). It refuses, saying why: the root of the computer's disk (on
 Windows, of any fixed disk), the system's folders (`/System`, `/usr`, `C:\Windows`,
 `C:\Program Files`…), Erudi's data and log folders, the folder of its interface (Electron's)
-and the agent's home with all they hold, and the folders that contain Erudi's data. **Your home folder can be chosen whole**: Erudi's
-own folders in it are then left out of what the agent sees, and a command that would move or
-delete a folder holding one is not applied. A network folder or a removable disk, its root
+and the agent's home with all they hold, and the folders that contain Erudi's data. **Your home folder can be chosen whole**, Erudi's
+own folders in it out of the agent's reach
+([Your whole home folder](#your-whole-home-folder)). A network folder or a removable disk, its root
 included, can be chosen.
 
 **When it is not there** (moved, deleted, its disk not connected), the conversation stays
@@ -78,6 +78,9 @@ copy: one it takes for a read and that writes is refused by the mount, changes n
 runs again on a copy like any other; one that could hide that refusal (a glob where an option
 could write, its errors sent to `/dev/null`) is never taken for a read. The shell stands at the same place, with the same
 variables and the same `/tmp`, on both sides.
+
+Each such command opens the folder that is at the path at that moment, and holds it open no
+longer than it runs.
 
 **How large a folder.** Every other command runs on a copy, whose cost grows with the number
 of files and folders. Measured per command (listing, copying and comparing):
@@ -118,6 +121,42 @@ the next start, or the next command there or in a folder above it, finishes it a
 (the record stays until the folder, its disk included, is back); a folder of that name Erudi did not record came with your
 files and is left alone. Deleting the conversation, leaving an ephemeral one and Clear All
 Data never touch the folder.
+
+### Your whole home folder
+
+Your home folder holds Erudi's own: its database and the password that protects it, its logs,
+its interface's storage, the other conversations' work folders. No command, in any mode, reads,
+changes, moves or deletes any of it:
+
+- **The copy leaves it out**, and a command that would move or delete a folder that holds some
+  of it, or put something at its place, is not applied (`cow.protected_paths`).
+- **The home folder itself is never opened.** A command that runs without a copy (one that only
+  reads, and every command when the folder cannot be copied) sees a folder composed for it
+  (`src/shell/compose.py`). The *levels*, the home folder and each folder above one of Erudi's
+  (on macOS `Library`, `Library/Application Support` and `Library/Logs`), are read-only and made
+  anew for each command: their loose files (a clone or a hard link of each), their symbolic
+  links, and one mount for each other folder. Erudi's folders are not in it at all, so neither
+  another case (`.ERUDI`) nor a link leads there.
+
+A home folder usually holds more files than a copy is worth, so its commands that write run on
+it directly, each asking first, and there:
+
+- what is inside your folders (`Documents`, `Desktop`…) can be created, changed, moved and
+  deleted;
+- **nothing can be created, changed, moved or deleted directly in a level**, nor can the folders
+  directly in one be moved or deleted: `rm -rf Library` is refused whole, before anything in it
+  is touched. A folder cannot be moved from one of them to another; a file can (10 MB at most),
+  and is then copied, with a new date and without its tags. The model reads it, and that you can
+  start a conversation in a folder inside it, where none of this holds;
+- a level's folders have one name, with its exact case: through a link, or in another case, they
+  answer "Permission denied";
+- a file directly in a level that is only online, or that can be neither cloned nor linked (a
+  file of another account on Linux, an agent's home on another disk), cannot be read, nor can a
+  folder that is only online: the model reads which.
+
+Composing costs about 0.1 s per command for 320 folders (measured on an M-series laptop). Each
+mounted folder takes one of the files the process may open: Erudi raises that limit when it is
+too low (256 for a graphical macOS app), and refuses the command when the system does not let it.
 
 Sockets, pipes and Windows junctions in the folder are not shown to the agent and never
 followed; they go along when their folder is moved.
@@ -278,6 +317,7 @@ applied, the model reads why, in one sentence.
 | `backend/src/domains/conversations/workdirs.py` | the work folders: path, lazy creation, marker, disposal, orphan sweep |
 | `backend/src/shell/folders.py` | the folder you chose: which are refused, whether it is there, one command at a time |
 | `backend/src/shell/reads.py` | the commands that run on it read-only |
+| `backend/src/shell/compose.py` | your home folder mounted without what is Erudi's in it |
 | `backend/src/shell/applies.py` | the record of the applies under way in it |
 | `backend/src/shell/cow.py` | the mirror, the identity diff, the journaled apply, `recover` |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
@@ -295,5 +335,6 @@ sweeps), the turns and the permissions to real bashkit runs (`tests/test_shell_t
 (`tests/test_shell_bashkit.py`). A folder of yours has its own: what is refused
 (`tests/test_shell_folders.py`), what a real folder holds (`tests/test_shell_folder_cow.py`,
 and on Windows real online-only files made with the Cloud Files API,
-`tests/test_shell_cloud.py`), and whole turns in it (`tests/test_shell_chosen.py`). The frozen backend's `--bashkit-probe` checks bashkit and
+`tests/test_shell_cloud.py`), whole turns in it (`tests/test_shell_chosen.py`), and Erudi's data out of
+reach in your home folder, in every mode (`tests/test_shell_home.py`). The frozen backend's `--bashkit-probe` checks bashkit and
 the Trash on every release and smoke build.

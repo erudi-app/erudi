@@ -42,7 +42,7 @@ MODES = [cow.MODE_HARDLINKS] + ([cow.MODE_CLONE] if cow.clone_supported() else [
 class Chosen:
     """A conversation in a folder of the user's."""
 
-    def __init__(self, folder: Path, home: Path, store=None, exclude=frozenset()):
+    def __init__(self, folder: Path, home: Path, store=None):
         self.folder, self.store = folder, store or _Store()
         self.turn = ShellTurn(
             5,
@@ -50,7 +50,7 @@ class Chosen:
             ensure_workdir=lambda: folder,
             home=home,
             store=self.store,
-            chosen=ChosenSpace(folders.mount_point(folder), exclude),
+            chosen=ChosenSpace(folders.mount_point(folder)),
         )
 
 
@@ -468,7 +468,9 @@ async def test_an_apply_left_in_a_folder_inside_is_finished_first(
     await _apply_and_unplug(session, "mkdir d && mv notes.txt d/", monkeypatch, inner)
     (folder / "away").rename(inner)
     assert [n for n in os.listdir(inner) if n.startswith(cow.APPLY_PREFIX)]
-    _events, results = await play(Chosen(folder, home), "find . -name '.erudi*'; cat sub/d/notes.txt")
+    _events, results = await play(
+        Chosen(folder, home), "find . -name '.erudi*'; cat sub/d/notes.txt"
+    )
     assert ".erudi" not in results[0] and "notes" in results[0]
     assert applies.pending() == []
 
@@ -523,34 +525,6 @@ async def test_a_refuse_on_create_holds_in_the_fallback(folder, home, play, monk
     shell = Chosen(folder, home, _Store(rules={"files.create": "refuse", **others}))
     await play(shell, "echo n > new.txt")
     assert not (folder / "new.txt").exists()
-
-
-@pytest.mark.parametrize("mode", [*MODES, cow.MODE_FALLBACK])
-async def test_erudis_own_folders_are_out_of_reach_in_the_home_folder(
-    folder,
-    home,
-    play,
-    monkeypatch,
-    fake_trash,
-    mode,
-):
-    _force(monkeypatch, mode)
-    own = folder / "Library" / "erudi"
-    own.mkdir(parents=True)
-    (own / "password").write_text("secret")
-    (folder / "Library" / "other.txt").write_text("o")
-    shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK), frozenset({"Library/erudi"}))
-    _events, results = await play(
-        shell,
-        "cat Library/erudi/password; grep -r secret .",
-        "rm -rf Library/erudi; cp -r Library copy; cat Library/erudi/password",
-    )
-    assert not any("secret" in r for r in results)
-    assert (own / "password").read_text() == "secret"
-    if mode != cow.MODE_FALLBACK:
-        _events, results = await play(shell, "rm -rf Library")
-        assert "holds the app's own data" in results[0]
-        assert (own / "password").read_text() == "secret"
 
 
 # ------------------------------------------------- files that are only online

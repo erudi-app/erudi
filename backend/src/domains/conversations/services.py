@@ -3494,7 +3494,8 @@ class ConversationService:
             web_search_enabled=bool(conversation.web_search_enabled),
             effort_section=effort_plan.prompt_section,
             context_count=True,
-            # Counted as a turn carries it (the schema only).
+            # Counted as a turn carries it (the schema only): on the event
+            # loop, so without a look at the folder.
             shell=_shell_turn_for(conversation, resumed=True),
         )
         usage = await self.runner.acontext_usage(
@@ -3585,7 +3586,8 @@ def _shell_turn_for(conversation, *, resumed: bool = False):
 
     None while the chosen folder is not there: the shell is then not offered.
     A turn that resumes keeps it all the same, so that the command its card
-    waited on is answered (``session.MISSING_ERROR``) rather than unknown."""
+    waited on is answered (``session.MISSING_ERROR``) rather than unknown:
+    ``resumed`` asks the disk nothing."""
     from functools import partial
 
     from src.launcher.runtime_paths import home_dir
@@ -3604,7 +3606,7 @@ def _shell_turn_for(conversation, *, resumed: bool = False):
             ensure_workdir=lambda: folder,
             home=home_dir(),
             store=DbPermissionStore(),
-            chosen=ChosenSpace(volume, folders.erudi_parts(folder)),
+            chosen=ChosenSpace(volume),
         )
     return ShellTurn(
         conversation.id,
