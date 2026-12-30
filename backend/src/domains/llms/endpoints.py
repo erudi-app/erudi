@@ -130,7 +130,8 @@ from src.domains.llms.schemas import (
 )
 from src.domains.llms.conversation_defaults import read_conversation_defaults
 from src.domains.llms.deletion import delete_model, unload_if_resident
-from src.domains.llms.model_update import confirmed_target, finish_update, preview_update
+from src.domains.llms.model_update import confirmed_target, preview_update
+from src.domains.llms.update_runner import finish_update
 from src.domains.llms.updates import catalog_facts_for_link, update_states
 from src.domains.llms.download_errors import (
     HOSTILE_DOWNLOAD_CODES,

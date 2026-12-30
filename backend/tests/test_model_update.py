@@ -16,7 +16,7 @@ from src.core import config
 from src.database.seed import Job_Cleanup_Service
 from src.domains.conversations.turns import conversation_turns
 from src.domains.llms import endpoints as llm_endpoints
-from src.domains.llms import model_update
+from src.domains.llms import model_update, update_runner, update_steps
 from src.domains.llms import services as llm_services
 from src.domains.llms.repository import Download_Job_Repository, Llm_Repository
 from src.entities.Conversation import Conversation
@@ -91,7 +91,7 @@ class _World:
             bind=db.connection(), autoflush=False, join_transaction_mode="create_savepoint"
         )
         monkeypatch.setattr(llm_endpoints, "SessionLocal", self.sessions)
-        monkeypatch.setattr(model_update, "SessionLocal", self.sessions)
+        monkeypatch.setattr(update_runner, "SessionLocal", self.sessions)
         monkeypatch.setattr(llm_endpoints, "download_llm", self._download)
         monkeypatch.setattr(model_update, "_free_disk_bytes", lambda: 100 * GB)
         db.add(
@@ -506,7 +506,7 @@ def test_a_stop_before_the_move_is_finished_at_the_next_start(world, status):
     new_id = job.local_model_id
 
     Job_Cleanup_Service(world.db).cleanup_all_unfinished_jobs()
-    assert model_update.finish_updates_at_start(world.db) == 1
+    assert update_steps.finish_updates_at_start(world.db) == 1
 
     world.db.expire_all()
     assert (job.status, job.update_state) == ("completed", "done")
@@ -514,7 +514,7 @@ def test_a_stop_before_the_move_is_finished_at_the_next_start(world, status):
     assert assistant.link == world.db.get(Llm, new_id).link
     assert world.db.get(Llm, world.old_id) is None
     assert not world.old_dir.exists()
-    assert model_update.finish_updates_at_start(world.db) == 0
+    assert update_steps.finish_updates_at_start(world.db) == 0
 
 
 def test_a_stop_during_the_download_drops_the_update_at_the_next_start(world):
@@ -522,7 +522,7 @@ def test_a_stop_during_the_download_drops_the_update_at_the_next_start(world):
     job = world.job("running", "pending", weights=False)
 
     Job_Cleanup_Service(world.db).cleanup_all_unfinished_jobs()
-    assert model_update.finish_updates_at_start(world.db) == 0
+    assert update_steps.finish_updates_at_start(world.db) == 0
 
     assert world.old_is_untouched(conversation)
     assert (job.status, job.error_code) == ("failed", "interrupted")
@@ -534,7 +534,7 @@ def test_a_stop_before_the_deletion_is_finished_at_the_next_start(world):
     # Opened on the old model while it was still listed.
     late = world.conversation(world.old)
 
-    assert model_update.finish_updates_at_start(world.db) == 1
+    assert update_steps.finish_updates_at_start(world.db) == 1
 
     world.db.expire_all()
     assert late.llm_id == job.local_model_id
@@ -548,7 +548,7 @@ def test_the_old_model_is_kept_when_the_new_one_is_gone(world):
     world.db.delete(world.db.get(Llm, job.local_model_id))
     world.db.commit()
 
-    model_update.finish_updates_at_start(world.db)
+    update_steps.finish_updates_at_start(world.db)
 
     assert world.old_is_untouched(conversation)
     assert (job.update_state, job.update_error_code) == ("not_applied", "new_model_missing")
@@ -557,20 +557,20 @@ def test_the_old_model_is_kept_when_the_new_one_is_gone(world):
 def test_a_move_that_fails_changes_nothing_and_is_tried_again(world, monkeypatch, caplog):
     conversation = world.conversation(world.old)
     job = world.job("completed", "pending")
-    deleted = model_update._move_dependents
+    deleted = update_steps._move_dependents
 
     def half_way(db, old, new):
         deleted(db, old, new)
         raise RuntimeError("database gone")
 
-    monkeypatch.setattr(model_update, "_move_dependents", half_way)
-    assert model_update.finish_updates_at_start(world.db) == 0
+    monkeypatch.setattr(update_steps, "_move_dependents", half_way)
+    assert update_steps.finish_updates_at_start(world.db) == 0
 
     assert world.old_is_untouched(conversation)
     assert job.update_state == "pending"
     assert [r.levelno for r in caplog.records if "not finished" in r.message] == [logging.ERROR]
-    monkeypatch.setattr(model_update, "_move_dependents", deleted)
-    assert model_update.finish_updates_at_start(world.db) == 1
+    monkeypatch.setattr(update_steps, "_move_dependents", deleted)
+    assert update_steps.finish_updates_at_start(world.db) == 1
 
 
 # ============ An old model still in use ============
@@ -591,7 +591,7 @@ async def test_an_old_model_that_answers_is_waited_for(world):
     turn = conversation_turns.begin(conversation_id)
     await world.engine.lock.acquire()
 
-    finishing = asyncio.create_task(model_update.finish_update(job_id, None))
+    finishing = asyncio.create_task(update_runner.finish_update(job_id, None))
     await asyncio.sleep(0.1)
     world.db.expire_all()
     assert world.db.get(DownloadJobModel, job_id).update_state == "pending"
@@ -616,7 +616,7 @@ async def test_a_backend_that_stops_leaves_the_deletion_to_the_next_start(world,
     job_id = world.job("completed", "pending").id
     monkeypatch.setattr(conversation_turns, "is_stopping", lambda: True)
 
-    await model_update.finish_update(job_id, None)
+    await update_runner.finish_update(job_id, None)
 
     world.db.expire_all()
     assert world.db.get(DownloadJobModel, job_id).update_state == "moved"

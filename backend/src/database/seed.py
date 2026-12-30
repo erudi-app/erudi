@@ -90,7 +90,7 @@ from src.utils.hf_model_metadata import (
 from src.domains.hardware.repository import Hardware_Repository
 from src.domains.llms.repository import dir_size_bytes, remove_tree_reporting
 from src.domains.llms.services import has_downloadable_gguf
-from src.domains.llms.model_update import finish_updates_at_start
+from src.domains.llms.update_steps import finish_updates_at_start
 from src.domains.llms.updates import backfill_local_catalog_facts
 from src.domains.hardware.services import Hardware_Service
 from src.engines.model_resolver import resolve_quant, base_key, is_gated
