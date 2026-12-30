@@ -294,6 +294,7 @@ async def test_a_folder_emptied_then_removed_counts_what_is_lost_alone(
     events, _ = await play(Chosen(folder, home), command)
     assert events[-1]["calls"][0]["explanation"]["sentences"] == [
         {"key": "deleted_folder", "params": {"name": "sub", "count": 1}},
+        {"key": "users_files", "params": {"names": "sub/notes.txt"}},
         {"key": "moved_many", "params": {"count": 3}},
     ]
 

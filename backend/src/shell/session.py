@@ -92,6 +92,7 @@ from src.shell.effects import (
     ShellEffects,
     destroyed_subtree,
     folder_file_counts,
+    lost_files,
     moved_folders,
 )
 from src.shell.fallback import RESERVED, classify
@@ -251,14 +252,16 @@ class Measured:
     # What the output alone would hide from the model.
     notes: list = field(default_factory=list)
 
-    def output(self) -> str:
-        """What the model reads: the output, capped, the notes, then the exit code."""
+    def output(self, *said: str) -> str:
+        """What the model reads: the output, capped, the notes, what is
+        ``said`` of its effects, then the exit code."""
         parts = []
         if self.stdout:
             parts.append(cap_output(self.stdout))
         if self.stderr:
             parts.append("[stderr]\n" + cap_output(self.stderr))
         parts.extend(self.notes)
+        parts.extend(said)
         parts.append(f"[exit code {self.exit_code}]")
         return "\n".join(parts)
 
@@ -668,10 +671,12 @@ class ShellSession:
         held = cow.held_paths(self.workdir, plan, measured.R0)
         if held:
             measured.error = held_error(held)
+        subtree = destroyed_subtree(plan.effects, measured.R0, plan.lost)
         measured.effects = ShellEffects(
             measured=plan.effects,
             folder_files=folder_file_counts(plan.effects, measured.R0, plan.lost),
-            subtree=destroyed_subtree(plan.effects, measured.R0, plan.lost),
+            subtree=subtree,
+            folder_lost=lost_files(subtree, measured.R0),
             moved_folders=moved_folders(plan.effects, measured.R0),
         )
 

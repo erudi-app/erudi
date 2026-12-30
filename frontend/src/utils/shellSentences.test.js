@@ -22,6 +22,7 @@ const PARAMS = {
   by: "brouillon.txt",
   to: "archives/rapport.pdf",
   files: 57,
+  names: "archives/thèse.docx, archives/v2/notes.txt",
 };
 
 const card = (key, params) => ({
@@ -73,6 +74,9 @@ describe("a shell command's card sentences", () => {
               ].includes(key)
             ) {
               expect(sentence).toContain(PARAMS.name);
+            }
+            if (key.startsWith("users_files")) {
+              expect(sentence).toContain(PARAMS.names);
             }
             if (count !== undefined) {
               expect(sentence).toContain(String(count));

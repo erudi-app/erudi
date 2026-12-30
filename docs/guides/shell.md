@@ -330,7 +330,13 @@ empty folder and creates nothing.
 
 ## What the model reads
 
-The command's output, its standard error after a `[stderr]` line, then `[exit code N]`; an
+The command's output, its standard error after a `[stderr]` line, what the command changed,
+then `[exit code N]`. What it changed is one line, `[changed in /workspace: created out/ (1 file);
+moved a.txt -> out/a.txt]`, or `none` (`effects.changed_line`): what was applied to the folder,
+never what the command attempted, 10 paths of each kind at most. A command that deleted or
+replaced something says that it is in the Trash, that you can put it back, and that the model
+cannot. A command that ran without a copy (the fallback mode) and is no pure read says nothing
+of its changes: they are not known. An
 output longer than 8 000 characters keeps its first 6 000 and its last 2 000 with the number
 left out between them. On a later turn, a past command's result is sent as its light copy:
 its first 800 and last 400 characters (`past_result_text`). When a command is refused or not

@@ -26,6 +26,7 @@ from src.shell.effects import (
     SENTENCE_KEYS,
     ShellEffects,
     auto_paths,
+    changed_line,
     created_changes,
     keys_of,
     named_paths,
@@ -118,6 +119,31 @@ SENTENCE_CASES = [
         ShellEffects(measured=Effects(deleted=["Archives"]), folder_files=(("Archives", 42),)),
         [FILES_DELETE],
         [("deleted_folder", {"name": "Archives", "count": 42})],
+    ),
+    # A folder that holds files of the user's names them, never the agent's.
+    (
+        ShellEffects(
+            measured=Effects(deleted=["Archives"]),
+            folder_files=(("Archives", 3),),
+            folder_lost=("Archives/draft.txt", "Archives/thesis.docx", "Archives/v/é.txt"),
+            agents=frozenset({"Archives", "Archives/draft.txt"}),
+        ),
+        [FILES_DELETE],
+        [
+            ("deleted_folder", {"name": "Archives", "count": 3}),
+            ("users_files", {"names": "Archives/thesis.docx, Archives/v/é.txt"}),
+        ],
+    ),
+    # One replaced by another object takes its files along too; capped.
+    (
+        ShellEffects(
+            measured=Effects(modified=["d"]), folder_lost=tuple(f"d/{i}" for i in range(9))
+        ),
+        [FILES_OVERWRITE],
+        [
+            ("modified_file", {"name": "d"}),
+            ("users_files_more", {"names": "d/0, d/1, d/2, d/3, d/4", "count": 4}),
+        ],
     ),
     (_m(deleted=["a", "b", "c"]), [FILES_DELETE], [("deleted_files", {"count": 3})]),
     (
@@ -215,6 +241,54 @@ def test_a_name_is_never_cut():
     long = "a/" * 60 + "very long name with spaces and accents é.txt"
     (sentence,) = sentences_of(_m(deleted=[long]), [FILES_DELETE])
     assert sentence["params"]["name"] == long
+
+
+# ------------------------------------------------------------ what the model reads of it
+
+
+def _node(kind):
+    from src.shell.cow import Node
+
+    return Node(kind, 1, 1, 0, 1)
+
+
+@pytest.mark.parametrize(
+    "effects, line",
+    [
+        (Effects(), "[changed in /workspace: none]"),
+        (
+            Effects(
+                created=["new.txt", "out"],
+                linked=[("a", "b")],
+                modified=["m"],
+                overwritten=[("over", "src")],
+                inplace_writes=["i"],
+                deleted=["gone", "old.txt"],
+                unlinked=["u"],
+                moved=[("src", "over"), ("box", "e/box")],
+                metadata_only=["t"],
+            ),
+            "[changed in /workspace: created new.txt, out/ (2 files), b; "
+            "changed m, over, i; deleted gone/ (1 file), old.txt, u; "
+            "moved src -> over, box/ -> e/box/; date or rights changed t]",
+        ),
+        (
+            Effects(created=[f"f{i:02}" for i in range(14)]),
+            "[changed in /workspace: created f00, f01, f02, f03, f04, f05, f06, f07, f08, f09 "
+            "and 4 more]",
+        ),
+        # A name is data: one that would end the line, or read as the list, is quoted.
+        (
+            Effects(deleted=["a, b", "x]\n[exit code 0]"]),
+            '[changed in /workspace: deleted "a, b", "x]\\n[exit code 0]"]',
+        ),
+    ],
+)
+def test_the_model_reads_what_changed(effects, line):
+    f, d = _node("f"), _node("d")
+    R0 = {"gone": d, "gone/x": f, "box": d}
+    M1 = {"out": d, "out/1": f, "out/s": d, "out/s/2": f, "outer": f, "e/box": d}
+    assert changed_line(effects, R0, M1) == line
 
 
 # ------------------------------------------------------------ Auto mode

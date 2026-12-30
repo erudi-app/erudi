@@ -72,7 +72,7 @@ async def test_an_identical_rewrite_asks_nothing_and_leaves_the_file(
         # In a folder made again, the user's own folder is what goes.
         (
             "rm -r sub && mkdir sub && printf 'notes\\n' > sub/notes.txt",
-            ["modified_file"],
+            ["modified_file", "users_files"],
         ),
         # Another change in the same command still asks, for itself alone.
         ("sed -i 's/x/x/' report.txt && rm sub/notes.txt", ["deleted_file"]),

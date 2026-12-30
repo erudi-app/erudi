@@ -40,7 +40,8 @@ agent created the item in this conversation (and, for a folder, everything in it
 identity Auto mode uses, below: the agent's own files move under `files.create`, without a
 card. A command that moves many items shows one card with their count; a folder counts as one
 item, said with the number of files it takes along. Approved, a move is applied only as the
-card said it: each item to the same place. What is deleted or replaced goes to the Trash, except a file
+card said it: each item to the same place; and a folder is deleted only with the files its card
+counted: one put there since is never taken along. What is deleted or replaced goes to the Trash, except a file
 a command rewrote while keeping it on a hard-link copy (Windows, Linux: the card says its
 earlier content cannot be recovered) and every write in the fallback mode, which acts on the folder
 itself ([The agent's shell](shell.md)).
@@ -122,7 +123,9 @@ under a key that asked, most destructive first (`sentences`, built by
 that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
 "Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",
 "Modifies 12 files in this conversation's folder; their previous versions will go to the
-Trash."). In a folder you chose, a sentence that
+Trash."). A folder deleted or replaced also names your files in it, five at most and then how many
+more ("Your files in it: archive/report.txt."), never those the agent created in this
+conversation. In a folder you chose, a sentence that
 counts files names it ("in the folder Rapport-Q4"). The templates live under `permissions:explain.shell`, one per key in
 `backend/tests/fixtures/shell_sentences.json`, which both sides are held to; the interface
 renders the whole matrix in each language in its tests. **In this conversation** and
