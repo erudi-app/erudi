@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import contextlib
 import os
-import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -52,7 +52,7 @@ from src.core.exceptions import (
 )
 from src.core.hf_http import is_offline_error
 from src.core.logging import logger
-from src.domains.llms.repository import remove_tree_reporting
+from src.utils.delete_tree import delete_tree
 
 EMBEDDING_MODEL_ID = "intfloat/multilingual-e5-small"
 # The files of the multilingual-e5-small snapshot the embedding child reads:
@@ -123,34 +123,40 @@ def snapshot_size_bytes() -> int:
     """What the snapshot takes on disk, partial downloads included.
 
     Regular files only: the hub links ``snapshots/<rev>/<file>`` into
-    ``blobs/`` (symlinks), so following links would count twice.
+    ``blobs/`` (symlinks), so following links would count twice. A file that
+    a download renames or a deletion removes during the walk is not counted.
     """
     repo = Path(config.CACHE_DIR) / _folder_name()
     if repo.is_symlink():
         return 0
-    return sum(
-        f.stat(follow_symlinks=False).st_size
-        for f in repo.rglob("*")
-        if not f.is_symlink() and f.is_file()
-    )
+    total = 0
+    for root, _dirs, files in os.walk(repo):
+        for name in files:
+            try:
+                info = os.lstat(os.path.join(root, name))
+            except OSError:
+                continue  # vanished mid-walk, or unreadable
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    return total
 
 
 def delete_snapshot() -> bool:
     """Delete the e5 snapshot from ``CACHE_DIR``: its hub repo folder and its
     download locks, nothing else. Returns True when nothing of it is left.
 
-    ``snapshots/`` goes first: a deletion that stops half-way leaves a model
-    the presence check reads as missing. A link is removed, never followed.
+    ``snapshots/``, which the presence check reads, goes first: once it is
+    gone, whatever else is left reads as missing. A link is removed, never
+    followed.
     """
     repo = Path(config.CACHE_DIR) / _folder_name()
-    if repo.is_symlink():
-        repo.unlink()
-    else:
-        remove_tree_reporting(repo / "snapshots")
-        remove_tree_reporting(repo)
+    if not repo.is_symlink():
+        # Never through a linked repo folder: that would reach the target.
+        delete_tree(repo / "snapshots", ignore_errors=True)
+    delete_tree(repo, ignore_errors=True)
     if os.path.lexists(repo):
         return False
-    shutil.rmtree(Path(config.CACHE_DIR) / ".locks" / _folder_name(), ignore_errors=True)
+    delete_tree(Path(config.CACHE_DIR) / ".locks" / _folder_name(), ignore_errors=True)
     return True
 
 

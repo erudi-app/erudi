@@ -323,11 +323,10 @@ state below applies. A snapshot left in `models_cache` there by an earlier versi
 is one WARNING and the next start retries). macOS never deletes it: its child serves it.
 
 A Knowledge Base whose embedding artifact has left the disk (a deletion from the Settings or a
-cleared `models_cache` on macOS, a
-dev tree without the GGUF elsewhere) is a **state**, not a turn error: a conversation or Arena
-panel whose assistant carries a Knowledge Base shows a banner naming it
-(`KbEmbeddingBanner`); a turn asked meanwhile degrades to answering without the documents, as any
-Knowledge Base search failure does.
+cleared `models_cache` on macOS, a dev tree without the GGUF elsewhere) is a **state**, not a turn
+error: a conversation or Arena panel whose assistant carries a Knowledge Base shows a banner naming
+it (`KbEmbeddingBanner`); a turn asked meanwhile degrades to answering without the documents, as
+any Knowledge Base search failure does.
 
 ### Deleting the model
 
@@ -349,8 +348,9 @@ curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182
 running), `EMBEDDING_MODEL_DOWNLOADING` or `EMBEDDING_MODEL_BUNDLED`. Otherwise it waits for the
 embedding request and the child start in progress, stops the child, and deletes the model's folder
 in `models_cache` and its download locks, nothing else; a link is removed, its target is not. The
-`snapshots/` folder, which the presence check reads, goes first: when some file cannot be deleted,
-the answer is 500 `EMBEDDING_MODEL_DELETE_FAILED` and what is left reads as missing.
+`snapshots/` folder, which the presence check reads, goes first. When some file cannot be deleted,
+the answer is 500 `EMBEDDING_MODEL_DELETE_FAILED`; once `snapshots/` is gone, what is left reads as
+missing, and until then the model still reads as present.
 
 ## API
 

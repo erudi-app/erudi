@@ -7,6 +7,7 @@ model is downloading and where the model ships with the app.
 """
 
 import logging
+import os
 import shutil
 import threading
 from pathlib import Path
@@ -193,6 +194,7 @@ class TestDelete:
         assert client.delete(URL).status_code == 200
 
         assert not (cache / REPO).is_symlink()
+        assert (repo / "snapshots" / REV / "config.json").exists()
         assert len(list((repo / "blobs").iterdir())) == len(embedding_model.REQUIRED_FILES)
 
     def test_a_linked_blob_keeps_its_target(self, client, cache, adapter, tmp_path):
@@ -292,3 +294,113 @@ def test_a_job_checks_the_model_under_its_lease(test_db_session, monkeypatch):
         services.KB_Service().process_and_index_documents(test_db_session, job.id, [])
 
     assert leases == [1]
+
+
+def _takeable_elsewhere() -> list:
+    """The locks a thread other than the caller's can take right now."""
+    taken = []
+
+    def probe():
+        if embedder_child._request_lock.try_acquire():
+            embedder_child._request_lock.release()
+            taken.append("request")
+        for name, lock in (
+            ("spawn", embedder_child._spawn_lock),
+            ("state", embedder_child._state_lock),
+            ("download", embedding_model._lock),
+        ):
+            if lock.acquire(blocking=False):
+                lock.release()
+                taken.append(name)
+
+    thread = threading.Thread(target=probe)
+    thread.start()
+    thread.join(timeout=5)
+    return taken
+
+
+class TestLocksAroundTheDeletion:
+    def test_every_lock_is_held_while_the_files_go(self, client, cache, adapter, monkeypatch):
+        put_snapshot(cache)
+        real = embedding_model.delete_snapshot
+        free = []
+        monkeypatch.setattr(
+            embedding_model,
+            "delete_snapshot",
+            lambda: free.append(_takeable_elsewhere()) or real(),
+        )
+
+        assert client.delete(URL).status_code == 200
+
+        assert free == [[]]
+        assert sorted(_takeable_elsewhere()) == ["download", "request", "spawn", "state"]
+
+    def test_waits_for_the_child_start_in_progress(self, client, cache, adapter):
+        repo = put_snapshot(cache)
+        embedder_child._spawn_lock.acquire()
+        responses = []
+        thread = threading.Thread(target=lambda: responses.append(client.delete(URL)))
+        try:
+            thread.start()
+            thread.join(timeout=0.5)
+            assert thread.is_alive() and repo.exists()
+        finally:
+            embedder_child._spawn_lock.release()
+        thread.join(timeout=10)
+
+        assert responses[0].status_code == 200
+        assert not repo.exists()
+
+    def test_clears_the_error_of_a_past_download(self, client, cache, adapter):
+        put_snapshot(cache)
+        embedding_model._reset_state_for_tests(error="no internet connection")
+
+        assert client.delete(URL).status_code == 200
+
+        status = client.get("/erudi/knowledge_base/embedding-model/status").json()
+        assert status["error"] is None
+
+
+def test_a_file_that_vanishes_during_the_size_walk_is_not_counted(
+    client, cache, adapter, monkeypatch
+):
+    """A download renames files and a deletion removes them while the card
+    reads the size."""
+    put_snapshot(cache)
+
+    def vanishing(real, *, never_follows):
+        def stat(path, *args, **kwargs):
+            unfollowed = never_follows or kwargs.get("follow_symlinks") is False
+            if unfollowed and str(path).endswith("blob0"):
+                raise FileNotFoundError(2, "gone", str(path))
+            return real(path, *args, **kwargs)
+
+        return stat
+
+    monkeypatch.setattr(os, "stat", vanishing(os.stat, never_follows=False))
+    monkeypatch.setattr(os, "lstat", vanishing(os.lstat, never_follows=True))
+
+    response = client.get(URL)
+
+    assert response.status_code == 200
+    assert response.json()["size_bytes"] == 1000 * (len(embedding_model.REQUIRED_FILES) - 1) + len(
+        REV
+    )
+
+
+def test_no_database_connection_is_held_while_the_deletion_waits(test_db_engine, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    from src.domains.knowledge_base import services
+
+    session = sessionmaker(bind=test_db_engine)()
+    held = []
+    monkeypatch.setattr(
+        services, "delete_embedding_artifact", lambda: held.append(session.in_transaction())
+    )
+    try:
+        services.KB_Service().delete_embedding_model(session)
+    finally:
+        session.close()
+
+    assert held == [False]

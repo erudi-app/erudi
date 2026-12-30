@@ -423,6 +423,8 @@ class KB_Service:
         """
         if embedder_child.artifact_downloadable() and self.repo.has_unfinished_kb_job(db):
             raise EmbeddingModelConflictException("EMBEDDING_MODEL_INDEXING")
+        # The deletion may wait for a child start: hand the connection back.
+        db.commit()
         delete_embedding_artifact()
         return self.embedding_model_details(db)
 
