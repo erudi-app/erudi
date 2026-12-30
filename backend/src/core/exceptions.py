@@ -770,6 +770,19 @@ class ConversationNotFoundException(AppBaseException):
         )
 
 
+class MemoryNotFoundException(AppBaseException):
+    """No memory of that id in the folder (``/erudi/memory``): it was
+    forgotten, renamed or deleted, or never existed."""
+
+    def __init__(self, memory_id: str, trace: Optional[str] = None):
+        super().__init__(
+            message=f"Memory {memory_id} not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="MEMORY_NOT_FOUND",
+            trace=trace,
+        )
+
+
 class QueueItemNotFoundException(AppBaseException):
     """Exception raised when a queued message cannot be found by its
     ``queue_id`` (``PATCH /conversations/queue/{queue_id}``): it was sent,

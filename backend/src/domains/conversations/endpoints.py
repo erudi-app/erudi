@@ -661,6 +661,7 @@ async def create_conversation(
             compaction_threshold=payload.compaction_threshold,
             ephemeral=payload.ephemeral,
             permission_mode=payload.permission_mode,
+            global_memory_enabled=payload.global_memory_enabled,
             folder_path=payload.folder_path,
         )
         db.commit()
@@ -788,6 +789,7 @@ async def update_conversation(
             web_search_enabled=payload.web_search_enabled,
             reasoning_effort=payload.reasoning_effort,
             compaction_threshold=payload.compaction_threshold,
+            global_memory_enabled=payload.global_memory_enabled,
         )
         db.commit()
     except Exception:

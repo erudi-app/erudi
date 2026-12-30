@@ -342,6 +342,7 @@ class ConversationRepository:
         web_search_enabled: Optional[bool] = None,
         reasoning_effort: Optional[str] = None,
         compaction_threshold: Optional[int] = None,
+        global_memory_enabled: Optional[bool] = None,
     ) -> Conversation:
         """
         Update an existing conversation.
@@ -358,6 +359,7 @@ class ConversationRepository:
             reasoning_effort: New per-conversation reasoning effort (1.1.2)
             compaction_threshold: New per-conversation compaction threshold
                 in percent (#607)
+            global_memory_enabled: New use of the global memory here (#578)
 
         Returns:
             Updated Conversation object
@@ -411,6 +413,13 @@ class ConversationRepository:
                 and compaction_threshold != conversation.compaction_threshold
             ):
                 conversation.compaction_threshold = compaction_threshold
+                updated = True
+
+            if (
+                global_memory_enabled is not None
+                and global_memory_enabled != conversation.global_memory_enabled
+            ):
+                conversation.global_memory_enabled = global_memory_enabled
                 updated = True
 
             if updated:

@@ -125,6 +125,8 @@ class Conversation(Base):
             which the conversation compacts (50-90 step 5, validated).
         ephemeral: Deleted when the user leaves it (#428); never listed.
         permission_mode: The agent's permission mode here, or None (global).
+        global_memory_enabled: Whether the agent reads and writes the global
+            memory here (#578); its notes do not depend on it.
         workdir_id: The name of the conversation's work folder in the
             agent's home (``conversations/<workdir_id>``), a UUID set at
             creation; the folder itself is created at the first file the
@@ -186,6 +188,11 @@ class Conversation(Base):
     # one of PERMISSION_MODES, or None: the global mode (user settings)
     # applies. Set from the conversation's settings or ``/permissions``.
     permission_mode = Column(String(12), nullable=True)
+    # Whether the agent reads and writes the global memory in this conversation
+    # (#578, ``src.memory.access``); off, it keeps the conversation's notes.
+    global_memory_enabled = Column(
+        Boolean, default=True, server_default=expression.true(), nullable=False
+    )
     # The conversation's work folder in the agent's home (the shell's
     # /workspace), named by this UUID rather than by the conversation's id:
     # ids are reused after a fresh database, a folder never is.

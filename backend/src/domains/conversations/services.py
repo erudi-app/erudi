@@ -68,9 +68,13 @@ from src.domains.conversations.approvals import (
     APPROVAL_REQUEST_EVENT,
 )
 from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
-from src.agents.permissions import kb_retrieval_refused
+from src.agents.permissions import RULE_REFUSE, effective_rule, kb_retrieval_refused
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.store import DbPermissionStore
+from src.domains.user_settings.repository import User_Settings_Repository
+from src.memory.access import NOTES_FOLDER, memory_access
+from src.memory.index import memory_section
+from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
 from src.domains.conversations.mid_turn import ConversationMidTurn
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
@@ -547,6 +551,7 @@ class ConversationService:
         compaction_threshold: Optional[int] = None,
         ephemeral: bool = False,
         permission_mode: Optional[str] = None,
+        global_memory_enabled: bool = True,
         folder_path: Optional[str] = None,
     ) -> Conversation:
         """Create a new conversation with the given LLM and generation params.
@@ -562,6 +567,7 @@ class ConversationService:
         ``ephemeral`` (#428) is set here and never changed.
         ``permission_mode`` is the mode the draft's settings window set
         (#902); None: the conversation follows the global mode.
+        ``global_memory_enabled`` is its switch of the same window (#578).
         ``folder_path`` is the folder it works in (#541), resolved and
         checked here whatever the interface did, and never changed.
 
@@ -598,6 +604,7 @@ class ConversationService:
         )
         if permission_mode is not None:
             conversation.permission_mode = permission_mode
+        conversation.global_memory_enabled = global_memory_enabled
         return conversation
 
     @staticmethod
@@ -628,6 +635,7 @@ class ConversationService:
         web_search_enabled: Optional[bool] = None,
         reasoning_effort: Optional[str] = None,
         compaction_threshold: Optional[int] = None,
+        global_memory_enabled: Optional[bool] = None,
     ) -> Conversation:
         """Partial update of conversation metadata (only non-None fields).
 
@@ -687,6 +695,7 @@ class ConversationService:
             "web_search_enabled": web_search_enabled,
             "reasoning_effort": reasoning_effort,
             "compaction_threshold": compaction_threshold,
+            "global_memory_enabled": global_memory_enabled,
         }
         updated = self.conversation_repo.update_conversation(
             conversation_id=conversation_id, **written
@@ -2587,7 +2596,7 @@ class ConversationService:
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
             shell_turn = await run_in_threadpool(
-                _shell_turn_for, conversation, resumed=resume is not None
+                self._shell_turn_of, conversation, resumed=resume is not None
             )
             plan = await run_in_threadpool(
                 plan_turn,
@@ -2606,6 +2615,7 @@ class ConversationService:
                 effort_section=effort_plan.prompt_section,
                 # #541: the shell on the conversation's work folder.
                 shell=shell_turn,
+                memory_section=self._memory_section_of(conversation_id, shell_turn),
             )
             if resume is not None and not plan.tools:
                 # The conversation no longer offers a tool (its web search was
@@ -3510,6 +3520,9 @@ class ConversationService:
         effort_plan = await run_in_threadpool(
             plan_reasoning_effort, llm, conversation.reasoning_effort
         )
+        # Counted as a turn carries it: the tool's schema and the memory's
+        # section. ``resumed``: without a look at the folder the user chose.
+        shell = await run_in_threadpool(self._shell_turn_of, conversation, resumed=True)
         plan = await run_in_threadpool(
             plan_turn,
             llm,
@@ -3521,9 +3534,8 @@ class ConversationService:
             web_search_enabled=bool(conversation.web_search_enabled),
             effort_section=effort_plan.prompt_section,
             context_count=True,
-            # Counted as a turn carries it (the schema only): on the event
-            # loop, so without a look at the folder.
-            shell=_shell_turn_for(conversation, resumed=True),
+            shell=shell,
+            memory_section=self._memory_section_of(conversation_id, shell),
         )
         usage = await self.runner.acontext_usage(
             llm=llm,
@@ -3533,6 +3545,36 @@ class ConversationService:
             compaction_threshold=conversation.compaction_threshold,
         )
         return {**usage, "kb_excerpts_excluded": plan.systematic_kb}
+
+    def _shell_turn_of(self, conversation, *, resumed: bool = False):
+        """The conversation's shell with the memory it may use."""
+        settings = User_Settings_Repository(self.db).get()
+        return _shell_turn_for(
+            conversation,
+            resumed=resumed,
+            memory_enabled=settings is None or bool(settings.agent_memory_enabled),
+        )
+
+    def _memory_section_of(self, conversation_id: int, shell):
+        """What builds the memory's section of the system prompt for a size
+        of model (``plan_turn``, in its thread); None without a memory."""
+        if shell is None or shell.memory is None:
+            return None
+
+        def build(size_category: str) -> str:
+            permissions = PermissionRepository(self.db)
+            rules = (
+                permissions.conversation_rules(conversation_id),
+                permissions.global_rules(),
+            )
+            return memory_section(
+                shell.memory.access,
+                size_category,
+                may_remember=effective_rule(MEMORY_GLOBAL, *rules) != RULE_REFUSE,
+                may_note=effective_rule(MEMORY_CONVERSATION, *rules) != RULE_REFUSE,
+            )
+
+        return build
 
     def _load_conversation_and_llm_read_only(self, conversation_id: int):
         """The conversation and its model, read only: never re-assigned, never
@@ -3606,7 +3648,7 @@ class _ConversationCompactionStore:
             raise CompactionSeparatorException() from exc
 
 
-def _shell_turn_for(conversation, *, resumed: bool = False):
+def _shell_turn_for(conversation, *, resumed: bool = False, memory_enabled: bool = True):
     """The shell of a conversation's turn, and the permissions it reads: on
     the folder the user chose, or on its own work folder in the agent's home
     (created at the first write).
@@ -3614,13 +3656,19 @@ def _shell_turn_for(conversation, *, resumed: bool = False):
     None while the chosen folder is not there: the shell is then not offered.
     A turn that resumes keeps it all the same, so that the command its card
     waited on is answered (``session.MISSING_ERROR``) rather than unknown:
-    ``resumed`` asks the disk nothing."""
+    ``resumed`` asks the disk nothing.
+
+    It carries the memory the conversation may use (``memory_access``;
+    ``memory_enabled`` is the general switch), and never shows the notes in
+    its own work folder, whether or not it may use them."""
     from functools import partial
 
     from src.launcher.runtime_paths import home_dir
     from src.shell.session import ChosenSpace
     from src.shell.tool import ShellTurn
 
+    access = memory_access(conversation, enabled=memory_enabled)
+    memory = Shelf(access, home_dir()) if access is not None else None
     if conversation.folder_path is not None:
         folder, volume = Path(conversation.folder_path), conversation.folder_volume
         if not resumed and not folders.reachable(folder, volume):
@@ -3634,6 +3682,7 @@ def _shell_turn_for(conversation, *, resumed: bool = False):
             home=home_dir(),
             store=DbPermissionStore(),
             chosen=ChosenSpace(volume),
+            memory=memory,
         )
     return ShellTurn(
         conversation.id,
@@ -3643,4 +3692,6 @@ def _shell_turn_for(conversation, *, resumed: bool = False):
         ),
         home=home_dir(),
         store=DbPermissionStore(),
+        memory=memory,
+        hidden=frozenset() if conversation.ephemeral else frozenset({NOTES_FOLDER}),
     )

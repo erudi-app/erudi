@@ -65,6 +65,13 @@
       "status": "planned",
       "activated_by": ["PR-8", "PR-11"],
       "scenarios": []
+    },
+    "agent_memory": {
+      "description": "The agent keeps memories as files the user can read, correct and delete: what it remembers for every conversation, which asks with a card by default, and each conversation's own notes. The model reads their titles with every question and a detail when it needs it; an ephemeral conversation and the Arena have none.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-15"],
+      "scenarios": ["CH-K1", "CH-K2", "CH-K3", "CH-K4", "CH-K5", "CH-K6"]
     }
   }
 }

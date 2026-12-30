@@ -267,9 +267,10 @@ def _compose_prompt(
     custom_prompt: Optional[str],
     starred_messages: Optional[List[str]],
     effort_section: Optional[str] = None,
+    memory_section: Optional[str] = None,
 ) -> str:
     """Assemble a tool-carrying prompt: tier persona -> tool sections ->
-    reasoning effort -> custom -> starred.
+    reasoning effort -> custom -> starred -> memory.
 
     The persona base is byte-identical to the plain path for the same model
     (``build_system_prompt`` without starred messages — those land in their
@@ -281,6 +282,9 @@ def _compose_prompt(
     the user's own instructions, which must stay the last word. ``None`` — the
     case for every level a native lever handles, and for ``medium`` on a model
     that reasons naturally — leaves the prompt byte-identical.
+
+    ``memory_section`` (#578) is last: it is the part most likely to change
+    during a conversation, and the engines reuse what stands before it.
     """
     sections = [
         build_system_prompt(model_name=llm.name, size_category=size_category),
@@ -293,6 +297,8 @@ def _compose_prompt(
     if starred_messages:
         starred = "\n".join(f"- {message}" for message in starred_messages)
         sections.append(f"Important points from the conversation so far:\n{starred}")
+    if memory_section:
+        sections.append(memory_section)
     return "\n\n".join(sections)
 
 
@@ -303,6 +309,7 @@ def build_agent_system_prompt(
     custom_prompt: Optional[str] = None,
     web_search: bool = False,
     effort_section: Optional[str] = None,
+    memory_section: Optional[str] = None,
 ) -> str:
     """Build the size-adaptive system prompt for ``llm`` as a real ``SystemMessage``.
 
@@ -326,6 +333,7 @@ def build_agent_system_prompt(
             custom_prompt=custom_prompt,
             starred_messages=starred_messages,
             effort_section=effort_section,
+            memory_section=memory_section,
         )
 
     sys_prompt = build_system_prompt(
@@ -339,6 +347,9 @@ def build_agent_system_prompt(
 
     if custom_prompt and custom_prompt.strip():
         sys_prompt += f"\nAdditional instructions: {custom_prompt.strip()}"
+
+    if memory_section:
+        sys_prompt += f"\n\n{memory_section}"
 
     return sys_prompt
 
@@ -375,6 +386,7 @@ def build_kb_agentic_system_prompt(
     starred_messages: Optional[List[str]] = None,
     web_search: bool = False,
     effort_section: Optional[str] = None,
+    memory_section: Optional[str] = None,
 ) -> str:
     """SYSTEM prompt for a TOOL-CALLING KB assistant (issues #84 / #129).
 
@@ -407,6 +419,7 @@ def build_kb_agentic_system_prompt(
         custom_prompt=custom_prompt,
         starred_messages=starred_messages,
         effort_section=effort_section,
+        memory_section=memory_section,
     )
 
 

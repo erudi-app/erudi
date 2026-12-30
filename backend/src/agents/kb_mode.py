@@ -81,6 +81,7 @@ def plan_turn(
     effort_section: Optional[str] = None,
     context_count: bool = False,
     shell: Optional[Any] = None,
+    memory_section: Optional[Callable[[str], str]] = None,
 ) -> TurnPlan:
     """Decide the turn's mode and build the runner bundle.
 
@@ -119,6 +120,10 @@ def plan_turn(
     description is all it adds: the prompt is the same as without it. The
     context count (``context_count``) takes a truthy ``shell`` to count the
     tool's schema.
+
+    ``memory_section`` builds the memory's section of the system prompt for a
+    size of model (#578, ``src.memory.index``). It goes with the shell, whose
+    commands read and write the memories: a turn without it has none.
     """
     # Deferred (#160): importing the tools module pulls the LangChain ``@tool``
     # machinery, needed on turns only — never at boot. Deterministic tools are
@@ -155,6 +160,11 @@ def plan_turn(
 
         shell_tools = [bash_tool(shell)]
     shell_context = shell if not context_count else None
+    memory = (
+        memory_section(get_prompting_strategy(_param_size(llm))["system_prompt_size_category"])
+        if shell_tools and memory_section is not None
+        else None
+    )
 
     def _log_web(mode_allows_tools: bool) -> None:
         if not web_search_enabled or context_count:
@@ -195,6 +205,7 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
+                memory_section=memory,
             ),
             tools=[
                 *base_tools,
@@ -289,6 +300,7 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
+                memory_section=memory,
             ),
             tools=[*([web_search] if web else []), *shell_tools],
             kb_context_block=None,
