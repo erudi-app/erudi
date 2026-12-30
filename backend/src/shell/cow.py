@@ -318,35 +318,57 @@ class Node:
 # next folder made, which then reads as the first one renamed. An extended
 # attribute tells them apart: every folder of a new mirror carries it, through
 # renames, and one the command makes does not. Linux only: APFS never uses an
-# inode again, and NTFS counts the uses in the number itself. (A symlink needs
-# no mark: ``diff`` compares its target, all a symlink holds. A file of the
-# mirror is the real one, whose inode the folder holds.)
+# inode again, and NTFS counts the uses in the number itself. A volume that
+# keeps no such attribute gets the fallback mode (``probe_mode``). (A symlink
+# needs no mark: ``diff`` compares its target, all a symlink holds. A file of
+# the mirror is the real one, whose inode the folder holds.)
+INODES_COME_BACK = sys.platform.startswith("linux")
 _FOLDER_MARK = "user.erudi.mirror"
 
 
 def _mark_folder(path: str) -> bool:
-    """Mark a folder of a new mirror; False where the volume keeps no such
-    attribute (the inode alone tells then: at worst the deletion of a folder
-    that held no file reads as a rename)."""
-    if not hasattr(os, "setxattr"):
+    """Mark a folder of a new mirror, where inodes come back."""
+    if not INODES_COME_BACK:
         return False
     try:
         os.setxattr(path, _FOLDER_MARK, b"1", follow_symlinks=False)
-    except OSError:
-        return False
+    except (AttributeError, OSError) as exc:
+        raise MirrorUnsupported(f"no mark on a folder: {exc}") from exc
     return True
 
 
 def _is_marked(path: str) -> bool:
-    """Whether a mirror folder still carries the mark. One that cannot be
-    read counts as marked: the inode decides, as without marks."""
-    if not hasattr(os, "getxattr"):
+    """Whether a mirror folder carries the mark. An attribute that cannot be
+    read raises: nothing is decided on a guess."""
+    if not INODES_COME_BACK:
         return False
     try:
-        os.getxattr(path, _FOLDER_MARK, follow_symlinks=False)
+        return os.getxattr(path, _FOLDER_MARK, follow_symlinks=False) == b"1"
     except OSError as exc:
-        return exc.errno != errno.ENODATA
-    return True
+        if exc.errno == errno.ENODATA:
+            return False
+        raise
+
+
+def _marks_hold(parent: Path) -> bool:
+    """Whether a folder made in ``parent`` keeps the mark, through a rename,
+    and a new one has none (always true where no mark is needed)."""
+    if not INODES_COME_BACK:
+        return True
+    made = parent / f"probe-{uuid.uuid4().hex[:8]}"
+    moved = Path(f"{made}.moved")
+    made.mkdir()
+    try:
+        fresh = not _is_marked(str(made))
+        _mark_folder(str(made))
+        os.rename(made, moved)
+        return fresh and _is_marked(str(moved))
+    except (MirrorUnsupported, OSError):
+        return False
+    finally:
+        for folder in (made, moved):
+            if folder.is_dir():
+                folder.rmdir()
 
 
 def _node(st, path: str) -> Node | None:
@@ -486,7 +508,9 @@ _mode_cache: dict = {}
 def probe_mode(mirror_parent: Path, workdir: Path) -> str:
     """How this system mirrors a folder of ``workdir``'s volume into
     ``mirror_parent``: a clone, hard links, or neither (the fallback mode).
-    Measured once per pair of volumes, with a throwaway file."""
+    Hard links need the folders' marks where inodes come back
+    (``_mark_folder``). Measured once per pair of volumes, with throwaway
+    entries."""
     devices = (os.lstat(mirror_parent).st_dev, os.lstat(workdir.parent).st_dev)
     if devices[0] != devices[1]:
         return MODE_FALLBACK
@@ -508,6 +532,8 @@ def probe_mode(mirror_parent: Path, workdir: Path) -> str:
             except OSError:
                 continue
             target.unlink()
+            if candidate == MODE_HARDLINKS and not _marks_hold(mirror_parent):
+                break
             mode = candidate
             break
     finally:

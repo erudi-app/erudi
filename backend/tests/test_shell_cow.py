@@ -828,7 +828,7 @@ def test_a_folder_on_a_reused_inode_without_the_mark_is_new_content():
         [],
     )
     assert plan.new_paths == {"new"}
-    # Where a volume keeps no marks, the inode alone tells, as before.
+    # Where no inode comes back (macOS, Windows), folders carry no mark.
     bare = {p: cow.replace(n, marked=False) for p, n in before.items()}
     plan = cow.diff(bare, bare, {"keep": bare["keep"], "new": made})
     assert plan.effects.moved == [("mine", "new")]
@@ -845,3 +845,50 @@ async def test_the_mirror_s_folders_are_marked_and_never_the_user_s(tmp_path):
     run.apply()
     for folder, _dirs, _files in os.walk(run.real):
         assert os.listxattr(folder) == []
+
+
+@pytest.mark.parametrize("failing", ["write", "read"])
+def test_a_volume_that_keeps_no_marks_gets_the_strict_fallback(tmp_path, monkeypatch, failing):
+    # Where a new folder may get a deleted one's inode, hard links alone do
+    # not tell what a command did: no mark, no mirror.
+    import errno
+
+    def unsupported(*a, **k):
+        raise OSError(errno.ENOTSUP, "no user attributes here (simulated)")
+
+    (tmp_path / "mirrors").mkdir()
+    monkeypatch.setattr(cow, "clonefile", None)
+    monkeypatch.setattr(cow, "INODES_COME_BACK", True)
+    monkeypatch.setattr(cow, "_mode_cache", {})
+    kept = {}
+    monkeypatch.setattr(
+        os, "setxattr", lambda p, k, v, **o: kept.__setitem__(os.lstat(p).st_ino, v), raising=False
+    )
+
+    def read(path, key, **o):
+        if os.lstat(path).st_ino not in kept:
+            raise OSError(errno.ENODATA, "no such attribute")
+        return kept[os.lstat(path).st_ino]
+
+    monkeypatch.setattr(os, "getxattr", read, raising=False)
+    assert cow.probe_mode(tmp_path / "mirrors", tmp_path / "work") == cow.MODE_HARDLINKS
+
+    cow._mode_cache.clear()
+    monkeypatch.setattr(os, "setxattr" if failing == "write" else "getxattr", unsupported)
+    assert cow.probe_mode(tmp_path / "mirrors", tmp_path / "work") == cow.MODE_FALLBACK
+    assert os.listdir(tmp_path / "mirrors") == []
+
+
+def test_a_mirror_whose_folders_cannot_be_marked_is_refused(tmp_path, monkeypatch):
+    # The probe passed, the attribute fails later (a full volume): refused.
+    import errno
+
+    def full(*a, **k):
+        raise OSError(errno.ENOSPC, "no space (simulated)")
+
+    (tmp_path / "real" / "d").mkdir(parents=True)
+    (tmp_path / "mirror").mkdir()
+    monkeypatch.setattr(cow, "INODES_COME_BACK", True)
+    monkeypatch.setattr(os, "setxattr", full, raising=False)
+    with pytest.raises(cow.MirrorUnsupported):
+        cow.build_mirror(tmp_path / "real", tmp_path / "mirror", clone=False)
