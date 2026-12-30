@@ -35,6 +35,7 @@ from sqlalchemy import (
     Text,
     Boolean,
 )
+from sqlalchemy import text
 from sqlalchemy.orm import column_property, relationship, validates
 from src.agents.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
@@ -185,7 +186,13 @@ class Conversation(Base):
     # The conversation's work folder in the agent's home (the shell's
     # /workspace), named by this UUID rather than by the conversation's id:
     # ids are reused after a fresh database, a folder never is.
-    workdir_id = Column(String(36), nullable=False, unique=True, default=_new_workdir_id)
+    workdir_id = Column(
+        String(36),
+        nullable=False,
+        unique=True,
+        default=_new_workdir_id,
+        server_default=text("gen_random_uuid()::text"),
+    )
     # Whether an approval card waits in this conversation (a pending row of
     # ``tool_approvals``): read with the row, for the history's indicator.
     approval_pending = column_property(

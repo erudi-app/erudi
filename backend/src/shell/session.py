@@ -41,7 +41,6 @@ on the event loop.
 from __future__ import annotations
 
 import asyncio
-import os
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,11 +59,10 @@ DETACHED_WAIT_S = SHELL_TIMEOUT_S + 1
 OUTPUT_HEAD_CHARS = 6000
 OUTPUT_TAIL_CHARS = 2000
 
-MODE_CLONE = "clone"
-MODE_HARDLINKS = "hardlinks"
-MODE_FALLBACK = "fallback"
-
-_mode_cache: dict = {}
+MODE_CLONE = cow.MODE_CLONE
+MODE_HARDLINKS = cow.MODE_HARDLINKS
+MODE_FALLBACK = cow.MODE_FALLBACK
+probe_mode = cow.probe_mode
 
 
 def cap_output(text: str, head: int = OUTPUT_HEAD_CHARS, tail: int = OUTPUT_TAIL_CHARS) -> str:
@@ -74,39 +72,6 @@ def cap_output(text: str, head: int = OUTPUT_HEAD_CHARS, tail: int = OUTPUT_TAIL
         return text
     omitted = len(text) - head - tail
     return f"{text[:head]}\n[... {omitted} characters omitted ...]\n{text[-tail:]}"
-
-
-def probe_mode(mirror_parent: Path, workdir: Path) -> str:
-    """How this system mirrors a folder of ``workdir``'s volume into
-    ``mirror_parent``: a clone, hard links, or neither (the fallback mode).
-    Measured once per pair of volumes, with a throwaway file."""
-    devices = (os.lstat(mirror_parent).st_dev, os.lstat(workdir.parent).st_dev)
-    if devices[0] != devices[1]:
-        return MODE_FALLBACK
-    if devices in _mode_cache:
-        return _mode_cache[devices]
-    probe = mirror_parent / f"probe-{uuid.uuid4().hex[:8]}"
-    probe.write_bytes(b"probe")
-    mode = MODE_FALLBACK
-    try:
-        for candidate, make in (
-            (MODE_CLONE, cow.clonefile),
-            (MODE_HARDLINKS, os.link),
-        ):
-            if make is None:
-                continue
-            target = Path(f"{probe}.{candidate}")
-            try:
-                make(str(probe), str(target))
-            except OSError:
-                continue
-            target.unlink()
-            mode = candidate
-            break
-    finally:
-        probe.unlink(missing_ok=True)
-    _mode_cache[devices] = mode
-    return mode
 
 
 @dataclass

@@ -311,6 +311,46 @@ def clone_supported() -> bool:
     return clonefile is not None
 
 
+MODE_CLONE = "clone"
+MODE_HARDLINKS = "hardlinks"
+MODE_FALLBACK = "fallback"
+
+_mode_cache: dict = {}
+
+
+def probe_mode(mirror_parent: Path, workdir: Path) -> str:
+    """How this system mirrors a folder of ``workdir``'s volume into
+    ``mirror_parent``: a clone, hard links, or neither (the fallback mode).
+    Measured once per pair of volumes, with a throwaway file."""
+    devices = (os.lstat(mirror_parent).st_dev, os.lstat(workdir.parent).st_dev)
+    if devices[0] != devices[1]:
+        return MODE_FALLBACK
+    if devices in _mode_cache:
+        return _mode_cache[devices]
+    probe = mirror_parent / f"probe-{uuid.uuid4().hex[:8]}"
+    probe.write_bytes(b"probe")
+    mode = MODE_FALLBACK
+    try:
+        for candidate, make in (
+            (MODE_CLONE, clonefile),
+            (MODE_HARDLINKS, os.link),
+        ):
+            if make is None:
+                continue
+            target = Path(f"{probe}.{candidate}")
+            try:
+                make(str(probe), str(target))
+            except OSError:
+                continue
+            target.unlink()
+            mode = candidate
+            break
+    finally:
+        probe.unlink(missing_ok=True)
+    _mode_cache[devices] = mode
+    return mode
+
+
 def build_mirror_clone(real: Path, mirror: Path) -> tuple[dict[str, Node], dict[str, Node]]:
     """APFS: clone each top-level entry into the empty folder ``mirror``
     (separate inodes, blocks shared until written). The identity of every

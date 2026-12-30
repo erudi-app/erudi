@@ -144,7 +144,7 @@
         "top_p": "double precision",
         "updated_at": "timestamp without time zone not null default now()",
         "web_search_enabled": "boolean not null default false",
-        "workdir_id": "character varying(36) not null"
+        "workdir_id": "character varying(36) not null default (gen_random_uuid())::text"
       },
       "constraints": {
         "conversations_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES public.llms(id) ON DELETE SET NULL",

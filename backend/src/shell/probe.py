@@ -17,7 +17,6 @@ from pathlib import Path
 
 from src.core.bashkit_probe import EXTRA_CHECKS
 from src.shell import cow
-from src.shell.session import MODE_CLONE, probe_mode
 
 
 def _check(root: Path) -> str:
@@ -28,10 +27,10 @@ def _check(root: Path) -> str:
         folder.mkdir()
     (real / "a.txt").write_text("alpha\n", encoding="utf-8")
     (real / "b.txt").write_text("bravo\n", encoding="utf-8")
-    mode = probe_mode(mirrors, real / "x")
+    mode = cow.probe_mode(mirrors, real / "x")
     mirror = mirrors / "m"
     mirror.mkdir()
-    clone = mode == MODE_CLONE
+    clone = mode == cow.MODE_CLONE
     R0, M0 = cow.build_mirror(real, mirror, clone=clone)
     bash = Bash(
         cwd="/workspace",
