@@ -142,6 +142,53 @@ class TestResolveQuant:
         )
         assert resolve_quant("Qwen/Qwen3-8B", "mlx", api) == "Qwen/Qwen3-8B-4bit"
 
+    @pytest.mark.parametrize(
+        "ids, expected",
+        [
+            # The publisher names its 4-bit build ``q4``, beside an uncompressed one.
+            (
+                [
+                    ("ibm-granite/granite-4.2-8b-bf16-mlx", 607),
+                    ("ibm-granite/granite-4.2-8b-q8-mlx", 952),
+                    ("ibm-granite/granite-4.2-8b-q4-mlx", 1663),
+                ],
+                "ibm-granite/granite-4.2-8b-q4-mlx",
+            ),
+            # The publisher only has an uncompressed one: a trusted 4-bit build
+            # runs on computers four times smaller.
+            (
+                [
+                    ("ibm-granite/granite-4.2-8b-bf16-mlx", 9000),
+                    ("lmstudio-community/granite-4.2-8b-MLX-8bit", 2532),
+                    ("lmstudio-community/granite-4.2-8b-MLX-4bit", 4370),
+                ],
+                "lmstudio-community/granite-4.2-8b-MLX-4bit",
+            ),
+            # Never at the price of trust (#122): a random 4-bit upload stays
+            # behind a vetted build, whatever its precision.
+            (
+                [
+                    ("ibm-granite/granite-4.2-8b-bf16-mlx", 607),
+                    ("someone/granite-4.2-8b-4bit-mlx", 90000),
+                ],
+                "ibm-granite/granite-4.2-8b-bf16-mlx",
+            ),
+        ],
+    )
+    def test_the_4_bit_build_of_a_vetted_source_wins(self, ids, expected):
+        assert resolve_quant("ibm-granite/granite-4.2-8b", "mlx", _FakeApi(ids)) == expected
+
+    def test_a_gguf_repo_is_chosen_by_its_publisher_first(self):
+        # A GGUF repo's name says little of its files, picked later: the
+        # official one keeps its place over a name that says ``Q4``.
+        api = _FakeApi(
+            [
+                ("lmstudio-community/Qwen3-4B-Q4_K_M-GGUF", 5000),
+                ("Qwen/Qwen3-4B-GGUF", 50),
+            ]
+        )
+        assert resolve_quant("Qwen/Qwen3-4B", "gguf", api) == "Qwen/Qwen3-4B-GGUF"
+
     def test_network_failure_returns_none(self):
         assert resolve_quant("google/gemma-3-1b-it", "mlx", _BoomApi()) is None
 

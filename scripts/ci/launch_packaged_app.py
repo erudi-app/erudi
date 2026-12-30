@@ -77,6 +77,10 @@ The job summary is written as the run goes: the launch facts before the
 command, the command's own lines while it runs (it gets the summary file in
 `ERUDI_E2E_SUMMARY_FILE`), the close facts last.
 
+Interrupted (SIGINT, SIGTERM, SIGHUP, from the command line), it stops the
+command, closes the app the normal way and stops the Hugging Face mock before
+it ends (exit 130); a signal during the close is acted on once the close is done.
+
 The app runs against a throwaway data root (ERUDI_DATA_ROOT: data, logs and
 Electron's folders all live under it), never the runner's real home. All
 durations count from the moment the app is started.
@@ -96,6 +100,7 @@ given, exited 0); 1 = any of those failed.
 
 import argparse
 import base64
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -188,7 +193,52 @@ _T0 = time.monotonic()
 
 
 def log(message: str) -> None:
-    print(f"[launch +{time.monotonic() - _T0:6.1f}s] {message}", flush=True)
+    try:
+        print(f"[launch +{time.monotonic() - _T0:6.1f}s] {message}", flush=True)
+    except (OSError, ValueError):
+        pass  # no reader left (a closed terminal): the close must still run
+
+
+# An interrupt asked for while a close is in progress waits for its end.
+_closing = 0
+_pending = False
+
+
+def interrupt_on_signals() -> None:
+    """Turn the first SIGINT, SIGTERM or SIGHUP into KeyboardInterrupt, so the
+    `finally` blocks close the app; later ones are ignored. For the command
+    lines only (this script's and run_e2e_suite.py's)."""
+    signals = [
+        s
+        for s in (signal.SIGINT, signal.SIGTERM, getattr(signal, "SIGHUP", None))
+        if s is not None and signal.getsignal(s) != signal.SIG_IGN
+    ]
+
+    def stop(signum, frame):
+        global _pending
+        for each in signals:
+            signal.signal(each, signal.SIG_IGN)
+        if _closing:
+            _pending = True
+        else:
+            raise KeyboardInterrupt
+
+    for each in signals:
+        signal.signal(each, stop)
+
+
+@contextlib.contextmanager
+def uninterrupted():
+    """A close that an interrupt must not cut: raised once it is done."""
+    global _closing, _pending
+    _closing += 1
+    try:
+        yield
+    finally:
+        _closing -= 1
+        if not _closing and _pending:
+            _pending = False
+            raise KeyboardInterrupt
 
 
 def electron_grace_seconds() -> float:
@@ -1225,7 +1275,11 @@ def start_hf_mock(data_root, repo_root=REPO_ROOT, python=sys.executable) -> tupl
         except (OSError, ValueError):
             return None
 
-    port = wait_for(read_port, HF_MOCK_START_SECONDS, alive=lambda: proc.poll() is None)
+    try:
+        port = wait_for(read_port, HF_MOCK_START_SECONDS, alive=lambda: proc.poll() is None)
+    except BaseException:
+        stop_hf_mock(proc)
+        raise
     if port is None:
         stop_hf_mock(proc)
         raise RuntimeError(
@@ -1267,12 +1321,21 @@ def run_command(command, env, cwd, timeout) -> tuple:
         return code, False, time.monotonic() - started
     except subprocess.TimeoutExpired:
         log(f"command still running after {timeout:g}s: stopping it")
-        kill_tree(proc)
-        try:
-            proc.wait(timeout=KILL_WAIT_SECONDS)
-        except subprocess.TimeoutExpired:
-            log(f"command still alive {KILL_WAIT_SECONDS}s after the kill")
+        _stop_command(proc)
         return None, True, time.monotonic() - started
+    except BaseException:
+        # An interrupt: the command's own group gets no terminal signal.
+        with uninterrupted():
+            _stop_command(proc)
+        raise
+
+
+def _stop_command(proc) -> None:
+    kill_tree(proc)
+    try:
+        proc.wait(timeout=KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        log(f"command still alive {KILL_WAIT_SECONDS}s after the kill")
 
 
 def _run_suite(data_root, env, args, result) -> None:
@@ -1370,7 +1433,8 @@ def run(args) -> dict:
         return _launch(args, data_root, result)
     finally:
         if hf_mock is not None:
-            stop_hf_mock(hf_mock)
+            with uninterrupted():
+                stop_hf_mock(hf_mock)
 
 
 def _launch(args, data_root, result) -> dict:
@@ -1447,14 +1511,15 @@ def _launch(args, data_root, result) -> dict:
         if args.command:
             _run_suite(data_root, env, args, result)
     finally:
-        if proc is not None:
-            _check_shutdown(proc, data_root, args, result)
-        if xvfb is not None:
-            xvfb.terminate()
-            try:
-                xvfb.wait(timeout=XVFB_STOP_SECONDS)
-            except subprocess.TimeoutExpired:
-                xvfb.kill()
+        with uninterrupted():
+            if proc is not None:
+                _check_shutdown(proc, data_root, args, result)
+            if xvfb is not None:
+                xvfb.terminate()
+                try:
+                    xvfb.wait(timeout=XVFB_STOP_SECONDS)
+                except subprocess.TimeoutExpired:
+                    xvfb.kill()
     if result["errors"] or not suite_ok(result):
         log("--- app output (tail) ---")
         print(_tail(output_log), flush=True)
@@ -1550,4 +1615,9 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    interrupt_on_signals()
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        log("interrupted")
+        sys.exit(130)

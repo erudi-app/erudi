@@ -92,7 +92,7 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
               autoFocus
               onChange={(e) => setReason(e.target.value)}
               placeholder={t("permissions:card.reasonPlaceholder")}
-              className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-black/20 px-3 py-2 text-[13px] text-[var(--ink)] placeholder-[var(--ink-faint)] focus:border-amber-300/60 focus:outline-none"
+              className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-black/20 px-3 py-2 text-[13px] text-[var(--ink)] placeholder-[var(--ink-faint)] focus:border-amber-300/60 focus:outline-none focus:ring-amber-300/60"
             />
             <button
               type="button"

@@ -73,6 +73,7 @@ non-functional behavior.
 
 **Happy path**
 - [ ] When I launch the app, then it opens on the **home page**: a greeting for the time of day (« Bonjour », « Bon après-midi » or « Bonsoir, que puis-je pour vous ? » in French) with a green sparkle, the message box under it, and no conversation header. `/`, `/erudi` and an unknown route lead there too.
+- [ ] When the window is wide enough, then the home page's greeting is on **one line** in the four languages (in English, French and Spanish wider than the message box); when I narrow the window until it no longer fits, then it wraps into centred lines of similar length, the sparkle at the start of the text.
 - [ ] When I open the home page with at least one local model, then the first model is auto-selected and one discreet line under the message box reads, right-aligned: the model's name ▾ (a picker) · a laptop icon and **On this computer** · the reasoning effort (**Medium effort**) · the settings icon. Clicking the model name changes the model; clicking the effort opens the effort popup; the settings icon opens the **Conversation settings** window (its Model section changes the model too).
 - [ ] When I switch the interface to French, Spanish and Chinese, then the greeting, **Sur cet ordinateur** and the effort read in that language (the French says « ordinateur », never « machine »).
 - [ ] When I type a prompt and press Enter, then it sends; Shift+Enter inserts a newline.
@@ -132,6 +133,7 @@ non-functional behavior.
 - [ ] When I open an existing conversation, then its **full history** renders in order (my messages right, assistant left as markdown) and the model/settings populate.
 - [ ] When I send a follow-up, then a user bubble appears immediately and the assistant reply streams live; both are saved.
 - [ ] When I send the first message of a new conversation, then a short (2–4 word) **title** appears in the sidebar, free of any reasoning fragments, in the conversation's language.
+- [ ] When I start several conversations on a **small model** (2B or less), then no title ends with a colon or opens with an announcement ("Here is a title", "Voici un titre"): the title that followed it is shown, or else the default name. A title with a colon inside ("Python: Lists And Sets") is kept whole.
 - [ ] When I send the first message of a new conversation, then the **title appears in the sidebar before the first answer starts streaming** (the title request runs first, then the chat), and the answer still arrives if the title fails.
 - [ ] When I send a second message in a new conversation on a `llama-server` engine (Windows, Linux), then it starts answering **much faster than the first one did** (the first message paid the whole prefill; the second reuses the first one's prefix; the title is requested before the first answer, so it never evicts that prefix).
 - [ ] When I go back to an older conversation after working in another one, then its first answer is slower (the history is re-read once, expected), and the following ones are fast again.
@@ -803,7 +805,7 @@ the card only appears where the setting does something.*
 - [ ] When a recorded error merely describes the environment (no network, HuggingFace rate-limited or down, a gated repository with no token, the disk or the app's own port taken) rather than Erudi being wrong, then it does **not** appear in the list and is **not** in the copied report — the same exclusion the bug icon's badge uses, applied once so the two can never disagree. A `WARNING` is never excluded this way.
 - [ ] When I read the recent-errors list, then no ordinary activity line appears — only `WARNING` and above.
 - [ ] When there is at least one recent error, then a one-line hint says to paste the report into the bug form's Logs field, and a single **Copy the full report** button appears alongside **Report on GitHub** and the contact link, all headed **Report a problem**.
-- [ ] When the app log cannot be read (rename `$TMPDIR/erudi-backend.log` to a directory of the same name, then reopen the page), then the recent-errors area says **The app log could not be read** and does *not* show the check mark that means nothing happened; the backend's own errors are still listed.
+- [ ] When the app log cannot be read (rename `~/Library/Logs/erudi/erudi-backend.log` to a directory of the same name, then reopen the page), then the recent-errors area says **The app log could not be read** and does *not* show the check mark that means nothing happened; the backend's own errors are still listed.
 - [ ] When nothing was recorded, then the recent-errors area shows a check mark and **No warning or error recorded.** and nothing else; there is no copy button and no line about pasting a report, but **Open log folder**, **Report on GitHub** and the contact link are still there, headed **Report a problem**.
 - [ ] When I click **Copy the full report**, then the button confirms *Copied* and the clipboard holds the setup summary plus the error list as plain text — including the absolute path of both log files, even though neither is shown on screen.
 - [ ] When I click **Report on GitHub**, then my browser opens this repository's bug report form with **Erudi version**, **Operating system**, **Hardware** and **Model** already filled in, and pasting into the **Logs** field gives the text I just copied. *(Dropdown prefill is unverified upstream: if **Operating system** arrives empty, that is the known gap — every other field must be filled.)*
@@ -833,6 +835,7 @@ the card only appears where the setting does something.*
 - [ ] When I navigate to an unknown route, then I am redirected to the home page.
 - [ ] *(macOS)* When I press **Ctrl+K** in the message box, then the palette does not open and the text after the cursor is deleted, as in any text field; ⌘K opens it. With a non-Latin keyboard layout (Russian, Greek), ⌘K (Ctrl+K elsewhere) still opens it; holding the keys down opens it once, without blinking.
 - [ ] When the welcome dialog or a confirmation (deleting a conversation, a model) is open and I press ⌘K / Ctrl+K, then the palette does not open, and Escape closes that dialog.
+- [ ] When a text field or a list has the focus (the search palette, a Settings list, the Diagnostics report), then its focus is drawn in the app's **emerald**, never a blue ring; in the search palette the field has no box of its own and the line under it turns emerald.
 - [ ] When the palette is open, then **Tab** keeps the focus in its field (nothing behind it can be reached or clicked), and the browser's back (a mouse's back button) or a click on a system notification closes it on the way to the new page.
 - [ ] When I open the palette right after the app started, before the conversations are read, then it says it is reading them (« Lecture de vos conversations… »), never "No conversation yet."
 - [ ] When I search a word written with an accent without the accent (« ecole » for « École »), then it is not found: the search ignores case, not accents.
@@ -863,20 +866,20 @@ the card only appears where the setting does something.*
 
 **Windows and Linux (`llama-server`)**
 
-- [ ] When a model is loaded and I find the child's port in `%TEMP%\erudi-backend.log` (or `/tmp/erudi-backend.log`), then an **unauthenticated** request to it is refused: `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:<port>/v1/chat/completions -d '{"model":"x","messages":[]}'` answers **401**.
+- [ ] When a model is loaded and I find the child's port in `%LOCALAPPDATA%\erudi\logs\erudi-backend.log` (or `~/.local/state/erudi/logs/erudi-backend.log`), then an **unauthenticated** request to it is refused: `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:<port>/v1/chat/completions -d '{"model":"x","messages":[]}'` answers **401**.
 - [ ] When I request `http://127.0.0.1:<port>/slots` on that same port, then it does **not** return the prompts of in-flight requests (the endpoint is disabled; a 404 or an error is the expected outcome, never a JSON list of slots carrying prompt text).
 - [ ] When I open `http://127.0.0.1:<port>/` in a browser, then llama.cpp's bundled web interface does **not** load.
 - [ ] When I unload the model and load it again, then the child's key has **changed** — grep the process arguments (`ps aux | grep llama-server` on macOS/Linux, Task Manager details on Windows) before and after; the two values must differ, which is what makes a leaked key worthless.
-- [ ] When I read `%TEMP%\erudi-backend.log` after a load, then the key appears **nowhere** in it.
+- [ ] When I read `%LOCALAPPDATA%\erudi\logs\erudi-backend.log` after a load, then the key appears **nowhere** in it.
 
 **Apple Silicon (`mlx_vlm.server`)**
 
-*The child is an `mp.Process` of the backend: its arguments travel by pickle, not on a command line, so `ps` shows neither the `--api-key` flag nor the value, and `ps -E` does not show the `MLX_VLM_SERVER_API_KEY` variable either (the child sets it after start). Find the port with `lsof -nP -iTCP:27300-27399 -sTCP:LISTEN` or in `$TMPDIR/erudi-backend.log` (`Spawned mlx_vlm.server child: pid=..., port=...`).*
+*The child is an `mp.Process` of the backend: its arguments travel by pickle, not on a command line, so `ps` shows neither the `--api-key` flag nor the value, and `ps -E` does not show the `MLX_VLM_SERVER_API_KEY` variable either (the child sets it after start). Find the port with `lsof -nP -iTCP:27300-27399 -sTCP:LISTEN` or in `~/Library/Logs/erudi/erudi-backend.log` (`Spawned mlx_vlm.server child: pid=..., port=...`).*
 
 - [ ] When a model is loaded, then an **unauthenticated** chat request to the child is refused: `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:<port>/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"x","messages":[]}'` answers **401**, and `curl -si http://127.0.0.1:<port>/v1/chat/completions -d '{}'` shows `WWW-Authenticate: Bearer`.
 - [ ] When I request `http://127.0.0.1:<port>/health` without a key, then it answers **401** too — and the app keeps chatting normally, which proves the backend's own probe presents the key.
 - [ ] When I send the same chat request with a made-up key (`-H 'Authorization: Bearer nope'`), then it is still **401**.
-- [ ] When I grep `$TMPDIR/erudi-backend.log`, `~/Library/Logs/erudi/backend.log` and the child's own log `~/Library/Logs/erudi/mlx-child-<port>.log` for `api-key`, `api_key`, `MLX_VLM_SERVER_API_KEY` and `Bearer`, then no line carries a key value (the key exists only in the backend's and the child's memory; that it changes on every load is pinned by the unit tests in `backend/tests/test_mlx_engine_server.py`, `TestSpawnApiKey`, and cannot be observed from outside the processes).
+- [ ] When I grep `~/Library/Logs/erudi/erudi-backend.log`, `~/Library/Logs/erudi/backend.log` and the child's own log `~/Library/Logs/erudi/mlx-child-<port>.log` for `api-key`, `api_key`, `MLX_VLM_SERVER_API_KEY` and `Bearer`, then no line carries a key value (the key exists only in the backend's and the child's memory; that it changes on every load is pinned by the unit tests in `backend/tests/test_mlx_engine_server.py`, `TestSpawnApiKey`, and cannot be observed from outside the processes).
 
 ### The embedding child requires a key (Apple Silicon)
 
@@ -884,7 +887,7 @@ the card only appears where the setting does something.*
 
 - [ ] When I ask a KB assistant a document question, then the answer grounds on the documents (proof the backend authenticates itself to its own embedding child; a broken key shows up as a spawn failure in Diagnostics, never a bad answer).
 - [ ] When the embedding child runs and I send it an **unauthenticated** request, then it is refused: `curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:<port>/v1/embeddings -H 'Content-Type: application/json' -d '{"input":["x"]}'` answers **401**, and `/health` without a key answers **401** too.
-- [ ] When I grep `$TMPDIR/erudi-backend.log`, `~/Library/Logs/erudi/backend.log` and `~/Library/Logs/erudi/embedder-child-<port>.log` for `api-key`, `api_key`, `MLX_VLM_SERVER_API_KEY` and `Bearer`, then no line carries a key value (that the key is fresh per spawn is pinned by `backend/tests/test_embedder_child.py`).
+- [ ] When I grep `~/Library/Logs/erudi/erudi-backend.log`, `~/Library/Logs/erudi/backend.log` and `~/Library/Logs/erudi/embedder-child-<port>.log` for `api-key`, `api_key`, `MLX_VLM_SERVER_API_KEY` and `Bearer`, then no line carries a key value (that the key is fresh per spawn is pinned by `backend/tests/test_embedder_child.py`).
 
 ### The embedded database requires a password (Windows)
 
@@ -937,6 +940,9 @@ say which hardware was missing. The rest run on any machine.*
 - [ ] When I **force-kill** the app and relaunch, then it recovers (stale DB locks pruned) and interrupted download/KB jobs are marked failed and cleaned up.
 - [ ] When I close the window on **macOS**, then the app keeps running; on **Windows/Linux**, closing the last window quits and stops the backend.
 - [ ] When I use Help → **"Clear All Data"** and confirm, then the backend stops, the data is deleted, and the app quits.
+- [ ] When the backend cannot start (on a first install, another program holding its data folder, say), then `erudi-backend.log` is in Erudi's log folder next to where `backend.log` goes (`~/Library/Logs/erudi`, `%LOCALAPPDATA%\erudi\logs`, `~/.local/state/erudi/logs`), starts with `Erudi starting, app version`, **Diagnostics → Open log folder** shows it there, nothing named `erudi-backend*` appears in the system's temporary folder, and **Clear All Data** removes it with the folder.
+- [ ] When Erudi's log folder cannot be written (quit, then put an empty **file** where the folder `~/.local/state/erudi/logs` goes), then `erudi-backend.log` is in the temporary folder with a `WARN` saying the log folder cannot be written, and the path on the error screen is that file.
+- [ ] When I update from a released version that left `erudi-backend.log` in the temporary folder and use **Clear All Data**, then that file, `erudi-backend.old.log` and `erudi-backend.log.version` are gone from the temporary folder.
 - [ ] When I use **Clear All Data** on macOS, Windows or Linux, then everything Erudi stored is gone: the data folder of that platform, the logs (they hold conversation text) and the interface's own storage, so the next start is a first run (the folders are listed in `docs/privacy.md`, "What Clear All Data removes"); on Windows, log files still open at that moment do not stop the clearing (the closing message says a few files are deleted at the next start; the next start of the same app logs `Finishing the Clear All Data of the previous session` and deletes exactly those files before the window opens; if they are still held after three starts, a message names them once and the log has a `giving up` WARNING). Test on a packaged build: a run from source does not offer Clear All Data. **Open data folder** opens that same folder on every platform.
 - [ ] When the app runs with `ERUDI_DATA_ROOT` pointed at a folder that already held a `data/` or `logs/` of my own, then **Clear All Data** leaves them in place and names them in its closing message; with `ERUDI_DATA_ROOT` at my home folder (or above, or a disk root), it refuses at once and deletes nothing. Use throwaway folders only.
 
