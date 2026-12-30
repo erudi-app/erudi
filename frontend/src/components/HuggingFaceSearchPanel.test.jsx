@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, cleanup, act } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 
 vi.mock("../services/api/client", () => {
@@ -38,15 +38,57 @@ const hit = (overrides = {}) => ({
   pipeline_tag: "text-generation",
   ...overrides,
 });
+const FIXTURES = [
+  // Input order is deliberately the reverse of the expected fit ranking.
+  hit({ name: "big-base", param_size: 30, downloads: 5000, likes: 1 }),
+  hit({ name: "tiny-base", param_size: 0.5, downloads: 900, likes: 2 }),
+  hit({ name: "llama-3b-chat", param_size: 3, downloads: 50, likes: 99 }),
+  hit({ name: "qwen-7b-instruct", param_size: 7, downloads: 200, likes: 40 }),
+];
 
-function renderPanel(props = {}) {
-  return render(<HuggingFaceSearchPanel range={RANGE} {...props} />);
-}
+const official = (name, release_date, param_size = 7) => ({
+  id: name,
+  name,
+  param_size,
+  catalog_facts: { release_date },
+});
+const DOMAINS = [
+  {
+    category: "general",
+    label: "General",
+    models: [
+      official("Old", "2025-01-01T00:00:00Z"),
+      official("Too big", "2026-12-01T00:00:00Z", 70),
+      official("New", "2026-06-01T00:00:00Z"),
+      official("Older", "2024-06-01T00:00:00Z"),
+      official("Oldest", "2023-06-01T00:00:00Z"),
+    ],
+  },
+  { category: "code", label: "Code", models: [official("Coder", "2026-01-01T00:00:00Z")] },
+];
+
+const setup = (props = {}) =>
+  render(
+    <HuggingFaceSearchPanel
+      range={RANGE}
+      domains={DOMAINS}
+      onDownload={vi.fn()}
+      onInfo={vi.fn()}
+      isInstalled={() => false}
+      {...props}
+    >
+      <p>models of the moment</p>
+    </HuggingFaceSearchPanel>
+  );
+
+const input = () => screen.getByRole("textbox", { name: "Search Hugging Face" });
+const button = (name) => screen.getByRole("button", { name });
+const names = () => screen.queryAllByTestId("model-card").map((el) => el.textContent);
+const moment = () => screen.queryByText("models of the moment");
 
 async function search(term) {
-  const input = screen.getByPlaceholderText(/Try "qwen coder"/);
-  fireEvent.change(input, { target: { value: term } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.change(input(), { target: { value: term } });
+  fireEvent.click(button("Search"));
   await waitFor(() =>
     expect(screen.queryByText(/searching hugging face for/)).not.toBeInTheDocument()
   );
@@ -55,7 +97,7 @@ async function search(term) {
 let onLineSpy;
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  apiClient.get.mockReset();
   onLineSpy = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
 });
 
@@ -64,164 +106,74 @@ afterEach(() => {
   onLineSpy.mockRestore();
 });
 
-describe("HuggingFaceSearchPanel search flow", () => {
-  it("renders idle with suggestion chips and no results section, and searches no blank query", () => {
-    renderPanel();
-    ["coding", "reasoning", "vision", "tiny", "uncensored", "multilingual"].forEach((s) => {
-      expect(screen.getByRole("button", { name: s })).toBeInTheDocument();
-    });
-    expect(screen.queryByText(/results for/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Search" })).toBeDisabled();
-
-    const input = screen.getByPlaceholderText(/Try "qwen coder"/);
-    fireEvent.change(input, { target: { value: "   " } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    // Nothing is asked: not on mount (no handoff), not for a whitespace query.
+describe("HuggingFaceSearchPanel search", () => {
+  it("shows its children until something is searched, and searches no blank query", () => {
+    setup();
+    expect(moment()).toBeInTheDocument();
+    expect(button("Search")).toBeDisabled();
+    fireEvent.change(input(), { target: { value: "   " } });
+    fireEvent.keyDown(input(), { key: "Enter" });
     expect(apiClient.get).not.toHaveBeenCalled();
   });
 
-  it("hits the HF search endpoint with the URL-encoded query on Enter", async () => {
+  it("asks for the URL-encoded query on Enter, but not on the Enter of an input method", async () => {
     apiClient.get.mockResolvedValueOnce([]);
-    renderPanel();
-    const input = screen.getByPlaceholderText(/Try "qwen coder"/);
-    fireEvent.change(input, { target: { value: "qwen coder" } });
-    fireEvent.keyDown(input, { key: "Enter" });
+    setup();
+    fireEvent.change(input(), { target: { value: "qwen coder" } });
+    fireEvent.keyDown(input(), { key: "Enter", isComposing: true });
+    expect(apiClient.get).not.toHaveBeenCalled();
+    fireEvent.keyDown(input(), { key: "Enter" });
     await waitFor(() =>
       expect(apiClient.get).toHaveBeenCalledWith("/llms/search/huggingface?q=qwen%20coder")
     );
   });
 
-  it("shows a live loading indicator while the request is in flight", async () => {
-    let resolveRequest;
-    apiClient.get.mockReturnValueOnce(new Promise((resolve) => (resolveRequest = resolve)));
-    renderPanel();
-    const input = screen.getByPlaceholderText(/Try "qwen coder"/);
-    fireEvent.change(input, { target: { value: "qwen" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-
-    expect(screen.getByText(/searching hugging face for/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Searching…" })).toBeDisabled();
-
-    resolveRequest([]);
-    await waitFor(() =>
-      expect(screen.queryByText(/searching hugging face for/)).not.toBeInTheDocument()
-    );
-  });
-
-  it("a suggestion chip searches its term and fills the input", async () => {
-    apiClient.get.mockResolvedValueOnce([]);
-    renderPanel();
-    fireEvent.click(screen.getByRole("button", { name: "coding" }));
-    await waitFor(() =>
-      expect(apiClient.get).toHaveBeenCalledWith("/llms/search/huggingface?q=coding")
-    );
-    expect(screen.getByPlaceholderText(/Try "qwen coder"/)).toHaveValue("coding");
-  });
-});
-
-describe("HuggingFaceSearchPanel error vs zero-results", () => {
-  it("distinguishes zero results from an error: empty payload gets guidance, not an error", async () => {
-    apiClient.get.mockResolvedValueOnce([]);
-    renderPanel();
-    await search("unobtainium");
-    expect(screen.getByText(/Nothing runnable matched “unobtainium”/)).toBeInTheDocument();
-    expect(screen.queryByText(/couldn’t reach Hugging Face/)).not.toBeInTheDocument();
-  });
-
-  it("labels a failed request as a reachability problem, not offline and not zero results", async () => {
-    apiClient.get.mockRejectedValueOnce(new Error("HTTP 502"));
-    renderPanel();
+  it("shows the results in place of its children, what runs here first, until cleared", async () => {
+    apiClient.get.mockResolvedValueOnce(FIXTURES);
+    setup();
     await search("qwen");
     expect(
-      screen.getByText("Search couldn’t reach Hugging Face. Check your connection and try again.")
+      screen.getByText("4 results for “qwen”, those that run on your computer first")
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing runnable matched/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/No internet connection/)).not.toBeInTheDocument();
+    expect(names()).toEqual(["qwen-7b-instruct", "llama-3b-chat", "tiny-base", "big-base"]);
+    expect(moment()).toBeNull();
+
+    fireEvent.click(button("Clear search"));
+    expect(names()).toEqual([]);
+    expect(moment()).toBeInTheDocument();
+    expect(input()).toHaveValue("");
+    expect(input()).toHaveFocus();
   });
 
-  it("reports genuine offline without firing a request", async () => {
-    onLineSpy.mockReturnValue(false);
-    renderPanel();
-    const input = screen.getByPlaceholderText(/Try "qwen coder"/);
-    fireEvent.change(input, { target: { value: "qwen" } });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(await screen.findByText("No internet connection for the moment.")).toBeInTheDocument();
-    expect(apiClient.get).not.toHaveBeenCalled();
-  });
-});
-
-describe("HuggingFaceSearchPanel handoff from the catalog search (#380)", () => {
-  it("runs the handed-over term as a search and fills the box with it", async () => {
-    apiClient.get.mockResolvedValueOnce([]);
-    renderPanel({ handoff: { term: "unobtainium", seq: 1 } });
-    await waitFor(() =>
-      expect(apiClient.get).toHaveBeenCalledWith("/llms/search/huggingface?q=unobtainium")
-    );
-    expect(screen.getByPlaceholderText(/Try "qwen coder"/)).toHaveValue("unobtainium");
-  });
-
-  it("searches again when the same term is handed over a second time", async () => {
-    apiClient.get.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
-    const { rerender } = renderPanel({ handoff: { term: "qwen", seq: 1 } });
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(1));
-
-    rerender(<HuggingFaceSearchPanel range={RANGE} handoff={{ term: "qwen", seq: 2 }} />);
-    await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
-  });
-});
-
-describe("HuggingFaceSearchPanel results and sorting", () => {
-  const FIXTURES = [
-    // Input order is deliberately the reverse of the expected fit ranking.
-    hit({ name: "big-base", param_size: 30, downloads: 5, likes: 1 }),
-    hit({ name: "tiny-base", param_size: 0.5, downloads: 900, likes: 2 }),
-    hit({ name: "llama-3b-chat", param_size: 3, downloads: 50, likes: 99 }),
-    hit({ name: "qwen-7b-instruct", param_size: 7, downloads: 200, likes: 40 }),
-  ];
-
-  const renderedNames = () => screen.getAllByTestId("model-card").map((el) => el.textContent);
-
-  it("ranks results by hardware fit: chat models first, then ideal → good → heavy", async () => {
+  it("keeps what runs here first whatever the sort", async () => {
     apiClient.get.mockResolvedValueOnce(FIXTURES);
-    renderPanel();
+    setup();
     await search("qwen");
-    expect(screen.getByText(/4 results for “qwen”/)).toBeInTheDocument();
-    expect(renderedNames()).toEqual(["qwen-7b-instruct", "llama-3b-chat", "tiny-base", "big-base"]);
-  });
-
-  it("re-sorts by downloads, likes, smallest and largest via the sort select", async () => {
-    apiClient.get.mockResolvedValueOnce(FIXTURES);
-    renderPanel();
-    await search("qwen");
-
-    const select = screen.getByRole("combobox");
-    fireEvent.change(select, { target: { value: "downloads" } });
-    expect(renderedNames()).toEqual(["tiny-base", "qwen-7b-instruct", "llama-3b-chat", "big-base"]);
-
-    fireEvent.change(select, { target: { value: "likes" } });
-    expect(renderedNames()).toEqual(["llama-3b-chat", "qwen-7b-instruct", "tiny-base", "big-base"]);
-
-    fireEvent.change(select, { target: { value: "smallest" } });
-    expect(renderedNames()).toEqual(["tiny-base", "llama-3b-chat", "qwen-7b-instruct", "big-base"]);
-
-    fireEvent.change(select, { target: { value: "largest" } });
-    expect(renderedNames()).toEqual(["big-base", "qwen-7b-instruct", "llama-3b-chat", "tiny-base"]);
-  });
-
-  it("collapse hides the cards, show restores them, clear resets the panel", async () => {
-    apiClient.get.mockResolvedValueOnce(FIXTURES);
-    renderPanel();
-    await search("qwen");
-
-    fireEvent.click(screen.getByRole("button", { name: "Collapse" }));
-    expect(screen.queryAllByTestId("model-card")).toHaveLength(0);
-
-    fireEvent.click(screen.getByRole("button", { name: "Show" }));
-    expect(screen.getAllByTestId("model-card")).toHaveLength(4);
-
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-    expect(screen.queryByText(/results for/)).not.toBeInTheDocument();
-    expect(screen.queryAllByTestId("model-card")).toHaveLength(0);
+    const sort = screen.getByRole("combobox", { name: "Sort the results" });
+    const sorted = (value) => {
+      fireEvent.change(sort, { target: { value } });
+      return names();
+    };
+    // big-base has the most downloads and is the largest, and does not run.
+    expect(sorted("downloads")).toEqual([
+      "tiny-base",
+      "qwen-7b-instruct",
+      "llama-3b-chat",
+      "big-base",
+    ]);
+    expect(sorted("likes")).toEqual(["llama-3b-chat", "qwen-7b-instruct", "tiny-base", "big-base"]);
+    expect(sorted("smallest")).toEqual([
+      "tiny-base",
+      "llama-3b-chat",
+      "qwen-7b-instruct",
+      "big-base",
+    ]);
+    expect(sorted("largest")).toEqual([
+      "qwen-7b-instruct",
+      "llama-3b-chat",
+      "tiny-base",
+      "big-base",
+    ]);
   });
 
   it("maps search hits to details-modal fields, forwarding range and callbacks", async () => {
@@ -229,28 +181,12 @@ describe("HuggingFaceSearchPanel results and sorting", () => {
     const onDownload = vi.fn();
     const onInfo = vi.fn();
     apiClient.get.mockResolvedValueOnce([
-      hit({
-        name: "full",
-        link: "hf/full",
-        param_size: 7,
-        downloads: 1234,
-        likes: 56,
-        pipeline_tag: "text-generation",
-        gated: true,
-      }),
-      hit({
-        name: "bare",
-        link: "hf/bare",
-        param_size: null,
-        downloads: 0,
-        likes: 0,
-        pipeline_tag: null,
-      }),
+      hit({ name: "full", downloads: 1234, likes: 56, gated: true }),
+      hit({ name: "bare", param_size: null, downloads: 0, likes: 0, pipeline_tag: null }),
     ]);
-    renderPanel({ onDownload, onInfo });
+    setup({ onDownload, onInfo });
     await search("models");
 
-    expect(screen.getByText(/2 results for “models”/)).toBeInTheDocument();
     const byName = Object.fromEntries(seenCardProps.map((p) => [p.model.name, p]));
     expect(byName.full.model).toMatchObject({
       link: "hf/full",
@@ -267,8 +203,107 @@ describe("HuggingFaceSearchPanel results and sorting", () => {
       likes: "Unknown",
       pipeline: "Unknown",
     });
-    expect(byName.full.range).toEqual(RANGE);
-    expect(byName.full.onDownload).toBe(onDownload);
-    expect(byName.full.onInfo).toBe(onInfo);
+    expect(byName.full).toMatchObject({ range: RANGE, onDownload, onInfo });
+  });
+});
+
+describe("HuggingFaceSearchPanel without results", () => {
+  it("gives guidance when nothing matched, which is no error", async () => {
+    apiClient.get.mockResolvedValueOnce([]);
+    setup();
+    await search("unobtainium");
+    expect(screen.getByText(/Nothing runnable matched “unobtainium”/)).toBeInTheDocument();
+    fireEvent.click(button("Clear search"));
+    expect(moment()).toBeInTheDocument();
+  });
+
+  it("says Hugging Face was out of reach when the request fails, not that nothing matched", async () => {
+    apiClient.get.mockRejectedValueOnce(new Error("HTTP 502"));
+    setup();
+    await search("qwen");
+    expect(
+      screen.getByText("Search couldn’t reach Hugging Face. Check your connection and try again.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing runnable matched/)).not.toBeInTheDocument();
+  });
+
+  it("says it is offline without firing a request", async () => {
+    onLineSpy.mockReturnValue(false);
+    setup();
+    await search("qwen");
+    expect(screen.getByText("No internet connection for the moment.")).toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("HuggingFaceSearchPanel while a search runs", () => {
+  const pending = () => {
+    let answer;
+    apiClient.get.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    setup();
+    fireEvent.change(input(), { target: { value: "qwen" } });
+    fireEvent.click(button("Search"));
+    return (hits) => act(async () => answer(hits));
+  };
+
+  it("says so and takes no second search", async () => {
+    const answer = pending();
+    expect(screen.getByText(/searching hugging face for “qwen”/)).toBeInTheDocument();
+    expect(button("Searching…")).toBeDisabled();
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(apiClient.get).toHaveBeenCalledTimes(1);
+    await answer(FIXTURES);
+    expect(names()).toHaveLength(4);
+  });
+
+  it("drops the answer of a search closed meanwhile", async () => {
+    const answer = pending();
+    fireEvent.click(button("Clear search"));
+    await answer(FIXTURES);
+    expect(names()).toEqual([]);
+    expect(moment()).toBeInTheDocument();
+  });
+
+  it("drops the answer of a search a domain replaced", async () => {
+    const answer = pending();
+    fireEvent.click(button(/^Code/));
+    await answer(FIXTURES);
+    expect(names()).toEqual(["Coder"]);
+  });
+});
+
+describe("HuggingFaceSearchPanel domains", () => {
+  it("shows a domain's official models, what runs here first then the newest, four a page", () => {
+    setup();
+    const chip = button(/^General\s*5$/);
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByText("5 models in “General”, those that run on your computer first")
+    ).toBeInTheDocument();
+    expect(names()).toEqual(["New", "Old", "Older", "Oldest"]);
+    expect(moment()).toBeNull();
+    fireEvent.click(button("Next"));
+    expect(names()).toEqual(["Too big"]);
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+
+  it("starts another domain from its first page, and closes on its button or its chip", () => {
+    setup();
+    fireEvent.click(button(/^General/));
+    fireEvent.click(button("Next"));
+    fireEvent.click(button(/^Code/));
+    expect(names()).toEqual(["Coder"]);
+    fireEvent.click(button("Close this domain"));
+    expect(moment()).toBeInTheDocument();
+    fireEvent.click(button(/^Code/));
+    fireEvent.click(button(/^Code/));
+    expect(moment()).toBeInTheDocument();
+  });
+
+  it("shows no chip without a catalog", () => {
+    setup({ domains: [] });
+    expect(screen.queryByText("by domain")).toBeNull();
   });
 });

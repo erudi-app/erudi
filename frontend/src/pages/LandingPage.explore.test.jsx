@@ -3,9 +3,8 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/react";
 
-// Explore-panel behavior of LandingPage beyond the delete/download suites:
-// the remote catalog feeds the recommended rail (certified picks deduped
-// against flagships) and the collapsed community section; startup fetch
+// Behavior of LandingPage beyond the delete/download suites: the catalog feeds
+// the recommendations, the domains and the models of the moment; startup fetch
 // failures degrade gracefully; refresh/rebind/delete failures surface in the message modals;
 // and the card actions navigate.
 
@@ -28,14 +27,11 @@ vi.mock("../services/api/client", () => ({
 vi.mock("react-router-dom", () => ({ useNavigate: () => navigateMock }));
 
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
-vi.mock("../components/HuggingFaceSearchPanel", () => ({ default: () => null }));
-vi.mock("../components/CategorySections", () => ({ default: () => null }));
-vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
 
 vi.mock("../components/ExploreModelCard", () => ({
-  default: ({ model, onDownload, onInfo }) => (
+  default: ({ model, onDownload, onInfo, featured }) => (
     <div>
-      <span>{`explore:${model.name}`}</span>
+      <span>{`${featured ? "recommended" : "explore"}:${model.name}`}</span>
       <button onClick={() => onDownload(model)}>{`dl:${model.name}`}</button>
       <button onClick={() => onInfo(model)}>{`info:${model.name}`}</button>
     </div>
@@ -76,36 +72,32 @@ vi.mock("../components/modals/DeleteModelModal", () => ({
 import apiClient from "../services/api/client";
 import LandingPage from "./LandingPage.jsx";
 
-// Two team-tested, instruct-named base models (certified picks that also
-// qualify as flagships -> exercises the recommended-rail dedup) plus one
-// community fine-tune.
+// A computer whose window is 1-8B, so 8.96B is the last size that runs.
+const official = (id, name, param_size, { position = null, ...facts } = {}) => ({
+  id,
+  name,
+  is_base: true,
+  param_size,
+  category: "general",
+  link: `org/${name}`,
+  model_metadata: "size: 4.7 GB",
+  catalog_facts: {
+    family: "Qwen",
+    kind: "general",
+    release_date: `2026-0${id}-01T00:00:00+00:00`,
+    ranking: position ? { position } : null,
+    ...facts,
+  },
+});
 const remoteModels = [
-  {
-    id: 101,
-    name: "Qwen2.5 7B Instruct",
-    is_base: true,
-    param_size: 7,
-    type: "qwen",
-    model_metadata: "size: 4.7 GB",
-    link: "q7",
-  },
-  {
-    id: 102,
-    name: "Llama 3.1 8B Instruct",
-    is_base: true,
-    param_size: 8,
-    type: "llama",
-    model_metadata: "size: 4.9 GB",
-    link: "l8",
-  },
-  {
-    id: 103,
-    name: "Communo 1B Chat",
-    is_base: false,
-    param_size: 1,
-    model_metadata: "size: 0.7 GB",
-    link: "c1",
-  },
+  official(1, "Third", 7, { position: 30 }),
+  official(2, "First", 7, { position: 10 }),
+  official(3, "Second", 7, { position: 20 }),
+  official(4, "Fourth", 7, { position: 40 }),
+  official(5, "Heavy", 70, { position: 1 }),
+  official(6, "Newest", 7),
+  official(7, "Distilled", 7, { kind: "distill" }),
+  { id: 103, name: "Communo", is_base: false, param_size: 1, model_metadata: "", link: "x/c" },
 ];
 
 const baseLocal = {
@@ -137,6 +129,8 @@ const hardware = {
 
 const jsonResponse = (payload) => ({ ok: true, status: 200, json: async () => payload });
 
+let detailed;
+
 const routes = { local: [], remote: remoteModels };
 
 const defaultFetch = async (url, opts = {}) => {
@@ -145,15 +139,7 @@ const defaultFetch = async (url, opts = {}) => {
   if (opts.method === "POST") return jsonResponse({});
   if (u.endsWith("/llms/local")) return jsonResponse(routes.local);
   if (u.endsWith("/llms/remote")) return jsonResponse(routes.remote);
-  if (u.endsWith("/hardware/detailed"))
-    return jsonResponse({
-      hardware: {
-        mlx_chip_model: "M3 Pro",
-        total_memory_gb: 36,
-        mlx_gpu_cores: 18,
-        memory_bandwidth_gbs: 150,
-      },
-    });
+  if (u.endsWith("/hardware/detailed")) return jsonResponse({ hardware: detailed });
   return jsonResponse([]);
 };
 
@@ -163,6 +149,7 @@ const localCalls = () =>
 beforeEach(() => {
   routes.local = [];
   routes.remote = remoteModels;
+  detailed = { mlx_chip_model: "M3 Pro", total_memory_gb: 36 };
   ctx.open = vi.fn();
   ctx.completionCount = 0;
   navigateMock.mockReset();
@@ -184,39 +171,59 @@ afterEach(() => {
 // advance it, so a timer between the action and the reload would hang them.
 const freezeTimers = () => vi.useFakeTimers({ toFake: ["setTimeout"] });
 
-describe("LandingPage explore catalog (#122)", () => {
-  it("recommends certified picks once (deduped against flagships) and names the chip", async () => {
-    render(<LandingPage />);
+const explored = () => screen.queryAllByText(/^explore:/).map((el) => el.textContent.slice(8));
 
-    // Both certified instruct models land in the rail exactly once each.
-    await waitFor(() => expect(screen.getAllByText("explore:Qwen2.5 7B Instruct")).toHaveLength(1));
-    expect(screen.getAllByText("explore:Llama 3.1 8B Instruct")).toHaveLength(1);
-    expect(screen.getByText(/run well on your Apple M3 Pro/)).toBeTruthy();
-    // The community fine-tune is not part of the rail.
-    expect(screen.queryByText("explore:Communo 1B Chat")).toBeNull();
+describe("LandingPage sections", () => {
+  it("recommends the first three of the ranking that run here, one at a time", async () => {
+    render(<LandingPage />);
+    expect(await screen.findByText("recommended:First")).toBeTruthy();
+    expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual([
+      "1. First",
+      "2. Second",
+      "3. Third",
+    ]);
   });
 
-  it("collapses community fine-tunes by default and toggles them open/closed", async () => {
+  it("recommends the next one in place of a model already installed", async () => {
+    routes.local = [{ ...baseLocal, model_metadata: "Model ID: org/First" }];
     render(<LandingPage />);
-
-    const toggle = await screen.findByText("Community fine-tunes");
-    expect(screen.getByText("Show all")).toBeTruthy();
-    expect(screen.queryByText("explore:Communo 1B Chat")).toBeNull();
-
-    fireEvent.click(toggle);
-    expect(await screen.findByText("explore:Communo 1B Chat")).toBeTruthy();
-    expect(screen.getByText("Hide")).toBeTruthy();
-
-    fireEvent.click(screen.getByText("Community fine-tunes"));
-    await waitFor(() => expect(screen.queryByText("explore:Communo 1B Chat")).toBeNull());
+    expect(await screen.findByText("recommended:Second")).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
   });
 
-  it("opens the info modal in the installed state from an Installed card only", async () => {
+  it("shows the models of the moment without repeating the recommendations", async () => {
+    render(<LandingPage />);
+    const moment = await screen.findByTestId("models-of-the-moment");
+    expect(moment).toBeTruthy();
+    // Newest first among those that run here, then the one that does not; the
+    // distilled and the community models are not of the main lineup.
+    expect(explored()).toEqual(["Newest", "Fourth", "Heavy"]);
+  });
+
+  it("counts the official models of a domain, and opens them in place of the moment", async () => {
+    render(<LandingPage />);
+    fireEvent.click(await screen.findByRole("button", { name: /^General\s*7$/ }));
+    expect(screen.queryByTestId("models-of-the-moment")).toBeNull();
+    expect(explored()).toEqual(["Distilled", "Newest", "Fourth", "Second"]);
+  });
+
+  it("hides every section that has nothing to show", async () => {
+    routes.remote = [];
+    render(<LandingPage />);
+    await waitFor(() => expect(screen.queryByTestId("catalog-loading")).toBeNull());
+    expect(screen.getByTestId("hf-search")).toBeTruthy();
+    for (const id of ["installed-models", "recommendations", "models-of-the-moment"]) {
+      expect(screen.queryByTestId(id)).toBeNull();
+    }
+    expect(screen.queryByTestId("domain-chip")).toBeNull();
+  });
+
+  it("opens the info modal in the installed state from an installed row only", async () => {
     routes.local = [baseLocal];
     render(<LandingPage />);
     await screen.findByText("base-model");
 
-    // Installed card: no Download offered by the details modal.
+    // Installed row: no Download offered by the details modal.
     fireEvent.click(screen.getByTitle("Info"));
     expect(await screen.findByText("info-modal:base-model")).toBeTruthy();
     expect(screen.getByText("info-installed:true")).toBeTruthy();
@@ -224,9 +231,36 @@ describe("LandingPage explore catalog (#122)", () => {
     await waitFor(() => expect(screen.queryByText(/info-modal:/)).toBeNull());
 
     // Catalog card of a model not on disk: still downloadable.
-    fireEvent.click(await screen.findByText("info:Qwen2.5 7B Instruct"));
-    expect(await screen.findByText("info-modal:Qwen2.5 7B Instruct")).toBeTruthy();
+    fireEvent.click(await screen.findByText("info:First"));
+    expect(await screen.findByText("info-modal:First")).toBeTruthy();
     expect(screen.getByText("info-installed:false")).toBeTruthy();
+  });
+});
+
+describe("LandingPage download of a model too big for the computer", () => {
+  const warningFor = async (name) => {
+    render(<LandingPage />);
+    fireEvent.click(await screen.findByText(`dl:${name}`));
+    return ctx.open.mock.calls[0][1].tooBig;
+  };
+
+  it("states its memory against the computer's and the first recommendation", async () => {
+    expect(await warningFor("Heavy")).toEqual({
+      needsGb: 42,
+      memoryGb: 36,
+      graphicsCard: false,
+      alternative: "First",
+    });
+  });
+
+  it("compares with the graphics card's memory on the CUDA engine", async () => {
+    detailed = { gpu_name: "RTX 4060", total_memory_gb: 64, vram_total_gb: 8 };
+    apiClient.get.mockImplementation(async () => ({ ...hardware, backend_type: "cuda" }));
+    expect(await warningFor("Heavy")).toMatchObject({ memoryGb: 8, graphicsCard: true });
+  });
+
+  it("asks the plain question for a model that runs here", async () => {
+    expect(await warningFor("Newest")).toBeNull();
   });
 });
 
@@ -241,22 +275,34 @@ describe("LandingPage startup reads", () => {
     });
     render(<LandingPage />);
 
-    // The page still renders its catalog and no error modal pops up.
-    expect(await screen.findByText("explore:Qwen2.5 7B Instruct")).toBeTruthy();
+    // The page still renders its catalog, newest first, and no error modal
+    // pops up. Nothing can be said to run here, so nothing is recommended.
+    await waitFor(() => expect(explored()).toEqual(["Newest", "Heavy", "Fourth", "Second"]));
+    expect(screen.queryByTestId("recommendations")).toBeNull();
     expect(screen.queryByText(/close-error/)).toBeNull();
+  });
+
+  it("says the installed models could not be read, rather than showing none", async () => {
+    tracedFetchMock.mockImplementation(async (url, opts = {}) => {
+      if (String(url).endsWith("/llms/local")) return { ok: false, status: 503 };
+      return defaultFetch(url, opts);
+    });
+    render(<LandingPage />);
+    expect(await screen.findByText(/Error: Failed to fetch local models/)).toBeTruthy();
   });
 });
 
 describe("LandingPage installed list refresh", () => {
   it("surfaces a non-ok or a thrown refresh in the error modal, and closes it", async () => {
+    routes.local = [baseLocal];
     render(<LandingPage />);
-    await screen.findByTitle("Refresh installed models");
+    await screen.findByTitle("Refresh your models");
 
     tracedFetchMock.mockImplementation(async (url, opts = {}) => {
       if (String(url).endsWith("/llms/local") && !opts.method) return { ok: false, status: 500 };
       return defaultFetch(url, opts);
     });
-    fireEvent.click(screen.getByTitle("Refresh installed models"));
+    fireEvent.click(screen.getByTitle("Refresh your models"));
 
     expect(await screen.findByText(/Error: Failed to fetch local models/)).toBeTruthy();
     fireEvent.click(screen.getByText("close-error"));
@@ -267,7 +313,7 @@ describe("LandingPage installed list refresh", () => {
       if (String(url).endsWith("/llms/local") && !opts.method) throw new Error("offline");
       return defaultFetch(url, opts);
     });
-    fireEvent.click(screen.getByTitle("Refresh installed models"));
+    fireEvent.click(screen.getByTitle("Refresh your models"));
 
     expect(await screen.findByText(/Error: Failed to fetch local models/)).toBeTruthy();
   });
@@ -289,11 +335,11 @@ describe("LandingPage installed list refresh", () => {
 
   it("reloads the installed list after a download started from a card completes", async () => {
     render(<LandingPage />);
-    fireEvent.click(await screen.findByText("dl:Qwen2.5 7B Instruct"));
+    fireEvent.click(await screen.findByText("dl:First"));
 
     expect(ctx.open).toHaveBeenCalledTimes(1);
     const [model, callbacks] = ctx.open.mock.calls[0];
-    expect(model.name).toBe("Qwen2.5 7B Instruct");
+    expect(model.name).toBe("First");
 
     const before = localCalls().length;
     freezeTimers();
@@ -313,14 +359,12 @@ describe("LandingPage installed list refresh", () => {
       if (String(url).endsWith("/llms/local") && !opts.method) await gate;
       return defaultFetch(url, opts);
     });
-    fireEvent.click(screen.getByTitle("Refresh installed models"));
+    fireEvent.click(screen.getByTitle("Refresh your models"));
     await waitFor(() => expect(localCalls().length).toBe(2));
 
-    expect(screen.queryByTestId("installed-models-loading")).toBeNull();
     expect(screen.getByTestId("installed-models-list")).toBeTruthy();
     release();
     await waitFor(() => expect(screen.getByTestId("installed-models-list")).toBeTruthy());
-    expect(screen.queryByTestId("installed-models-loading")).toBeNull();
   });
 });
 

@@ -1,13 +1,11 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Trans, useTranslation } from "react-i18next";
-import ModelCard from "../components/ModelCard";
-import ExploreModelCard from "../components/ExploreModelCard";
+import { useTranslation } from "react-i18next";
+import InstalledModelRow from "../components/InstalledModelRow";
 import MachineReadout from "../components/MachineReadout";
 import HuggingFaceSearchPanel from "../components/HuggingFaceSearchPanel";
-import CategorySections from "../components/CategorySections";
-import CatalogFilters from "../components/CatalogFilters";
-import CatalogSearch from "../components/CatalogSearch";
+import ModelGrid from "../components/ModelGrid";
+import RecommendationCarousel from "../components/RecommendationCarousel";
 import ModelInfoModal from "../components/modals/ModelInfoModal";
 import DeleteModelModal from "../components/modals/DeleteModelModal";
 import MessageModal from "../components/modals/MessageModal";
@@ -18,16 +16,13 @@ import apiClient, { tracedFetch } from "../services/api/client";
 import { transformAppStartupInfo } from "../utils/hardwareTransform";
 import { createLogger } from "../utils/logger";
 import { homeWithModelPath, knowledgeBaseWithModelPath } from "../utils/routes";
-import { splitByBase, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
-import { searchCatalog } from "../utils/catalogSearch";
-import { rankByFit, pickFlagships, applyCatalogFilters } from "../utils/hardwareFit";
+import { groupByCategory, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
+import { modelFootprintGb } from "../utils/hardwareFit";
+import { isTooBig, latestReleases, pickRecommendations, runnableFirst } from "../utils/modelsPage";
 import { useCatalogUpdate } from "../shared/hooks/useCatalogUpdate";
-import useDebouncedValue from "../shared/hooks/useDebouncedValue";
-import { isTestedModel } from "../utils/testedModels";
 import { paramCountLabel } from "../utils/paramCount";
 import { isKbAssistant, hasMissingWeights, findBaseModelName } from "../utils/modelWeights";
 import { fetchDeleteDependents, parseConflictDependents } from "../utils/deleteGuard";
-import { formatNumber } from "../i18n/format";
 
 export default function LandingPage() {
   const log = createLogger("LandingPage");
@@ -52,33 +47,6 @@ export default function LandingPage() {
     model: null,
     dependents: null,
   });
-  const [communityOpen, setCommunityOpen] = useState(false);
-  const [filters, setFilters] = useState({ size: "any", fitOnly: false });
-  // Offline catalog search (#380): the box is controlled on every keystroke,
-  // the matching runs a beat later on the debounced value. Clearing is
-  // immediate (an empty box never waits for the debounce).
-  const [catalogInput, setCatalogInput] = useState("");
-  const debouncedCatalogQuery = useDebouncedValue(catalogInput.trim(), 150);
-  const catalogQuery = catalogInput.trim() ? debouncedCatalogQuery : "";
-  // Term handed to the Hugging Face panel from an empty catalog result; `seq`
-  // makes handing the same term over twice a new event.
-  const [hfHandoff, setHfHandoff] = useState(null);
-  const [online, setOnline] = useState(
-    () => typeof navigator === "undefined" || navigator.onLine !== false
-  );
-
-  // Same signal the Hugging Face panel uses for its offline guard, kept live so
-  // the "search Hugging Face instead" escalation appears/disappears with it.
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-
   // Helper function to parse model metadata
   const parseMetadata = (metadataString) => {
     if (!metadataString) {
@@ -134,6 +102,11 @@ export default function LandingPage() {
       // Resolved sampling defaults (#388): the details modal reads `source`
       // to say when the publisher gives no recommendation.
       sampling_defaults: model.sampling_defaults,
+      // What the page's sections and the recommendation's card read.
+      catalog_facts: model.catalog_facts,
+      conversational: model.conversational,
+      supports_tools: model.supports_tools,
+      supports_thinking: model.generation_hints?.supports_thinking === true,
       // Context windows: trained (a fact of the model) and allocated (what
       // the engine's loaded child runs with; null unless this model is the
       // currently loaded one).
@@ -171,6 +144,7 @@ export default function LandingPage() {
       kb_id: model.kb_id ?? null,
       is_attached_to_kb: model.is_attached_to_kb === true,
       weights_available: model.weights_available,
+      update: model.update,
       // Resolved sampling defaults (#388), read by the details modal.
       sampling_defaults: model.sampling_defaults,
       // Context windows: trained (a fact of the model) and allocated (what
@@ -191,6 +165,9 @@ export default function LandingPage() {
       if (localResponse.ok) {
         const localData = await localResponse.json();
         setLocalModels(localData.map(transformLocal));
+      } else if (!modelsShownRef.current) {
+        // No list at all reads as "no model installed": say it failed.
+        setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
       }
       const remoteResponse = await tracedFetch(`${API_BASE_URL}/llms/remote`);
       if (remoteResponse.ok) {
@@ -199,6 +176,7 @@ export default function LandingPage() {
       }
     } catch (error) {
       log.error("Error fetching models:", error);
+      if (!modelsShownRef.current) setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
     } finally {
       modelsShownRef.current = true;
       setModelsLoading(false);
@@ -288,27 +266,8 @@ export default function LandingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [completionCount]);
 
-  // Derived: Base vs Community (backend is_base), hardware-fit window, and the
-  // best-fitting base models for the recommendation rail (#122 redesign).
-  const { base: baseModels, community: communityModels } = splitByBase(remoteModels);
   const range = hardwareInfo
     ? { min: hardwareInfo.recommended_param_min, max: hardwareInfo.recommended_param_max }
-    : null;
-  // Recommended row leads with team-certified models (the BadgeCheck picks),
-  // then fills with hardware-fit flagships — certified models are pushed to the
-  // front here instead of getting a section of their own (#tested).
-  const flagships = pickFlagships(baseModels, range, 3);
-  const certifiedFit = rankByFit(baseModels.filter(isTestedModel), range);
-  const recommended = [...certifiedFit, ...flagships]
-    .filter((m, i, arr) => arr.findIndex((x) => (x.id ?? x.link) === (m.id ?? m.link)) === i)
-    .slice(0, 3);
-  const filteredBase = applyCatalogFilters(baseModels, filters, range);
-  const filteredCommunity = applyCatalogFilters(communityModels, filters, range);
-  const filtersActive = filters.size !== "any" || filters.fitOnly;
-  // Search hits over the whole bundled catalog (base first, then community),
-  // AND-ed with the size / fit filters above; null while no query is active.
-  const catalogHits = catalogQuery
-    ? searchCatalog([...filteredBase, ...filteredCommunity], catalogQuery)
     : null;
 
   // Catalog and search cards for models already on disk (#348). The local row
@@ -317,6 +276,14 @@ export default function LandingPage() {
   // an enabled Download button in every browse section.
   const installedKeys = installedRepoKeys(localModels);
   const isInstalled = (model) => isInstalledIn(model, installedKeys);
+
+  // The official catalog: a community quant is found through the search.
+  const officialModels = remoteModels.filter((model) => model.is_base);
+  const recommendations = pickRecommendations(officialModels, range, isInstalled);
+  const moment = runnableFirst(
+    latestReleases(officialModels).filter((model) => !recommendations.includes(model)),
+    range
+  );
 
   // Installed models an orphaned assistant can be re-bound to: local,
   // non-assistant, weights still on disk (#225).
@@ -340,9 +307,20 @@ export default function LandingPage() {
     range,
   };
 
+  // The memory a model runs in: the graphics card's on the CUDA engine.
+  const onGraphicsCard = machine.backend === "CUDA" && Boolean(machine.vramGb);
+
   const handleDownload = (model) => {
     if (open) {
       open(model, {
+        tooBig: isTooBig(model, range)
+          ? {
+              needsGb: modelFootprintGb(model).gb,
+              memoryGb: onGraphicsCard ? machine.vramGb : machine.memoryGb,
+              graphicsCard: onGraphicsCard,
+              alternative: recommendations[0]?.name,
+            }
+          : null,
         onComplete: async () => {
           await reloadLocalModels();
         },
@@ -433,18 +411,6 @@ export default function LandingPage() {
       setErrorMessage(t("landing:messages.rebindFailed"));
     }
   };
-  // Scrolls the main panel to a section.
-  const scrollToSection = (id) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  // Nothing in the bundled catalog matched: escalate the same term to the
-  // Hugging Face panel, which is the "look beyond the curated list" step.
-  const handOffToHuggingFace = (term) => {
-    setHfHandoff((prev) => ({ term, seq: (prev?.seq ?? 0) + 1 }));
-    scrollToSection("explore-search");
-  };
-
   return (
     <div className="flex h-full">
       {/* Main explore panel */}
@@ -452,223 +418,88 @@ export default function LandingPage() {
         data-testid="models-page"
         className="flex-1 bg-[var(--canvas)] relative custom-scroll overflow-auto"
       >
-        <div className="mx-auto max-w-6xl px-8 py-8 space-y-9">
-          {/* Hero: machine readout — the spine of the panel */}
-          <MachineReadout machine={machine} loading={loading} />
+        <div className="mx-auto max-w-6xl px-8 py-8">
+          <div className="models-column space-y-9">
+            <MachineReadout machine={machine} loading={loading} />
 
-          {/* Local models */}
-          <section data-testid="installed-models">
-            <div className="flex items-center justify-between mb-4">
-              <span className="eyebrow">{t("landing:installed.eyebrow")}</span>
-              <button
-                onClick={() => reloadLocalModels()}
-                title={t("landing:installed.refreshTitle")}
-                className="text-[var(--ink-dim)] hover:text-[var(--ink)] transition-colors"
-              >
-                <RefreshCcw className="w-4 h-4" />
-              </button>
-            </div>
-            {modelsLoading ? (
-              <div
-                data-testid="installed-models-loading"
-                className="flex items-center gap-2 text-[var(--ink-faint)] mono text-xs py-6"
-              >
-                <span className="w-2 h-2 rounded-full bg-[var(--fit-good)] animate-pulse" />
-                {t("landing:installed.loading")}
-              </div>
-            ) : localModels.length > 0 ? (
-              <div
-                data-testid="installed-models-list"
-                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
-              >
-                {localModels.map((model) => (
-                  <ModelCard
-                    key={model.id}
-                    model={model}
-                    type="local"
-                    onChat={handleChat}
-                    onInfo={handleInfo}
-                    onKnowledgeBase={handleKnowledgeBase}
-                    onDelete={handleDelete}
-                    baseModelName={
-                      isKbAssistant(model) ? findBaseModelName(model, localModels) : null
-                    }
-                    rebindTargets={rebindTargets}
-                    onRebind={handleRebind}
-                  />
-                ))}
-              </div>
-            ) : (
-              <p data-testid="installed-models-empty" className="text-[var(--ink-dim)] text-sm">
-                <Trans
-                  i18nKey="landing:installed.empty"
-                  values={{
-                    range: range
-                      ? t("landing:installed.range", {
-                          min: formatNumber(range.min),
-                          max: formatNumber(range.max),
-                        })
-                      : t("landing:installed.rangeFallback"),
-                  }}
-                  components={{ fit: <span className="mono text-[var(--fit-good)]" /> }}
-                />
-              </p>
-            )}
-          </section>
-
-          {/* Recommended for your computer — flagship, instruct-only picks */}
-          {recommended.length > 0 && (
-            <section id="explore-recommended" className="rise scroll-mt-6">
-              <span className="eyebrow !text-[var(--fit-good)]">
-                {t("landing:recommended.eyebrow")}
-              </span>
-              <p className="text-[13px] text-[var(--ink-dim)] mt-1.5 mb-4">
-                {t("landing:recommended.description", { chip: machine.chip })}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                {recommended.map((model) => (
-                  <ExploreModelCard
-                    key={`rec-${model.id ?? model.link}`}
-                    model={model}
-                    range={range}
-                    onDownload={handleDownload}
-                    onInfo={handleInfo}
-                    installed={isInstalled(model)}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Live Hugging Face search — the research tool */}
-          <div id="explore-search" className="scroll-mt-6">
-            <HuggingFaceSearchPanel
-              range={range}
-              onDownload={handleDownload}
-              onInfo={handleInfo}
-              isInstalled={isInstalled}
-              handoff={hfHandoff}
-            />
-          </div>
-
-          {/* Browse by capability — with the offline catalog search (#380) */}
-          <section id="explore-browse" data-testid="catalog-browse" className="scroll-mt-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <span className="eyebrow">{t("landing:browse.eyebrow")}</span>
-              <CatalogFilters value={filters} onChange={setFilters} hasRange={!!range} />
-            </div>
-            <div className="mb-5">
-              <CatalogSearch value={catalogInput} onChange={setCatalogInput} />
-            </div>
-            {catalogHits ? (
-              catalogHits.length > 0 ? (
-                <>
-                  <div className="flex items-center gap-3 mb-3 flex-wrap">
-                    <span className="eyebrow">
-                      {t("models:catalogSearch.resultsFor", {
-                        count: catalogHits.length,
-                        term: catalogQuery,
-                      })}
-                    </span>
-                    <span className="h-px flex-1 bg-white/10" />
-                    <button
-                      onClick={() => setCatalogInput("")}
-                      className="mono text-[11px] text-[var(--ink-dim)] hover:text-[var(--ink)] transition-colors"
-                    >
-                      {t("common:actions.clear")}
-                    </button>
-                  </div>
-                  <div
-                    data-testid="catalog-search-results"
-                    className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
+            {localModels.length > 0 && (
+              <section data-testid="installed-models">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="eyebrow">{t("landing:installed.eyebrow")}</h2>
+                  <button
+                    type="button"
+                    onClick={() => reloadLocalModels()}
+                    title={t("landing:installed.refreshTitle")}
+                    className="rounded text-[var(--ink-dim)] hover:text-[var(--ink)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
                   >
-                    {catalogHits.map((model) => (
-                      <ExploreModelCard
-                        key={`search-${model.id ?? model.link}`}
-                        model={model}
-                        range={range}
-                        onDownload={handleDownload}
-                        onInfo={handleInfo}
-                        installed={isInstalled(model)}
-                      />
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <div className="py-8 text-center space-y-3">
-                  <p className="text-[var(--ink-dim)] text-sm">
-                    {t("models:catalogSearch.noMatch", { term: catalogQuery })}
-                  </p>
-                  {filtersActive && (
-                    <p className="text-[var(--ink-faint)] text-sm">{t("landing:browse.noMatch")}</p>
-                  )}
-                  {online ? (
-                    <button
-                      onClick={() => handOffToHuggingFace(catalogQuery)}
-                      className="mono text-[11px] rounded-full border border-[var(--fit-good)] text-[var(--fit-good)] bg-[var(--fit-good)]/10 px-3 py-1.5 transition-[filter] hover:brightness-110"
-                    >
-                      {t("models:catalogSearch.searchHuggingFaceInstead", { term: catalogQuery })}
-                    </button>
-                  ) : (
-                    <p className="mono text-[11px] text-[var(--ink-faint)]">
-                      {t("models:search.offline")}
-                    </p>
-                  )}
+                    <RefreshCcw className="w-4 h-4" />
+                  </button>
                 </div>
-              )
-            ) : filtersActive && filteredBase.length === 0 ? (
-              <p className="text-[var(--ink-dim)] text-sm py-8 text-center">
-                {t("landing:browse.noMatch")}
-              </p>
-            ) : (
-              <CategorySections
-                models={filteredBase}
-                range={range}
-                loading={modelsLoading}
-                onDownload={handleDownload}
-                onInfo={handleInfo}
-                isInstalled={isInstalled}
-              />
-            )}
-          </section>
-
-          {/* Community fine-tunes — collapsed by default to keep the panel calm.
-              Hidden while a catalog query is active: the results grid above
-              already covers these rows, so the section would only duplicate
-              them under the results (or under the empty state). */}
-          {!catalogHits && filteredCommunity.length > 0 && (
-            <section id="explore-community" className="scroll-mt-6">
-              <button
-                className="flex items-center gap-3 w-full text-left mb-4 group"
-                onClick={() => setCommunityOpen((o) => !o)}
-              >
-                <span className="eyebrow group-hover:text-[var(--ink)] transition-colors">
-                  {t("landing:community.title")}
-                </span>
-                <span className="mono text-[11px] text-[var(--ink-faint)]">
-                  {formatNumber(filteredCommunity.length)}
-                </span>
-                <span className="h-px flex-1 bg-white/10" />
-                <span className="mono text-[11px] text-[var(--ink-dim)] group-hover:text-[var(--fit-good)] transition-colors">
-                  {communityOpen ? t("landing:community.hide") : t("landing:community.showAll")}
-                </span>
-              </button>
-              {communityOpen && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[640px] overflow-y-auto custom-scroll pr-1">
-                  {rankByFit(filteredCommunity, range).map((model) => (
-                    <ExploreModelCard
-                      key={`com-${model.id ?? model.link}`}
+                {/* About six rows, then it scrolls. */}
+                <div
+                  data-testid="installed-models-list"
+                  className="flex flex-col gap-2.5 max-h-[540px] overflow-y-auto custom-scroll rounded-2xl"
+                >
+                  {localModels.map((model) => (
+                    <InstalledModelRow
+                      key={model.id}
                       model={model}
-                      range={range}
-                      onDownload={handleDownload}
+                      onChat={handleChat}
                       onInfo={handleInfo}
-                      installed={isInstalled(model)}
+                      onKnowledgeBase={handleKnowledgeBase}
+                      onDelete={handleDelete}
+                      baseModelName={
+                        isKbAssistant(model) ? findBaseModelName(model, localModels) : null
+                      }
+                      rebindTargets={rebindTargets}
+                      onRebind={handleRebind}
                     />
                   ))}
                 </div>
+              </section>
+            )}
+
+            {!modelsLoading && (
+              <RecommendationCarousel
+                models={recommendations}
+                range={range}
+                onDownload={handleDownload}
+                onInfo={handleInfo}
+              />
+            )}
+
+            <HuggingFaceSearchPanel
+              range={range}
+              domains={groupByCategory(officialModels)}
+              onDownload={handleDownload}
+              onInfo={handleInfo}
+              isInstalled={isInstalled}
+            >
+              {modelsLoading || loading ? (
+                <p
+                  data-testid="catalog-loading"
+                  className="text-[var(--ink-dim)] text-xs py-10 text-center"
+                >
+                  {t("models:explore.buildingCatalogInline")}
+                </p>
+              ) : (
+                moment.length > 0 && (
+                  <section data-testid="models-of-the-moment">
+                    <ModelGrid
+                      title={<h2 className="eyebrow">{t("landing:moment.eyebrow")}</h2>}
+                      description={t("landing:moment.description")}
+                      label={t("landing:moment.eyebrow")}
+                      models={moment}
+                      range={range}
+                      onDownload={handleDownload}
+                      onInfo={handleInfo}
+                      isInstalled={isInstalled}
+                    />
+                  </section>
+                )
               )}
-            </section>
-          )}
+            </HuggingFaceSearchPanel>
+          </div>
         </div>
       </main>
 

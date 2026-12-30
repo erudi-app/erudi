@@ -1,34 +1,24 @@
 {
   "installed": {
-    "eyebrow": "Instalados",
-    "refreshTitle": "Actualizar modelos instalados",
-    "loading": "cargando modelos instalados…",
-    "empty": "Aún no hay modelos instalados. Elige uno a continuación. Tu ordenador maneja <fit>{{range}}</fit> con comodidad.",
-    "range": "{{min}}–{{max}}B",
-    "rangeFallback": "modelos pequeños"
+    "eyebrow": "Tus modelos",
+    "refreshTitle": "Actualizar tus modelos"
   },
   "machine": {
     "fallbackChip": "Su hardware"
   },
   "recommended": {
-    "eyebrow": "Recomendados para tu ordenador",
-    "description": "Modelos populares y listos para chatear que funcionan bien en su {{chip}}."
+    "eyebrow": "Nuestras recomendaciones para tu ordenador",
+    "tab": "{{number}}. {{name}}"
   },
-  "browse": {
-    "eyebrow": "Explorar por capacidad",
-    "noMatch": "Ningún modelo coincide con estos filtros. Amplía el rango de tamaño o desactiva «Compatible con mi ordenador»."
-  },
-  "community": {
-    "title": "Ajustes finos de la comunidad",
-    "hide": "Ocultar",
-    "showAll": "Mostrar todo"
+  "moment": {
+    "eyebrow": "Modelos del momento",
+    "description": "Los últimos lanzamientos de las grandes familias open-weight: primero los que funcionan en tu ordenador, luego los demás."
   },
   "messages": {
     "successTitle": "Éxito",
     "modelDeleted": "El modelo {{name}} se ha eliminado correctamente.",
     "assistantRebound": "{{assistant}} ahora usa los pesos de {{target}}.",
     "fetchLocalModelsFailed": "No se pudieron obtener los modelos locales. Inténtelo de nuevo y contacte con el equipo de Erudi para obtener ayuda.",
-    "fetchModelsFailed": "No se pudieron obtener los modelos disponibles. Inténtelo de nuevo y contacte con el equipo de Erudi para obtener ayuda.",
     "deleteModelFailed": "No se pudo eliminar el modelo. Inténtelo de nuevo y contacte con el equipo de Erudi para obtener ayuda.",
     "rebindFailed": "No se pudo volver a vincular el asistente. Inténtelo de nuevo y contacte con el equipo de Erudi para obtener ayuda.",
     "hardwareEvaluationFailed": "No se pudieron evaluar las capacidades del hardware. Contacte con el equipo de Erudi para obtener ayuda."

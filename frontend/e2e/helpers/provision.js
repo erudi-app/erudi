@@ -4,7 +4,7 @@
  * spec starts from exactly a user's state (plan #739 §3.4).
  *
  * `provisionModel(api)` downloads the reference fixture by its repository id
- * (`POST /llms/download/huggingface`, the route the Explore search's Download
+ * (`POST /llms/download/huggingface`, the route a search card's Download
  * button calls), waits for the job to complete, then for the row to be final:
  * `local` 1 and the three capabilities the backend computes from the files
  * once the job has completed (`supports_tools`, `supports_tools_wire`,

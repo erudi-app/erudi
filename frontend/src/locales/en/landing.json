@@ -1,34 +1,24 @@
 {
   "installed": {
-    "eyebrow": "Installed",
-    "refreshTitle": "Refresh installed models",
-    "loading": "loading installed models…",
-    "empty": "No models installed yet. Pick one below. Your computer handles <fit>{{range}}</fit> comfortably.",
-    "range": "{{min}}–{{max}}B",
-    "rangeFallback": "small"
+    "eyebrow": "Your models",
+    "refreshTitle": "Refresh your models"
   },
   "machine": {
     "fallbackChip": "Your hardware"
   },
   "recommended": {
-    "eyebrow": "Recommended for your computer",
-    "description": "Popular, ready-to-chat models that run well on your {{chip}}."
+    "eyebrow": "Our recommendations for your computer",
+    "tab": "{{number}}. {{name}}"
   },
-  "browse": {
-    "eyebrow": "Browse by capability",
-    "noMatch": "No models match these filters. Widen the size range or turn off “Fits my computer”."
-  },
-  "community": {
-    "title": "Community fine-tunes",
-    "hide": "Hide",
-    "showAll": "Show all"
+  "moment": {
+    "eyebrow": "Models of the moment",
+    "description": "The latest releases of the major open-weight families: first those that run on your computer, then the others."
   },
   "messages": {
     "successTitle": "Success",
     "modelDeleted": "Model {{name}} has been successfully deleted.",
     "assistantRebound": "{{assistant}} now uses the weights of {{target}}.",
     "fetchLocalModelsFailed": "Failed to fetch local models. Please try again and contact the Erudi team for support.",
-    "fetchModelsFailed": "Failed to fetch available models. Please try again and contact the Erudi team for support.",
     "deleteModelFailed": "Failed to delete the model. Please try again and contact the Erudi team for support.",
     "rebindFailed": "Failed to re-bind the assistant. Please try again and contact the Erudi team for support.",
     "hardwareEvaluationFailed": "Failed to evaluate hardware capabilities. Please contact the Erudi team for support."

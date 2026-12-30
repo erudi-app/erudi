@@ -27,36 +27,6 @@ const fitLabel = (tier) => (FIT_META[tier].labelKey ? i18n.t(FIT_META[tier].labe
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 
 /**
- * Size buckets for the catalog filter, by billions of parameters. `labelKey` is
- * the translation key of the chip label (components resolve it with `t`).
- */
-export const SIZE_BUCKETS = [
-  { key: "any", labelKey: "models:sizeBuckets.any", test: () => true },
-  { key: "tiny", labelKey: "models:sizeBuckets.tiny", test: (p) => p > 0 && p < 2 },
-  { key: "small", labelKey: "models:sizeBuckets.small", test: (p) => p >= 2 && p <= 8 },
-  { key: "medium", labelKey: "models:sizeBuckets.medium", test: (p) => p > 8 && p <= 32 },
-  { key: "large", labelKey: "models:sizeBuckets.large", test: (p) => p > 32 },
-];
-
-/**
- * Apply the catalog filters: a size bucket and an optional "only what fits this
- * machine" toggle (drops models the benchmark says need more memory).
- */
-export function applyCatalogFilters(models, { size = "any", fitOnly = false } = {}, range) {
-  const bucket = SIZE_BUCKETS.find((b) => b.key === size) || SIZE_BUCKETS[0];
-  return models.filter((m) => {
-    const p = m.param_size || 0;
-    if (!bucket.test(p)) {
-      return false;
-    }
-    if (fitOnly && fitForCatalogModel(m, range).tier === "heavy") {
-      return false;
-    }
-    return true;
-  });
-}
-
-/**
  * GB of weights per billion parameters at 4-bit, overhead included. The same
  * coefficient the backend uses to turn usable memory into the recommended
  * parameter window (`_GB_PER_BILLION_PARAMS_Q4`), which is what lets a measured
@@ -172,82 +142,21 @@ export const isChatReady = (model) => {
 };
 
 /**
- * Order models best-fit first for the "Recommended for your computer" rail and the
- * catalog lists: conversational (chat) models first — non-chat ones still appear
- * but below — then ideal → good → tight → heavy, then larger-within-tier first.
+ * Order models best-fit first: what fits this computer (ideal and good) leads,
+ * conversational (chat) models first within each half, then ideal → good →
+ * tight → heavy, then larger-within-tier first.
  */
 const TIER_RANK = { ideal: 0, good: 1, tight: 2, heavy: 3, unknown: 4 };
 export function rankByFit(models, range) {
+  const fits = ({ tier }) => tier === "ideal" || tier === "good";
   return [...models]
     .map((m) => ({ m, fit: fitForCatalogModel(m, range) }))
-    .sort((a, b) => {
-      // Chat models lead: a newcomer's default should be something made for chat.
-      const c = Number(isChatReady(b.m)) - Number(isChatReady(a.m));
-      if (c !== 0) {
-        return c;
-      }
-      const t = TIER_RANK[a.fit.tier] - TIER_RANK[b.fit.tier];
-      return t !== 0 ? t : (b.m.param_size || 0) - (a.m.param_size || 0);
-    })
+    .sort(
+      (a, b) =>
+        Number(fits(b.fit)) - Number(fits(a.fit)) ||
+        Number(isChatReady(b.m)) - Number(isChatReady(a.m)) ||
+        TIER_RANK[a.fit.tier] - TIER_RANK[b.fit.tier] ||
+        (b.m.param_size || 0) - (a.m.param_size || 0)
+    )
     .map((x) => x.m);
-}
-
-// Families a newcomer recognizes — recommendations lead with these, in order.
-const FLAGSHIP_FAMILIES = [
-  "llama",
-  "qwen",
-  "gemma",
-  "mistral",
-  "phi",
-  "deepseek",
-  "granite",
-  "glm",
-];
-
-/**
- * The flagship picks for the recommendation rail: one well-known, chat-ready model
- * per family (Llama, Qwen, Gemma…), each the most capable that still runs on this
- * machine — never a raw base model (newcomers don't know base vs instruct), never
- * one that needs more memory. Falls back to fill the count from any flagship family.
- */
-export function pickFlagships(models, range, count = 3) {
-  const pool = models.filter(
-    (m) =>
-      m.runnable !== false &&
-      (m.category || "general") === "general" &&
-      // Only chat models — and now via the backend flag, so suffix-less chat models
-      // (DeepSeek-V3, GLM-4.5, gpt-oss, Qwen3-0.6B) are no longer excluded (#182).
-      isChatReady(m) &&
-      // Never recommend a model whose size we couldn't measure (#201): its fit is
-      // unknowable, so it can't earn a "runs on your computer" flagship slot.
-      typeof m.param_size === "number" &&
-      m.param_size > 0
-  );
-  const picks = [];
-  const chosen = new Set();
-
-  for (const family of FLAGSHIP_FAMILIES) {
-    const inFamily = pool.filter((m) => (m.type || "").toLowerCase() === family);
-    const best = rankByFit(inFamily, range)[0];
-    if (best && fitForCatalogModel(best, range).tier !== "heavy") {
-      picks.push(best);
-      chosen.add(best.id ?? best.link);
-    }
-    if (picks.length >= count) {
-      break;
-    }
-  }
-
-  if (picks.length < count) {
-    const filler = rankByFit(pool, range).filter(
-      (m) => !chosen.has(m.id ?? m.link) && fitForCatalogModel(m, range).tier !== "heavy"
-    );
-    for (const m of filler) {
-      if (picks.length >= count) {
-        break;
-      }
-      picks.push(m);
-    }
-  }
-  return picks.slice(0, count);
 }

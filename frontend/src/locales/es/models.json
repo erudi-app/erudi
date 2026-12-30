@@ -20,32 +20,24 @@
     },
     "footprint": "~{{size}}"
   },
-  "sizeBuckets": {
-    "any": "Cualquier tamaño",
-    "tiny": "Menos de 2B",
-    "small": "2–8B",
-    "medium": "8–32B",
-    "large": "32B+"
+  "capabilities": {
+    "text": "Texto",
+    "images": "Imágenes",
+    "tools": "Herramientas",
+    "reasoning": "Razonamiento"
   },
-  "filters": {
-    "sizeLabel": "tamaño",
-    "fitsMyMachine": "Compatible con mi ordenador"
+  "pager": {
+    "previous": "Anterior",
+    "next": "Siguiente",
+    "position": "{{page}} / {{count}}"
   },
   "card": {
-    "addTitle": "Añadir un modelo",
-    "addSubtitle": "Explorar los modelos disponibles",
     "testedBadge": "Probado por el equipo de Erudi: verificado para chat y base de conocimiento",
-    "unavailable": "No disponible en tu hardware",
-    "weightsMissingBadge": "Faltan los pesos",
     "deleteModel": "Eliminar modelo",
     "weightsMissing": "Faltan los pesos del modelo",
     "usesWeightsOf": "Usa los pesos de {{name}}",
     "itsBaseModel": "su modelo base",
     "size": "Tamaño: {{size}}",
-    "downloads": "Descargas: {{value}}",
-    "likes": "Me gusta: {{value}}",
-    "author": "Autor: {{author}}",
-    "library": "Biblioteca: {{library}}",
     "parameters": "Parámetros: {{parameters}}",
     "lastUpdate": "Última actualización: {{date}}",
     "published": "Publicado en {{date}}",
@@ -57,16 +49,14 @@
   },
   "explore": {
     "buildingCatalogInline": "generando el catálogo…",
-    "seeAll": "Ver todos",
     "notSupported": "No compatible con tu hardware",
     "sizeUnknown": "Tamaño desconocido",
     "visionBadge": "Admite imágenes como entrada (visión)",
     "gated": "acceso restringido",
     "details": "Detalles",
     "installed": "Instalado",
-    "alreadyInstalled": "Ya instalado: consulta la sección Instalados más arriba",
-    "noBaseModelsFor": "No se encontraron modelos base para «{{query}}»",
-    "noBaseModels": "No hay modelos base disponibles"
+    "alreadyInstalled": "Ya instalado: consulta Tus modelos más arriba",
+    "runsComfortably": "funciona con comodidad en tu ordenador"
   },
   "library": {
     "title": "Biblioteca de modelos",
@@ -111,18 +101,21 @@
   },
   "search": {
     "title": "Buscar en Hugging Face",
-    "description": "Ve más allá de la lista seleccionada. Buscamos entre todos los modelos compatibles con tu motor y los ordenamos según lo bien que se ajustan a tu ordenador.",
+    "description": "Busca cualquier modelo publicado en Hugging Face; los resultados se ordenan según lo que tu ordenador puede ejecutar.",
     "placeholder": "Prueba «qwen coder», «un modelo pequeño», «visión»…",
     "searching": "Buscando…",
-    "tryLabel": "prueba",
+    "byDomain": "por dominio",
     "searchingFor": "buscando en hugging face «{{query}}»…",
-    "resultsFor_one": "{{count}} resultado para «{{term}}»",
-    "resultsFor_other": "{{count}} resultados para «{{term}}»",
-    "show": "Mostrar",
-    "collapse": "Contraer",
+    "resultsFor_one": "{{count}} resultado para «{{term}}», primero los que funcionan en tu ordenador",
+    "resultsFor_other": "{{count}} resultados para «{{term}}», primero los que funcionan en tu ordenador",
+    "domainModels_one": "{{count}} modelo en «{{domain}}», primero los que funcionan en tu ordenador",
+    "domainModels_other": "{{count}} modelos en «{{domain}}», primero los que funcionan en tu ordenador",
+    "clear": "Borrar la búsqueda",
+    "closeDomain": "Cerrar este dominio",
     "noMatch": "Ningún modelo ejecutable coincide con «{{term}}». Prueba un término más amplio o un nombre de familia como «qwen» o «llama».",
     "offline": "No hay conexión a internet por el momento.",
     "unreachable": "La búsqueda no pudo conectar con Hugging Face. Comprueba tu conexión e inténtalo de nuevo.",
+    "sortLabel": "Ordenar los resultados",
     "sort": {
       "fit": "Mejor ajuste",
       "downloads": "Más descargados",
@@ -131,13 +124,22 @@
       "largest": "Más grandes"
     }
   },
-  "catalogSearch": {
-    "label": "Buscar en el catálogo",
-    "placeholder": "Filtra el catálogo — nombre, familia, capacidad…",
-    "resultsFor_one": "{{count}} modelo del catálogo para «{{term}}»",
-    "resultsFor_other": "{{count}} modelos del catálogo para «{{term}}»",
-    "noMatch": "Nada en el catálogo coincide con «{{term}}». Prueba un término más corto o un nombre de familia como «qwen» o «llama».",
-    "searchHuggingFaceInstead": "Buscar «{{term}}» en Hugging Face en su lugar"
+  "update": {
+    "available": "Hay una versión más reciente: <model>{{name}}</model>",
+    "availableDate": "Hay una versión más reciente: <model>{{name}}</model> ({{date}})",
+    "availableSize": "Hay una versión más reciente: <model>{{name}}</model> ({{size}})",
+    "availableDateSize": "Hay una versión más reciente: <model>{{name}}</model> ({{date}}, {{size}})",
+    "upToDate": "Actualizado",
+    "noFit": "No hay una versión más reciente que quepa en este ordenador"
+  },
+  "tooBig": {
+    "title": "<model>{{name}}</model> es demasiado grande para tu ordenador",
+    "memory": "Este modelo necesita unos <value>{{needed}}</value> de memoria y tu ordenador tiene <value>{{available}}</value>. Ejecutarlo puede ralentizar mucho tu ordenador, o incluso bloquear Erudi u otras aplicaciones.",
+    "graphicsMemory": "Este modelo necesita unos <value>{{needed}}</value> de memoria y tu tarjeta gráfica tiene <value>{{available}}</value>. Ejecutarlo puede ralentizar mucho tu ordenador, o incluso bloquear Erudi u otras aplicaciones.",
+    "memoryUnknown": "Este modelo necesita unos <value>{{needed}}</value> de memoria, más de lo que tu ordenador puede darle con comodidad. Ejecutarlo puede ralentizar mucho tu ordenador, o incluso bloquear Erudi u otras aplicaciones.",
+    "alternative": "Puedes descargarlo de todos modos. Para este ordenador, te recomendamos <model>{{name}}</model>.",
+    "noAlternative": "Puedes descargarlo de todos modos.",
+    "confirm": "Descargar de todos modos"
   },
   "info": {
     "noDescription": "No hay descripción disponible",

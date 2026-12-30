@@ -22,8 +22,9 @@ vi.mock("../services/api/client", () => ({
 
 // Child UI is not under test — expose the two lifecycle triggers as plain buttons.
 vi.mock("../components/modals/ConfirmationModal", () => ({
-  default: ({ onConfirm, onCancel }) => (
+  default: ({ onConfirm, onCancel, tooBig }) => (
     <div>
+      <span data-testid="tooBig">{JSON.stringify(tooBig)}</span>
       <button onClick={onConfirm}>CONFIRM</button>
       <button onClick={onCancel}>DISMISS</button>
     </div>
@@ -126,6 +127,16 @@ const statusCalls = () =>
   tracedFetchMock.mock.calls.filter(
     ([u]) => String(u).includes("/downloads/") && String(u).endsWith("/status")
   );
+
+describe("DownloadModalContext confirmation", () => {
+  it("hands the opener's too-big warning to the dialog, and forgets it on the next open", async () => {
+    renderProvider();
+    act(() => seenContext.open(currentModel, { tooBig: { needsGb: 32 } }));
+    expect(val("tooBig")).toBe('{"needsGb":32}');
+    act(() => seenContext.open(currentModel));
+    expect(val("tooBig")).toBe("null");
+  });
+});
 
 describe("DownloadModalContext completion (#205)", () => {
   it("bumps the completion counter and timestamp and fires onComplete once", async () => {

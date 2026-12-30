@@ -60,8 +60,8 @@ it in one INFO line.
 ### Base models vs community models
 
 `LLMResponse.is_base` marks a curated foundation model (`true`) versus a derived or community quant
-(`false`). The UI splits the catalog on that flag alone — there is no hand-maintained list of base
-model names.
+(`false`). The Models page shows the rows marked `true` only — there is no hand-maintained list of
+base model names.
 
 ### Catalog facts
 
@@ -268,9 +268,38 @@ curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/har
 
 `recommended_param_range` (`backend/src/domains/hardware/services.py`) derives the window from real
 usable memory at 4-bit, capped by a memory-bandwidth comfort floor. The frontend scores each model
-against that window (ideal / good / tight / heavy), leads with instruction-tuned models
-(`conversational`), and builds the "recommended for your computer" rail from one flagship per
-well-known family. See [Hardware Detection](hardware.md) for the rest of the hardware surface.
+against that window (ideal / good / tight / heavy, `fitForCatalogModel` in
+`frontend/src/utils/hardwareFit.js`). A model **runs on this computer** when it is ideal or good
+and the engine can load it. See [Hardware Detection](hardware.md) for the rest of the hardware
+surface.
+
+### The Models page
+
+From top to bottom (`frontend/src/pages/LandingPage.jsx`, the selection and the orders in
+`frontend/src/utils/modelsPage.js`), a section with nothing to show being absent:
+
+1. **The computer**: its memory and its recommended window.
+2. **Your models**: one row per installed model, with its facts, its [update state](#installed-models)
+   and its actions; about six rows, then the list scrolls.
+3. **The recommendations**: the first three of the catalog's [ranking](#benchmark-ranking) among the
+   models that run on this computer and are not installed. A model outside the ranking is never
+   recommended.
+4. **The search** over Hugging Face, the only one of the page, with the catalog's domains (`category`,
+   official rows only) as chips under the box. Its results, or the models of the domain clicked, show
+   under the box in place of the models of the moment until they are closed.
+5. **The models of the moment**: the official main lineup (`catalog_facts.family` set, `kind`
+   `general`, no preview) released within the twelve months before the catalog's newest such release,
+   without the recommendations. The window follows the catalog's dates, not today's, so a computer
+   that stays offline keeps its section.
+
+Every list of cards comes four a page and puts what runs on this computer first: newest to oldest for
+a domain and the models of the moment, by fit or by the chosen sort for a search. Community rows
+(`is_base: false`) show nowhere on the page; the search finds those models.
+
+Downloading a model of the tight or heavy tier asks a question of its own (`ConfirmationModal`,
+`tooBig`): the memory the model needs (its download size, else the estimate) against the computer's,
+or the graphics card's on the CUDA engine, what may happen, and the first recommendation instead.
+**Cancel** is the highlighted button and has the focus; **Download anyway** downloads.
 
 ## Downloading a model
 
@@ -457,8 +486,7 @@ renderer's records of it: the codes that are the environment's doing (`offline`,
 (`not_runnable`, `no_engine_artifact`, `raw_gguf_chunks`, `incomplete_split`,
 `unsafe_file_name`, `REFUSED_DOWNLOAD_CODES`, mirrored in `frontend/src/utils/downloadErrors.js`)
 fails its job the same way, and every record of it is INFO without a traceback (`Download job N
-refused (code=not_runnable) for LLM ...`, and the renderer's `Download job N refused` and
-`Download refused for <model>`), like a 4xx the client asked for. `unsafe_file_name`
+refused (code=not_runnable) for LLM ...`, and the renderer's `Download job N refused`), like a 4xx the client asked for. `unsafe_file_name`
 (`HOSTILE_DOWNLOAD_CODES`) is the exception: a hostile-input signal, its records are WARNING,
 which Diagnostics shows and the bug counter does not count.
 

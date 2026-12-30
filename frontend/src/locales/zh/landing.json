@@ -1,34 +1,24 @@
 {
   "installed": {
-    "eyebrow": "已安装",
-    "refreshTitle": "刷新已安装的模型",
-    "loading": "正在加载已安装的模型…",
-    "empty": "尚未安装任何模型。请从下方选择一个。您的电脑可以轻松运行 <fit>{{range}}</fit> 的模型。",
-    "range": "{{min}}–{{max}}B",
-    "rangeFallback": "小型"
+    "eyebrow": "您的模型",
+    "refreshTitle": "刷新您的模型"
   },
   "machine": {
     "fallbackChip": "您的硬件"
   },
   "recommended": {
     "eyebrow": "为您的电脑推荐",
-    "description": "热门且可直接聊天的模型，在您的 {{chip}} 上运行良好。"
+    "tab": "{{number}}. {{name}}"
   },
-  "browse": {
-    "eyebrow": "按能力浏览",
-    "noMatch": "没有符合这些筛选条件的模型。请放宽大小范围或关闭“适合我的电脑”。"
-  },
-  "community": {
-    "title": "社区微调模型",
-    "hide": "隐藏",
-    "showAll": "显示全部"
+  "moment": {
+    "eyebrow": "当前热门模型",
+    "description": "各大开放权重系列的最新发布：先列出能在您的电脑上运行的模型，然后是其他模型。"
   },
   "messages": {
     "successTitle": "成功",
     "modelDeleted": "模型 {{name}} 已成功删除。",
     "assistantRebound": "{{assistant}} 现在使用 {{target}} 的权重。",
     "fetchLocalModelsFailed": "无法获取本地模型。请重试，并联系 Erudi 团队获取支持。",
-    "fetchModelsFailed": "无法获取可用模型。请重试，并联系 Erudi 团队获取支持。",
     "deleteModelFailed": "无法删除该模型。请重试，并联系 Erudi 团队获取支持。",
     "rebindFailed": "无法重新绑定该助手。请重试，并联系 Erudi 团队获取支持。",
     "hardwareEvaluationFailed": "无法评估硬件性能。请联系 Erudi 团队获取支持。"

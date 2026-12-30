@@ -20,32 +20,24 @@
     },
     "footprint": "~{{size}}"
   },
-  "sizeBuckets": {
-    "any": "Toutes tailles",
-    "tiny": "Moins de 2B",
-    "small": "2–8B",
-    "medium": "8–32B",
-    "large": "32B+"
+  "capabilities": {
+    "text": "Texte",
+    "images": "Images",
+    "tools": "Outils",
+    "reasoning": "Raisonnement"
   },
-  "filters": {
-    "sizeLabel": "taille",
-    "fitsMyMachine": "Compatible avec mon ordinateur"
+  "pager": {
+    "previous": "Précédent",
+    "next": "Suivant",
+    "position": "{{page}} / {{count}}"
   },
   "card": {
-    "addTitle": "Ajouter un modèle",
-    "addSubtitle": "Parcourir les modèles disponibles",
     "testedBadge": "Testé par l'équipe Erudi — vérifié pour la discussion et la base de connaissances",
-    "unavailable": "Indisponible sur votre matériel",
-    "weightsMissingBadge": "Poids manquants",
     "deleteModel": "Supprimer le modèle",
     "weightsMissing": "Poids du modèle manquants",
     "usesWeightsOf": "Utilise les poids de {{name}}",
     "itsBaseModel": "son modèle de base",
     "size": "Taille : {{size}}",
-    "downloads": "Téléchargements : {{value}}",
-    "likes": "J'aime : {{value}}",
-    "author": "Auteur : {{author}}",
-    "library": "Bibliothèque : {{library}}",
     "parameters": "Paramètres : {{parameters}}",
     "lastUpdate": "Dernière mise à jour : {{date}}",
     "published": "Publié en {{date}}",
@@ -57,16 +49,14 @@
   },
   "explore": {
     "buildingCatalogInline": "construction du catalogue…",
-    "seeAll": "Tout voir",
     "notSupported": "Non pris en charge par votre matériel",
     "sizeUnknown": "Taille inconnue",
     "visionBadge": "Accepte les images en entrée (vision)",
     "gated": "accès restreint",
     "details": "Détails",
     "installed": "Installé",
-    "alreadyInstalled": "Déjà installé — voir la section Installés ci-dessus",
-    "noBaseModelsFor": "Aucun modèle de base trouvé pour « {{query}} »",
-    "noBaseModels": "Aucun modèle de base disponible"
+    "alreadyInstalled": "Déjà installé — voir Vos modèles ci-dessus",
+    "runsComfortably": "tourne confortablement sur votre ordinateur"
   },
   "library": {
     "title": "Bibliothèque de modèles",
@@ -111,18 +101,21 @@
   },
   "search": {
     "title": "Rechercher sur Hugging Face",
-    "description": "Allez au-delà de la liste sélectionnée. Nous cherchons parmi tous les modèles compatibles avec votre moteur et les classons selon leur adéquation à votre ordinateur.",
+    "description": "Cherchez n'importe quel modèle publié sur Hugging Face ; les résultats sont classés selon ce que votre ordinateur peut faire tourner.",
     "placeholder": "Essayez « qwen coder », « un petit modèle », « vision »…",
     "searching": "Recherche…",
-    "tryLabel": "essayez",
+    "byDomain": "par domaine",
     "searchingFor": "recherche sur hugging face pour « {{query}} »…",
-    "resultsFor_one": "{{count}} résultat pour « {{term}} »",
-    "resultsFor_other": "{{count}} résultats pour « {{term}} »",
-    "show": "Afficher",
-    "collapse": "Replier",
+    "resultsFor_one": "{{count}} résultat pour « {{term}} », ceux qui tournent sur votre ordinateur d'abord",
+    "resultsFor_other": "{{count}} résultats pour « {{term}} », ceux qui tournent sur votre ordinateur d'abord",
+    "domainModels_one": "{{count}} modèle dans « {{domain}} », ceux qui tournent sur votre ordinateur d'abord",
+    "domainModels_other": "{{count}} modèles dans « {{domain}} », ceux qui tournent sur votre ordinateur d'abord",
+    "clear": "Effacer la recherche",
+    "closeDomain": "Fermer ce domaine",
     "noMatch": "Aucun modèle exécutable ne correspond à « {{term}} ». Essayez un terme plus large ou un nom de famille comme « qwen » ou « llama ».",
     "offline": "Pas de connexion internet pour le moment.",
     "unreachable": "La recherche n'a pas pu joindre Hugging Face. Vérifiez votre connexion et réessayez.",
+    "sortLabel": "Trier les résultats",
     "sort": {
       "fit": "Meilleure compatibilité",
       "downloads": "Plus téléchargés",
@@ -131,13 +124,22 @@
       "largest": "Plus grands"
     }
   },
-  "catalogSearch": {
-    "label": "Rechercher dans le catalogue",
-    "placeholder": "Filtrer le catalogue — nom, famille, capacité…",
-    "resultsFor_one": "{{count}} modèle du catalogue pour « {{term}} »",
-    "resultsFor_other": "{{count}} modèles du catalogue pour « {{term}} »",
-    "noMatch": "Rien dans le catalogue ne correspond à « {{term}} ». Essayez un terme plus court ou un nom de famille comme « qwen » ou « llama ».",
-    "searchHuggingFaceInstead": "Chercher « {{term}} » sur Hugging Face à la place"
+  "update": {
+    "available": "Une version plus récente existe : <model>{{name}}</model>",
+    "availableDate": "Une version plus récente existe : <model>{{name}}</model> ({{date}})",
+    "availableSize": "Une version plus récente existe : <model>{{name}}</model> ({{size}})",
+    "availableDateSize": "Une version plus récente existe : <model>{{name}}</model> ({{date}}, {{size}})",
+    "upToDate": "À jour",
+    "noFit": "Pas de version plus récente qui tienne sur cet ordinateur"
+  },
+  "tooBig": {
+    "title": "<model>{{name}}</model> est trop gros pour votre ordinateur",
+    "memory": "Ce modèle demande environ <value>{{needed}}</value> de mémoire, et votre ordinateur en a <value>{{available}}</value>. Le lancer risque de ralentir fortement votre ordinateur, voire de faire planter Erudi ou d'autres applications.",
+    "graphicsMemory": "Ce modèle demande environ <value>{{needed}}</value> de mémoire, et votre carte graphique en a <value>{{available}}</value>. Le lancer risque de ralentir fortement votre ordinateur, voire de faire planter Erudi ou d'autres applications.",
+    "memoryUnknown": "Ce modèle demande environ <value>{{needed}}</value> de mémoire, plus que votre ordinateur ne peut lui en donner confortablement. Le lancer risque de ralentir fortement votre ordinateur, voire de faire planter Erudi ou d'autres applications.",
+    "alternative": "Vous pouvez quand même le télécharger. Pour cet ordinateur, nous vous conseillons plutôt <model>{{name}}</model>.",
+    "noAlternative": "Vous pouvez quand même le télécharger.",
+    "confirm": "Télécharger quand même"
   },
   "info": {
     "noDescription": "Aucune description disponible",

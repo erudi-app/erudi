@@ -157,3 +157,62 @@ body,
 .scrollbar-hide::-webkit-scrollbar {
   display: none; /* Safari and Chrome */
 }
+
+/* The Models page's column: its grids and rows follow the width they have
+   beside the sidebar, not the window's. */
+.models-column {
+  container-type: inline-size;
+}
+
+.model-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 480px) {
+  .model-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 900px) {
+  .model-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* An installed model: facts and actions on one line, its update state between
+   them, or under them when the column is narrow. */
+.installed-row {
+  display: grid;
+  align-items: center;
+  gap: 0.625rem 2rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "facts actions";
+}
+
+.installed-row--state {
+  grid-template-areas:
+    "facts actions"
+    "state state";
+}
+
+.installed-row__facts {
+  grid-area: facts;
+}
+
+.installed-row__state {
+  grid-area: state;
+}
+
+.installed-row__actions {
+  grid-area: actions;
+}
+
+@container (min-width: 760px) {
+  .installed-row--state {
+    grid-template-columns: minmax(0, 1fr) 38% auto;
+    grid-template-areas: "facts state actions";
+  }
+}

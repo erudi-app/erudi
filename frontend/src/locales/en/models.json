@@ -20,32 +20,24 @@
     },
     "footprint": "~{{size}}"
   },
-  "sizeBuckets": {
-    "any": "Any size",
-    "tiny": "Under 2B",
-    "small": "2–8B",
-    "medium": "8–32B",
-    "large": "32B+"
+  "capabilities": {
+    "text": "Text",
+    "images": "Images",
+    "tools": "Tools",
+    "reasoning": "Reasoning"
   },
-  "filters": {
-    "sizeLabel": "size",
-    "fitsMyMachine": "Fits my computer"
+  "pager": {
+    "previous": "Previous",
+    "next": "Next",
+    "position": "{{page}} / {{count}}"
   },
   "card": {
-    "addTitle": "Add New Model",
-    "addSubtitle": "Browse available models",
     "testedBadge": "Tested by the Erudi team — verified for chat and Knowledge Base",
-    "unavailable": "Unavailable on your hardware",
-    "weightsMissingBadge": "Weights missing",
     "deleteModel": "Delete model",
     "weightsMissing": "Model weights missing",
     "usesWeightsOf": "Uses the weights of {{name}}",
     "itsBaseModel": "its base model",
     "size": "Size: {{size}}",
-    "downloads": "Downloads: {{value}}",
-    "likes": "Likes: {{value}}",
-    "author": "Author: {{author}}",
-    "library": "Library: {{library}}",
     "parameters": "Parameters: {{parameters}}",
     "lastUpdate": "Last update: {{date}}",
     "published": "Published {{date}}",
@@ -57,16 +49,14 @@
   },
   "explore": {
     "buildingCatalogInline": "building catalog…",
-    "seeAll": "See all",
     "notSupported": "Not supported on your hardware",
     "sizeUnknown": "Size unknown",
     "visionBadge": "Supports image input (vision)",
     "gated": "gated",
     "details": "Details",
     "installed": "Installed",
-    "alreadyInstalled": "Already installed — see the Installed section above",
-    "noBaseModelsFor": "No base models found for “{{query}}”",
-    "noBaseModels": "No base models available"
+    "alreadyInstalled": "Already installed — see Your models above",
+    "runsComfortably": "runs comfortably on your computer"
   },
   "library": {
     "title": "Model Library",
@@ -111,18 +101,21 @@
   },
   "search": {
     "title": "Search Hugging Face",
-    "description": "Look beyond the curated list. We search every model that runs on your engine and rank them by how well they fit your computer.",
+    "description": "Look for any model published on Hugging Face; the results are ranked by what your computer can run.",
     "placeholder": "Try \"qwen coder\", \"a tiny model\", \"vision\"…",
     "searching": "Searching…",
-    "tryLabel": "try",
+    "byDomain": "by domain",
     "searchingFor": "searching hugging face for “{{query}}”…",
-    "resultsFor_one": "{{count}} result for “{{term}}”",
-    "resultsFor_other": "{{count}} results for “{{term}}”",
-    "show": "Show",
-    "collapse": "Collapse",
+    "resultsFor_one": "{{count}} result for “{{term}}”, those that run on your computer first",
+    "resultsFor_other": "{{count}} results for “{{term}}”, those that run on your computer first",
+    "domainModels_one": "{{count}} model in “{{domain}}”, those that run on your computer first",
+    "domainModels_other": "{{count}} models in “{{domain}}”, those that run on your computer first",
+    "clear": "Clear search",
+    "closeDomain": "Close this domain",
     "noMatch": "Nothing runnable matched “{{term}}”. Try a broader term, or a family name like “qwen” or “llama”.",
     "offline": "No internet connection for the moment.",
     "unreachable": "Search couldn’t reach Hugging Face. Check your connection and try again.",
+    "sortLabel": "Sort the results",
     "sort": {
       "fit": "Best fit",
       "downloads": "Most downloads",
@@ -131,13 +124,22 @@
       "largest": "Largest"
     }
   },
-  "catalogSearch": {
-    "label": "Search the catalog",
-    "placeholder": "Filter the catalog — name, family, capability…",
-    "resultsFor_one": "{{count}} catalog match for “{{term}}”",
-    "resultsFor_other": "{{count}} catalog matches for “{{term}}”",
-    "noMatch": "Nothing in the catalog matches “{{term}}”. Try a shorter term, or a family name like “qwen” or “llama”.",
-    "searchHuggingFaceInstead": "Search Hugging Face for “{{term}}” instead"
+  "update": {
+    "available": "A newer version exists: <model>{{name}}</model>",
+    "availableDate": "A newer version exists: <model>{{name}}</model> ({{date}})",
+    "availableSize": "A newer version exists: <model>{{name}}</model> ({{size}})",
+    "availableDateSize": "A newer version exists: <model>{{name}}</model> ({{date}}, {{size}})",
+    "upToDate": "Up to date",
+    "noFit": "No newer version that fits on this computer"
+  },
+  "tooBig": {
+    "title": "<model>{{name}}</model> is too big for your computer",
+    "memory": "This model needs about <value>{{needed}}</value> of memory, and your computer has <value>{{available}}</value>. Running it may slow your computer down heavily, or even crash Erudi or other applications.",
+    "graphicsMemory": "This model needs about <value>{{needed}}</value> of memory, and your graphics card has <value>{{available}}</value>. Running it may slow your computer down heavily, or even crash Erudi or other applications.",
+    "memoryUnknown": "This model needs about <value>{{needed}}</value> of memory, more than your computer can comfortably give it. Running it may slow your computer down heavily, or even crash Erudi or other applications.",
+    "alternative": "You can download it anyway. For this computer, we recommend <model>{{name}}</model> instead.",
+    "noAlternative": "You can download it anyway.",
+    "confirm": "Download anyway"
   },
   "info": {
     "noDescription": "No description available",

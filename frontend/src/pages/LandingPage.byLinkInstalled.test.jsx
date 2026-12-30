@@ -22,8 +22,6 @@ vi.mock("../services/api/client", () => {
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
-vi.mock("../components/CategorySections", () => ({ default: () => null }));
-vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
 
 import apiClient from "../services/api/client";
 import LandingPage from "./LandingPage.jsx";

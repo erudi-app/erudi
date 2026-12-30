@@ -2,7 +2,7 @@
 import React from "react";
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
-import FitGauge, { FitDot } from "./FitGauge";
+import FitGauge from "./FitGauge";
 
 const range = { min: 2, max: 8 };
 
@@ -60,14 +60,5 @@ describe("FitGauge", () => {
     expect(screen.getByText("Tight fit")).toBeTruthy();
     const fill = container.querySelector(".transition-\\[width\\]");
     expect(fill.style.width).toBe("65%"); // 3.1 / 0.6 / (4 * 2)
-  });
-});
-
-describe("FitDot", () => {
-  it("labels a known fit, and an unknown one with a dimmed dot", () => {
-    const { rerender } = render(<FitDot paramSize={4} range={range} />);
-    expect(screen.getByLabelText("Ideal fit").style.opacity).toBe("1");
-    rerender(<FitDot paramSize={4} range={null} />);
-    expect(screen.getByLabelText("Fit unknown").style.opacity).toBe("0.4");
   });
 });
