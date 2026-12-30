@@ -471,6 +471,11 @@ Each curated base row carries its structured facts (`catalog_facts`: family, lin
 generation, total parameters, architecture, release date, downloads, likes), built by
 `src/database/catalog_facts.py` during the same run; installed models read their Update state from
 them on `GET /erudi/llms/local` (see [LLMs](guides/llms.md#catalog-facts)).
+The same run reads the official card of every general base row of the retained families and
+ranks them by a league of duels on the benchmarks the cards publish
+(`src/database/catalog_ranking.py`, stored as `catalog_facts.benchmarks` and
+`catalog_facts.ranking`); it compares that ranking with the snapshot on disk and writes nothing
+when it regressed (see [Benchmark ranking](guides/llms.md#benchmark-ranking)).
 
 ## Code conventions
 

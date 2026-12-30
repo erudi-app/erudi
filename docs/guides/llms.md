@@ -73,6 +73,8 @@ Each curated base row carries `catalog_facts`, a JSON object built with the cata
 | `lineup` | `line`, `kind`, `moe` | `qwen:general:dense`: what an update never leaves |
 | `release_date` | the base's `created_at` | ISO-8601 |
 | `downloads`, `likes` | the base's `model_info` | As Hugging Face counts them when the catalog is built |
+| `benchmarks` | the base's model card | `{"card_sha256": "...", "values": {"MMLU-Pro": 82.5, ...}}`: the benchmark values the ranking uses, read from the official card, and the sha256 of the card they were read from; `null` when the row is outside the ranking (not a `general` model of a retained family) or its card could not be fetched. See [Benchmark ranking](#benchmark-ranking) |
+| `ranking` | the league | `{"position": 1, "rating": 1287, "points": 22.75, "rounds": 29}`: the row's place in the league of its catalog (1 = the strongest), its rating, the round points it won and the rounds it played; `null` when it is not ranked |
 
 A family is the org **and** a name check: NVIDIA's Cosmos, Google's T5 or Tencent's 3D models
 carry no family. The catalog build discovers the chat models of 25 foundation orgs
@@ -86,6 +88,60 @@ The name facts (`family`, `line`, `kind`, `generation`, `size_b`, `thinking`, `l
 for the Models page; the update rule does not read them back but derives them again from
 `base_repo` with the code that runs, on the installed row and on every candidate alike, so a
 snapshot built by older code never mixes two derivations in one verdict.
+
+### Benchmark ranking
+
+The catalog ranks the `general` base models of the 15 retained families by the benchmarks their
+**official model cards** publish. There is no score file in the repository and no size proxy:
+`backend/src/database/catalog_ranking.py` reads every card when the snapshot is built, and the
+ranking is stored in each row's `catalog_facts` (`benchmarks`, `ranking`), so it reaches the app
+with the catalog and is served on `LLMResponse.catalog_facts`.
+
+**Reading a card** (`backend/src/database/benchmark_reader.py`). The reader takes the card's
+README tables (markdown and HTML) and its `model-index`, and reads `.eval_results` files only to
+cross-check them: those files have carried a with-tools score filed as the plain benchmark, values
+read off a chart and third-party additions, so they are never ranked. A value belongs to the
+card's model only through the column (or, in a transposed table, the row) whose header names that
+model: same family, generation, size, tier and variant. A competitor, another size, a base
+checkpoint, an earlier or later dated checkpoint, or a header with a word the reader does not know
+is never read. The publisher's repository list, from the catalog build's discovery, says whether a
+generation has a single size (a size-less header then names the model) and whether the model has an
+undated sibling (a dateless header then names that sibling). A card whose repository name puts a
+date where the version goes (`Magistral-Small-2509`) is read through its title ("Magistral Small
+1.2"). When the card gives several readings of a benchmark, the plain column is taken, else the
+thinking one, else the non-thinking one; an effort column ("(max)", "High") only when it is the only
+one; a with-tools or "heavy" row never. Anything else is a hole, never a guess: an image, a cell
+holding two numbers, two different values for one benchmark, a table under a vision, audio or
+safety heading, and an unversioned name the vocabulary would only assume (a bare "GPQA" for GPQA
+Diamond, a bare "LiveCodeBench" for v6).
+
+**The vocabulary** (`backend/src/database/benchmark_vocab.py`) names the benchmarks the ranking
+counts, each with one of seven capabilities: reasoning and knowledge, instruction following, maths,
+code, languages, tools and agents, long context. A name it does not know is read but never ranked,
+and the run summary lists it; adding it is a reviewed code change.
+
+**The league.** A model is ranked with values on at least 3 capabilities or at least 5 benchmarks.
+Every ranked model plays every other one. A match has one round per capability where both
+published at least one common benchmark; the round is worth 1 point, shared by the share of those
+benchmarks each one wins (a tie counts half). A benchmark only one of them published counts neither
+for nor against. The strengths are fitted by Bradley-Terry on the round points, with a half-point
+draw against an average opponent for every model, so one that played few rounds does not run away;
+the rating is `1000 + 400 log10(strength)` and the position orders the strengths. The league runs
+over one catalog, so the MLX and GGUF snapshots each carry their own positions.
+
+**The publication guard.** The build compares the new ranking with the snapshot it replaces (the
+bundled file on disk) and, on a regression, writes nothing and fails
+(`RankingGuardBlocked`): a card whose sha256 did not change gives another value, or loses one, for
+a benchmark it ranked before (the reader is deterministic, so that is a reader regression; a value
+an unchanged card gains, after the vocabulary grew, is only noted); the ranked values fall below
+90 % of the previous run's; the ranked models fall by more than 10 % or by more than 3; or a family
+that had a ranked model has none while the cards of its ranked models did not change. A card the Hub
+did not serve is a hole for the run, weighed by those thresholds. Every build logs a summary: the
+cards not read and why, the cards read without a ranked value, the unknown benchmark names by
+frequency, the aliases refused, the ambiguous tables and the `.eval_results` disagreements.
+
+The build reads the cards anonymously, like the rest of the catalog. A gated repository's README is
+still served (its weights are not).
 
 ### Publication date
 
