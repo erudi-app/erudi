@@ -1094,33 +1094,61 @@ def read_eval_results(repo: str, files: dict[str, str]) -> list[Reading]:
     return out
 
 
-def read_model_index(repo: str, card_data: dict | None) -> list[Reading]:
-    out: list[Reading] = []
+def read_model_index(
+    repo: str, card_data: dict | None, subject: Ident, res: CardResult, *, ctx: Context
+) -> None:
+    """The entries of the front matter's ``model-index`` whose ``name`` is the card's model
+    (a fine-tune's card may keep its base's entry; an unnamed entry says nothing)."""
     for entry in (card_data or {}).get("model-index") or []:
-        for res in entry.get("results") or []:
-            ds = (
-                (res.get("dataset") or {}).get("name")
-                or (res.get("dataset") or {}).get("type")
-                or ""
-            )
-            for metric in res.get("metrics") or []:
-                v = metric.get("value")
-                if isinstance(v, (int, float)):
-                    bn = resolve_benchmark(ds)
-                    out.append(
-                        Reading(
-                            repo,
-                            bn.canonical,
-                            float(v),
-                            ds,
-                            metric.get("type", ""),
-                            bn.mode,
-                            bn.shots,
-                            bn.assumed,
-                            "model-index",
-                        )
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if not isinstance(name, str) or not same_model(
+            name, subject, foreign_in_table=True, ctx=ctx
+        )[0]:
+            res.notes.append(f"model-index: skipped, entry {name!r} does not name the model")
+            continue
+        read: list[tuple[str, str, BenchName, Value]] = []
+        for result in entry.get("results") or []:
+            dataset = result.get("dataset") or {}
+            label = str(dataset.get("name") or dataset.get("type") or "")
+            for metric in result.get("metrics") or []:
+                value = metric.get("value")
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    continue
+                kind = str(metric.get("type") or "")
+                read.append((label, kind, resolve_benchmark(label), Value(float(value))))
+        pct = [
+            v
+            for _label, _kind, bn, v in read
+            if bn.canonical is not None and KIND_OF[bn.canonical] == "pct"
+        ]
+        # a lone value at or below 1 is a fraction or a low score: nothing beside it tells
+        fractions = fraction_scale(pct) if len(pct) > 1 else None
+        for label, kind, bn, value in read:
+            v, rescale = value.number, False
+            if bn.canonical is not None and KIND_OF[bn.canonical] == "pct" and 0 < abs(v) <= 1:
+                if not fractions:
+                    res.notes.append(
+                        f"model-index: hole, {label} {v:g} is a fraction or a low score"
                     )
-    return out
+                    continue
+                v, rescale = round(v * 100, 4), True
+            if not plausible(bn.canonical, v):
+                res.notes.append(f"model-index: hole, {label} {v:g} is out of range")
+                continue
+            res.readings.append(
+                Reading(
+                    repo,
+                    bn.canonical,
+                    v,
+                    label,
+                    kind,
+                    bn.mode,
+                    bn.shots,
+                    bn.assumed,
+                    "model-index",
+                    scaled=rescale,
+                )
+            )
 
 
 def card_title(readme: str) -> str | None:
@@ -1220,7 +1248,7 @@ def read_card(
     ctx = replace(context, alias=alias)
     for t in extract_tables(readme or ""):
         read_table(t, repo, subject, res, ctx=ctx)
-    res.readings += read_model_index(repo, card_data)
+    read_model_index(repo, card_data, subject, res, ctx=ctx)
     res.readings += read_eval_results(repo, eval_files or {})
     return res
 

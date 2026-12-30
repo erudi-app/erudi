@@ -537,21 +537,26 @@ def test_a_card_that_could_not_be_read_gives_nothing():
 # ---------------------------------------------------------------- other sources
 
 
+def index_entry(name, *results) -> dict:
+    """A ``model-index`` entry: (dataset, metric type, value)."""
+    return {
+        "name": name,
+        "results": [
+            {"dataset": {"name": d}, "metrics": [{"type": k, "value": v}]} for d, k, v in results
+        ],
+    }
+
+
+def read_index(*entries, repo="Qwen/Qwen3.5-9B"):
+    return read_card(repo, "", card_data={"model-index": list(entries)})
+
+
 def test_model_index_is_ranked_and_eval_results_never():
-    card_data = {
-        "model-index": [
-            {
-                "results": [
-                    {"dataset": {"name": "MMLU-Pro"}, "metrics": [{"type": "acc", "value": 70.1}]},
-                    {"dataset": {"name": "GPQA"}, "metrics": [{"type": "acc", "value": 40.0}]},
-                ]
-            }
-        ]
-    }
-    eval_files = {
-        ".eval_results/hle.yaml": "- dataset:\n    id: cais/hle\n  value: 56.0\n",
-    }
-    res = read_card("Qwen/Qwen3.5-9B", "", card_data=card_data, eval_files=eval_files)
+    entry = index_entry("Qwen3.5-9B", ("MMLU-Pro", "acc", 70.1), ("GPQA", "acc", 40.0))
+    eval_files = {".eval_results/hle.yaml": "- dataset:\n    id: cais/hle\n  value: 56.0\n"}
+    res = read_card(
+        "Qwen/Qwen3.5-9B", "", card_data={"model-index": [entry]}, eval_files=eval_files
+    )
     assert {(r.source, r.benchmark) for r in res.readings} == {
         ("model-index", "MMLU-Pro"),
         ("model-index", "GPQA Diamond"),
@@ -559,6 +564,34 @@ def test_model_index_is_ranked_and_eval_results_never():
     }
     # GPQA is an assumed alias (refused); HLE comes from .eval_results only.
     assert best_values(res) == {"MMLU-Pro": 70.1}
+
+
+@pytest.mark.parametrize(
+    "name, kept",
+    [
+        ("Qwen3.5-9B", True),
+        ("Qwen/Qwen3.5-9B", True),
+        ("Llama-3.1-405B", False),
+        ("Qwen3.5-4B", False),
+        ("Qwen3.5-9B-Base", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_a_model_index_entry_is_read_only_under_the_card_s_own_name(name, kept):
+    res = read_index(index_entry(name, ("IFEval", "acc", 88.6)))
+    assert best_values(res) == ({"IFEval": 88.6} if kept else {})
+
+
+def test_model_index_fractions_are_rescaled_or_refused_when_ambiguous():
+    entry = index_entry("Qwen3.5-9B", ("MMLU-Pro", "acc", 0.701), ("IFEval", "acc", 0.88))
+    assert best_values(read_index(entry)) == {"MMLU-Pro": 70.1, "IFEval": 88.0}
+    # a lone value at or below 1, or one beside percentages, may be a low score
+    assert best_values(read_index(index_entry("Qwen3.5-9B", ("HLE", "acc", 0.7)))) == {}
+    mixed = index_entry("Qwen3.5-9B", ("HLE", "acc", 0.7), ("IFEval", "acc", 88.0))
+    assert best_values(read_index(mixed)) == {"IFEval": 88.0}
+    huge = index_entry("Qwen3.5-9B", ("MMLU-Pro", "acc", 7010), ("IFEval", "acc", 88.0))
+    assert best_values(read_index(huge)) == {"IFEval": 88.0}
 
 
 def test_two_values_for_one_benchmark_and_mode_are_a_hole_not_a_pick():
