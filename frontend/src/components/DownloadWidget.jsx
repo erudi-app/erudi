@@ -27,7 +27,10 @@ import { DOWNLOAD_PHASES } from "../utils/downloadStatus";
  * so the exit transition plays when the context drops it.
  */
 
-const ACTIVE_PHASES = new Set(["queued", "downloading", "finalizing"]);
+const ACTIVE_PHASES = new Set(["queued", "downloading", "finalizing", "updating"]);
+// The files are there, and what follows is not stopped halfway.
+const NOT_CANCELLABLE = new Set(["updating"]);
+const WAITING_PHASES = new Set(["queued", "finalizing", "updating"]);
 const DISMISSABLE_PHASES = new Set(["failed", "stalled"]);
 const PERCENT_PHASES = new Set(["downloading", "finalizing", "completed"]);
 
@@ -166,7 +169,7 @@ function PhaseGlyph({ phase, fraction, color, chipClass }) {
     );
   }
   let icon;
-  if (phase === "queued" || phase === "finalizing") {
+  if (WAITING_PHASES.has(phase)) {
     icon = <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" />;
   } else if (phase === "completed") {
     icon = <Check className="h-4 w-4" />;
@@ -204,6 +207,7 @@ export default function DownloadWidget({
   downloadedBytes,
   speedBytesPerSec,
   message,
+  label,
   collapsed,
   onToggleCollapse,
   onCancel,
@@ -216,7 +220,7 @@ export default function DownloadWidget({
   const pct = Math.min(100, Math.max(0, progress ?? 0));
   const fraction = pct / 100;
   const percentLabel = PERCENT_PHASES.has(phase) ? formatPercent(pct) : null;
-  const phaseLabel = t(`downloads:widget.phase.${phase}`);
+  const phaseLabel = label ?? t(`downloads:widget.phase.${phase}`);
   const showBar = active || phase === "completed";
   const eta = phase === "downloading" ? formatTimeLeft(t, timeLeft) : null;
   const bytesLabel =
@@ -331,7 +335,7 @@ export default function DownloadWidget({
               {statusLine(false)}
             </div>
             <div className="flex items-center gap-1.5">
-              {active && (
+              {active && !NOT_CANCELLABLE.has(phase) && (
                 <IconButton
                   label={t("common:actions.cancel")}
                   onClick={onCancel}
@@ -356,7 +360,7 @@ export default function DownloadWidget({
                 aria-valuemax={100}
                 aria-valuenow={Math.floor(pct)}
                 className={`relative h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06] ${
-                  phase === "queued" || phase === "finalizing" ? "motion-safe:animate-pulse" : ""
+                  WAITING_PHASES.has(phase) ? "motion-safe:animate-pulse" : ""
                 }`}
               >
                 <div
@@ -389,7 +393,7 @@ export default function DownloadWidget({
             </div>
           )}
 
-          {phase === "completed" && (
+          {phase === "completed" && !message && (
             <p className="mt-2 text-xs text-[var(--ink-dim)]">
               {t("downloads:widget.completedHint")}
             </p>
@@ -439,10 +443,13 @@ DownloadWidget.propTypes = {
   downloadedBytes: PropTypes.number,
   /** Derived by the context from the backend's ETA; null while unmeasured. */
   speedBytesPerSec: PropTypes.number,
-  /** Failure / stall / cancel detail, already translated. */
+  /** Failure / stall / cancel detail, or what an update did, already translated. */
   message: PropTypes.string,
+  /** In place of the phase's own line: the step of an update. */
+  label: PropTypes.string,
   collapsed: PropTypes.bool,
   onToggleCollapse: PropTypes.func.isRequired,
-  onCancel: PropTypes.func.isRequired,
+  /** Absent in the "updating" phase, which has no Cancel. */
+  onCancel: PropTypes.func,
   onDismiss: PropTypes.func.isRequired,
 };
