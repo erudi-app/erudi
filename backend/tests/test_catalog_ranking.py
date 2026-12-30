@@ -1,0 +1,420 @@
+"""The catalog ranking (``src.database.catalog_ranking``): the league, the reading of the
+catalog's cards, the publication guard and its place in the snapshot build.
+
+The cards are the recorded ones of ``tests/fixtures/benchmark_cards/`` (see
+``test_benchmark_reader.py``); nothing here touches the network.
+"""
+
+import json
+import random
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from src.core import config
+from src.database import catalog_ranking as cr
+from src.database import catalog_snapshot as snap
+from src.database.benchmark_vocab import CODE, MATHS, REASONING
+from src.database.seed import Database_Seeder
+from src.entities.Llm import Llm
+
+pytestmark = pytest.mark.unit
+
+FIXTURES = Path(__file__).parent / "fixtures"
+CARDS = FIXTURES / "benchmark_cards"
+PUBLISHERS = json.loads((CARDS / "publishers.json").read_text(encoding="utf-8"))
+ORACLE = json.loads((FIXTURES / "benchmark_oracle.json").read_text(encoding="utf-8"))
+SNAPSHOTS = Path(__file__).resolve().parents[1] / "src" / "database"
+
+
+def oracle_values() -> dict:
+    out: dict = {}
+    for bench, per_model in ORACLE["values"].items():
+        for model, value in per_model.items():
+            out.setdefault(model, {})[bench] = value
+    return out
+
+
+class RecordedCards:
+    """``CardSource`` over the recorded cards; ``status`` overrides one card's fetch."""
+
+    def __init__(self, status=None):
+        self.status = status or {}
+        self.asked = []
+
+    def readme(self, repo):
+        self.asked.append(repo)
+        if repo in self.status:
+            status = self.status[repo]
+            return cr.CardFetch(status, error="HTTPError" if status == cr.CARD_FAILED else None)
+        path = CARDS / (repo.replace("/", "__", 1) + ".md")
+        if not path.exists():
+            return cr.CardFetch(cr.CARD_MISSING)
+        with open(path, encoding="utf-8", newline="") as f:
+            return cr.CardFetch(cr.CARD_READ, f.read())
+
+    def eval_files(self, repo):
+        return {}
+
+
+def row(repo, family, kind="general"):
+    return SimpleNamespace(
+        catalog_facts={"base_repo": repo, "family": family, "kind": kind, "moe": False}
+    )
+
+
+ORACLE_FAMILIES = {
+    "Qwen": "Qwen",
+    "google": "Gemma",
+    "ibm-granite": "IBM Granite",
+    "mistralai": "Mistral",
+}
+
+
+def oracle_rows():
+    return [row(repo, ORACLE_FAMILIES[repo.split("/")[0]]) for repo in ORACLE["repos"].values()]
+
+
+# ---------------------------------------------------------------- the league
+
+
+def test_the_league_reproduces_the_prototype_standings():
+    standings = cr.league(oracle_values())
+    for model, want in ORACLE["league"].items():
+        got = standings[model]
+        assert (got.rating, got.points, got.rounds) == (
+            want["rating"],
+            pytest.approx(want["points"]),
+            want["rounds"],
+        ), model
+    podium = sorted(standings, key=lambda m: standings[m].position)[:3]
+    assert podium == ["Qwen3.5 9B", "Gemma 4 12B", "Granite 4.2 8B"]
+    assert sorted(s.position for s in standings.values()) == list(range(1, 11))
+
+
+def test_the_league_is_deterministic_whatever_the_input_order():
+    values = oracle_values()
+    reference = cr.league(values)
+    rng = random.Random(7)
+    for _ in range(5):
+        models = list(values)
+        rng.shuffle(models)
+        shuffled = {}
+        for m in models:
+            benches = list(values[m].items())
+            rng.shuffle(benches)
+            shuffled[m] = dict(benches)
+        assert cr.league(shuffled) == reference
+
+
+def test_a_round_is_shared_by_the_share_of_benchmarks_won_and_a_missing_one_counts_for_none():
+    a = {"MMLU-Pro": 80.0, "GPQA Diamond": 60.0, "AIME 2025": 70.0, "SWE-bench Pro": 10.0}
+    b = {"MMLU-Pro": 70.0, "GPQA Diamond": 60.0, "AIME 2025": 75.0, "IFEval": 90.0}
+    rounds = cr.play_match(a, b)
+    assert [(r.capability, r.share) for r in rounds] == [(REASONING, 0.75), (MATHS, 0.0)]
+    # IFEval and SWE-bench Pro were published by one of them only: no round of their own.
+    assert CODE not in {r.capability for r in rounds}
+
+
+def test_a_model_without_a_shared_benchmark_sits_at_the_prior():
+    standings = cr.league(
+        {
+            "a": {"MMLU-Pro": 80.0, "IFEval": 80.0, "AIME 2025": 80.0},
+            "b": {"MMLU-Pro": 70.0, "IFEval": 70.0, "AIME 2025": 70.0},
+            "loner": {"SWE-bench Pro": 50.0, "BFCL v4": 50.0, "AA-LCR": 50.0},
+        }
+    )
+    assert standings["loner"].rounds == 0 and standings["loner"].rating == 1000
+    assert standings["a"].position == 1 and standings["b"].position == 3
+    # The prior keeps a model that lost every round finite.
+    assert standings["b"].rating < 1000 < standings["a"].rating
+
+
+@pytest.mark.parametrize(
+    "values, eligible",
+    [
+        ({"MMLU-Pro": 1, "AIME 2025": 1, "SWE-bench Pro": 1}, True),  # 3 capabilities
+        ({"MMLU-Pro": 1, "GPQA Diamond": 1, "AIME 2025": 1, "AIME 2024": 1}, False),
+        ({"MMLU-Pro": 1, "GPQA Diamond": 1, "HLE": 1, "AIME 2025": 1, "AIME 2024": 1}, True),
+        ({}, False),
+    ],
+)
+def test_a_model_is_ranked_with_three_capabilities_or_five_benchmarks(values, eligible):
+    assert cr.is_eligible(values) is eligible
+
+
+# ---------------------------------------------------------------- reading the catalog
+
+
+def test_rank_catalog_reads_the_cards_and_writes_benchmarks_and_ranking_into_the_facts():
+    rows = oracle_rows()
+    run = cr.rank_catalog(rows, RecordedCards(), PUBLISHERS)
+    facts = {r.catalog_facts["base_repo"]: r.catalog_facts for r in rows}
+    qwen = facts["Qwen/Qwen3.5-9B"]
+    assert qwen["benchmarks"]["values"]["MMLU-Pro"] == 82.5
+    assert len(qwen["benchmarks"]["card_sha256"]) == 64
+    assert list(qwen["benchmarks"]["values"]) == sorted(qwen["benchmarks"]["values"])
+    # The refused aliases leave the Ministral Reasoning cards 3 values on 2 capabilities:
+    # read, not ranked.
+    ministral = facts["mistralai/Ministral-3-8B-Reasoning-2512"]
+    assert sorted(ministral["benchmarks"]["values"]) == ["AIME 2024", "AIME 2025", "GPQA Diamond"]
+    assert ministral["ranking"] is None
+    ranked = {repo: f["ranking"] for repo, f in facts.items() if f["ranking"]}
+    order = sorted(ranked, key=lambda repo: ranked[repo]["position"])
+    # Without Ministral and the two refused values, Granite 4.2 8B (GPQA refused) passes
+    # Gemma 4 12B, and Granite 4.2 3B passes Qwen3.5 4B.
+    assert [(repo, ranked[repo]["rating"]) for repo in order] == [
+        ("Qwen/Qwen3.5-9B", 1287),
+        ("ibm-granite/granite-4.2-8b", 1270),
+        ("google/gemma-4-12B-it", 1264),
+        ("ibm-granite/granite-4.2-3b", 1018),
+        ("Qwen/Qwen3.5-4B", 996),
+        ("google/gemma-4-E4B-it", 836),
+        ("google/gemma-4-E2B-it", 329),
+    ]
+    assert ranked["Qwen/Qwen3.5-9B"] == {
+        "position": 1,
+        "rating": 1287,
+        "points": 22.75,
+        "rounds": 29,
+    }
+    assert sum(len(f["benchmarks"]["values"]) for f in facts.values()) == 119
+    assert dict(run.refused_aliases) == {
+        "GPQA -> GPQA Diamond": 2,
+        "LiveCodeBench -> LiveCodeBench v6": 3,
+    }
+
+
+def test_rank_catalog_reads_only_general_models_of_the_retained_families():
+    rows = [
+        row("Qwen/Qwen3.5-9B", "Qwen"),
+        row("Qwen/Qwen3-Coder-30B-A3B-Instruct", "Qwen", kind="coder"),
+        row("microsoft/Phi-4", None),
+    ]
+    rows.append(SimpleNamespace(catalog_facts=None))
+    source = RecordedCards()
+    cr.rank_catalog(rows, source, PUBLISHERS)
+    assert source.asked == ["Qwen/Qwen3.5-9B"]
+    for r in rows[1:3]:
+        assert r.catalog_facts["benchmarks"] is None and r.catalog_facts["ranking"] is None
+    assert rows[3].catalog_facts is None
+
+
+def test_a_card_not_served_is_a_hole_named_in_the_summary():
+    rows = oracle_rows() + [row("meta-llama/Llama-3.3-70B-Instruct", "Llama")]
+    source = RecordedCards(
+        {"meta-llama/Llama-3.3-70B-Instruct": cr.CARD_GATED, "Qwen/Qwen3.5-4B": cr.CARD_FAILED}
+    )
+    run = cr.rank_catalog(rows, source, PUBLISHERS)
+    facts = {r.catalog_facts["base_repo"]: r.catalog_facts for r in rows}
+    assert facts["meta-llama/Llama-3.3-70B-Instruct"]["benchmarks"] is None
+    assert facts["Qwen/Qwen3.5-4B"]["benchmarks"] is None
+    text = "\n".join(run.summary_lines())
+    assert "meta-llama/Llama-3.3-70B-Instruct (gated)" in text
+    assert "Qwen/Qwen3.5-4B (failed: HTTPError)" in text
+
+
+def test_the_run_summary_lists_unknown_names_refused_aliases_and_ambiguities():
+    rows = oracle_rows() + [
+        row("Amazon-FMR/Ergo", "Amazon Ergo"),
+        row("Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen"),
+        row("openai/gpt-oss-20b", "gpt-oss"),
+    ]
+    run = cr.rank_catalog(rows, RecordedCards(), PUBLISHERS)
+    lines = run.summary_lines()
+    text = "\n".join(lines)
+    assert lines[0].startswith("Ranking: 13 cards of the retained families (read 13)")
+    assert "Benchmark names the vocabulary does not know, by frequency:" in text
+    assert (
+        "Assumed aliases refused (holes, not values): GPQA -> GPQA Diamond (3), "
+        "LiveCodeBench -> LiveCodeBench v6 (3)"
+    ) in text
+    assert "Ambiguity: Qwen/Qwen3-30B-A3B-Instruct-2507: table 195" in text
+    assert "Cards read without a ranked value" in text and "openai/gpt-oss-20b" in text
+    assert "Ranked models per family: Amazon Ergo 0, Gemma 3, IBM Granite 2" in text
+
+
+def test_eval_results_disagreeing_with_the_table_are_reported_never_ranked():
+    class WithEvalResults(RecordedCards):
+        def eval_files(self, repo):
+            return {
+                ".eval_results/mmlu.yaml": "- dataset:\n    id: TIGER-Lab/MMLU-Pro\n  value: 99.0\n"
+            }
+
+    rows = [row("Qwen/Qwen3.5-9B", "Qwen")]
+    run = cr.rank_catalog(rows, WithEvalResults(), PUBLISHERS)
+    assert rows[0].catalog_facts["benchmarks"]["values"]["MMLU-Pro"] == 82.5
+    assert run.eval_disagreements == [("Qwen/Qwen3.5-9B", "MMLU-Pro", 99.0, 82.5)]
+
+
+def test_model_index_in_the_front_matter_is_read():
+    card = "---\nmodel-index:\n- results:\n  - dataset: {name: MMLU-Pro}\n    metrics: [{type: acc, value: 70.5}]\n---\n# Card\n"
+    assert cr.card_front_matter(card)["model-index"][0]["results"][0]["metrics"][0]["value"] == 70.5
+    assert cr.card_front_matter("---\n: : bad\n  - [\n---\n") is None
+    assert cr.card_front_matter("# no front matter") is None
+
+
+# ---------------------------------------------------------------- the guard
+
+
+def facts(repo, family, values, sha="s", ranked=True):
+    return {
+        "base_repo": repo,
+        "family": family,
+        "kind": "general",
+        "benchmarks": {"card_sha256": sha, "values": values},
+        "ranking": {"position": 1, "rating": 1000, "points": 0, "rounds": 0} if ranked else None,
+    }
+
+
+def catalog(n, family="Qwen", values=None, sha="s"):
+    return [
+        facts(f"org/m{i}", family, dict(values or {"MMLU-Pro": 50.0 + i}), sha=sha)
+        for i in range(n)
+    ]
+
+
+def test_the_first_run_has_nothing_to_compare_with():
+    verdict = cr.guard([{"base_repo": "org/m", "family": "Qwen", "kind": "general"}], catalog(3))
+    assert not verdict.blocked and verdict.notes == ["no previous ranking to compare with"]
+
+
+def test_an_unchanged_card_must_give_the_same_values():
+    previous = catalog(10)
+    same = cr.guard(previous, catalog(10))
+    assert not same.blocked and same.reasons == []
+    changed = catalog(10)
+    changed[0]["benchmarks"]["values"]["MMLU-Pro"] = 1.0
+    verdict = cr.guard(previous, changed)
+    assert verdict.blocked
+    assert verdict.reasons == ["org/m0: unchanged card, MMLU-Pro reads 1 instead of 50"]
+    lost = catalog(10)
+    lost[0]["benchmarks"]["values"] = {"IFEval": 1.0}
+    assert cr.guard(previous, lost).reasons == [
+        "org/m0: unchanged card, MMLU-Pro is no longer read"
+    ]
+
+
+def test_a_value_gained_by_an_unchanged_card_is_noted_never_blocking():
+    previous = catalog(10)
+    grown = catalog(10)
+    grown[0]["benchmarks"]["values"]["IFEval"] = 80.0
+    verdict = cr.guard(previous, grown)
+    assert not verdict.blocked
+    assert verdict.notes == ["org/m0: unchanged card, now also reads IFEval"]
+
+
+def test_a_changed_card_may_change_its_values():
+    previous = catalog(10)
+    current = catalog(10)
+    current[0]["benchmarks"] = {"card_sha256": "new", "values": {"MMLU-Pro": 1.0}}
+    assert not cr.guard(previous, current).blocked
+
+
+def test_the_ranked_values_may_not_fall_below_ninety_percent():
+    values = {f"b{i}": float(i) for i in range(10)}
+    previous = catalog(10, values=values, sha="old")
+    kept_nine = catalog(10, values={f"b{i}": float(i) for i in range(9)}, sha="new")
+    assert not cr.guard(previous, kept_nine).blocked  # exactly 90 %
+    kept_eight = catalog(10, values={f"b{i}": float(i) for i in range(8)}, sha="new")
+    verdict = cr.guard(previous, kept_eight)
+    assert verdict.blocked and verdict.reasons == ["ranked values fell from 100 to 80 (floor 90%)"]
+
+
+@pytest.mark.parametrize(
+    "before, after, blocked",
+    [
+        (40, 37, False),  # 3 lost: within 10 % and 3
+        (40, 36, True),  # 4 lost: more than 3
+        (10, 9, False),  # 1 lost: exactly 10 %
+        (10, 8, True),  # 2 lost: more than 10 %
+    ],
+)
+def test_the_ranked_models_may_not_fall_by_more_than_ten_percent_or_three(before, after, blocked):
+    previous = catalog(before, sha="old")
+    current = catalog(before, sha="new")
+    for f in current[after:]:
+        f["ranking"] = None
+    verdict = cr.guard(previous, current)
+    models_reason = [r for r in verdict.reasons if r.startswith("ranked models")]
+    assert bool(models_reason) is blocked
+
+
+def test_a_family_may_not_lose_its_last_ranked_model_while_its_cards_stay_the_same():
+    previous = catalog(20, sha="s") + [facts("mistralai/x", "Mistral", {"AIME 2025": 1.0})]
+    current = catalog(20, sha="s") + [
+        facts("mistralai/x", "Mistral", {"AIME 2025": 1.0}, ranked=False)
+    ]
+    verdict = cr.guard(previous, current)
+    assert verdict.blocked
+    assert verdict.reasons == [
+        "family Mistral has no ranked model any more, though the card of mistralai/x did not change"
+    ]
+    current[-1]["benchmarks"]["card_sha256"] = "changed"
+    verdict = cr.guard(previous, current)
+    assert not verdict.blocked
+    assert "family Mistral has no ranked model any more; its cards changed" in verdict.notes
+
+
+# ---------------------------------------------------------------- the snapshot build
+
+
+class _GGUF:
+    FORMAT_TAG = "gguf"
+
+
+def _base_row(repo, family):
+    return Llm(
+        name=repo,
+        local=0,
+        link=repo + "-GGUF",
+        type="x",
+        is_base=True,
+        catalog_facts={"base_repo": repo, "family": family, "kind": "general"},
+    )
+
+
+@pytest.fixture
+def snapshot_dir(monkeypatch, tmp_path):
+    (tmp_path / "src" / "database").mkdir(parents=True)
+    monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
+    monkeypatch.setattr(config, "LLM_Engine", _GGUF)
+    monkeypatch.setattr(config, "get_hf_api", lambda: MagicMock(), raising=False)
+    monkeypatch.setattr(cr, "HubCardSource", lambda _api: RecordedCards())
+    return tmp_path / "src" / "database" / "catalog_snapshot_gguf.json"
+
+
+def _build(rows):
+    return patch.object(Database_Seeder, "build_fresh_catalog", return_value=(rows, []))
+
+
+def test_the_snapshot_build_writes_the_ranking_into_the_base_rows(snapshot_dir):
+    rows = [
+        _base_row(repo, ORACLE_FAMILIES[repo.split("/")[0]]) for repo in ORACLE["repos"].values()
+    ]
+    with _build(rows):
+        path = snap.generate_snapshot()
+    entries = json.loads(Path(path).read_text(encoding="utf-8"))
+    by_repo = {e["catalog_facts"]["base_repo"]: e["catalog_facts"] for e in entries}
+    assert by_repo["Qwen/Qwen3.5-9B"]["ranking"]["position"] == 1
+    assert by_repo["Qwen/Qwen3.5-9B"]["benchmarks"]["values"]["IFEval"] == 91.5
+
+
+def test_the_snapshot_build_keeps_the_previous_snapshot_when_the_guard_blocks(snapshot_dir):
+    rows = [
+        _base_row(repo, ORACLE_FAMILIES[repo.split("/")[0]]) for repo in ORACLE["repos"].values()
+    ]
+    with _build(rows):
+        snap.generate_snapshot()
+    before = snapshot_dir.read_bytes()
+    # The next run cannot read five of the cards: the ranked models fall from 7 to 2.
+    failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
+    rows = [
+        _base_row(repo, ORACLE_FAMILIES[repo.split("/")[0]]) for repo in ORACLE["repos"].values()
+    ]
+    with _build(rows), patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)):
+        with pytest.raises(snap.RankingGuardBlocked, match="ranked models fell from 7"):
+            snap.generate_snapshot()
+    assert snapshot_dir.read_bytes() == before

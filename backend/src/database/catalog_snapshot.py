@@ -7,7 +7,8 @@ we resolve it ONCE at build/release time and ship it as JSON per engine format; 
 boot loads it instantly with zero HF calls, and the runtime resync becomes an optional
 background refresh.
 
-  generate_snapshot()         build (via Database_Seeder.build_fresh_catalog) + dump JSON
+  generate_snapshot()         build (via Database_Seeder.build_fresh_catalog), rank
+                              (src.database.catalog_ranking), guard, dump JSON
   load_catalog_snapshot(tag)  read the shipped JSON (first boot)
   dict_to_llm(entry)          rebuild a detached local=0 Llm row from a snapshot entry
 
@@ -107,10 +108,33 @@ def load_catalog_snapshot(format_tag: str) -> List[Dict[str, Any]]:
         return []
 
 
+class RankingGuardBlocked(RuntimeError):
+    """The ranking regressed against the bundled snapshot: nothing is written."""
+
+
+def _previous_facts(path: Path) -> List[Dict[str, Any]]:
+    """The base rows' catalog facts of the snapshot about to be replaced: the previous
+    run the ranking guard compares with. A missing or unreadable file has none."""
+    if not path.exists():
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            entries = json.load(f)
+    except (OSError, ValueError) as e:
+        logger.warning(f"Ranking guard: previous snapshot {path.name} is unreadable: {e}")
+        return []
+    return [e["catalog_facts"] for e in entries if e.get("is_base") and e.get("catalog_facts")]
+
+
 def generate_snapshot() -> Path:
     """Resolve the full remote catalog for the ACTIVE engine and write its snapshot
     JSON. The engine's FORMAT_TAG drives both the resolution and the filename, so run
-    this once per engine (mlx natively on mac, gguf via ERUDI_FORCE_CPU=1)."""
+    this once per engine (mlx natively on mac, gguf via ERUDI_FORCE_CPU=1).
+
+    The base rows of the retained families are ranked (``catalog_ranking``) and the
+    ranking is compared with the snapshot on disk, the previous run: on a regression
+    ``RankingGuardBlocked`` is raised and the snapshot on disk stays as it was."""
+    from src.database.catalog_ranking import HubCardSource, guard, rank_catalog
     from src.database.seed import Database_Seeder, Model_Seeder
 
     tag = getattr(config.LLM_Engine, "FORMAT_TAG", None)
@@ -118,11 +142,24 @@ def generate_snapshot() -> Path:
         raise RuntimeError("No engine FORMAT_TAG available — select an engine first")
 
     seeder = Database_Seeder()
-    model_seeder = Model_Seeder(db=None, hf_api=config.get_hf_api(), offline_mode=False)
+    hf_api = config.get_hf_api()
+    model_seeder = Model_Seeder(db=None, hf_api=hf_api, offline_mode=False)
     base, derived = seeder.build_fresh_catalog(model_seeder)
+    path = snapshot_path(tag)
+    run = rank_catalog(base, HubCardSource(hf_api), model_seeder.publisher_repos)
+    run.guard = guard(
+        _previous_facts(path),
+        [m.catalog_facts for m in base if isinstance(m.catalog_facts, dict)],
+    )
+    for line in run.summary_lines():
+        logger.info(line.encode("ascii", "backslashreplace").decode("ascii"))
+    if run.guard.blocked:
+        raise RankingGuardBlocked(
+            f"The ranking regressed against {path.name}, which is left as it was: "
+            + "; ".join(run.guard.reasons)
+        )
     entries = [llm_to_dict(m) for m in (base + derived)]
 
-    path = snapshot_path(tag)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(entries, f, ensure_ascii=False, indent=1)
     logger.info(
