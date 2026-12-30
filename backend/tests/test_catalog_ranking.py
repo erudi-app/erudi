@@ -297,12 +297,15 @@ def test_model_index_in_the_front_matter_is_read():
 # ---------------------------------------------------------------- the guard
 
 
+CONTEXT = {"single_size": False, "undated_sibling": False}
+
+
 def facts(repo, family, values, sha="s", ranked=True):
     return {
         "base_repo": repo,
         "family": family,
         "kind": "general",
-        "benchmarks": {"card_sha256": sha, "values": values},
+        "benchmarks": {"card_sha256": sha, "context": dict(CONTEXT), "values": values},
         "ranking": {"position": 1, "rating": 1000, "points": 0, "rounds": 0} if ranked else None,
     }
 
@@ -347,8 +350,20 @@ def test_a_value_gained_by_an_unchanged_card_is_noted_never_blocking():
 def test_a_changed_card_may_change_its_values():
     previous = catalog(10)
     current = catalog(10)
-    current[0]["benchmarks"] = {"card_sha256": "new", "values": {"MMLU-Pro": 1.0}}
+    current[0]["benchmarks"].update(card_sha256="new", values={"MMLU-Pro": 1.0})
     assert not cr.guard(previous, current).blocked
+
+
+def test_an_unchanged_card_read_with_another_publisher_context_may_change():
+    """The publisher released a sibling: the same card then reads differently, by design."""
+    previous, current = catalog(10), catalog(10)
+    current[0]["benchmarks"]["context"]["undated_sibling"] = True
+    current[0]["benchmarks"]["values"]["MMLU-Pro"] = 1.0
+    verdict = cr.guard(previous, current)
+    assert not verdict.blocked
+    assert verdict.notes == [
+        "org/m0: unchanged card, another publisher context, MMLU-Pro reads 1 instead of 50"
+    ]
 
 
 def test_the_ranked_values_may_not_fall_below_ninety_percent():
@@ -358,7 +373,9 @@ def test_the_ranked_values_may_not_fall_below_ninety_percent():
     assert not cr.guard(previous, kept_nine).blocked  # exactly 90 %
     kept_eight = catalog(10, values={f"b{i}": float(i) for i in range(8)}, sha="new")
     verdict = cr.guard(previous, kept_eight)
-    assert verdict.blocked and verdict.reasons == ["ranked values fell from 100 to 80 (floor 90%)"]
+    assert verdict.blocked and verdict.reasons == [
+        "the ranked values of the 10 models still in the catalog fell from 100 to 80 (floor 90%)"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -376,8 +393,46 @@ def test_the_ranked_models_may_not_fall_by_more_than_ten_percent_or_three(before
     for f in current[after:]:
         f["ranking"] = None
     verdict = cr.guard(previous, current)
-    models_reason = [r for r in verdict.reasons if r.startswith("ranked models")]
-    assert bool(models_reason) is blocked
+    assert any("ranked models lost their rank" in r for r in verdict.reasons) is blocked
+
+
+def test_newly_ranked_models_never_hide_the_ones_that_lost_their_rank():
+    previous = catalog(40, sha="old")
+    current = catalog(40, sha="new")
+    for f in current[:5]:
+        f["ranking"] = None
+    current += [facts(f"org/new{i}", "Qwen", {"MMLU-Pro": 1.0}) for i in range(5)]
+    verdict = cr.guard(previous, current)
+    assert verdict.blocked
+    assert any(r.startswith("5 of 40 ranked models lost their rank") for r in verdict.reasons)
+
+
+def test_models_that_leave_the_catalog_are_noted_never_counted():
+    previous = catalog(20) + [facts("old/x", "Mistral", {"AIME 2025": 1.0})]
+    verdict = cr.guard(previous, catalog(14))
+    assert not verdict.blocked and verdict.reasons == []
+    assert verdict.notes == [
+        "left the catalog: old/x, " + ", ".join(f"org/m{i}" for i in range(14, 20))
+    ]
+
+
+def test_a_maintainer_accepts_a_blocked_run_with_a_reason_and_only_then():
+    previous, current = catalog(10), catalog(10)
+    current[0]["benchmarks"]["values"] = {}
+    verdict = cr.guard(previous, current)
+    assert verdict.blocked and "Ranking guard: BLOCKED" in verdict.lines()
+    for empty in ("", "  "):
+        with pytest.raises(ValueError):
+            verdict.accept(empty)
+    verdict.accept("the reader took a base score")
+    assert not verdict.blocked
+    assert verdict.lines()[:2] == [
+        "Ranking guard: regression ACCEPTED by the maintainer: the reader took a base score",
+        "  accepted: org/m0: unchanged card, MMLU-Pro is no longer read",
+    ]
+    passed = cr.guard(previous, catalog(10))
+    passed.accept("not needed")
+    assert passed.accepted is None and passed.lines() == ["Ranking guard: passed"]
 
 
 def test_a_family_may_not_lose_its_last_ranked_model_while_its_cards_stay_the_same():
@@ -453,9 +508,47 @@ def test_the_snapshot_build_keeps_the_previous_snapshot_when_the_guard_blocks(sn
         _base_row(repo, ORACLE_FAMILIES[repo.split("/")[0]]) for repo in ORACLE["repos"].values()
     ]
     with _build(rows), patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)):
-        with pytest.raises(snap.RankingGuardBlocked, match="ranked models fell from 7"):
+        with pytest.raises(snap.RankingGuardBlocked, match="5 of 7 ranked models lost their rank"):
             snap.generate_snapshot()
     assert snapshot_dir.read_bytes() == before
+
+
+def _oracle_base_rows():
+    return [_base_row(r, ORACLE_FAMILIES[r.split("/")[0]]) for r in ORACLE["repos"].values()]
+
+
+def test_a_blocked_build_is_written_with_the_maintainer_s_reason(snapshot_dir, caplog):
+    with _build(_oracle_base_rows()):
+        snap.generate_snapshot()
+    failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
+    with (
+        _build(_oracle_base_rows()),
+        patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)),
+        caplog.at_level("INFO"),
+    ):
+        snap.main(["--accept-regression", "the Hub is down for good"])
+    entries = json.loads(snapshot_dir.read_text(encoding="utf-8"))
+    assert sum(1 for e in entries if e["catalog_facts"]["ranking"]) == 2
+    assert "ACCEPTED by the maintainer: the Hub is down for good" in caplog.text
+    assert "Ranking regression accepted: the Hub is down for good" in caplog.text
+
+
+@pytest.mark.parametrize("argv", [["--accept-regression"], ["--accept-regression", " "]])
+def test_accepting_a_regression_takes_an_explicit_reason(argv):
+    with patch.object(snap, "generate_snapshot") as build, pytest.raises(SystemExit):
+        snap.main(argv)
+    build.assert_not_called()
+
+
+@pytest.mark.parametrize("content", ["[{broken", '{"not": "a list"}'])
+def test_an_unreadable_previous_snapshot_blocks(snapshot_dir, content):
+    snapshot_dir.write_text(content, encoding="utf-8")
+    with _build(_oracle_base_rows()):
+        with pytest.raises(snap.RankingGuardBlocked, match="is unreadable"):
+            snap.generate_snapshot()
+        assert snapshot_dir.read_text(encoding="utf-8") == content
+        snap.generate_snapshot("starting over from a corrupt file")
+    assert len(json.loads(snapshot_dir.read_text(encoding="utf-8"))) == 10
 
 
 # ---------------------------------------------------------------- the shipped snapshots

@@ -1023,7 +1023,9 @@ class TestCatalogSnapshotHelpers:
         from src.engines.base_engine import BaseEngine
 
         monkeypatch.setattr(BaseEngine, "get_engine", classmethod(lambda cls: _FakeEngineType))
-        monkeypatch.setattr(snapshot_mod, "generate_snapshot", lambda: Path("/tmp/snap.json"))
-        snapshot_mod.main()
+        monkeypatch.setattr(
+            snapshot_mod, "generate_snapshot", lambda _accept: Path("/tmp/snap.json")
+        )
+        snapshot_mod.main([])
         assert config.LLM_Engine is _FakeEngineType
         assert "snap.json" in capsys.readouterr().out

@@ -867,7 +867,8 @@ _PROVIDES_TOOLS = re.compile(
     re.I,
 )
 _WITHOUT_TOOLS = re.compile(
-    r"\b(?:without|no|w/o|not?\s+(?:use|using|given|allowed))\s+(?:any\s+|external\s+)?" + _TOOL, re.I
+    r"\b(?:without|no|w/o|not?\s+(?:use|using|given|allowed))\s+(?:any\s+|external\s+)?" + _TOOL,
+    re.I,
 )
 _BOTH_WAYS = re.compile(r"\b(?:without and with|with and without|with or without)\b", re.I)
 _QUALIFIER = re.compile(
@@ -1199,7 +1200,9 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
     section = ""
     for r in body:
         texts = [
-            c for k, c in enumerate(r[:3]) if c.strip() and k not in dict(cols) and k not in qual_cols
+            c
+            for k, c in enumerate(r[:3])
+            if c.strip() and k not in dict(cols) and k not in qual_cols
         ]
         if _is_section_row(r, nc):
             section = r[nc] or r[0]
@@ -1324,9 +1327,10 @@ def read_model_index(
     (a fine-tune's card may keep its base's entry; an unnamed entry says nothing)."""
     for entry in (card_data or {}).get("model-index") or []:
         name = entry.get("name") if isinstance(entry, dict) else None
-        if not isinstance(name, str) or not same_model(
-            name, subject, foreign_in_table=True, ctx=ctx
-        )[0]:
+        if (
+            not isinstance(name, str)
+            or not same_model(name, subject, foreign_in_table=True, ctx=ctx)[0]
+        ):
             res.notes.append(f"model-index: skipped, entry {name!r} does not name the model")
             continue
         read: list[tuple[str, str, BenchName, Value]] = []

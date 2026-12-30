@@ -462,9 +462,7 @@ def test_modes_plain_then_thinking_then_non_thinking_and_tools_never():
     assert any(r.mode == "tools" for r in res.readings)
 
 
-@pytest.mark.parametrize(
-    "repo, ifeval", [("Qwen/Qwen3.5-0.8B", 44.0), ("Qwen/Qwen3.5-2B", 78.6)]
-)
+@pytest.mark.parametrize("repo, ifeval", [("Qwen/Qwen3.5-0.8B", 44.0), ("Qwen/Qwen3.5-2B", 78.6)])
 def test_an_instruction_following_section_is_a_topic_not_the_instruct_mode(repo, ifeval):
     """These cards have a non-thinking section, then sections named "Instruction Following
     (Thinking)" (with a full-width closing bracket): IFEval is read in the thinking mode."""
@@ -561,7 +559,10 @@ def test_a_tools_label_is_plain_only_on_a_benchmark_that_needs_tools(label, valu
 
 def test_a_with_tools_column_ranks_only_the_benchmarks_that_need_tools():
     rows = "| BrowseComp | - | 60 |\n| HLE | 20 | 45 |\n| GPQA Diamond | - | 88 |\n"
-    assert values_of(rows, "Qwen3.5-9B | Qwen3.5-9B (w/ tools)") == {"BrowseComp": 60.0, "HLE": 20.0}
+    assert values_of(rows, "Qwen3.5-9B | Qwen3.5-9B (w/ tools)") == {
+        "BrowseComp": 60.0,
+        "HLE": 20.0,
+    }
 
 
 def test_several_attempts_are_never_the_single_one():
@@ -619,7 +620,9 @@ def test_an_html_caption_is_a_note_on_its_table():
         "<tr><td>HLE</td><td>50.0</td></tr>\n<tr><td>IFEval</td><td>80.0</td></tr>\n</table>\n"
     )
     assert best_values(read_card("Qwen/Qwen3.5-9B", card)) == {}
-    assert len(best_values(read_card("Qwen/Qwen3.5-9B", card.replace("with search tools", "")))) == 2
+    assert (
+        len(best_values(read_card("Qwen/Qwen3.5-9B", card.replace("with search tools", "")))) == 2
+    )
 
 
 def test_an_effort_column_is_ranked_only_when_it_is_the_only_one():

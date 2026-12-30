@@ -17,7 +17,8 @@ Built with the catalog, at build time only (``python -m src.database.catalog_sna
    context it was read with and the values ranked) and ``catalog_facts["ranking"]`` (position, rating, round points, rounds
    played), or ``None``.
 4. ``guard`` compares the run with the previous one (the bundled snapshot being
-   replaced) and blocks the publication on a regression; ``RankingRun.summary_lines``
+   replaced) and blocks the publication on a regression, unless a maintainer accepts it
+   with a reason (``GuardVerdict.accept``); ``RankingRun.summary_lines``
    lists what a maintainer reads: unknown names, refused aliases, ambiguities.
 
 Pure but for ``HubCardSource``: the league, the guard and the summary are unit-tested on
@@ -451,10 +452,11 @@ class HubCardSource:
 
 # ============ The publication guard ============
 
-# Thresholds against the previous run (the bundled snapshot the build replaces).
-MIN_VALUES_KEPT = 0.90  # ranked values may not fall below 90 % of the previous run's
-MAX_MODELS_LOST_SHARE = 0.10  # ranked models may not fall by more than 10 %...
-MAX_MODELS_LOST = 3  # ...nor by more than 3
+# Thresholds against the previous run (the bundled snapshot the build replaces), over the
+# models ranked then and still in the catalog.
+MIN_VALUES_KEPT = 0.90  # their ranked values may not fall below 90 %
+MAX_MODELS_LOST_SHARE = 0.10  # nor may more than 10 % of them...
+MAX_MODELS_LOST = 3  # ...or more than 3 lose their rank
 
 
 @dataclass
@@ -462,11 +464,23 @@ class GuardVerdict:
     blocked: bool
     reasons: List[str] = field(default_factory=list)
     notes: List[str] = field(default_factory=list)
+    # The maintainer's reason for publishing a blocked run, or None.
+    accepted: Optional[str] = None
+
+    def accept(self, reason: str) -> None:
+        """Lift the block for this run. The reasons stay in the summary, with this one."""
+        if not reason.strip():
+            raise ValueError("Accepting a ranking regression needs a reason")
+        if self.blocked:
+            self.blocked, self.accepted = False, reason.strip()
 
     def lines(self) -> List[str]:
         head = "Ranking guard: BLOCKED" if self.blocked else "Ranking guard: passed"
+        if self.accepted is not None:
+            head = f"Ranking guard: regression ACCEPTED by the maintainer: {self.accepted}"
+        verb = "accepted" if self.accepted is not None else "blocks"
         return (
-            [head] + [f"  blocks: {r}" for r in self.reasons] + [f"  note: {n}" for n in self.notes]
+            [head] + [f"  {verb}: {r}" for r in self.reasons] + [f"  note: {n}" for n in self.notes]
         )
 
 
@@ -478,10 +492,43 @@ def _facts_by_repo(rows: Iterable[Mapping[str, Any]]) -> Dict[str, Mapping[str, 
     return out
 
 
-def _ranked_values(facts: Mapping[str, Any]) -> int:
-    if not facts.get("ranking") or not facts.get("benchmarks"):
-        return 0
-    return len(facts["benchmarks"].get("values") or {})
+def _values(facts: Mapping[str, Any]) -> Mapping[str, float]:
+    return (facts.get("benchmarks") or {}).get("values") or {}
+
+
+def _differences(old: Mapping[str, float], new: Mapping[str, float]) -> List[str]:
+    """How ``new`` falls short of ``old``: each value lost or changed."""
+    out = []
+    for bench in sorted(old):
+        if bench not in new:
+            out.append(f"{bench} is no longer read")
+        elif new[bench] != old[bench]:
+            out.append(f"{bench} reads {new[bench]:g} instead of {old[bench]:g}")
+    return out
+
+
+def _compare_cards(
+    prev: Mapping[str, Mapping[str, Any]],
+    cur: Mapping[str, Mapping[str, Any]],
+    verdict: GuardVerdict,
+) -> None:
+    """The reader is deterministic: the same card and publisher context give the same
+    values, so a value lost or changed there is a regression of the reader."""
+    for repo in sorted(prev.keys() & cur.keys()):
+        old, new = prev[repo].get("benchmarks"), cur[repo].get("benchmarks")
+        if not old or not new or old.get("card_sha256") != new.get("card_sha256"):
+            continue
+        same_context = old.get("context") == new.get("context")
+        for difference in _differences(_values(prev[repo]), _values(cur[repo])):
+            if same_context:
+                verdict.reasons.append(f"{repo}: unchanged card, {difference}")
+            else:
+                verdict.notes.append(
+                    f"{repo}: unchanged card, another publisher context, {difference}"
+                )
+        gained = sorted(set(_values(cur[repo])) - set(_values(prev[repo])))
+        if gained:
+            verdict.notes.append(f"{repo}: unchanged card, now also reads {', '.join(gained)}")
 
 
 def guard(
@@ -490,66 +537,53 @@ def guard(
     """Whether the ranking of ``current`` may replace that of ``previous`` (both: the
     ``catalog_facts`` of base rows).
 
-    Blocks when a card whose sha256 did not change gives a different value, or loses
-    one, for a benchmark it ranked before (the reader is deterministic: that is a
-    regression); when the ranked values fall below ``MIN_VALUES_KEPT`` of the previous
-    run's; when the ranked models fall by more than ``MAX_MODELS_LOST_SHARE`` or more than
-    ``MAX_MODELS_LOST``; or when a family that had a ranked model has none, unless every
-    card of its previously ranked models changed. A value an unchanged card gains (a
-    vocabulary grown since) is noted, never blocking.
+    Blocks when a card whose sha256 and publisher context did not change gives a different
+    value, or loses one. Then, over the models ranked before that are still in the catalog:
+    when their ranked values fall below ``MIN_VALUES_KEPT``; when more than
+    ``MAX_MODELS_LOST_SHARE`` or more than ``MAX_MODELS_LOST`` of them lose their rank,
+    newly ranked models counting for nothing; or when a family keeps none, unless every one
+    of their cards changed. A model that left the catalog is its normal rotation: noted. A
+    value an unchanged card gains (a vocabulary grown since) is noted too.
     """
     prev, cur = _facts_by_repo(previous), _facts_by_repo(current)
     verdict = GuardVerdict(blocked=False)
     if not any(f.get("benchmarks") for f in prev.values()):
         verdict.notes.append("no previous ranking to compare with")
         return verdict
-    for repo in sorted(prev.keys() & cur.keys()):
-        old, new = prev[repo].get("benchmarks"), cur[repo].get("benchmarks")
-        if not old or not new or old.get("card_sha256") != new.get("card_sha256"):
-            continue
-        old_values, new_values = old.get("values") or {}, new.get("values") or {}
-        for bench in sorted(old_values):
-            if bench not in new_values:
-                verdict.reasons.append(f"{repo}: unchanged card, {bench} is no longer read")
-            elif new_values[bench] != old_values[bench]:
-                verdict.reasons.append(
-                    f"{repo}: unchanged card, {bench} reads {new_values[bench]:g} "
-                    f"instead of {old_values[bench]:g}"
-                )
-        gained = sorted(set(new_values) - set(old_values))
-        if gained:
-            verdict.notes.append(f"{repo}: unchanged card, now also reads {', '.join(gained)}")
-    prev_values = sum(_ranked_values(f) for f in prev.values())
-    cur_values = sum(_ranked_values(f) for f in cur.values())
-    if prev_values and cur_values < MIN_VALUES_KEPT * prev_values:
+    _compare_cards(prev, cur, verdict)
+    was_ranked = sorted(r for r, f in prev.items() if f.get("ranking"))
+    gone = [r for r in was_ranked if r not in cur]
+    if gone:
+        verdict.notes.append(f"left the catalog: {', '.join(gone)}")
+    stayed = [r for r in was_ranked if r in cur]
+    lost = [r for r in stayed if not cur[r].get("ranking")]
+    before = sum(len(_values(prev[r])) for r in stayed)
+    after = sum(len(_values(cur[r])) for r in stayed if r not in lost)
+    if after < MIN_VALUES_KEPT * before:
         verdict.reasons.append(
-            f"ranked values fell from {prev_values} to {cur_values} "
-            f"(floor {MIN_VALUES_KEPT:.0%})"
+            f"the ranked values of the {len(stayed)} models still in the catalog fell from "
+            f"{before} to {after} (floor {MIN_VALUES_KEPT:.0%})"
         )
-    prev_ranked = {r for r, f in prev.items() if f.get("ranking")}
-    cur_ranked = {r for r, f in cur.items() if f.get("ranking")}
-    lost = len(prev_ranked) - len(cur_ranked)
-    if lost > MAX_MODELS_LOST or lost > MAX_MODELS_LOST_SHARE * len(prev_ranked):
+    if len(lost) > MAX_MODELS_LOST or len(lost) > MAX_MODELS_LOST_SHARE * len(stayed):
         verdict.reasons.append(
-            f"ranked models fell from {len(prev_ranked)} to {len(cur_ranked)} "
-            f"(at most {MAX_MODELS_LOST_SHARE:.0%} and {MAX_MODELS_LOST} may go)"
+            f"{len(lost)} of {len(stayed)} ranked models lost their rank "
+            f"(at most {MAX_MODELS_LOST_SHARE:.0%} and {MAX_MODELS_LOST}): {', '.join(lost)}"
         )
-    families = sorted({prev[r]["family"] for r in prev_ranked})
-    for family in families:
-        if any(cur[r]["family"] == family for r in cur_ranked):
-            continue
-        before = [r for r in prev_ranked if prev[r]["family"] == family]
-        unchanged = [
+    elif lost:
+        verdict.notes.append(f"no longer ranked: {', '.join(lost)}")
+    still_ranked = {f["family"] for f in cur.values() if f.get("ranking")}
+    for family in sorted({prev[r]["family"] for r in lost} - still_ranked):
+        same = [
             r
-            for r in before
-            if r in cur
+            for r in lost
+            if prev[r]["family"] == family
             and (cur[r].get("benchmarks") or {}).get("card_sha256")
             == (prev[r].get("benchmarks") or {}).get("card_sha256")
         ]
-        if unchanged:
+        if same:
             verdict.reasons.append(
                 f"family {family} has no ranked model any more, "
-                f"though the card of {', '.join(sorted(unchanged))} did not change"
+                f"though the card of {', '.join(same)} did not change"
             )
         else:
             verdict.notes.append(f"family {family} has no ranked model any more; its cards changed")
