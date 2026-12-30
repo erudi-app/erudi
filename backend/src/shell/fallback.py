@@ -9,8 +9,11 @@ before it runs (``classify``), by a strict allowlist:
   it whole and every simple command in it is one of ``READ_ONLY_COMMANDS``,
   with no option known to write, no redirection of any kind (``>``, ``>>``,
   ``>&``, ``2>``, ``<``, a here-document or here-string, a process
-  substitution), no function definition, no variable assignment, no command
-  substitution, and a ``cd`` only to a literal plain relative path;
+  substitution), no ``<`` or ``>`` anywhere in its text (quoted ones
+  included), no brace or glob character (``{ } * ? [``) outside quotes (bash
+  expands them after the check, so what they produce cannot be proven), no
+  function definition, no variable assignment, no command substitution, and a
+  ``cd`` only to a literal plain relative path;
 * everything else -- a write, a new file or folder included, a command
   outside the list, an opaque or dynamic script, embedded Python always --
   "may overwrite or delete": it falls under both keys and the rules decide,
@@ -32,22 +35,18 @@ from typing import Optional
 
 from src.shell.effects import FILES_READ
 
-# Commands that only read, none of which writes a file with any option but the
-# ones ``_WRITING_OPTIONS`` names (bashkit's own builtins: no external program).
+# Commands that only read, whatever their options (bashkit's own builtins: no
+# external program). ``printf`` only without an option (``-v`` assigns).
 READ_ONLY_COMMANDS = frozenset(
     {
-        "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "find", "grep",
-        "head", "ls", "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum",
-        "sha256sum", "stat", "tail", "test", "tr", "true", "wc", "[",
+        "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "grep", "head",
+        "ls", "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
+        "stat", "tail", "test", "tr", "true", "wc",
     }
 )  # fmt: skip
-# Options that write a file or run a command, refused by name.
-_WRITING_OPTIONS = {
-    "find": (
-        "-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf",
-        "-fls",
-    ),
-}  # fmt: skip
+# Characters bash expands into other words (brace expansion, globs) after the
+# check: refused outside quotes.
+_EXPANDING = set("{}*?[]")
 # Characters a redirection, a here-document or a process substitution needs:
 # refused anywhere in the text, quoted or not (bashkit's analysis does not
 # report every form, ``>&word`` among them).
@@ -94,6 +93,36 @@ def _names_reserved(word: str, pwds) -> bool:
     return False
 
 
+def _expands_unquoted(command: str) -> bool:
+    """Whether ``command`` holds a brace or glob character outside quotes
+    (single, double, ``$'...'``) and not escaped by a backslash."""
+    quote = None
+    i = 0
+    while i < len(command):
+        c = command[i]
+        if quote is None:
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'" or c == '"':
+                quote = c
+            elif c == "$" and command[i + 1 : i + 2] == "'":
+                quote = "$'"
+                i += 1
+            elif c in _EXPANDING:
+                return True
+        elif quote == "'":
+            if c == "'":
+                quote = None
+        elif c == "\\":
+            i += 2
+            continue
+        elif (quote == '"' and c == '"') or (quote == "$'" and c == "'"):
+            quote = None
+        i += 1
+    return False
+
+
 def _plain_relative(target: str) -> bool:
     return bool(_PLAIN_RELATIVE.fullmatch(target)) and not target.startswith(("/", "-"))
 
@@ -127,6 +156,7 @@ def classify(command: str, analysis, pwd: str = _WORKSPACE) -> Optional[str]:
         or analysis.functions
         or analysis.redirects
         or _REDIRECTION & set(command)
+        or _expands_unquoted(command)
         or not analysis.commands
     ):
         return None
@@ -135,8 +165,6 @@ def classify(command: str, analysis, pwd: str = _WORKSPACE) -> Optional[str]:
         if simple.is_assignment_only or simple.assignments:
             return None
         if name not in READ_ONLY_COMMANDS or any(arg is None for arg in simple.args):
-            return None
-        if any(arg in _WRITING_OPTIONS.get(name, ()) for arg in simple.args):
             return None
         if name == "printf" and any(arg.startswith("-") for arg in simple.args):
             return None  # ``printf -v PATH ...`` assigns a variable

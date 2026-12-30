@@ -83,6 +83,10 @@ def verify(real: Path, trash: LocalTrash, R0, M0, expected: dict, plan, r0sha=No
             f"extra={sorted(set(after) - set(expected))[:6]}"
         )
     m0_dir_real = {n.ino: R0[p].ino for p, n in M0.items() if n.kind in "dl"}
+    # ext4 reuses a freed inode at once: a symlink made where one was deleted
+    # may carry the old one's inode with another target. ``diff`` counts it
+    # new (``nl``), so only a symlink with the same target is an original.
+    m0_link_target = {n.ino: n.target for n in M0.values() if n.kind == "l"}
     for q, (kind, mino, val) in expected.items():
         a = after.get(q)
         if a is None:
@@ -97,7 +101,8 @@ def verify(real: Path, trash: LocalTrash, R0, M0, expected: dict, plan, r0sha=No
                 problems.append(f"{q}: inode {a.ino} != expected {want_ino(mino, val)}")
         elif kind == "l" and a.target != val:
             problems.append(f"{q}: symlink target {a.target!r} != {val!r}")
-        if kind in "dl" and mino in m0_dir_real and a.ino != m0_dir_real[mino]:
+        reused = kind == "l" and m0_link_target.get(mino) != val
+        if kind in "dl" and mino in m0_dir_real and not reused and a.ino != m0_dir_real[mino]:
             problems.append(f"{q}: original {kind} recreated instead of moved")
     orig_files = {n.ino for n in R0.values() if n.kind == "f"}
     kept_files = {

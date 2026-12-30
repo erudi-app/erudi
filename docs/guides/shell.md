@@ -130,9 +130,11 @@ roaming profile), no mirror is possible: the command runs on the folder itself, 
 decides from its text before it runs (`backend/src/shell/fallback.py`), by a strict
 allowlist. A command runs under `files.read` only when bashkit's analysis parses it whole
 and every command in it is one that only reads (`ls`, `cat`, `head`, `tail`, `wc`, `grep`,
-`find` without `-delete` or `-exec`, `stat`, `du`, `pwd` and a few others,
-`READ_ONLY_COMMANDS`), with no redirection of any kind (`>`, `>>`, `>&`, `2>`, `<`, a
-here-document or here-string, a process substitution), no function or alias definition, no
+`stat`, `du`, `pwd` and a few others, `READ_ONLY_COMMANDS`; `find` is not one of them), with
+no `<` or `>` anywhere in its text, quoted ones included (so no redirection of any kind, but
+also a `grep '<div>'` follows the rules), no brace or glob character (`{`, `}`, `*`, `?`, `[`)
+outside quotes (bash expands them after the check: `find . {-delete,-print}` or a file named
+`-delete` matched by `-dele?e` would become an option), no function or alias definition, no
 variable assignment, no command substitution, and a `cd` only to a literal relative path.
 **Every write follows the rules**: anything else, a new file or folder included, falls under
 both `files.overwrite` and `files.delete`, and the card says Erudi cannot foresee its

@@ -236,8 +236,10 @@ def analyze():
         "cat a.txt | grep x | wc -l",
         "cd dirA && ls",
         "cd dirA/sub; cat s.txt",
-        "find . -name '*.txt'",
         "head -n 3 a.txt; tail a.txt",
+        "grep 'a*b' a.txt",  # a quoted pattern is not expanded
+        'grep "x{1,2}" a.txt',
+        "echo '[x]' '?'",
         "du -sh .; stat a.txt; pwd",
         "printf '%s' x",
     ],
@@ -394,3 +396,46 @@ def test_the_created_set_follows_moves_and_removals_in_linear_time():
     )
     assert _time.perf_counter() - started < 1.0
     assert after == {"k/keep.txt": (1, 1, 1), "n.txt": (9, 1, 1)}
+
+
+# ------------------------------------------------------------ the fallback: brace and glob
+
+
+_EXPANDED = [
+    # find is off the list; and brace or glob characters outside quotes are
+    # expanded after the check, so nothing they produce can be proven.
+    "find . -name x",
+    "find . {-delete,-print}",
+    "find . -{delete,print}",
+    "find dirA {-delete,}",
+    "find dirA/sub -{depth,delete}",
+    "find dirA {-exec,} rm {} +",
+    "find . -dele?e",
+    "find . -dele[t]e",
+    "find . -de*",
+    "echo {a..c}",
+    "printf {-v,CDPATH} x",
+    "[ -f a.txt ]",
+]
+_ALLOWED = sorted(
+    {
+        "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "grep", "head", "ls",
+        "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
+        "stat", "tail", "test", "tr", "true", "wc",
+    }
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "command",
+    _EXPANDED
+    + [f"{name} {form}" for name in _ALLOWED for form in ("x*", "{a,b}", "?", "[ab]", "-{v,o}")],
+)
+def test_the_fallback_proves_nothing_a_brace_or_a_glob_expands(analyze, command):
+    assert classify(command, analyze(command)) is None
+
+
+def test_the_allowlist_is_the_one_pinned_here():
+    from src.shell.fallback import READ_ONLY_COMMANDS
+
+    assert sorted(READ_ONLY_COMMANDS) == _ALLOWED

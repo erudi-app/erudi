@@ -1082,3 +1082,23 @@ async def test_a_turn_that_cannot_pause_refuses_a_command_that_would_ask(monkeyp
 
     assert "approval_request" not in [e["t"] for e in events]
     assert notes.exists() and shell.store.rows == {}
+
+
+@pytest.mark.parametrize(
+    "command", ["find . {-delete,-print}", "find dirA {-exec,} rm {} +", "find . -dele?e"]
+)
+async def test_the_fallback_never_proves_what_a_brace_or_a_glob_expands(monkeypatch, home, command):
+    # B1 (round 3): expansion happens after the check; with a file named
+    # -delete in the folder, a glob becomes the option.
+    _fallback(monkeypatch)
+    _model(
+        monkeypatch, AIMessage(content="", tool_calls=[_bash(command, "c1")]), AIMessage("Done.")
+    )
+    shell = Shell(home, _Store())
+    a1 = shell.user_file("dirA/a1.txt", "months of work")
+    shell.user_file("-delete", "x")
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert events[-1]["t"] == "approval_request"
+    assert a1.read_text() == "months of work"
