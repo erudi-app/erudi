@@ -557,18 +557,17 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
     "base_repo": "Qwen/Qwen3.5-4B",
     "release_date": "2026-02-24T10:12:03+00:00",
     "artifact_size_bytes": 3383086320,
-    "params_b": 4.0,
-    "installed_llm_id": null
+    "params_b": 4.0
   }
 }
 ```
 
 | `state` | When |
 |---------|------|
-| `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes; `installed_llm_id` an installed row of that base, if any) |
+| `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes) |
 | `up_to_date` | The catalog lists the model's line, and no newer release of its family, line and kind |
 | `no_fit` | Newer releases exist, but none of the same architecture, with the installed model's image input and of a close size, fits this computer |
-| `none` | A line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
+| `none` | The newer release is already installed, a line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
 
 The rule, in order:
 

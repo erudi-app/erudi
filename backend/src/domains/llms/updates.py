@@ -143,11 +143,7 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
     """``{installed row id: UpdateStatusResponse payload}`` for ``installed``."""
     catalog = _catalog_candidates(db)
     by_base = {c.base_repo: c for c in catalog}
-    installed_by_base: Dict[str, int] = {}
-    for row in installed:
-        repo = identity_of(row)
-        if repo and not row.is_attached_to_kb:
-            installed_by_base.setdefault(repo, row.id)
+    installed_repos = {identity_of(row) for row in installed if not row.is_attached_to_kb}
 
     recommended_max = _recommended_max(db)
     settings = db.query(UserSettings).first()
@@ -190,9 +186,13 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
             # Nothing was judged against this computer: say nothing.
             out[row.id] = _none()
             continue
+        t = verdict.target
+        if t is not None and t.base_repo in installed_repos:
+            # The user already has the newer release: nothing to offer.
+            out[row.id] = _none()
+            continue
         payload: Dict[str, Any] = {"state": verdict.state, "target": None}
-        if verdict.state == STATE_AVAILABLE and verdict.target is not None:
-            t = verdict.target
+        if verdict.state == STATE_AVAILABLE and t is not None:
             payload["target"] = {
                 "llm_id": t.llm_id,
                 "name": t.name,
@@ -200,7 +200,6 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
                 "release_date": t.release_date,
                 "artifact_size_bytes": t.artifact_size_bytes,
                 "params_b": t.compare_size(),
-                "installed_llm_id": installed_by_base.get(t.base_repo),
             }
         out[row.id] = payload
     return out

@@ -136,7 +136,7 @@ def preview_update(db: Session, llm: Llm) -> dict:
     target = None
     if llm.local == 1:
         target = compute_updates(db, llm_repo.get_all_local())[llm.id]["target"]
-    if target is None or target["installed_llm_id"] is not None:
+    if target is None:
         raise _refusal(REASON_NO_UPDATE, f"There is no update to download for '{llm.name}'.")
     new_size, old_size = target["artifact_size_bytes"], llm.artifact_size_bytes
     assistants = llm_repo.get_dependent_assistants(llm)
