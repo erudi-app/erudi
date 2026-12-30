@@ -25,7 +25,9 @@ import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.orm import Session
 
+from src.core import config
 from src.database.backup import (
     _dump_target,
     backup_database,
@@ -40,6 +42,9 @@ from src.database.migrations import (
     _head_revision,
     run_migrations,
 )
+from src.database.seed import Database_Seeder
+from src.engines.cpu_engine import CPU_Engine
+from src.entities.Llm import Llm
 from src.launcher.postgres_runtime import _uri_for_db, start_postgres, stop_postgres
 
 
@@ -1335,3 +1340,85 @@ def test_catalog_facts_column_lands_nullable_and_downgrades_away(fresh_cluster):
         assert "catalog_facts" not in {c["name"] for c in inspect(engine).get_columns("llms")}
     finally:
         engine.dispose()
+
+
+@pytest.mark.integration
+def test_dropping_is_base_and_the_next_reconcile_keep_what_is_the_users(fresh_cluster, monkeypatch):
+    # #560: a database seeded with community suggestions, upgraded then reconciled
+    # with the bundled catalog, loses those suggestions and the is_base column only.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "d3a7c9e1f4b2-1")
+    community = "Mungert/DeepSeek-R1-Distill-Llama-70B-GGUF"
+    insert_llm = (
+        "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+        "is_attached_to_kb, model_metadata) VALUES (:name, :local, :link, 'qwen', true, false, "
+        "'general', :attached, :metadata) RETURNING id"
+    )
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+
+            def llm(name, local, link, attached=False):
+                values = {"name": name, "local": local, "link": link, "attached": attached}
+                values["metadata"] = f"Model ID: {community}"
+                return conn.execute(text(insert_llm), values).scalar_one()
+
+            llm("Suggestion", 0, community)
+            installed = llm("Installed", 1, "/models/7")
+            assistant = llm("Assistant", 1, "/models/7", attached=True)
+            coming = llm("Coming", 2, "/models/8")
+            for model in (installed, assistant):
+                conn.execute(
+                    text(
+                        "INSERT INTO conversations (llm_id, name, web_search_enabled) "
+                        "VALUES (:llm, 'Chat', false)"
+                    ),
+                    {"llm": model},
+                )
+            conn.execute(
+                text("INSERT INTO model_defaults (llm_id) VALUES (:llm)"), {"llm": installed}
+            )
+            for local_model, status in ((coming, "running"), (None, "failed")):
+                conn.execute(
+                    text(
+                        "INSERT INTO download_jobs (remote_model_id, remote_model_link, "
+                        "local_model_id, status, total_bytes, progress, total_time_elapsed, time_left) "
+                        "VALUES (:link, :link, :llm, :status, 0, 0, 0, 0)"
+                    ),
+                    {"link": community, "llm": local_model, "status": status},
+                )
+    finally:
+        engine.dispose()
+
+    def users_data():
+        queries = (
+            "SELECT id, name, local, link, is_attached_to_kb, model_metadata FROM llms "
+            "WHERE local <> 0 ORDER BY id",
+            "SELECT * FROM conversations ORDER BY id",
+            "SELECT * FROM model_defaults ORDER BY llm_id",
+            "SELECT * FROM download_jobs ORDER BY id",
+        )
+        engine = create_engine(url)
+        try:
+            with engine.connect() as conn:
+                return [conn.execute(text(q)).all() for q in queries]
+        finally:
+            engine.dispose()
+
+    before = users_data()
+    run_migrations(fresh_cluster)
+    monkeypatch.setattr(config, "LLM_Engine", CPU_Engine)
+    engine = create_engine(url)
+    try:
+        with Session(engine) as db:
+            assert Database_Seeder().reconcile_catalog_from_snapshot(db)["resynced"] is True
+            assert db.query(Llm).filter(Llm.link == community).count() == 0
+    finally:
+        engine.dispose()
+    assert users_data() == before
+
+    command.downgrade(cfg, "d3a7c9e1f4b2-1")
+    assert users_data() == before
+    command.upgrade(cfg, "head")
+    assert users_data() == before
