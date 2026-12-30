@@ -23,6 +23,8 @@ import pytest
 
 from src.database.benchmark_reader import (
     PLAUSIBLE,
+    UNKNOWN_CONTEXT,
+    Context,
     Value,
     _is_section_row,
     _name_column,
@@ -54,10 +56,8 @@ def card_text(repo: str) -> str:
 
 
 def read(repo: str):
-    single_size, undated_sibling = publisher_context(repo, PUBLISHERS[repo.split("/", 1)[0]])
-    return read_card(
-        repo, card_text(repo), single_size=single_size, undated_sibling=undated_sibling
-    )
+    context = publisher_context(repo, PUBLISHERS[repo.split("/", 1)[0]])
+    return read_card(repo, card_text(repo), context=context)
 
 
 def table_headers(res) -> set:
@@ -305,7 +305,7 @@ def test_mis_attribution_deepseek_v4_pro_preview_column_is_another_checkpoint():
     dateless earlier checkpoint. Two rules refuse it: the publisher has the undated
     sibling, and of two columns naming the model the one with the subject's date wins."""
     repo = "deepseek-ai/DeepSeek-V4-Pro-0813"
-    assert publisher_context(repo, PUBLISHERS["deepseek-ai"]) == (True, True)
+    assert publisher_context(repo, PUBLISHERS["deepseek-ai"]) == Context(True, True)
     res = read(repo)
     assert table_headers(res) == {"DeepSeek-V4-Pro-0813"}
     assert best_values(res) == {"Terminal-Bench 2.1": 87.9}
@@ -574,19 +574,33 @@ def test_two_values_for_one_benchmark_and_mode_are_a_hole_not_a_pick():
 
 
 def test_publisher_context_single_size_and_undated_sibling():
-    assert publisher_context("Qwen/Qwen3-30B-A3B-Instruct-2507", PUBLISHERS["Qwen"]) == (
-        False,
-        True,
+    dated = "Qwen/Qwen3-30B-A3B-Instruct-2507"
+    assert publisher_context(dated, PUBLISHERS["Qwen"]) == Context(False, True)
+    assert publisher_context("XiaomiMiMo/MiMo-7B-RL", PUBLISHERS["XiaomiMiMo"]) == Context(
+        True, False
     )
-    assert publisher_context("XiaomiMiMo/MiMo-7B-RL", PUBLISHERS["XiaomiMiMo"]) == (True, False)
     # Quants and base checkpoints are not siblings.
     assert publisher_context(
-        "Qwen/Qwen3-30B-A3B-Instruct-2507",
-        ["Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen/Qwen3-30B-A3B-GGUF", "Qwen/Qwen3-30B-A3B-Base"],
-    ) == (True, False)
-    # A listing without the subject says nothing: no single size is assumed.
-    assert publisher_context("Qwen/Qwen3.5-9B", []) == (False, False)
-    assert publisher_context("Qwen/Qwen3.5-9B", ["Qwen/Qwen3.5-9B"]) == (True, False)
+        dated, [dated, "Qwen/Qwen3-30B-A3B-GGUF", "Qwen/Qwen3-30B-A3B-Base"]
+    ) == Context(True, False)
+
+
+@pytest.mark.parametrize("listing", [None, [], ["Qwen/Qwen3.5-4B"]])
+def test_a_listing_without_the_subject_is_unknown_and_unknown_is_strict(listing):
+    """A list that failed, or that holds a sibling and not the subject, assumes no single
+    size and every undated sibling."""
+    assert publisher_context("Qwen/Qwen3.5-9B", listing) is UNKNOWN_CONTEXT
+    assert UNKNOWN_CONTEXT == Context(single_size=False, undated_sibling=True)
+    card = "## Results\n\n| Benchmark | Qwen3.5 |\n|---|---|\n| IFEval | 80 |\n| HLE | 9 |\n"
+    assert best_values(read_card("Qwen/Qwen3.5-9B", card)) == {}
+    alone = publisher_context("Qwen/Qwen3.5-9B", ["Qwen/Qwen3.5-9B"])
+    assert best_values(read_card("Qwen/Qwen3.5-9B", card, context=alone)) != {}
+
+
+def test_an_unknown_context_never_reads_a_dateless_column_as_a_dated_model():
+    repo = "Qwen/Qwen3-30B-A3B-Instruct-2507"
+    headers = table_headers(read_card(repo, card_text(repo)))
+    assert headers == {"Qwen3-30B-A3B-Instruct-2507"}
 
 
 def test_the_same_card_always_gives_the_same_readings():

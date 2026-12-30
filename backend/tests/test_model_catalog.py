@@ -106,13 +106,6 @@ class TestOrgDiscovery:
         seeder = self._seeder([(f"Org/Model-{i}-Instruct", 100000 - i) for i in range(20)])
         assert len(seeder.discover_instruct_models("Org", "x", top_n=5, min_downloads=1)) == 5
 
-    def test_records_every_listed_repository_for_the_benchmark_reader(self):
-        """The reader's publisher context (a single size, an undated sibling) reads every
-        repository the discovery listed, the ones it rejected included."""
-        seeder = self._seeder([("Qwen/Qwen3-8B", 100000), ("Qwen/Qwen3-8B-GGUF", 50000)])
-        seeder.discover_instruct_models("Qwen", "qwen", min_downloads=1)
-        assert seeder.publisher_repos == {"Qwen": {"Qwen/Qwen3-8B", "Qwen/Qwen3-8B-GGUF"}}
-
     def test_search_failure_returns_empty(self):
         from unittest.mock import MagicMock
         from src.database.seed import Model_Seeder

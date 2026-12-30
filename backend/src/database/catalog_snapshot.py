@@ -146,7 +146,7 @@ def generate_snapshot() -> Path:
     model_seeder = Model_Seeder(db=None, hf_api=hf_api, offline_mode=False)
     base, derived = seeder.build_fresh_catalog(model_seeder)
     path = snapshot_path(tag)
-    run = rank_catalog(base, HubCardSource(hf_api), model_seeder.publisher_repos)
+    run = rank_catalog(base, HubCardSource(config.anonymous_hf_api()))
     run.guard = guard(
         _previous_facts(path),
         [m.catalog_facts for m in base if isinstance(m.catalog_facts, dict)],

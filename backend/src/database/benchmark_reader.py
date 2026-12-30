@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import html
 import re
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from html.parser import HTMLParser
 from typing import Iterable
 
@@ -537,17 +537,18 @@ def ident(text: str) -> Ident:
 class Context:
     """Facts about the subject that only the publisher's repo list (and the card title) can give."""
 
-    single_size: bool = (
-        False  # one size of this generation/tier/lineup: a size-less header is the subject
-    )
-    undated_sibling: bool = (
-        False  # the publisher has the same model without the subject's date suffix:
-    )
-    #                                a dateless header then names that earlier checkpoint, not the subject
-    alias: "Ident | None" = (
-        None  # the card's H1 when the repo name carries a date where the version goes
-    )
-    #                               ("Magistral-Small-2509" is "Magistral Small 1.2")
+    # One size of this generation, tier and lineup: a size-less header is the subject.
+    single_size: bool = False
+    # The publisher has the same model without the subject's date suffix: a dateless header
+    # names that earlier checkpoint. Assumed when the publisher's list is unknown.
+    undated_sibling: bool = True
+    # The card's H1 when the repository name carries a date where the version goes
+    # ("Magistral-Small-2509" is "Magistral Small 1.2").
+    alias: "Ident | None" = None
+
+    def to_facts(self) -> dict[str, bool]:
+        """The publisher's part: what a reading depends on besides the card's text."""
+        return {"single_size": self.single_size, "undated_sibling": self.undated_sibling}
 
 
 def same_model(
@@ -1149,18 +1150,27 @@ _NOT_A_SIBLING = (
 )
 
 
-def publisher_context(repo: str, publisher_repos: Iterable[str]) -> tuple[bool, bool]:
-    """``(single_size, undated_sibling)`` of ``repo`` from its publisher's repository list.
+# Nothing known of the publisher's repositories: the strict reading.
+UNKNOWN_CONTEXT = Context()
+
+
+def publisher_context(repo: str, publisher_repos: Iterable[str] | None) -> Context:
+    """The context of ``repo`` from the complete list of its publisher's repositories.
 
     ``single_size``: the publisher has one size of this generation, tier and lineup, so a
     size-less header ("Muse Glimmer 1.5") names the subject. ``undated_sibling``: the
     publisher also has the subject without its date suffix (``Qwen3-30B-A3B`` beside
     ``Qwen3-30B-A3B-Instruct-2507``), so a dateless header names that earlier checkpoint.
+    A list that could not be read, or does not hold the subject, says nothing of it:
+    ``UNKNOWN_CONTEXT``.
     """
+    listed = set(publisher_repos or ())
+    if repo not in listed:
+        return UNKNOWN_CONTEXT
     me = ident(repo.split("/", 1)[1])
-    sizes: set = set()
+    sizes = {me.size}
     undated = False
-    for other in sorted(set(publisher_repos)):
+    for other in listed - {repo}:
         name = other.split("/", 1)[-1]
         if any(q in name.lower() for q in _NOT_A_SIBLING):
             continue
@@ -1169,8 +1179,7 @@ def publisher_context(repo: str, publisher_repos: Iterable[str]) -> tuple[bool, 
             sizes.add(o.size)
             if me.date and o.size == me.size and o.date != me.date and o.variant != "base":
                 undated = True
-    # A listing that does not hold the subject says nothing: no size is assumed single.
-    return len(sizes) == 1, undated
+    return Context(single_size=len(sizes) == 1, undated_sibling=undated)
 
 
 def read_card(
@@ -1179,10 +1188,9 @@ def read_card(
     *,
     eval_files: dict[str, str] | None = None,
     card_data: dict | None = None,
-    single_size: bool = False,
-    undated_sibling: bool = False,
+    context: Context = UNKNOWN_CONTEXT,
 ) -> CardResult:
-    """``single_size`` / ``undated_sibling``: facts from the publisher's repo list (see ``Context``)."""
+    """``context``: what the publisher's repository list says (``publisher_context``)."""
     res = CardResult(repo)
     subject = ident(repo.split("/", 1)[1])
     alias = None
@@ -1209,7 +1217,7 @@ def read_card(
                 subject.unknown,
                 subject.effort,
             )
-    ctx = Context(single_size=single_size, undated_sibling=undated_sibling, alias=alias)
+    ctx = replace(context, alias=alias)
     for t in extract_tables(readme or ""):
         read_table(t, repo, subject, res, ctx=ctx)
     res.readings += read_model_index(repo, card_data)

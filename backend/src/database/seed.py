@@ -260,9 +260,6 @@ class Model_Seeder:
         self.hf_api = hf_api
         self.filters = quality_filters or Quality_Filters()
         self.offline_mode = offline_mode
-        # org -> every repository id the discovery listed for it, accepted or not: the
-        # benchmark reader's publisher context (src.database.catalog_ranking).
-        self.publisher_repos: Dict[str, set] = {}
 
     @staticmethod
     def _format_tag() -> Optional[str]:
@@ -346,7 +343,7 @@ class Model_Seeder:
 
         def fetch(pipeline: str, sort: str) -> list:
             try:
-                listed = list(
+                return list(
                     self.hf_api.list_models(
                         author=org,
                         pipeline_tag=pipeline,
@@ -365,8 +362,6 @@ class Model_Seeder:
             except Exception as e:
                 logger.warning(f"Org discovery failed for {org}/{pipeline} (sort={sort}): {e}")
                 return []
-            self.publisher_repos.setdefault(org, set()).update(m.id for m in listed)
-            return listed
 
         def accept(m, floor: int) -> Optional[Model_Config]:
             """One candidate through every rejection rule; None means rejected.

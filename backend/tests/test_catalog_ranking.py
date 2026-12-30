@@ -44,6 +44,9 @@ class RecordedCards:
         self.status = status or {}
         self.asked = []
 
+    def publisher_repos(self, org):
+        return PUBLISHERS.get(org)
+
     def readme(self, repo):
         self.asked.append(repo)
         if repo in self.status:
@@ -150,11 +153,12 @@ def test_a_model_is_ranked_with_three_capabilities_or_five_benchmarks(values, el
 
 def test_rank_catalog_reads_the_cards_and_writes_benchmarks_and_ranking_into_the_facts():
     rows = oracle_rows()
-    run = cr.rank_catalog(rows, RecordedCards(), PUBLISHERS)
+    run = cr.rank_catalog(rows, RecordedCards())
     facts = {r.catalog_facts["base_repo"]: r.catalog_facts for r in rows}
     qwen = facts["Qwen/Qwen3.5-9B"]
     assert qwen["benchmarks"]["values"]["MMLU-Pro"] == 82.5
     assert len(qwen["benchmarks"]["card_sha256"]) == 64
+    assert qwen["benchmarks"]["context"] == {"single_size": False, "undated_sibling": False}
     assert list(qwen["benchmarks"]["values"]) == sorted(qwen["benchmarks"]["values"])
     # The refused aliases leave the Ministral Reasoning cards 3 values on 2 capabilities:
     # read, not ranked.
@@ -195,7 +199,7 @@ def test_rank_catalog_reads_only_general_models_of_the_retained_families():
     ]
     rows.append(SimpleNamespace(catalog_facts=None))
     source = RecordedCards()
-    cr.rank_catalog(rows, source, PUBLISHERS)
+    cr.rank_catalog(rows, source)
     assert source.asked == ["Qwen/Qwen3.5-9B"]
     for r in rows[1:3]:
         assert r.catalog_facts["benchmarks"] is None and r.catalog_facts["ranking"] is None
@@ -207,7 +211,7 @@ def test_a_card_not_served_is_a_hole_named_in_the_summary():
     source = RecordedCards(
         {"meta-llama/Llama-3.3-70B-Instruct": cr.CARD_GATED, "Qwen/Qwen3.5-4B": cr.CARD_FAILED}
     )
-    run = cr.rank_catalog(rows, source, PUBLISHERS)
+    run = cr.rank_catalog(rows, source)
     facts = {r.catalog_facts["base_repo"]: r.catalog_facts for r in rows}
     assert facts["meta-llama/Llama-3.3-70B-Instruct"]["benchmarks"] is None
     assert facts["Qwen/Qwen3.5-4B"]["benchmarks"] is None
@@ -216,13 +220,26 @@ def test_a_card_not_served_is_a_hole_named_in_the_summary():
     assert "Qwen/Qwen3.5-4B (failed: HTTPError)" in text
 
 
+def test_a_publisher_that_cannot_be_listed_is_read_strictly_and_named():
+    class Unlisted(RecordedCards):
+        def publisher_repos(self, org):
+            return None
+
+    repo = "XiaomiMiMo/MiMo-7B-RL"
+    rows = [row(repo, "Xiaomi MiMo")]
+    run = cr.rank_catalog(rows, Unlisted())
+    context = rows[0].catalog_facts["benchmarks"]["context"]
+    assert context == {"single_size": False, "undated_sibling": True}
+    assert f"Publisher's repositories unknown, cards read strictly: {repo}" in run.summary_lines()
+
+
 def test_the_run_summary_lists_unknown_names_refused_aliases_and_ambiguities():
     rows = oracle_rows() + [
         row("Amazon-FMR/Ergo", "Amazon Ergo"),
         row("Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen"),
         row("openai/gpt-oss-20b", "gpt-oss"),
     ]
-    run = cr.rank_catalog(rows, RecordedCards(), PUBLISHERS)
+    run = cr.rank_catalog(rows, RecordedCards())
     lines = run.summary_lines()
     text = "\n".join(lines)
     assert lines[0].startswith("Ranking: 13 cards of the retained families (read 13)")
@@ -250,7 +267,7 @@ def test_two_columns_naming_the_model_are_an_ambiguity_and_a_hole():
             )
 
     rows = [row("Qwen/Qwen3.5-9B", "Qwen")]
-    run = cr.rank_catalog(rows, Ambiguous(), PUBLISHERS)
+    run = cr.rank_catalog(rows, Ambiguous())
     assert rows[0].catalog_facts["benchmarks"]["values"] == {}
     ((repo, note),) = run.ambiguities
     assert repo == "Qwen/Qwen3.5-9B" and "ambiguous, 2 columns name the model" in note
@@ -265,7 +282,7 @@ def test_eval_results_disagreeing_with_the_table_are_reported_never_ranked():
             }
 
     rows = [row("Qwen/Qwen3.5-9B", "Qwen")]
-    run = cr.rank_catalog(rows, WithEvalResults(), PUBLISHERS)
+    run = cr.rank_catalog(rows, WithEvalResults())
     assert rows[0].catalog_facts["benchmarks"]["values"]["MMLU-Pro"] == 82.5
     assert run.eval_disagreements == [("Qwen/Qwen3.5-9B", "MMLU-Pro", 99.0, 82.5)]
 
@@ -465,6 +482,7 @@ def test_the_shipped_snapshots_carry_the_ranking_of_their_base_rows(fmt):
 class _FakeHub:
     def __init__(self, tmp_path, files, fail=None):
         self.tmp_path, self.files, self.fail = tmp_path, files, fail or {}
+        self.listed = []
 
     def hf_hub_download(self, repo_id, filename):
         if (repo_id, filename) in self.fail:
@@ -473,8 +491,15 @@ class _FakeHub:
         path.write_bytes(self.files[(repo_id, filename)].encode("utf-8"))
         return str(path)
 
-    def list_repo_files(self, repo_id):
-        return [f for (r, f) in self.files if r == repo_id]
+    def model_info(self, repo_id):
+        names = [f for (r, f) in self.files if r == repo_id]
+        return SimpleNamespace(siblings=[SimpleNamespace(rfilename=n) for n in names])
+
+    def list_models(self, **kwargs):
+        self.listed.append(kwargs)
+        if kwargs["author"] == "down":
+            raise ConnectionError("reset")
+        return [SimpleNamespace(id=i) for i in ("a/two", "a/one") if kwargs["author"] == "a"]
 
 
 def _gated():
@@ -483,6 +508,20 @@ def _gated():
 
     request = httpx.Request("GET", "https://huggingface.co")
     return GatedRepoError("gated", response=httpx.Response(401, request=request))
+
+
+def test_the_hub_source_lists_a_publisher_in_full(tmp_path):
+    hub = _FakeHub(tmp_path, {})
+    source = cr.HubCardSource(hub)
+    assert source.publisher_repos("a") == ["a/one", "a/two"]
+    assert hub.listed == [{"author": "a"}]  # no pipeline filter, no limit
+    assert source.publisher_repos("empty") is None
+    assert source.publisher_repos("down") is None
+
+
+def test_the_cards_are_read_without_a_token(monkeypatch):
+    monkeypatch.setattr(config, "HF_TOKEN", "hf_x")
+    assert config.anonymous_hf_api().token is False
 
 
 def test_the_hub_source_tells_a_card_read_gated_missing_or_failed(tmp_path):

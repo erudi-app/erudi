@@ -13,8 +13,8 @@ Built with the catalog, at build time only (``python -m src.database.catalog_sna
    round points, with a half-point draw against an average opponent as the prior, so a
    model with few matches does not run away. The rating is ``1000 + 400 log10``
    (strength), Elo-like.
-3. Each read row gets ``catalog_facts["benchmarks"]`` (the card's sha256 and the values
-   ranked) and ``catalog_facts["ranking"]`` (position, rating, round points, rounds
+3. Each read row gets ``catalog_facts["benchmarks"]`` (the card's sha256, the publisher
+   context it was read with and the values ranked) and ``catalog_facts["ranking"]`` (position, rating, round points, rounds
    played), or ``None``.
 4. ``guard`` compares the run with the previous one (the bundled snapshot being
    replaced) and blocks the publication on a regression; ``RankingRun.summary_lines``
@@ -34,8 +34,15 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Protocol, Sequence, Tuple
 
-from src.database.benchmark_reader import best_values, publisher_context, read_card
+from src.database.benchmark_reader import (
+    UNKNOWN_CONTEXT,
+    Context,
+    best_values,
+    publisher_context,
+    read_card,
+)
 from src.database.benchmark_vocab import CAP_OF, CAPABILITIES
+from src.core.logging import logger
 from src.database.catalog_facts import KIND_GENERAL
 
 # ============ Eligibility ============
@@ -171,6 +178,10 @@ class CardFetch:
 
 
 class CardSource(Protocol):
+    def publisher_repos(self, org: str) -> Optional[List[str]]:
+        """Every repository id of ``org``; ``None`` when they could not be listed."""
+        ...
+
     def readme(self, repo: str) -> CardFetch: ...
 
     def eval_files(self, repo: str) -> Dict[str, str]: ...
@@ -222,6 +233,8 @@ class RankingRun:
     # checkpoints, a header variant the reader refuses), per card.
     unidentified: Counter = field(default_factory=Counter)
     eval_disagreements: List[Tuple[str, str, float, float]] = field(default_factory=list)
+    # Cards read with the strict context: their publisher's list failed or lacks them.
+    unknown_context: List[str] = field(default_factory=list)
     guard: Optional["GuardVerdict"] = None
 
     def summary_lines(self, top: int = 40) -> List[str]:
@@ -245,6 +258,11 @@ class RankingRun:
                 + ", ".join(
                     f"{c.repo} ({c.status}{': ' + c.error if c.error else ''})" for c in unread
                 )
+            )
+        if self.unknown_context:
+            lines.append(
+                "Publisher's repositories unknown, cards read strictly: "
+                + ", ".join(self.unknown_context)
             )
         empty = [c.repo for c in self.cards if c.status == CARD_READ and not c.values]
         if empty:
@@ -280,19 +298,17 @@ class RankingRun:
 
 
 def _read_one(
-    repo: str, source: CardSource, publisher_repos: Iterable[str], run: RankingRun
+    repo: str, source: CardSource, context: Context, run: RankingRun
 ) -> Tuple[CardFetch, Dict[str, float]]:
     fetch = source.readme(repo)
     if fetch.status != CARD_READ or fetch.text is None:
         return fetch, {}
-    single_size, undated_sibling = publisher_context(repo, publisher_repos)
     res = read_card(
         repo,
         fetch.text,
         eval_files=source.eval_files(repo),
         card_data=card_front_matter(fetch.text),
-        single_size=single_size,
-        undated_sibling=undated_sibling,
+        context=context,
     )
     values = best_values(res)
     for r in res.readings:
@@ -327,13 +343,9 @@ def ranked_scope(facts: Optional[Mapping[str, Any]]) -> bool:
 def rank_catalog(
     base_rows: Sequence[Any],
     source: CardSource,
-    publisher_repos: Mapping[str, Iterable[str]],
 ) -> RankingRun:
     """Read the cards of ``base_rows`` (catalog ``Llm`` rows with ``catalog_facts``), play
-    the league, and write ``benchmarks`` and ``ranking`` into each row's facts.
-
-    ``publisher_repos``: org -> the repository ids the catalog build listed for it.
-    """
+    the league, and write ``benchmarks`` and ``ranking`` into each row's facts."""
     run = RankingRun()
     by_repo: Dict[str, List[Any]] = {}
     for row in base_rows:
@@ -346,10 +358,17 @@ def rank_catalog(
         by_repo.setdefault(facts["base_repo"], []).append(row)
     values_of: Dict[str, Dict[str, float]] = {}
     sha_of: Dict[str, str] = {}
+    context_of: Dict[str, Context] = {}
+    listed: Dict[str, Optional[List[str]]] = {}
     for repo in sorted(by_repo):
         family = by_repo[repo][0].catalog_facts["family"]
         org = repo.split("/", 1)[0]
-        fetch, values = _read_one(repo, source, publisher_repos.get(org, ()), run)
+        if org not in listed:
+            listed[org] = source.publisher_repos(org)
+        context_of[repo] = publisher_context(repo, listed[org])
+        if context_of[repo] is UNKNOWN_CONTEXT:
+            run.unknown_context.append(repo)
+        fetch, values = _read_one(repo, source, context_of[repo], run)
         run.cards.append(CardReport(repo, family, fetch.status, len(values), error=fetch.error))
         if fetch.status == CARD_READ and fetch.text is not None:
             sha_of[repo] = card_sha256(fetch.text)
@@ -360,7 +379,11 @@ def rank_catalog(
         card.eligible = card.repo in standings
     for repo, rows in by_repo.items():
         benchmarks = (
-            {"card_sha256": sha_of[repo], "values": dict(sorted(values_of[repo].items()))}
+            {
+                "card_sha256": sha_of[repo],
+                "context": context_of[repo].to_facts(),
+                "values": dict(sorted(values_of[repo].items())),
+            }
             if repo in sha_of
             else None
         )
@@ -374,10 +397,19 @@ def rank_catalog(
 
 
 class HubCardSource:
-    """Cards read from the Hugging Face Hub through the catalog build's client."""
+    """Cards read from the Hugging Face Hub. ``hf_api`` is an anonymous client
+    (``config.anonymous_hf_api``): a card reads the same on every machine."""
 
     def __init__(self, hf_api: Any) -> None:
         self._hf_api = hf_api
+
+    def publisher_repos(self, org: str) -> Optional[List[str]]:
+        try:
+            return sorted(m.id for m in self._hf_api.list_models(author=org)) or None
+        except Exception as e:
+            # The org's cards are read with the strict context, and the summary names them.
+            logger.warning(f"Listing the repositories of {org} failed: {type(e).__name__}")
+            return None
 
     def readme(self, repo: str) -> CardFetch:
         from huggingface_hub.errors import (
@@ -403,7 +435,7 @@ class HubCardSource:
         try:
             names = [
                 n
-                for n in self._hf_api.list_repo_files(repo)
+                for n in (s.rfilename for s in self._hf_api.model_info(repo).siblings or [])
                 if n.startswith(".eval_results/") and n.endswith((".yaml", ".yml"))
             ]
             out = {}
