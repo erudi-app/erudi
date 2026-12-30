@@ -7,22 +7,31 @@ we resolve it ONCE at build/release time and ship it as JSON per engine format; 
 boot loads it instantly with zero HF calls, and the runtime resync becomes an optional
 background refresh.
 
-  generate_snapshot()         build (via Database_Seeder.build_fresh_catalog) + dump JSON
+  generate_snapshot()         build (via Database_Seeder.build_fresh_catalog), rank
+                              (src.database.catalog_ranking), guard, dump JSON
   load_catalog_snapshot(tag)  read the shipped JSON (first boot)
+  rerank_snapshot(tag)        rank the snapshot on disk again, its rows unchanged
   dict_to_llm(entry)          rebuild a detached local=0 Llm row from a snapshot entry
 
 CLI (run at build time, once per engine format):
   python -m src.database.catalog_snapshot              # active engine (mlx on mac)
   ERUDI_FORCE_CPU=1 python -m src.database.catalog_snapshot   # gguf
+  python -m src.database.catalog_snapshot --ranking-only mlx   # or gguf: rank again only
+  ... --accept-regression "why"   publish a ranking its guard blocks, once
 """
 
+import argparse
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
 
 from src.core import config
 from src.core.logging import logger
 from src.entities.Llm import Llm
+
+if TYPE_CHECKING:
+    from src.database.catalog_ranking import RankingRun
 
 # Fields persisted per entry. ``local`` is always 0 (a remote suggestion).
 _SNAPSHOT_FIELDS = (
@@ -107,10 +116,68 @@ def load_catalog_snapshot(format_tag: str) -> List[Dict[str, Any]]:
         return []
 
 
-def generate_snapshot() -> Path:
+class RankingGuardBlocked(RuntimeError):
+    """The ranking regressed against the bundled snapshot: nothing is written."""
+
+
+def _read_entries(path: Path) -> List[Dict[str, Any]]:
+    """The entries of the snapshot on disk; raises ``ValueError`` when it is not one."""
+    with open(path, "r", encoding="utf-8") as f:
+        entries = json.load(f)
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise ValueError("not a list of catalog entries")
+    return entries
+
+
+def _check_ranking(
+    path: Path, base_facts: List[Dict[str, Any]], run: "RankingRun", accept: Optional[str]
+) -> None:
+    """Hold the run to the snapshot on disk, the previous run, and log its summary. Raises
+    ``RankingGuardBlocked`` on a regression no ``accept`` reason lifts."""
+    from src.database.catalog_ranking import GuardVerdict, guard
+
+    try:
+        previous = _read_entries(path) if path.exists() else []
+    except (OSError, ValueError) as e:
+        # Nothing to compare with is not "no previous ranking": the guard would be off.
+        run.guard = GuardVerdict(True, [f"the previous snapshot {path.name} is unreadable: {e}"])
+    else:
+        run.guard = guard(
+            [e["catalog_facts"] for e in previous if e.get("is_base") and e.get("catalog_facts")],
+            base_facts,
+        )
+    if accept is not None:
+        run.guard.accept(accept)
+    for line in run.summary_lines():
+        logger.info(_ascii(line))
+    if run.guard.blocked:
+        raise RankingGuardBlocked(
+            f"The ranking regressed against {path.name}, which is left as it was: "
+            + "; ".join(run.guard.reasons)
+        )
+    if run.guard.accepted is not None:
+        logger.warning(f"Ranking regression accepted: {_ascii(run.guard.accepted)}")
+
+
+def _ascii(text: str) -> str:
+    return text.encode("ascii", "backslashreplace").decode("ascii")
+
+
+def _write_entries(path: Path, entries: List[Dict[str, Any]]) -> None:
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(entries, f, ensure_ascii=False, indent=1)
+
+
+def generate_snapshot(accept_regression: Optional[str] = None) -> Path:
     """Resolve the full remote catalog for the ACTIVE engine and write its snapshot
     JSON. The engine's FORMAT_TAG drives both the resolution and the filename, so run
-    this once per engine (mlx natively on mac, gguf via ERUDI_FORCE_CPU=1)."""
+    this once per engine (mlx natively on mac, gguf via ERUDI_FORCE_CPU=1).
+
+    The base rows of the retained families are ranked (``catalog_ranking``) and the
+    ranking is compared with the snapshot on disk, the previous run: on a regression
+    ``RankingGuardBlocked`` is raised and the snapshot on disk stays as it was, unless
+    ``accept_regression`` gives the maintainer's reason to publish it."""
+    from src.database.catalog_ranking import HubCardSource, rank_catalog
     from src.database.seed import Database_Seeder, Model_Seeder
 
     tag = getattr(config.LLM_Engine, "FORMAT_TAG", None)
@@ -120,23 +187,66 @@ def generate_snapshot() -> Path:
     seeder = Database_Seeder()
     model_seeder = Model_Seeder(db=None, hf_api=config.get_hf_api(), offline_mode=False)
     base, derived = seeder.build_fresh_catalog(model_seeder)
-    entries = [llm_to_dict(m) for m in (base + derived)]
-
     path = snapshot_path(tag)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(entries, f, ensure_ascii=False, indent=1)
+    run = rank_catalog(base, HubCardSource(config.anonymous_hf_api()))
+    base_facts = [m.catalog_facts for m in base if isinstance(m.catalog_facts, dict)]
+    _check_ranking(path, base_facts, run, accept_regression)
+    entries = [llm_to_dict(m) for m in (base + derived)]
+    _write_entries(path, entries)
     logger.info(
         f"Wrote {len(entries)} catalog entries ({len(base)} base + {len(derived)} derived) to {path}"
     )
     return path
 
 
-def main() -> None:
+def rerank_snapshot(tag: str, accept_regression: Optional[str] = None) -> Path:
+    """Read the cards and play the league again over the snapshot on disk, and write it with
+    the new ``benchmarks`` and ``ranking``: after a change of the reader, the vocabulary or
+    the league, without rebuilding the catalog. Its rows stay as they are, so it runs for
+    either format on any computer. The guard applies as in ``generate_snapshot``."""
+    from src.database.catalog_ranking import HubCardSource, rank_catalog
+
+    path = snapshot_path(tag)
+    entries = _read_entries(path)
+    rows = [
+        SimpleNamespace(catalog_facts=e.get("catalog_facts")) for e in entries if e.get("is_base")
+    ]
+    run = rank_catalog(rows, HubCardSource(config.anonymous_hf_api()))
+    _check_ranking(path, [r.catalog_facts for r in rows if r.catalog_facts], run, accept_regression)
+    ranked = iter(rows)
+    for entry in entries:
+        if entry.get("is_base"):
+            entry["catalog_facts"] = next(ranked).catalog_facts
+    _write_entries(path, entries)
+    logger.info(f"Ranked the {len(rows)} base rows of {path} again")
+    return path
+
+
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    parser = argparse.ArgumentParser(description="Build the bundled catalog snapshot.")
+    parser.add_argument(
+        "--accept-regression",
+        metavar="REASON",
+        help="publish although the ranking guard blocks, for this run only; the reason is "
+        "logged and written in the run summary",
+    )
+    parser.add_argument(
+        "--ranking-only",
+        choices=("mlx", "gguf"),
+        help="read the cards and rank again over that format's snapshot, without rebuilding "
+        "the catalog",
+    )
+    args = parser.parse_args(argv)
+    if args.accept_regression is not None and not args.accept_regression.strip():
+        parser.error("--accept-regression needs a reason")
+    if args.ranking_only:
+        print(f"snapshot: {rerank_snapshot(args.ranking_only, args.accept_regression)}")
+        return
     if getattr(config, "LLM_Engine", None) is None:
         from src.engines.base_engine import BaseEngine
 
         config.LLM_Engine = BaseEngine.get_engine()
-    path = generate_snapshot()
+    path = generate_snapshot(args.accept_regression)
     print(f"snapshot: {path}")
 
 

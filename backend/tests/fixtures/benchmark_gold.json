@@ -1,0 +1,372 @@
+{
+ "_doc": "Hand-checked gold of the 1.6.0 trial (trial-catalog/gold.py, gold_holdout.py) for the recorded cards: per card, the benchmark tables a person reads, the header of the card's own model, and the rows left out with the reason; 'gold' counts the rows with a value in that column, 'read' how many the reader read from it at the end of the trial.",
+ "cards": {
+  "Amazon-FMR/Ergo": {
+   "tables": [
+    {
+     "table": 49,
+     "headers": [
+      "Ergo"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 12,
+   "read": 12
+  },
+  "Qwen/Qwen3-30B-A3B-Instruct-2507": {
+   "tables": [
+    {
+     "table": 37,
+     "headers": [
+      "Qwen3-30B-A3B-Instruct-2507"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 195,
+     "headers": [
+      "Qwen3-30B-A3B-Instruct-2507 (Full Attention)"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 41,
+   "read": 25
+  },
+  "Qwen/Qwen3.5-4B": {
+   "tables": [
+    {
+     "table": 62,
+     "headers": [
+      "Qwen3.5-4B"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 26,
+   "read": 26
+  },
+  "Qwen/Qwen3.5-9B": {
+   "tables": [
+    {
+     "table": 62,
+     "headers": [
+      "Qwen3.5-9B"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 26,
+   "read": 26
+  },
+  "Qwen/Qwen3.8-27B": {
+   "tables": [
+    {
+     "table": 64,
+     "headers": [
+      "Qwen3.8-27B"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 12,
+   "read": 11
+  },
+  "XiaomiMiMo/MiMo-7B-RL": {
+   "tables": [
+    {
+     "table": 39,
+     "headers": [
+      "MiMo-7B-RL"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 117,
+     "headers": [
+      "MiMo-7B-RL"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 135,
+     "headers": [
+      "MiMo-7B-RL"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 22,
+   "read": 22
+  },
+  "deepseek-ai/DeepSeek-V3.1": {
+   "tables": [
+    {
+     "table": 123,
+     "headers": [
+      "DeepSeek V3.1-NonThinking",
+      "DeepSeek V3.1-Thinking"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 17,
+   "read": 17
+  },
+  "deepseek-ai/DeepSeek-V4-Flash": {
+   "tables": [
+    {
+     "table": 159,
+     "headers": [
+      "V4-Flash Non-Think",
+      "V4-Flash High",
+      "V4-Flash Max"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 22,
+   "read": 22
+  },
+  "deepseek-ai/DeepSeek-V4-Pro-0813": {
+   "tables": [
+    {
+     "table": 44,
+     "headers": [
+      "DeepSeek-V4-Pro-0813"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 10,
+   "read": 9
+  },
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214": {
+   "tables": [
+    {
+     "table": 39,
+     "headers": [
+      "DS-V4.1-Flash-1214"
+     ],
+     "excluded": {
+      "OSWorld V2.1": "computer use (vision)"
+     }
+    }
+   ],
+   "gold": 4,
+   "read": 4
+  },
+  "google/gemma-4-12B-it": {
+   "tables": [
+    {
+     "table": 82,
+     "headers": [
+      "Gemma 4 12B Unified"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 10,
+   "read": 10
+  },
+  "google/gemma-4-E2B-it": {
+   "tables": [
+    {
+     "table": 79,
+     "headers": [
+      "Gemma 4 E2B"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 9,
+   "read": 9
+  },
+  "google/gemma-4-E4B-it": {
+   "tables": [
+    {
+     "table": 79,
+     "headers": [
+      "Gemma 4 E4B"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 9,
+   "read": 9
+  },
+  "ibm-granite/granite-4.0-h-small": {
+   "tables": [
+    {
+     "table": 63,
+     "headers": [
+      "H Small MoE"
+     ],
+     "excluded": {
+      "SALAD-Bench": "safety",
+      "AttaQ": "safety"
+     }
+    }
+   ],
+   "gold": 25,
+   "read": 25
+  },
+  "ibm-granite/granite-4.2-3b": {
+   "tables": [
+    {
+     "table": 178,
+     "headers": [
+      "3B Dense"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 14,
+   "read": 14
+  },
+  "ibm-granite/granite-4.2-8b": {
+   "tables": [
+    {
+     "table": 178,
+     "headers": [
+      "8B Dense"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 20,
+   "read": 20
+  },
+  "mistralai/Magistral-Small-2509": {
+   "tables": [
+    {
+     "table": 30,
+     "headers": [
+      "Magistral Small 1.2"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 4,
+   "read": 4
+  },
+  "mistralai/Ministral-3-14B-Instruct-2512": {
+   "tables": [
+    {
+     "table": 76,
+     "headers": [
+      "Ministral 3 14B"
+     ],
+     "excluded": {
+      "MM MTBench": "multimodal"
+     }
+    }
+   ],
+   "gold": 3,
+   "read": 3
+  },
+  "mistralai/Ministral-3-3B-Instruct-2512": {
+   "tables": [
+    {
+     "table": 83,
+     "headers": [
+      "Ministral 3 3B"
+     ],
+     "excluded": {
+      "MM MTBench": "multimodal"
+     }
+    }
+   ],
+   "gold": 3,
+   "read": 3
+  },
+  "mistralai/Ministral-3-8B-Reasoning-2512": {
+   "tables": [
+    {
+     "table": 68,
+     "headers": [
+      "Ministral 3 8B"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 4,
+   "read": 4
+  },
+  "mistralai/Mistral-Small-3.2-24B-Instruct-2506": {
+   "tables": [
+    {
+     "table": 24,
+     "headers": [
+      "Small 3.2 24B Instruct"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 33,
+     "headers": [
+      "Small 3.2 24B Instruct"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 40,
+     "headers": [
+      "Small 3.2 24B Instruct"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 12,
+   "read": 12
+  },
+  "moonshotai/Kimi-K2-Thinking": {
+   "tables": [
+    {
+     "table": 63,
+     "headers": [
+      "K2 Thinking"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 78,
+     "headers": [
+      "K2 Thinking"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 86,
+     "headers": [
+      "K2 Thinking"
+     ],
+     "excluded": {}
+    },
+    {
+     "table": 95,
+     "headers": [
+      "K2 Thinking"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 27,
+   "read": 21
+  },
+  "moonshotai/Kimi-K3": {
+   "tables": [
+    {
+     "table": 135,
+     "headers": [
+      "Kimi K3 (max)"
+     ],
+     "excluded": {}
+    }
+   ],
+   "gold": 35,
+   "read": 34
+  }
+ }
+}

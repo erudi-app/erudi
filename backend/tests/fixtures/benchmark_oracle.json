@@ -1,0 +1,300 @@
+{
+ "_doc": "rank/data.py of the 1.6.0 trial: the benchmark values a person read on the official cards of ten models on 28/12/2026 (text only, the card's own checkpoint), the repository each value belongs to, and the standings the league prototype (rank/league.py) computed from them. The Ministral values are those of the -Reasoning-2512 repositories: the Reasoning table appears verbatim on the Instruct cards too, but it scores the Reasoning checkpoints. Two readings are assumed aliases the ranking refuses: IBM's bare GPQA and Mistral's bare LiveCodeBench.",
+ "repos": {
+  "Qwen3.5 9B": "Qwen/Qwen3.5-9B",
+  "Qwen3.5 4B": "Qwen/Qwen3.5-4B",
+  "Gemma 4 12B": "google/gemma-4-12B-it",
+  "Gemma 4 E4B": "google/gemma-4-E4B-it",
+  "Gemma 4 E2B": "google/gemma-4-E2B-it",
+  "Granite 4.2 8B": "ibm-granite/granite-4.2-8b",
+  "Granite 4.2 3B": "ibm-granite/granite-4.2-3b",
+  "Ministral 3 14B": "mistralai/Ministral-3-14B-Reasoning-2512",
+  "Ministral 3 8B": "mistralai/Ministral-3-8B-Reasoning-2512",
+  "Ministral 3 3B": "mistralai/Ministral-3-3B-Reasoning-2512"
+ },
+ "values": {
+  "MMLU-Pro": {
+   "Qwen3.5 9B": 82.5,
+   "Qwen3.5 4B": 79.1,
+   "Gemma 4 12B": 77.2,
+   "Gemma 4 E4B": 69.4,
+   "Gemma 4 E2B": 60.0,
+   "Granite 4.2 8B": 74.04,
+   "Granite 4.2 3B": 67.84
+  },
+  "MMLU-Redux": {
+   "Qwen3.5 9B": 91.1,
+   "Qwen3.5 4B": 88.8
+  },
+  "C-Eval": {
+   "Qwen3.5 9B": 88.2,
+   "Qwen3.5 4B": 85.1
+  },
+  "SuperGPQA": {
+   "Qwen3.5 9B": 58.2,
+   "Qwen3.5 4B": 52.9
+  },
+  "GPQA Diamond": {
+   "Qwen3.5 9B": 81.7,
+   "Qwen3.5 4B": 76.2,
+   "Gemma 4 12B": 78.8,
+   "Gemma 4 E4B": 58.6,
+   "Gemma 4 E2B": 43.4,
+   "Granite 4.2 8B": 64.14,
+   "Granite 4.2 3B": 54.8,
+   "Ministral 3 14B": 71.2,
+   "Ministral 3 8B": 66.8,
+   "Ministral 3 3B": 53.4
+  },
+  "BigBench Extra Hard": {
+   "Gemma 4 12B": 53.0,
+   "Gemma 4 E4B": 33.1,
+   "Gemma 4 E2B": 21.9
+  },
+  "HLE": {
+   "Gemma 4 12B": 5.2
+  },
+  "ProfBench": {
+   "Granite 4.2 8B": 41.2,
+   "Granite 4.2 3B": 32.1
+  },
+  "IFEval": {
+   "Qwen3.5 9B": 91.5,
+   "Qwen3.5 4B": 89.8
+  },
+  "IFBench": {
+   "Qwen3.5 9B": 64.5,
+   "Qwen3.5 4B": 59.2,
+   "Granite 4.2 8B": 79.33,
+   "Granite 4.2 3B": 74.33
+  },
+  "MultiChallenge": {
+   "Qwen3.5 9B": 54.5,
+   "Qwen3.5 4B": 49.0
+  },
+  "Arena-Hard v2": {
+   "Granite 4.2 8B": 65.19,
+   "Granite 4.2 3B": 34.96
+  },
+  "HMMT Feb 25": {
+   "Qwen3.5 9B": 83.2,
+   "Qwen3.5 4B": 74.0,
+   "Granite 4.2 8B": 78.33,
+   "Granite 4.2 3B": 66.67
+  },
+  "HMMT Nov 25": {
+   "Qwen3.5 9B": 82.9,
+   "Qwen3.5 4B": 76.8
+  },
+  "AIME 2025": {
+   "Granite 4.2 8B": 86.67,
+   "Granite 4.2 3B": 78.33,
+   "Ministral 3 14B": 85.0,
+   "Ministral 3 8B": 78.7,
+   "Ministral 3 3B": 72.1
+  },
+  "AIME 2024": {
+   "Ministral 3 14B": 89.8,
+   "Ministral 3 8B": 86.0,
+   "Ministral 3 3B": 77.5
+  },
+  "AIME 2026": {
+   "Gemma 4 12B": 77.5,
+   "Gemma 4 E4B": 42.5,
+   "Gemma 4 E2B": 37.5
+  },
+  "LiveCodeBench v6": {
+   "Qwen3.5 9B": 65.6,
+   "Qwen3.5 4B": 55.8,
+   "Gemma 4 12B": 72.0,
+   "Gemma 4 E4B": 52.0,
+   "Gemma 4 E2B": 44.0,
+   "Granite 4.2 8B": 73.24,
+   "Granite 4.2 3B": 69.71,
+   "Ministral 3 14B": 64.6,
+   "Ministral 3 8B": 61.6,
+   "Ministral 3 3B": 54.8
+  },
+  "OJBench": {
+   "Qwen3.5 9B": 29.2,
+   "Qwen3.5 4B": 24.1
+  },
+  "Codeforces Elo": {
+   "Gemma 4 12B": 1659,
+   "Gemma 4 E4B": 940,
+   "Gemma 4 E2B": 633
+  },
+  "SciCode": {
+   "Granite 4.2 8B": 36.09,
+   "Granite 4.2 3B": 24.11
+  },
+  "SWE-bench Verified": {
+   "Granite 4.2 8B": 47.67
+  },
+  "SWE-bench Pro": {
+   "Granite 4.2 8B": 19.11
+  },
+  "SWE-bench Multilingual": {
+   "Granite 4.2 8B": 30.78
+  },
+  "Terminal-Bench 2.1": {
+   "Granite 4.2 8B": 20.56
+  },
+  "BirdBench": {
+   "Granite 4.2 8B": 41.07
+  },
+  "MMMLU": {
+   "Qwen3.5 9B": 81.2,
+   "Qwen3.5 4B": 76.1,
+   "Gemma 4 12B": 83.4,
+   "Gemma 4 E4B": 76.6,
+   "Gemma 4 E2B": 67.4
+  },
+  "MMLU-ProX": {
+   "Qwen3.5 9B": 76.3,
+   "Qwen3.5 4B": 71.5
+  },
+  "NOVA-63": {
+   "Qwen3.5 9B": 55.9,
+   "Qwen3.5 4B": 54.3
+  },
+  "INCLUDE": {
+   "Qwen3.5 9B": 75.6,
+   "Qwen3.5 4B": 71.0
+  },
+  "Global PIQA": {
+   "Qwen3.5 9B": 83.2,
+   "Qwen3.5 4B": 78.9
+  },
+  "PolyMATH": {
+   "Qwen3.5 9B": 57.3,
+   "Qwen3.5 4B": 51.1
+  },
+  "WMT24++": {
+   "Qwen3.5 9B": 72.6,
+   "Qwen3.5 4B": 66.6
+  },
+  "MAXIFE": {
+   "Qwen3.5 9B": 83.4,
+   "Qwen3.5 4B": 78.0
+  },
+  "BFCL v4": {
+   "Qwen3.5 9B": 66.1,
+   "Qwen3.5 4B": 50.3,
+   "Granite 4.2 8B": 52.39,
+   "Granite 4.2 3B": 52.41
+  },
+  "Tau2-Bench": {
+   "Qwen3.5 9B": 79.1,
+   "Qwen3.5 4B": 79.9,
+   "Gemma 4 12B": 69.0,
+   "Gemma 4 E4B": 42.2,
+   "Gemma 4 E2B": 24.5
+  },
+  "VITA-Bench": {
+   "Qwen3.5 9B": 29.8,
+   "Qwen3.5 4B": 22.0
+  },
+  "DeepPlanning": {
+   "Qwen3.5 9B": 18.0,
+   "Qwen3.5 4B": 17.6
+  },
+  "Tau3-Bench": {
+   "Granite 4.2 8B": 58.06,
+   "Granite 4.2 3B": 45.78
+  },
+  "GDPval": {
+   "Granite 4.2 8B": 1189
+  },
+  "AA-LCR": {
+   "Qwen3.5 9B": 63.0,
+   "Qwen3.5 4B": 57.0
+  },
+  "LongBench v2": {
+   "Qwen3.5 9B": 55.2,
+   "Qwen3.5 4B": 50.0
+  },
+  "RULER 64K": {
+   "Granite 4.2 8B": 80.99,
+   "Granite 4.2 3B": 67.52
+  },
+  "RULER 128K": {
+   "Granite 4.2 8B": 71.41,
+   "Granite 4.2 3B": 55.3
+  },
+  "MRCR v2 128k": {
+   "Gemma 4 12B": 43.4,
+   "Gemma 4 E4B": 25.4,
+   "Gemma 4 E2B": 19.1
+  }
+ },
+ "assumed": {
+  "Granite 4.2 8B": [
+   "GPQA Diamond"
+  ],
+  "Granite 4.2 3B": [
+   "GPQA Diamond"
+  ],
+  "Ministral 3 14B": [
+   "LiveCodeBench v6"
+  ],
+  "Ministral 3 8B": [
+   "LiveCodeBench v6"
+  ],
+  "Ministral 3 3B": [
+   "LiveCodeBench v6"
+  ]
+ },
+ "league": {
+  "Qwen3.5 9B": {
+   "rating": 1369,
+   "points": 28.75,
+   "rounds": 35
+  },
+  "Qwen3.5 4B": {
+   "rating": 1050,
+   "points": 15.75,
+   "rounds": 35
+  },
+  "Gemma 4 12B": {
+   "rating": 1358,
+   "points": 25.5,
+   "rounds": 30
+  },
+  "Gemma 4 E4B": {
+   "rating": 789,
+   "points": 9.0,
+   "rounds": 30
+  },
+  "Gemma 4 E2B": {
+   "rating": 226,
+   "points": 0.0,
+   "rounds": 30
+  },
+  "Granite 4.2 8B": {
+   "rating": 1306,
+   "points": 23.5,
+   "rounds": 31
+  },
+  "Granite 4.2 3B": {
+   "rating": 1049,
+   "points": 13.5,
+   "rounds": 31
+  },
+  "Ministral 3 14B": {
+   "rating": 1165,
+   "points": 14.0,
+   "rounds": 22
+  },
+  "Ministral 3 8B": {
+   "rating": 1048,
+   "points": 11.0,
+   "rounds": 22
+  },
+  "Ministral 3 3B": {
+   "rating": 641,
+   "points": 3.0,
+   "rounds": 22
+  }
+ }
+}
