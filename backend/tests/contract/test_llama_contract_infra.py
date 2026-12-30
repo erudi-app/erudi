@@ -246,7 +246,7 @@ def test_the_decision_step_reads_the_base_and_the_ref_type(job):
     base = decide["env"]["BASE_SHA"]
     assert "github.event.pull_request.base.sha" in base
     assert "github.event.merge_group.base_sha" in base
-    # A push to main runs no Linux leg (the queue tested that tree).
+    # backend-ci takes no push but a tag's (the queue tested main's tree).
     assert "github.event.before" not in base
     assert "github.ref_type" in str(decide["env"])
 

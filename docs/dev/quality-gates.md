@@ -60,7 +60,7 @@ A test that drives a real backend and a real model is marked `@pytest.mark.quali
 cd backend && pytest tests/ -q --ignore=tests/e2e -m "not mlx_only and not quality"
 ```
 
-The engine's own unit tests are not marked: they run in that pass, on the three backend-ci legs.
+The engine's own unit tests are not marked: they run in that pass, on the backend-ci legs (Linux and Windows; macOS too at a release tag or on dispatch).
 
 ```bash
 cd backend && pytest tests/quality -q -m "not quality"   # the engine's tests alone

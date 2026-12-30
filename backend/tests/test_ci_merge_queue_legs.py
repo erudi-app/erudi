@@ -5,8 +5,8 @@ Linux and Windows legs of backend-ci and the Windows leg of app-build-smoke
 (the fourth, frontend-ci, is out of this file's scope). No macOS job of these
 two workflows runs on a pull request, in the merge queue or on a push to
 `main` (GitHub's hosted macOS runners are scarce, and a job that gets none
-turns its run red): backend-ci's runs at release tags, app-build-smoke's on
-dispatch. backend-ci takes no push but a tag's: the merge queue already
+turns its run red): backend-ci's runs at release tags and on dispatch,
+app-build-smoke's on dispatch. backend-ci takes no push but a tag's: the merge queue already
 tested the tree that lands, and the caches the pull requests restore are
 written by cache-warmer.yml (test_ci_cache_budget.py). Each macOS leg is a job
 of its own whose steps alias the gate job's (YAML anchors: the same objects
@@ -102,9 +102,9 @@ def _check_names(
     return names
 
 
-def test_backend_ci_runs_its_macos_leg_at_release_tags_only():
+def test_backend_ci_runs_its_macos_leg_at_release_tags_and_on_dispatch():
     workflow = _load("backend-ci.yml")
-    assert set(_triggers(workflow)) == {"push", "pull_request", "merge_group"}
+    assert set(_triggers(workflow)) == {"push", "pull_request", "merge_group", "workflow_dispatch"}
     # No push to a branch: a merged tree was tested by the queue.
     assert _triggers(workflow)["push"] == {"tags": ["v*"]}
     gates = {"backend-ci (ubuntu-latest)", "backend-ci (windows-latest)"}
@@ -113,6 +113,8 @@ def test_backend_ci_runs_its_macos_leg_at_release_tags_only():
         assert _check_names(workflow, "pull_request", draft) == gates
     # A release tag runs every leg (the systematic real-server contract run).
     assert _check_names(workflow, "push", ref_type="tag") == gates | {BACKEND_MACOS}
+    # A maintainer asks for the macOS leg of a branch by dispatch.
+    assert _check_names(workflow, "workflow_dispatch") == gates | {BACKEND_MACOS}
 
 
 def test_app_smoke_runs_its_macos_leg_on_dispatch_only():

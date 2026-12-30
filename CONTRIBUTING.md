@@ -412,7 +412,9 @@ Run the same gates CI runs, locally, before you push.
 
 **Backend** (`.github/workflows/backend-ci.yml`, Python 3.12, blocking on
 `ubuntu-latest` and `windows-latest`). No pull request takes a macOS runner:
-GitHub's hosted ones are scarce, so the `macos-15` leg runs at release tags only.
+GitHub's hosted ones are scarce, so the `macos-15` leg runs at release tags and on
+dispatch only (`gh workflow run backend-ci.yml --ref <branch>`, how to run a branch
+on macOS without a Mac).
 Before queuing a pull request, the maintainer runs the full backend suite on a
 Mac, plus `pytest tests/ -m mlx_only` when the change touches the MLX surface
 (below), and notes the run, with its commit, in a comment on the pull request.

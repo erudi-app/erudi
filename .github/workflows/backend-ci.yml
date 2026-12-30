@@ -12,23 +12,28 @@ name: Backend CI
 # checks, and a required check that does not run because a path filter
 # excluded it never reports at all, which blocks the pull request forever.
 # Always running costs a few minutes that overlap the longer app-build-smoke
-# anyway. The macOS leg runs at release tags alone (the `backend-ci-macos` job
-# below). The caches the runs restore are written by cache-warmer.yml, the only
+# anyway. The macOS leg runs at release tags and on dispatch alone (the
+# `backend-ci-macos` job below). The caches the runs restore are written by cache-warmer.yml, the only
 # workflow that writes one: every run here restores and never saves.
 #
 # A release tag (`v*`) runs every leg: that is the run that always exercises
 # the real llama-server contract (see the steps at the end of the job). Its
-# concurrency group is its own ref.
+# concurrency group is its own ref and commit. A dispatch runs every leg too:
+# how a branch is run on macOS without a Mac
+# (`gh workflow run backend-ci.yml --ref <branch>`).
 on:
   push:
     tags: ['v*']
   pull_request:
   merge_group:
+  workflow_dispatch:
 
 # A superseded run teaches us nothing: on a pull request, a new commit cancels
-# the running one. A queue entry and a tag each have a ref of their own.
+# the running one. A queue entry has a ref of its own. A tag's group carries
+# the commit: a tag deleted and pushed again starts its run beside the old
+# commit's, never behind it.
 concurrency:
-  group: backend-ci-${{ github.workflow }}-${{ github.ref }}
+  group: backend-ci-${{ github.workflow }}-${{ github.ref }}-${{ github.ref_type == 'tag' && github.sha || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -311,8 +316,8 @@ jobs:
           cd backend
           venv/bin/python -m pytest tests/contract/test_real_llama_contract.py -q -rs -m "not mlx_only and not quality"
 
-  # macOS runs the same steps at release tags alone (advisory: not a required
-  # check), never on a pull request, in the merge queue or on a push to main:
+  # macOS runs the same steps at release tags and on dispatch alone (advisory:
+  # not a required check), never on a pull request, in the merge queue or on a push to main:
   # GitHub's hosted macOS runners are scarce, and a job that gets none is
   # cancelled and turns its run red, `continue-on-error` or not. Before queuing
   # a pull request, the maintainer runs the full backend suite on a Mac (and
@@ -323,7 +328,7 @@ jobs:
   # the job and not the run (`continue-on-error`).
   backend-ci-macos:
     name: backend-ci (${{ matrix.os }})
-    if: github.ref_type == 'tag'
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     continue-on-error: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: *timeout
