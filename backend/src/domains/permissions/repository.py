@@ -289,6 +289,18 @@ class PermissionRepository:
                 )
         self.db.flush()
 
+    def attach_answer(self, conversation_id: int, approval_id: str, answer_id: int) -> None:
+        """Name the paused turn's answer row on the card's rows."""
+        self.db.execute(
+            update(ToolApproval)
+            .where(
+                ToolApproval.conversation_id == conversation_id,
+                ToolApproval.approval_id == approval_id,
+            )
+            .values(assistant_message_id=answer_id)
+            .execution_options(synchronize_session=False)
+        )
+
     def user_texts(self, conversation_id: int) -> list:
         """What the user typed in the conversation (its stored questions)."""
         rows = (
