@@ -224,6 +224,28 @@ describe("a prompt", () => {
     expect(backend.calls.some((call) => call.path.includes("generate_title"))).toBe(false);
   });
 
+  it("carries its images and documents to every side", async () => {
+    await openArena();
+    sendArena({
+      question: "",
+      images: ["data:image/png;base64,AA=="],
+      imagePaths: ["/tmp/a.png"],
+      attachments: ["/tmp/notes.txt"],
+    });
+    await settle();
+    lastTurn().finish("A");
+    await settle();
+    expect(backend.turns.map((turn) => turn.body)).toEqual(
+      Array(2).fill(
+        expect.objectContaining({
+          images: ["data:image/png;base64,AA=="],
+          image_paths: ["/tmp/a.png"],
+          attachments: ["/tmp/notes.txt"],
+        })
+      )
+    );
+  });
+
   it("waits its turn between the conversations, in the order everything was sent", async () => {
     const [a, b] = await openArena();
     const { id } = await backend.post("/conversations/", { llm_id: 1 });
@@ -277,6 +299,23 @@ describe("a side waiting on a permission card", () => {
     lastTurn().finish("A");
     await settle();
     expect(getArenaSnapshot()).toMatchObject({ running: false, waitingForApproval: false });
+  });
+
+  it("goes with its card when a new comparison starts", async () => {
+    const [a] = await openArena();
+    sendArena({ question: "search" });
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+    lastTurn().finish("B");
+    await settle();
+    newComparison();
+    await settle();
+    expect(backend.conversations.has(a)).toBe(false);
+    expect(getArenaSnapshot()).toMatchObject({ waitingForApproval: false, running: false });
+    sendArena({ question: "again" });
+    await settle();
+    expect(lastTurn().conversationId).toBe(sides()[0]);
   });
 
   it("holds its own next question, not the other side's", async () => {

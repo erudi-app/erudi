@@ -185,6 +185,24 @@ describe("a comparison", () => {
     expect(inPanel(0).getByText("alpha two")).toBeTruthy();
   });
 
+  it("shows a compaction and the reasoning in the panel they happen in", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => {
+      const compaction = { t: "compaction", phase: "done", summarized: 4, summary: "Earlier." };
+      const thinking = { t: "thinking", text: "Let me think." };
+      t.start();
+      t.event(compaction);
+      t.event(thinking);
+      t.say("done");
+      t.done(t.store("done", [compaction, thinking]));
+    });
+    expect(inPanel(0).getByTestId("trace-strip")).toBeTruthy();
+    expect(inPanel(0).getByText(/summarized/i)).toBeTruthy();
+    expect(inPanel(1).queryByTestId("trace-strip")).toBe(null);
+    expect(inPanel(1).queryByText(/summarized/i)).toBe(null);
+  });
+
   it("survives leaving the page", async () => {
     await openArena();
     await ask("first");
