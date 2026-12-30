@@ -7,8 +7,8 @@
       "budget_seconds": 120
     },
     "downloads": {
-      "description": "Models downloaded from the Hugging Face mock through the app's real path: the search, a cancel, an install, a rate-limited transfer, the provisioning helper, the embedding model.",
-      "specs": ["download.spec.js"],
+      "description": "Models downloaded from the Hugging Face mock through the app's real path: the search, a cancel, an install, a rate-limited transfer, the provisioning helper, the embedding model. Then the agent's memory, on an assistant of its own: a memory asked for on a card, refused then allowed, read by the next conversation and never by an ephemeral one; a note; the Settings card, with a file changed elsewhere, the switch and the confirmation. It is here for the room the group's budget has.",
+      "specs": ["download.spec.js", "memory.spec.js"],
       "budget_seconds": 120
     },
     "relaunch": {
