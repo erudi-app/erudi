@@ -379,6 +379,7 @@
     "HardwareAppStartupInfo.backend_type": "base",
     "HardwareAppStartupInfo.global_inference_label": "base",
     "HardwareAppStartupInfo.global_inference_score": "base",
+    "HardwareAppStartupInfo.largest_model_gb": "base",
     "HardwareAppStartupInfo.raw_inference_score": "base",
     "HardwareAppStartupInfo.recommended_param_max": "base",
     "HardwareAppStartupInfo.recommended_param_min": "base",

@@ -93,8 +93,7 @@ class Llm(Base):
     generation_hints = Column(JSON, nullable=True)
     # Catalog classification (#86): True = curated foundation/base model (discovered
     # from a FOUNDATION_ORG, built via _create_base_llm), False = derived/community
-    # quant. Drives the Base vs Community split and the "Models For You" hardware-fit
-    # recommendations in the UI. Remote rows only; downloaded models (local=1) ignore it.
+    # quant. The Models page lists base rows only. Remote rows only; downloaded models (local=1) ignore it.
     is_base = Column(Boolean, default=False, nullable=False)
     # Structured catalog facts (1.6.0, src.database.catalog_facts): family,
     # line, kind, generation, name size, TOTAL parameters, mixture-of-experts
