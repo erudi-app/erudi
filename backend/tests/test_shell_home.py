@@ -226,8 +226,6 @@ async def test_a_folder_of_erudis_that_is_not_there_yet_is_never_made(
     shell = Chosen(user, home, _Store(mode=MODE_NEVER_ASK))
     (user / "docs" / "evil" / "erudi").mkdir(parents=True)
     commands = [
-        "ln -s docs/evil Config",
-        "mkdir Config; ln -s evil Config/erudi",
         "mv docs/evil Config",
         "cp -r docs/evil Config",
         "echo x > Config",
@@ -235,6 +233,8 @@ async def test_a_folder_of_erudis_that_is_not_there_yet_is_never_made(
         "mkdir Config; mv docs Config/erudi",
         "mkdir Config; cp -r docs Config/erudi",
     ]
+    if session_module.LINKS_WORK:  # the shell makes none on Windows
+        commands += ["ln -s docs/evil Config", "mkdir Config; ln -s evil Config/erudi"]
     if (user / "DOCS").exists():
         commands.append("mkdir -p config/ERUDI")
     _events, results = await play(shell, *commands, "mkdir -p Config/other")
