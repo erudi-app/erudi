@@ -139,6 +139,7 @@
         "ephemeral": "boolean not null default false",
         "folder_path": "text",
         "folder_volume": "text",
+        "global_memory_enabled": "boolean not null default true",
         "id": "integer not null default nextval('public.conversations_id_seq'::regclass)",
         "llm_id": "integer",
         "max_tokens": "integer",
@@ -459,6 +460,7 @@
     "public.user_settings": {
       "kind": "table",
       "columns": {
+        "agent_memory_enabled": "boolean not null default true",
         "auto_download_updates": "boolean not null default false",
         "auto_install_updates": "boolean not null default false",
         "auto_update_enabled": "boolean not null default true",
