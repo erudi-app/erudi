@@ -337,10 +337,6 @@ class UpdateTargetResponse(BaseModel):
     params_b: Optional[float] = Field(
         default=None, description="The size the Update compared, in billions of parameters"
     )
-    installed_llm_id: Optional[int] = Field(
-        default=None,
-        description="An installed model of the same base repository, when there is one",
-    )
 
 
 class UpdateStatusResponse(BaseModel):
@@ -348,9 +344,10 @@ class UpdateStatusResponse(BaseModel):
 
     ``available``: ``target`` names it. ``up_to_date``: no newer release of the
     model's line and kind. ``no_fit``: newer releases exist, none of the same
-    architecture and a close size that fits this computer. ``none``: the model
-    is outside the retained families, or its generation or architecture cannot
-    be read, or this computer's memory is not known yet.
+    architecture and a close size that fits this computer. ``none``: the newer
+    release is already installed, the model is outside the retained families,
+    its generation or architecture cannot be read, or this computer's memory
+    is not known yet.
     """
 
     state: Literal["available", "up_to_date", "no_fit", "none"]

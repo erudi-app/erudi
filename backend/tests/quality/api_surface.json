@@ -543,7 +543,6 @@
     "UpdateStatusResponse.target": "base",
     "UpdateTargetResponse.artifact_size_bytes": "base",
     "UpdateTargetResponse.base_repo": "base",
-    "UpdateTargetResponse.installed_llm_id": "base",
     "UpdateTargetResponse.llm_id": "base",
     "UpdateTargetResponse.name": "base",
     "UpdateTargetResponse.params_b": "base",
