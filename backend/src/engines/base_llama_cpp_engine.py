@@ -311,22 +311,37 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
         chosen = pick_model_gguf(names)
         if chosen is None:
             raise EngineException(
-                message=f"No .gguf found in {p}. Convert or quantize first.",
+                message=f"No GGUF model file found in {p}.",
             )
         logger.info(f"[{cls.__name__}] Selected {chosen}")
         return p / chosen
 
     @classmethod
     def _find_mmproj(cls, model_gguf: Path) -> Optional[Path]:
-        """The projector beside `model_gguf`, else in the folder above it (a
-        quant in a sub-folder of the download, its projector at the top): the
-        one ``gguf_files.pick_mmproj`` names, which is the one the download
-        fetched. None when there is none."""
-        for folder in (model_gguf.parent, model_gguf.parent.parent):
-            chosen = pick_mmproj(p.name for p in folder.glob("mmproj-*.gguf"))
-            if chosen:
-                return folder / chosen
-        return None
+        """The projector of `model_gguf`: the one ``gguf_files.pick_mmproj``
+        names (the one the download fetched) among the ``.gguf`` files of the
+        model's own download folder (``LLM_DIR/<id>``, any sub-folder of it), or
+        of the model file's own folder (not its sub-folders) when it lives
+        elsewhere; never above it.
+        None when there is none."""
+        from src.core import config
+
+        model_gguf = Path(model_gguf)
+        folder = model_gguf.parent
+        try:
+            relative = model_gguf.resolve().relative_to(Path(config.LLM_DIR).resolve())
+        except ValueError:
+            relative = None
+        if relative is not None and len(relative.parts) > 1:
+            # A downloaded model: its whole folder, sub-folders included.
+            folder = Path(config.LLM_DIR).resolve() / relative.parts[0]
+            files = list(folder.rglob("*"))
+        else:
+            # A model file elsewhere: its own folder only.
+            files = list(folder.glob("*")) if folder.is_dir() else []
+        names = [g.relative_to(folder).as_posix() for g in files if g.suffix.lower() == ".gguf"]
+        chosen = pick_mmproj(names)
+        return folder / chosen if chosen else None
 
     @classmethod
     def _resolve_model_artifact(cls, llm_local_path: Union[str, Path]) -> Path:

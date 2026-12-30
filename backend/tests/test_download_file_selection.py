@@ -406,3 +406,138 @@ def test_the_projector_preference():
     assert pick_mmproj(["mmproj-F32.gguf", "mmproj-BF16.gguf"]) == "mmproj-BF16.gguf"
     assert pick_mmproj(["mmproj-m-Q8_0.gguf", "mmproj-F32.gguf"]) == "mmproj-F32.gguf"
     assert pick_mmproj(["model-Q4_K_M.gguf"]) is None
+
+
+# Second review: names a word rule must read right (recorded listings).
+SELECTIONS_R2 = [
+    # -MTP- in the middle marks a full model carrying its MTP layers: kept,
+    # the plain checkpoint first at an equal quant.
+    (
+        "DavidAU/Qwen3.5-9B-The-Defiant-Fable-Uncensored-Heretic-NEO-IMATRIX-MAX-MTP-GGUF",
+        ["Qwen3.5-9B-The-Defiant-Fable-Uncnr-Heretic-NEO-MAX-Q4_K_M.gguf"],
+        "mmproj-F16.gguf",
+    ),
+    # Every quant ends in -mtp; the projector is never the model.
+    (
+        "jegreene/Swift-1.5-Qwen3.8-27B-heretic-GSQ-RCO-GGUF",
+        ["Swift-1.5-Qwen3.8-27B-heretic-GSQ-RCO-IQ3_S-mtp.gguf"],
+        "Swift-1.5-Qwen3.8-27B-heretic-mmproj-F16.gguf",
+    ),
+    # A draft model published as a model of its own.
+    (
+        "bartowski/alamios_Mistral-Small-3.1-DRAFT-0.5B-GGUF",
+        ["alamios_Mistral-Small-3.1-DRAFT-0.5B-Q4_K_M.gguf"],
+        None,
+    ),
+    # Ternary weights no tier reads beside a ranked projector.
+    (
+        "prism-ml/Ternary-Bonsai-2-2B-gguf",
+        ["Ternary-Bonsai-2-2B-Q2_0.gguf"],
+        "Ternary-Bonsai-2-2B-mmproj-BF16.gguf",
+    ),
+    (
+        "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
+        ["Ternary-Bonsai-2.5-27B-Q2_0.gguf"],
+        "Ternary-Bonsai-2.5-27B-mmproj-BF16.gguf",
+    ),
+    # Projectors named <name>-mmproj-<precision>, <name>.mmproj-..., ...-BF16-mmproj.
+    (
+        "internlm/CapRL-Qwen3VL-2B-GGUF",
+        ["CapRL-Qwen3VL-2B-Q4_K_M.gguf"],
+        "CapRL-Qwen3VL-2B-mmproj-f16.gguf",
+    ),
+    (
+        "saidutta69/MiniCPM-V-4.7-1B-heretic",
+        ["MiniCPM-V-4.7-1B-heretic-Q4_K_M.gguf"],
+        "MiniCPM-V-4.7-1B-heretic-mmproj-F16.gguf",
+    ),
+    (
+        "concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf",
+        ["Llama-Joycaption-Beta-One-Hf-Llava-Q4_K.gguf"],
+        "llama-joycaption-beta-one-llava-mmproj-model-f16.gguf",
+    ),
+    (
+        "trjxter/Qwimi3.5-9B-Kimik2.6-Opus-Distill-MTP-GGUF",
+        ["Qwen3.5-9B.Q4_K_M.gguf"],
+        "Qwen3.5-9B.BF16-mmproj.gguf",
+    ),
+    # A LoRA folder, drafts/ and DFlash heads beside the model.
+    (
+        "Abiray/Muse-Glimmer-1.5-30B-GSQ-RCO-Uncensored-abliterated-GGUF",
+        ["Muse-Glimmer-1.5-30B-Uncensored-GSQ-RCO-IQ3_S.gguf"],
+        None,
+    ),
+    (
+        "Betelgeuse-AI/Muse-Glimmer-1.5-30B-Betelgeuse-GGUF",
+        ["Muse-Glimmer-1.5-30B-FQ4-G256.gguf"],
+        None,
+    ),
+]
+
+
+@pytest.mark.parametrize("repo, model_files, projector", SELECTIONS_R2)
+def test_the_word_rules_on_recorded_listings(repo, model_files, projector):
+    test_the_download_takes_the_model_and_one_projector(repo, model_files, projector)
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        # Only LoRA adapters and an mtp/ folder of heads.
+        "dymoo/Qwen4-35B-A3B-Pi-Hermes-Concise-LoRA",
+        # A control vector.
+        "alesha-pro/Muse-Glimmer-1.5-30B-refusal-direction",
+    ],
+)
+def test_a_repo_of_adapters_offers_nothing(repo):
+    assert _selection(repo).best_gguf is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf",
+        "mtp-gemma-4-26B-A4B-it.gguf",
+        "drafts/Muse-Glimmer-SoloSpec-F16.gguf",
+        "Qwen4-35B-A3B-ik_llama-DFlash2-Q8_0.gguf",
+        "dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf",
+        "Kimi-K2-Base.imatrix.gguf",
+        "lora/Muse-Glimmer-1.5-30B-OpenUncensored-LoRA-F16.gguf",
+        "unsloth/patch-UD-IQ3_S/DeepSeek-V4.1-Flash-1017-UD-IQ3_S-patch.gguf",
+        "Muse-Glimmer-1.5-30B-refusal-direction.gguf",
+        "model-control-vector-f16.gguf",
+    ],
+)
+def test_auxiliary_files(name):
+    from src.engines.gguf_files import is_auxiliary_gguf
+
+    assert is_auxiliary_gguf(name)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Qwen3.5-9B-NEO-MAX-MTP-Q4_K_M.gguf",
+        "Swift-1.5-Qwen3.8-27B-heretic-GSQ-RCO-IQ3_S-mtp.gguf",
+        "alamios_Mistral-Small-3.1-DRAFT-0.5B-Q4_K_M.gguf",
+    ],
+)
+def test_full_models_named_with_mtp_or_draft(name):
+    from src.engines.gguf_files import is_auxiliary_gguf
+
+    assert not is_auxiliary_gguf(name)
+
+
+@pytest.mark.parametrize("quant", ["Q4_0_4_4", "Q4_0_4_8", "Q4_0_8_8"])
+def test_a_deprecated_arm_repack_is_never_chosen(quant):
+    from src.engines.gguf_files import pick_model_gguf
+
+    assert pick_model_gguf([f"m-{quant}.gguf", "m-Q5_K_M.gguf"]) == "m-Q5_K_M.gguf"
+    assert pick_model_gguf([f"m-{quant}.gguf"]) is None
+
+
+def test_a_projector_is_never_the_model():
+    from src.engines.gguf_files import pick_model_gguf
+
+    assert pick_model_gguf(["x-mmproj-Q8_0.gguf", "x-PQ2_0.gguf"]) == "x-PQ2_0.gguf"
+    assert pick_model_gguf(["x.BF16-mmproj.gguf"]) is None

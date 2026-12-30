@@ -209,10 +209,17 @@ the file name (`QUANT_TIERS`): the 4-bit class first, whatever a quanter's prefi
 (`Q4_K_M`, then `UD-Q4_K_XL`, `Q4_K_S`, `Q4_0`, `IQ4_NL`, `MXFP4`...), then 5-, 6- and 8-bit,
 then 16-bit, and a 3-, 2- or 1-bit quant only when nothing heavier is offered; then name order, so
 a split is named by its first part. A vision model's projector is one file, the one the engine
-loads (`pick_mmproj`: `F16`, else `BF16`, else `F32`, else the first by name). It never takes a projector (`mmproj-*.gguf`, `<name>-Vision-<precision>.gguf`)
-nor a draft or helper model shipped beside the weights (a file or folder named `mtp`, `dflash`,
-`dspark`, `draft`, or an `imatrix`): those carry the preferred quant names, and a 240 MB draft
-used to win over a 35 GB model. The size a catalog row or a search hit shows is the bytes of that
+loads (`pick_mmproj`: `F16`, else `BF16`, else `F32`, else the first by name). A projector is a file with
+`mmproj` among the words of its name (`mmproj-F16.gguf`, `<name>-mmproj-f16.gguf`,
+`<name>.BF16-mmproj.gguf`), and it is never taken as the model; nor is `<name>-Vision-<precision>.gguf`
+beside another model file. Never the model either: a draft, helper or adapter shipped beside the
+weights (they carry the preferred quant names, and a 240 MB draft used to win over a 35 GB model):
+`mtp` or `draft` as the first word of the file name or as a folder (`MTP/`, `drafts/`), and
+`dflash`, `dspark` (numbered too), `imatrix`, `lora`, `patch`, or a control vector anywhere in the
+name or its folders. In the middle of a name, `MTP` and `DRAFT` mark a full model (one carrying its
+MTP layers, a draft model published as a model) and are kept; at an equal quant the plain
+checkpoint comes before its MTP-carrying twin. An ARM repack of Q4_0 (`Q4_0_4_4`, `Q4_0_4_8`,
+`Q4_0_8_8`), which current llama.cpp refuses, is never taken. The size a catalog row or a search hit shows is the bytes of that
 same selection. A split whose listing misses a part is refused before any transfer. Weights cut into raw
 byte pieces (`<name>-chunk-001-of-018.gguf`, `<name>.gguf.part1of2`, `<name>.gguf.a`,
 `<name>.gguf-split-a`) are never selected: only the first piece carries a GGUF header, and nothing

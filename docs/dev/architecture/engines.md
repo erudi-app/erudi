@@ -906,9 +906,10 @@ When the model path is a directory, `BaseLlamaCppEngine` picks the GGUF file the
 download chose it (`gguf_files.pick_model_gguf` over every `.gguf` beneath the folder, a quant
 in a sub-folder included): quant tier (`gguf_files.QUANT_TIERS`: 4-bit class first, then 5-,
 6-, 8- and 16-bit, 3-, 2- and 1-bit last), then name order, so a split loads from its first part;
-never a projector, a draft model (`mtp`, `dflash`, `dspark`, `draft`) or an `imatrix`. The
-`mmproj` projector is looked up beside the model, then in the folder above it, and chosen as the
-download chose it (`pick_mmproj`: `F16` > `BF16` > `F32`).
+never a projector, a draft, helper or adapter (`gguf_files.is_auxiliary_gguf`). The projector
+(any `.gguf` with `mmproj` among its name's words) is chosen as the download chose it
+(`pick_mmproj`: `F16` > `BF16` > `F32`) among the files of the model's own download folder
+(`LLM_DIR/<id>`, sub-folders included), or of a model file's own folder elsewhere; never above it.
 
 ## Generation
 
