@@ -27,7 +27,7 @@ def _check(root: Path) -> str:
         folder.mkdir()
     (real / "a.txt").write_text("alpha\n", encoding="utf-8")
     (real / "b.txt").write_text("bravo\n", encoding="utf-8")
-    mode = cow.probe_mode(mirrors, real / "x")
+    mode = cow.probe_mode(mirrors, real)
     mirror = mirrors / "m"
     mirror.mkdir()
     clone = mode == cow.MODE_CLONE

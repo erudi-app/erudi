@@ -22,6 +22,18 @@ const BENIGN_ON_CPU = [
   "sqlalchemy",
 ];
 
+/**
+ * A chunk of the backend's stderr without the line the shell's sandbox
+ * (bashkit) writes for each writable folder it mounts: the user's home folder
+ * has hundreds, for every command.
+ */
+export function withoutMountNotices(output) {
+  return output
+    .split("\n")
+    .filter((line) => !line.startsWith("bashkit: warning: writable mount at "))
+    .join("\n");
+}
+
 /** True when the stderr line is expected noise on a CPU build (never fatal). */
 export function isBenignStderrLine(line) {
   if (!line) return false;

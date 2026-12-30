@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Hourglass, SlidersHorizontal } from "lucide-react";
+import { Folder, FolderX, Hourglass, SlidersHorizontal } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 import ModelPicker from "./ModelPicker";
 
@@ -14,6 +14,10 @@ import ModelPicker from "./ModelPicker";
  *
  * `ephemeral` (#428) adds a badge beside the line: the conversation is
  * deleted when the user leaves it.
+ *
+ * `folder` (#541, `{path, name, parent}`) is the folder the conversation works
+ * in: a button under the line opens it (`onOpenFolder`), or says it is not
+ * there (`folderMissing`).
  *
  * `attention` is the orphaned-conversation state (#225): the model is gone,
  * the line is replaced by a red "Please select a model" that is the picker's
@@ -31,6 +35,9 @@ export default function ConversationHeader({
   settingsDisabled = false,
   saveFailed = false,
   ephemeral = false,
+  folder = null,
+  folderMissing = false,
+  onOpenFolder = null,
 }) {
   const { t } = useTranslation();
   const settingsRef = useRef(null);
@@ -92,6 +99,42 @@ export default function ConversationHeader({
                 </span>
               )}
             </div>
+            {folder && (
+              <button
+                type="button"
+                data-testid="conversation-folder"
+                data-missing={folderMissing}
+                disabled={folderMissing}
+                title={folder.path}
+                aria-label={
+                  folderMissing
+                    ? t("chat:folder.missing", { name: folder.name })
+                    : t("chat:folder.open", { name: folder.name })
+                }
+                onClick={onOpenFolder ?? undefined}
+                className={[
+                  "mt-1 -mx-1.5 inline-flex max-w-full items-center gap-1.5 rounded-lg px-1.5 py-0.5 text-sm",
+                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60",
+                  folderMissing
+                    ? "cursor-default text-amber-200"
+                    : "text-gray-300 hover:bg-white/10 hover:text-gray-100",
+                ].join(" ")}
+              >
+                {folderMissing ? (
+                  <FolderX aria-hidden className="h-[15px] w-[15px] shrink-0" />
+                ) : (
+                  <Folder aria-hidden className="h-[15px] w-[15px] shrink-0" />
+                )}
+                <span className="truncate">
+                  {folderMissing ? t("chat:folder.missing", { name: folder.name }) : folder.name}{" "}
+                  {!folderMissing && (
+                    <span className="mono text-[11px] text-[var(--ink-faint)]">
+                      {folder.parent}
+                    </span>
+                  )}
+                </span>
+              </button>
+            )}
             <span aria-live="polite" className="sr-only">
               {attention ? t("chat:conversationHeader.pickerAttention") : ""}
             </span>
@@ -139,4 +182,11 @@ ConversationHeader.propTypes = {
   settingsDisabled: PropTypes.bool,
   saveFailed: PropTypes.bool,
   ephemeral: PropTypes.bool,
+  folder: PropTypes.shape({
+    path: PropTypes.string.isRequired,
+    name: PropTypes.string.isRequired,
+    parent: PropTypes.string,
+  }),
+  folderMissing: PropTypes.bool,
+  onOpenFolder: PropTypes.func,
 };

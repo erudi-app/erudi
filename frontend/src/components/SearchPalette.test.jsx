@@ -30,6 +30,7 @@ const HITS = [
     name: "Garantie du lave-linge",
     last_message_time: day(1),
     excerpt: "La garantie légale dure deux ans…",
+    folder: { path: "/Users/u/Maison", name: "Maison" },
   },
   { id: 5, name: "New Conversation", last_message_time: day(3), excerpt: null },
 ];
@@ -104,7 +105,7 @@ describe("SearchPalette", () => {
     expect(results().map((r) => r.dataset.conversationId)).toEqual(["4", "5"]);
     const [first, second] = results();
     expect(first.querySelector('[data-testid="search-result-title"]').textContent).toBe(
-      "Garantie du lave-linge"
+      "Garantie du lave-linge · Maison"
     );
     // The typed words are highlighted, in the title and in the excerpt.
     const marks = [...first.querySelectorAll("mark")].map((m) => m.textContent);

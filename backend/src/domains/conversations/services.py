@@ -61,6 +61,7 @@ from src.agents.runner import (
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.agents.mid_turn import USER_INJECTED_EVENT
 from src.domains.conversations import approvals, workdirs
+from src.shell import folders
 from src.domains.conversations.approvals import (
     APPROVAL_DECISION_EVENT,
     APPROVAL_PENDING_MESSAGE,
@@ -110,6 +111,7 @@ from src.core.exceptions import (
     ConversationNotFoundException,
     DatabaseException,
     EmbeddingModelMissingException,
+    FolderRefusedException,
     ModelNotFoundException,
     StateConflictException,
 )
@@ -507,6 +509,11 @@ class ResumedTurn:
     flipped_call_ids: frozenset = frozenset()
 
 
+# The folders the home page offers again, and how long they may take to answer.
+RECENT_FOLDERS = 5
+RECENT_FOLDERS_WAIT_S = 1.0
+
+
 class ConversationService:
     """Service for managing conversations and message processing."""
 
@@ -540,6 +547,7 @@ class ConversationService:
         compaction_threshold: Optional[int] = None,
         ephemeral: bool = False,
         permission_mode: Optional[str] = None,
+        folder_path: Optional[str] = None,
     ) -> Conversation:
         """Create a new conversation with the given LLM and generation params.
 
@@ -554,12 +562,16 @@ class ConversationService:
         ``ephemeral`` (#428) is set here and never changed.
         ``permission_mode`` is the mode the draft's settings window set
         (#902); None: the conversation follows the global mode.
+        ``folder_path`` is the folder it works in (#541), resolved and
+        checked here whatever the interface did, and never changed.
 
         Raises:
             ModelNotFoundException: If ``llm_id`` does not exist.
+            FolderRefusedException: If the folder cannot be worked in.
         """
         logger.info(f"Creating new conversation with LLM {llm_id}")
         llm = self.conversation_repo.get_llm_by_id(llm_id)
+        folder = self.check_folder(folder_path) if folder_path is not None else None
         resolved = read_conversation_defaults(self.db, llm)
         sent = {
             "reasoning_effort": reasoning_effort,
@@ -580,11 +592,29 @@ class ConversationService:
             name=DEFAULT_CONVERSATION_NAME,
             max_tokens=max_tokens,
             ephemeral=ephemeral,
+            folder_path=str(folder.path) if folder else None,
+            folder_volume=folder.volume if folder else None,
             **values,
         )
         if permission_mode is not None:
             conversation.permission_mode = permission_mode
         return conversation
+
+    @staticmethod
+    def check_folder(raw: str) -> folders.ChosenFolder:
+        """``src.shell.folders.check_folder``, its refusal as the API's error."""
+        try:
+            return folders.check_folder(raw)
+        except folders.FolderRefused as exc:
+            raise FolderRefusedException(exc.reason) from exc
+
+    def recent_folders(self) -> list:
+        """The folders of the latest conversations that are there now, the
+        most recently used first (``RECENT_FOLDERS`` at most)."""
+        known = self.conversation_repo.get_recent_folders(RECENT_FOLDERS * 2)
+        away = set(folders.missing_among(known, RECENT_FOLDERS_WAIT_S))
+        there = [path for i, (path, _volume) in enumerate(known) if i not in away]
+        return [{"path": path, **folders.display(path)} for path in there[:RECENT_FOLDERS]]
 
     def update_conversation(
         self,
@@ -680,7 +710,7 @@ class ConversationService:
     async def delete_conversation(self, conversation_id: int) -> None:
         """Delete a conversation, its checkpointer thread, its pasted images
         and its work folder (to the Trash; gone for good for an ephemeral
-        conversation).
+        conversation). A folder of the user's it worked in is left as it is.
 
         Both stores must be cleared: ids can be reused after a fresh start or a
         sequence reset, so a stale checkpointer thread would otherwise leak a deleted
@@ -711,8 +741,16 @@ class ConversationService:
             await run_in_threadpool(self._dispose_workdir, conversation_id, *workdir)
 
     def workdir_of(self, conversation_id: int) -> dict:
-        """The conversation's work folder: its path and whether it exists."""
+        """Where the conversation's shell works: the folder the user chose
+        and whether it is there now, or its own work folder and whether it
+        exists yet."""
         conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
+        if conversation.folder_path is not None:
+            return {
+                "path": conversation.folder_path,
+                "exists": folders.reachable(conversation.folder_path, conversation.folder_volume),
+                "chosen": True,
+            }
         folder = workdirs.workdir_path(conversation.workdir_id)
         return {"path": str(folder), "exists": folder.is_dir()}
 
@@ -2549,7 +2587,9 @@ class ConversationService:
             # A Refuse rule on the knowledge base also stops its systematic
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
-            shell_turn = _shell_turn_for(conversation)
+            shell_turn = await run_in_threadpool(
+                _shell_turn_for, conversation, resumed=resume is not None
+            )
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -3483,8 +3523,9 @@ class ConversationService:
             web_search_enabled=bool(conversation.web_search_enabled),
             effort_section=effort_plan.prompt_section,
             context_count=True,
-            # Counted as a turn carries it (the schema only).
-            shell=True,
+            # Counted as a turn carries it (the schema only): on the event
+            # loop, so without a look at the folder.
+            shell=_shell_turn_for(conversation, resumed=True),
         )
         usage = await self.runner.acontext_usage(
             llm=llm,
@@ -3567,14 +3608,35 @@ class _ConversationCompactionStore:
             raise CompactionSeparatorException() from exc
 
 
-def _shell_turn_for(conversation):
-    """The shell of a conversation's turn: its work folder in the agent's
-    home (created at the first write), the permissions it reads."""
+def _shell_turn_for(conversation, *, resumed: bool = False):
+    """The shell of a conversation's turn, and the permissions it reads: on
+    the folder the user chose, or on its own work folder in the agent's home
+    (created at the first write).
+
+    None while the chosen folder is not there: the shell is then not offered.
+    A turn that resumes keeps it all the same, so that the command its card
+    waited on is answered (``session.MISSING_ERROR``) rather than unknown:
+    ``resumed`` asks the disk nothing."""
     from functools import partial
 
     from src.launcher.runtime_paths import home_dir
+    from src.shell.session import ChosenSpace
     from src.shell.tool import ShellTurn
 
+    if conversation.folder_path is not None:
+        folder, volume = Path(conversation.folder_path), conversation.folder_volume
+        if not resumed and not folders.reachable(folder, volume):
+            logger.info(f"Shell not offered: the folder {folder.name} is not there")
+            return None
+        return ShellTurn(
+            conversation.id,
+            folder,
+            # The user's folder is never created: the session checks it.
+            ensure_workdir=lambda: folder,
+            home=home_dir(),
+            store=DbPermissionStore(),
+            chosen=ChosenSpace(volume),
+        )
     return ShellTurn(
         conversation.id,
         workdirs.workdir_path(conversation.workdir_id),

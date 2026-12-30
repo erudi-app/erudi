@@ -6,6 +6,7 @@ import QuestionInput from "../components/QuestionInput";
 import { NEW_CONVERSATION_DRAFT_KEY, dropDraft } from "../shared/composerDrafts";
 import { onNewConversationRequest } from "../shared/newConversation";
 import HomeModelLine from "../components/HomeModelLine";
+import FolderPicker from "../components/FolderPicker";
 import WelcomeDialog from "../components/WelcomeDialog";
 import CommandPopups from "../components/CommandPopups";
 import ErrorModal from "../components/modals/ErrorModal";
@@ -22,7 +23,8 @@ import useConversationSettings, { DRAFT } from "../shared/hooks/useConversationS
 import CommandNotice from "../components/CommandNotice";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import { send } from "../shared/turns/turnStore";
-import { requestErrorText } from "../utils/apiErrors";
+import { requestErrorText, responseError } from "../utils/apiErrors";
+import { folderRefusalText } from "../utils/folders";
 
 const log = createLogger("ChatPage");
 
@@ -63,6 +65,9 @@ export default function ChatPage() {
   // the first message, it creates a conversation that is deleted when the
   // user leaves it.
   const [ephemeral, setEphemeral] = useState(false);
+  // The folder the conversation works in (#541), or null: a free one. Fixed
+  // once the conversation is created.
+  const [folder, setFolder] = useState(null);
   // Read once per visit: the greeting does not change under the user's eyes.
   const [period] = useState(() => greetingPeriod());
 
@@ -86,6 +91,7 @@ export default function ChatPage() {
       onNewConversationRequest(() => {
         dropDraft(NEW_CONVERSATION_DRAFT_KEY);
         setEphemeral(false);
+        setFolder(null);
         setCommandNotice(null);
         setRestarts((n) => n + 1);
       }),
@@ -224,12 +230,18 @@ export default function ChatPage() {
         const res = await tracedFetch(`${API_BASE_URL}/conversations/`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(
-            ephemeral ? { ...createPayload(), ephemeral: true } : createPayload()
-          ),
+          body: JSON.stringify({
+            ...createPayload(),
+            ...(ephemeral ? { ephemeral: true } : {}),
+            ...(folder ? { folder_path: folder.path } : {}),
+          }),
         });
         if (!res.ok) {
-          throw new Error(t("chat:errors.createConversation"));
+          // A folder that moved since it was picked says so.
+          const refused = await responseError(res);
+          throw new Error(
+            refused.reason ? folderRefusalText(refused) : t("chat:errors.createConversation")
+          );
         }
         const conversation = await res.json();
         // Leaving it deletes it (EphemeralConversationGuard).
@@ -253,7 +265,7 @@ export default function ChatPage() {
         setErrorMessage(t("chat:errors.startConversation", { error: requestErrorText(err) }));
       }
     },
-    [llm, navigate, ready, createPayload, ephemeral, t]
+    [llm, navigate, ready, createPayload, ephemeral, folder, t]
   );
 
   const greeting = t(`chat:home.greeting.${period}`);
@@ -351,6 +363,7 @@ export default function ChatPage() {
               effort={draft.values.reasoning_effort}
               onOpenEffort={() => runCommand(EFFORT_COMMAND)}
               onOpenSettings={() => runCommand(CONFIG_COMMAND)}
+              leading={<FolderPicker key={restarts} value={folder} onChange={setFolder} />}
             />
           )
         )}

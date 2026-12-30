@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { classifyStderrLine } from "./backendStderr.js";
+import { classifyStderrLine, withoutMountNotices } from "./backendStderr.js";
 
 // main.js writes a MISSING_DEPENDENCY hint at ERROR (a packaging defect the
 // bug counter shows) and any other hint as a plain line: a healthy CPU boot
@@ -33,5 +33,21 @@ describe("classifyStderrLine", () => {
   it("returns null for unremarkable lines", () => {
     expect(classifyStderrLine("Uvicorn running on http://127.0.0.1:8765")).toBeNull();
     expect(classifyStderrLine("")).toBeNull();
+  });
+});
+
+describe("withoutMountNotices", () => {
+  it("drops the sandbox's line per mounted folder, and nothing else", () => {
+    const chunk = [
+      "bashkit: warning: writable mount at /Users/me/Documents — scripts can modify host files",
+      "bashkit: warning: failed to mount /Users/me/Music: Permission denied (os error 13)",
+      "bashkit: warning: writable mount at /Users/me/Pictures — scripts can modify host files",
+      "Traceback (most recent call last):",
+      "",
+    ].join("\n");
+    expect(withoutMountNotices(chunk).trim()).toBe(
+      "bashkit: warning: failed to mount /Users/me/Music: Permission denied (os error 13)\n" +
+        "Traceback (most recent call last):"
+    );
   });
 });

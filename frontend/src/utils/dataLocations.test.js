@@ -28,6 +28,15 @@ const TABLE = JSON.parse(
   )
 );
 
+// What Electron names its userData folder after: the installed app's name,
+// then a run from source's.
+const readFrontend = (name) =>
+  fs.readFileSync(fileURLToPath(new URL(`../../${name}`, import.meta.url)), "utf8");
+const APP_NAMES = [
+  /^productName: (.+)$/m.exec(readFrontend("electron-builder.yml"))[1],
+  JSON.parse(readFrontend("package.json")).productName,
+];
+
 const homeFor = (platform) => (platform === "win32" ? "C:\\Users\\me" : "/home/me");
 const pathFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
 // Pure path arithmetic: nothing of these made-up paths exists on this machine.
@@ -80,6 +89,18 @@ describe("resolveDataLocations: the backend's layout", () => {
     expect(relative(locations.erudiHome)).toBe(c.home_dir);
     // The app log sits beside the backend's, on every platform.
     expect(relative(locations.appLogFile)).toBe(`${c.log_dir}/${TABLE.app_log_file}`);
+    // Electron's userData, which the backend refuses and hides
+    // (runtime_paths.electron_dirs): an instance's own folder, else Electron's
+    // default, "<app data>/<app name>".
+    const configHome = {
+      darwin: p.join(home, "Library", "Application Support"),
+      win32: env.APPDATA || p.join(home, "AppData", "Roaming"),
+      linux: env.XDG_CONFIG_HOME || p.join(home, ".config"),
+    }[c.platform];
+    const electronDirs = locations.electronDir
+      ? [locations.electronDir]
+      : APP_NAMES.map((name) => p.join(configHome, name));
+    expect(electronDirs.map(relative)).toEqual(c.electron_dirs);
   });
 
   it("uses the home folder names the backend uses", () => {

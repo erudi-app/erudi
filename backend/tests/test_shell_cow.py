@@ -9,8 +9,9 @@ measured effects to the folder:
 * **apply**: the folder equals the mirror object for object, every original
   is the same object (inode) as expected, the Trash holds exactly what the
   command destroyed, and nothing is lost (``_shell_cow_oracle.verify``);
-* **effects**: whether the case asks under the default rules (something goes
-  to the Trash) is pinned: moves and renames never ask;
+* **effects**: whether something goes to the Trash is pinned, and what the
+  case asks under the default rules follows: the overwrite and delete keys for
+  what is lost, the move key for what only moves;
 * **crash sweep**: the process dies after every op, before the journal's
   commit and inside the first Trash call: at that instant no original is
   missing, and ``recover`` then reaches the end state of an uninterrupted
@@ -34,7 +35,9 @@ from pathlib import Path
 
 import pytest
 
+from src.agents.permissions import PERMISSION_TOOLS, RULE_ASK
 from src.shell import cow
+from src.shell.effects import FILES_MOVE, ShellEffects, keys_of
 from tests import _shell_cow_oracle as oracle
 
 NFC = unicodedata.normalize("NFC", "café.txt")
@@ -56,6 +59,15 @@ def _symlinks_supported() -> bool:
 pytestmark = pytest.mark.skipif(
     not _symlinks_supported(), reason="the corpus folder holds symlinks"
 )
+
+ASKED_BY_DEFAULT = {t.key for t in PERMISSION_TOOLS if t.default == RULE_ASK}
+
+
+def loses_something(effects: cow.Effects) -> bool:
+    """Whether something the folder held is lost from it (to the Trash), or
+    was written in place."""
+    return bool(effects.trashed or effects.inplace_writes)
+
 
 MODES = ["hardlinks"] + (["clone"] if cow.clone_supported() else [])
 
@@ -139,7 +151,7 @@ def _s_nfd_dir(m: Path):
     os.rename(m / unicodedata.normalize("NFD", "dossé"), m / unicodedata.normalize("NFC", "dossé"))
 
 
-# (id, script or callable, asks under the default rules with hard links)
+# (id, script or callable, loses something under hard links)
 CASES = [
     ("rename", "mv a.txt z.txt", False),
     ("rename-case", "mv a.txt A.txt", False),
@@ -292,7 +304,7 @@ class Run:
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
 async def test_the_folder_ends_as_the_mirror_and_nothing_is_lost(case, mode, tmp_path):
-    cid, script, asks = case
+    cid, script, loses = case
     run = Run(tmp_path, mode)
     plan = await run.measure(script)
 
@@ -301,8 +313,11 @@ async def test_the_folder_ends_as_the_mirror_and_nothing_is_lost(case, mode, tmp
     assert run.verify() == []
     # In a clone the in-place write stays in the mirror and is a real
     # modification; under hard links it already reached the shared inode.
-    expected_ask = True if (mode == "clone" and cid == "S-inplace-write") else asks
-    assert plan.effects.needs_approval is expected_ask, plan.effects.summary()
+    expected = True if (mode == "clone" and cid == "S-inplace-write") else loses
+    assert loses_something(plan.effects) is expected, plan.effects.summary()
+    asked = set(keys_of(ShellEffects(measured=plan.effects))) & ASKED_BY_DEFAULT
+    assert bool(asked - {FILES_MOVE}) is expected
+    assert (FILES_MOVE in asked) is bool(plan.effects.moved)
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -731,6 +746,19 @@ def _journal(real, ops):
                 "phase": 3,
             }
         ],
+        # Attributes taken from anywhere but what this apply set aside.
+        [{"op": "carry", "src": "a", "dst": "b", "ino": 1, "to": 1, "state": None, "phase": 2}],
+        [
+            {
+                "op": "carry",
+                "src": ".erudi-apply-0123456789ab/n/0",
+                "dst": "b",
+                "ino": 1,
+                "to": 1,
+                "state": None,
+                "phase": 2,
+            }
+        ],
     ],
 )
 def test_recover_refuses_a_journal_op_of_the_wrong_shape(tmp_path, ops):
@@ -801,7 +829,7 @@ async def test_a_folder_made_after_a_deleted_one_is_never_that_one_moved(
         created,
         [],
     )
-    assert plan.effects.needs_approval
+    assert loses_something(plan.effects)
     run.apply()
     assert run.verify() == []
     assert [Path(p).name for p, _ino in run.trash.items] == deleted
@@ -871,11 +899,11 @@ def test_a_volume_that_keeps_no_marks_gets_the_strict_fallback(tmp_path, monkeyp
         return kept[os.lstat(path).st_ino]
 
     monkeypatch.setattr(os, "getxattr", read, raising=False)
-    assert cow.probe_mode(tmp_path / "mirrors", tmp_path / "work") == cow.MODE_HARDLINKS
+    assert cow.probe_mode(tmp_path / "mirrors", tmp_path) == cow.MODE_HARDLINKS
 
     cow._mode_cache.clear()
     monkeypatch.setattr(os, "setxattr" if failing == "write" else "getxattr", unsupported)
-    assert cow.probe_mode(tmp_path / "mirrors", tmp_path / "work") == cow.MODE_FALLBACK
+    assert cow.probe_mode(tmp_path / "mirrors", tmp_path) == cow.MODE_FALLBACK
     assert os.listdir(tmp_path / "mirrors") == []
 
 

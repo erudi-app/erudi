@@ -49,7 +49,11 @@
       },
       "create": {
         "label": "Créer des fichiers",
-        "hint": "nouveaux fichiers et dossiers, déplacements et renommages"
+        "hint": "nouveaux fichiers et dossiers"
+      },
+      "move": {
+        "label": "Déplacer ou renommer",
+        "hint": "vos fichiers et vos dossiers, un dossier avec tout ce qu'il contient"
       },
       "overwrite": {
         "label": "Écraser des fichiers",
@@ -68,7 +72,8 @@
     "generic": "Utilise l'outil « {{tool}} » avec les arguments ci-dessus.",
     "shell": {
       "where": {
-        "conversation": "dans le dossier de cette conversation"
+        "conversation": "dans le dossier de cette conversation",
+        "folder": "dans le dossier {{folder}}"
       },
       "deleted_file": "Supprime {{name}}, qui ira dans la Corbeille.",
       "deleted_folder_one": "Supprime le dossier {{name}} et {{count}} fichier qu'il contient, qui iront dans la Corbeille.",
@@ -92,14 +97,19 @@
       "created_many_other": "Crée {{count}} fichiers ou dossiers {{where}}.",
       "created_unknown": "Crée de nouveaux fichiers {{where}}.",
       "moved_one": "Déplace {{name}} vers {{to}}.",
+      "moved_folder_one": "Déplace le dossier {{name}} et {{count}} fichier qu'il contient vers {{to}}.",
+      "moved_folder_other": "Déplace le dossier {{name}} et ses {{count}} fichiers vers {{to}}.",
       "moved_many_one": "Déplace ou renomme {{count}} fichier ou dossier {{where}}.",
       "moved_many_other": "Déplace ou renomme {{count}} fichiers ou dossiers {{where}}.",
+      "moved_items_one": "Déplace ou renomme {{count}} élément {{where}} (fichiers en tout : {{files}}).",
+      "moved_items_other": "Déplace ou renomme {{count}} éléments {{where}} (fichiers en tout : {{files}}).",
       "linked_one": "Ajoute {{count}} nom à un fichier existant {{where}}.",
       "linked_other": "Ajoute {{count}} noms à des fichiers existants {{where}}.",
       "metadata_one": "Change la date ou les droits de {{count}} fichier {{where}}.",
       "metadata_other": "Change la date ou les droits de {{count}} fichiers {{where}}.",
       "read": "Lit des fichiers {{where}} sans les modifier.",
-      "unknown": "Exécute une commande dont Erudi ne peut pas prévoir les effets : elle pourrait modifier ou supprimer des fichiers {{where}}.",
+      "unknown": "Exécute une commande dont Erudi ne peut pas prévoir les effets : elle pourrait modifier ou supprimer des fichiers {{where}}, qui n'iraient pas dans la Corbeille.",
+      "may_download": "Certains fichiers {{where}} ne sont peut-être qu'en ligne : la commande pourrait les télécharger.",
       "changes": "Modifie des fichiers {{where}}."
     }
   },
