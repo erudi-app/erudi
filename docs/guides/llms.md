@@ -776,6 +776,17 @@ The update is over in `done` and `not_applied`, and as soon as there is an `erro
 | `move_failed` | `not_applied` | The move failed after its retries, or a capability of the old model could not be read on the new one. The old model reads `available` again: starting the update once more finishes it with nothing to download |
 | `delete_failed` | `moved` | The old model could not be deleted after the retries. The user can delete it; the next start tries again |
 
+**In the window**, the **Update** button of the installed model's row reads the preview and asks
+(`UpdateModelModal`); what the preview does not know is left out of its sentences. A `target_changed`
+or a `disk_full` at the start asks again with the new facts, any other refusal is said and the list
+read again. The new model downloads in the download widget, with its Cancel. `useUpdateFollowUp` then
+polls the job until the update is over, and the row and the widget say the step. The updates under
+way are kept in the window's storage, so a reload, or the next launch, takes them up and says how they
+ended. Each step bumps `completionCount` of the download context: every page that lists the models
+reads them again, an open conversation reads its model and its settings with them, and a page that
+held the old model (the home page's pick, an Arena panel, the Knowledge Base form) moves to the new
+one (`modelSuccessors.js`).
+
 **The checks** read files and load nothing (`assert_complete_artifact` of the engine): every weights
 file the index names and every part of a split one, present and not empty; on MLX, an architecture
 the installed mlx-vlm ships; on llama.cpp, a header Erudi's reader reads. Whether llama.cpp knows
