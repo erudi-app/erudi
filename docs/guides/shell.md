@@ -84,8 +84,8 @@ of files and folders. Measured per command (listing, copying and comparing):
 | Entries | APFS clone (macOS) | ext4 (Linux) | NTFS (Windows) |
 |---|---|---|---|
 | 1 000 | 0.1 s | under 0.1 s | 0.6 s |
-| 10 000 | 1 s | 0.4 s | 3.9 s |
-| 50 000 | @@MAC50@@ | 2.1 s | 16.7 s |
+| 10 000 | 0.9 s | 0.4 s | 3.9 s |
+| 50 000 | 3.8 s | 2.1 s | 16.7 s |
 
 (macOS on an M-series laptop; Linux and Windows on GitHub's hosted runners.) Past
 **50 000 entries, 20 000 on Windows** (`session.MIRROR_LIMITS`, about 7 s there), or when
