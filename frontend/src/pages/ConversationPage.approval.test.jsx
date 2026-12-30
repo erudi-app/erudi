@@ -57,6 +57,7 @@ vi.mock("../components/QuestionInput", () => ({
 import ConversationPage from "./ConversationPage.jsx";
 import { resetTurnStore } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
+import { refreshConversations, resetConversationList } from "../shared/conversationList";
 
 const CALL = {
   tool_call_id: "c1",
@@ -162,6 +163,7 @@ const renderPage = async () => {
 
 beforeEach(() => {
   resetTurnStore();
+  resetConversationList();
   Element.prototype.scrollTo = () => {};
   tracedFetchMock.mockReset();
   apiClient.get.mockReset();
@@ -184,6 +186,29 @@ describe("a conversation whose answer waits for the user's approval", () => {
       "Answer the permission request first"
     );
     expect(screen.getByTestId("composer-stop")).toBeTruthy();
+  });
+
+  it("reads the card the history list says waits, and drops it when the list no longer does", async () => {
+    const state = { pending: null, rows: [QUESTION, PAUSED] };
+    tracedFetchMock.mockImplementation(backend(state));
+    await renderPage();
+    expect(screen.queryByTestId("approval-card")).toBeNull();
+
+    const listSays = (approval_pending) =>
+      apiClient.get.mockImplementation(async (path) => {
+        if (path === "/conversations/") return [{ id: 7, name: "Named", approval_pending }];
+        if (path === "/conversations/7") return detail(state.pending);
+        return state.rows;
+      });
+    state.pending = PENDING;
+    listSays(true);
+    await act(() => refreshConversations());
+    expect(await screen.findByTestId("approval-card")).toBeTruthy();
+
+    state.pending = null;
+    listSays(false);
+    await act(() => refreshConversations());
+    await waitFor(() => expect(screen.queryByTestId("approval-card")).toBeNull());
   });
 
   it("resumes the paused answer in its place when the card is answered", async () => {
