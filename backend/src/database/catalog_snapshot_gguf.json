@@ -9321,25 +9321,18 @@
    "base_repo": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
    "family": "NVIDIA Nemotron",
    "line": "nemotron",
-   "kind": "general",
+   "kind": "lab",
    "generation": null,
    "size_b": 30.0,
    "params_total_b": 31.578,
    "moe": true,
    "multimodal": false,
    "thinking": false,
-   "lineup": "nemotron:general:moe",
+   "lineup": "nemotron:lab:moe",
    "release_date": "2026-12-18T05:31:50+00:00",
    "downloads": 25566,
    "likes": 1343,
-   "benchmarks": {
-    "card_sha256": "14d7eb68ad7e524a0a10151ae0022aa77c7b35f1bf03569889edd4a3d3d70c78",
-    "context": {
-     "single_size": false,
-     "undated_sibling": false
-    },
-    "values": {}
-   },
+   "benchmarks": null,
    "ranking": null
   }
  },

@@ -92,6 +92,7 @@ KINDS: Tuple[Tuple[str, str], ...] = (
         r"|ocr|parse|docling",
     ),
     ("diffusion", r"diffusion"),
+    ("lab", r"(^|-)labs(-|$)"),
 )
 
 # ============ Name parsing ============

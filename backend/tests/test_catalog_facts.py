@@ -391,6 +391,19 @@ def test_a_version_the_name_does_not_state_is_never_guessed(repo):
     assert update_target(me, [me], lambda _c: True).state == X
 
 
+def test_a_lab_release_is_not_of_the_main_lineup():
+    assert derive_lineage("nvidia/Nemotron-Labs-Cascade-3-30B-A3B").kind == "lab"
+    assert derive_lineage("nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16").kind == "general"
+
+
+@pytest.mark.parametrize("fmt", ["mlx", "gguf"])
+def test_bundled_snapshot_kinds_are_the_ones_the_name_rules_give(fmt):
+    """The Models page reads the stored kind: it must be the current rules'."""
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
+    for facts in (r["catalog_facts"] for r in rows if r["is_base"]):
+        assert facts["kind"] == derive_lineage(facts["base_repo"]).kind, facts["base_repo"]
+
+
 def test_a_target_is_never_released_before_the_installed_model():
     """Cascade (created 2026-12) reads an older Nemotron version than
     Lightning (2026-08): whatever the names say, an older release is never
