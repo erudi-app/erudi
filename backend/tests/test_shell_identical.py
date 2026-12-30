@@ -66,7 +66,11 @@ async def test_an_identical_rewrite_asks_nothing_and_leaves_the_file(
         # Same size, other bytes.
         ("sed -i 's/report/repost/' report.txt", ["modified_file"]),
         # The same bytes with other rights.
-        ("cp report.txt t && chmod 600 t && mv t report.txt", ["modified_file"]),
+        pytest.param(
+            "cp report.txt t && chmod 600 t && mv t report.txt",
+            ["modified_file"],
+            marks=pytest.mark.skipif(os.name == "nt", reason="POSIX modes"),
+        ),
         # The user's other file, whatever it holds, put in its place.
         ("mv twin.txt report.txt", ["overwritten", "moved_one"]),
         # The original went elsewhere: a copy stands at its place.
