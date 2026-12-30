@@ -4,7 +4,9 @@
  * so without a warning. A catalog is then published on the mock; the second
  * launch picks it up in the background, a few seconds after its start, shows
  * it on the Models page and keeps the installed model, which the new catalog
- * does not list. The switch in Settings turns the refresh off and is saved.
+ * does not list. The page then recommends that catalog's ranked model, small
+ * enough for any runner, and warns before the download of one no runner holds.
+ * The switch in Settings turns the refresh off and is saved.
  */
 import { BackendLog } from "./helpers/backendLog";
 import { catalogRow, publishCatalog } from "./helpers/catalog";
@@ -17,6 +19,23 @@ import { expect, test } from "./fixtures";
 
 const KEPT = "catalog";
 const PUBLISHED = catalogRow("Erudi E2E Published", "erudi-e2e/Published");
+const rankedRow = (name, link, { param_size, position }) => ({
+  ...catalogRow(name, link),
+  param_size,
+  catalog_facts: {
+    base_repo: link,
+    family: "Qwen",
+    kind: "general",
+    release_date: "2026-12-01T00:00:00+00:00",
+    ranking: { position },
+  },
+});
+const TOO_BIG = rankedRow("Erudi E2E Too Big", "erudi-e2e/Too-Big", {
+  param_size: 5000,
+  position: 1,
+});
+const RANKED = rankedRow("Erudi E2E Ranked", "erudi-e2e/Ranked", { param_size: 0.5, position: 2 });
+const ROWS = [PUBLISHED, TOO_BIG, RANKED];
 // The first check comes ten seconds after the start.
 const REFRESH = { timeout: 40_000 };
 const launch = readE2eEnvironment(process.env);
@@ -44,7 +63,7 @@ onLaunch(launch, 1, () => {
     const shipped = await api.get("/llms/remote");
     expect(shipped.length).toBeGreaterThan(1);
 
-    publishCatalog(controlDir, { sequence: Math.floor(Date.now() / 1000), rows: [PUBLISHED] });
+    publishCatalog(controlDir, { sequence: Math.floor(Date.now() / 1000), rows: ROWS });
     keepForRelaunch(e2e.dataRoot, KEPT, { asked: manifestRequests(controlDir) });
   });
 });
@@ -59,15 +78,48 @@ onLaunch(launch, 2, () => {
     const { asked } = keptFromFirstLaunch(e2e.dataRoot, KEPT);
     const { model } = keptFromFirstLaunch(e2e.dataRoot, "persistence");
     await expect
-      .poll(async () => (await api.get("/llms/remote")).map((m) => m.link), REFRESH)
-      .toEqual([PUBLISHED.link]);
+      .poll(async () => (await api.get("/llms/remote")).map((m) => m.link).sort(), REFRESH)
+      .toEqual(ROWS.map((row) => row.link).sort());
     expect(manifestRequests(controlDir)).toBe(asked + 1);
     expect((await api.get("/llms/local")).map((m) => m.id)).toContain(model.id);
 
+    // This one carries no catalog facts, so only its domain lists it.
     await open(appPage, "models");
+    const chip = appPage.getByTestId("domain-chip");
+    await expect(chip).toHaveCount(1);
+    await expect(chip).toHaveAttribute("data-domain", PUBLISHED.category);
+    await chip.click();
+    const cards = appPage.getByTestId("domain-models").getByTestId("catalog-model-card");
+    await expect(cards).toHaveCount(ROWS.length);
     await expect(
-      appPage.getByTestId("catalog-model-card").filter({ hasText: PUBLISHED.name }).first()
+      appPage.getByTestId("domain-models").locator(`[data-link="${PUBLISHED.link}"]`)
     ).toBeVisible();
+    await appPage.getByTestId("hf-search-clear").click();
+  });
+
+  test("CH-C1 the page recommends the best ranked model that runs on this computer", async ({
+    appPage,
+  }) => {
+    // The first of the ranking is too big for any runner: it is a model of the
+    // moment, where the recommended one is not repeated.
+    const card = (section) => appPage.getByTestId(section).getByTestId("catalog-model-card");
+    await expect(card("recommendations")).toHaveAttribute("data-link", RANKED.link);
+    await expect(card("models-of-the-moment")).toHaveCount(1);
+    await expect(card("models-of-the-moment")).toHaveAttribute("data-link", TOO_BIG.link);
+  });
+
+  test("CH-C2 a model too big for this computer is warned about, the recommended one named", async ({
+    appPage,
+  }) => {
+    const moment = appPage.getByTestId("models-of-the-moment");
+    await moment.getByTestId("catalog-model-download").click();
+    const dialog = appPage.getByRole("dialog");
+    await expect(dialog).toHaveAttribute("data-variant", "too-big");
+    await expect(dialog).toContainText(TOO_BIG.name);
+    await expect(dialog).toContainText(RANKED.name);
+    await expect(appPage.getByTestId("confirmation-cancel")).toBeFocused();
+    await appPage.keyboard.press("Enter");
+    await expect(dialog).toHaveCount(0);
   });
 
   test("the switch turns the refresh off and is saved", async ({ appPage, api }) => {
