@@ -97,6 +97,15 @@ class MirrorUnreadable(MirrorUnsupported):
         self.kind = kind
 
 
+class HeldOpen(Exception):
+    """Another program holds ``paths`` open and does not let them be moved,
+    replaced or deleted (Windows); nothing was applied."""
+
+    def __init__(self, paths: list):
+        super().__init__(f"{len(paths)} path(s) open in another program")
+        self.paths = paths
+
+
 class Conflict(Exception):
     """The real folder changed during the command; nothing was applied."""
 
@@ -1014,6 +1023,41 @@ def _check_conflicts(real: Path, plan: Plan, R0: dict[str, Node]) -> None:
             raise Conflict(f"{q} was created in the folder during the command")
 
 
+def held_open(path: str) -> bool:
+    """Windows: whether a program has ``path`` open without letting it be
+    moved or deleted (``FILE_SHARE_DELETE``), as Word does. Asked by opening
+    it for deletion, sharing everything; nothing is deleted."""
+    if os.name != "nt":
+        return False
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+        wintypes.DWORD, wintypes.HANDLE,
+    ]  # fmt: skip
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    # DELETE access, every share mode, OPEN_EXISTING, BACKUP_SEMANTICS (a
+    # folder too) | OPEN_REPARSE_POINT (the name itself).
+    handle = kernel32.CreateFileW(path, 0x00010000, 0x7, None, 3, 0x02200000, None)
+    if handle == wintypes.HANDLE(-1).value:
+        return ctypes.get_last_error() == 32  # ERROR_SHARING_VIOLATION
+    kernel32.CloseHandle(handle)
+    return False
+
+
+def held_paths(real: Path, plan: Plan, R0: dict[str, Node]) -> list[str]:
+    """The originals ``plan`` moves, replaces or deletes, and what the
+    folders among them hold, that another program holds open."""
+    paths = sorted(R0)
+    touched = set(plan.touched0)
+    for p, node in plan.touched0.items():
+        if node.kind == "d":
+            touched.update(_descendants(paths, p))
+    return [p for p in sorted(touched) if held_open(_abs(real, p))]
+
+
 def _fsync_dir(p: str) -> None:
     if os.name == "nt":
         return
@@ -1370,8 +1414,9 @@ def apply(
     """Apply a measured command to the real folder, all or nothing: phase 0
     then the journaled ops. A ``Conflict`` (the folder changed during the
     command) applies nothing and leaves no apply folder; an error before
-    the Trash phase rolls back; an error in it leaves the rest for
-    ``recover``. Returns the number of ops that acted."""
+    the Trash phase rolls back (``HeldOpen`` when another program holds what
+    it touches); an error in it leaves the rest for ``recover``. Returns the
+    number of ops that acted."""
     if not plan.ops:
         return 0
     try:
@@ -1379,7 +1424,15 @@ def apply(
     except Conflict:
         _discard_quiet(real, plan.token)
         raise
-    return execute(real, ops, trash, plan.token, on_op=on_op)
+    try:
+        return execute(real, ops, trash, plan.token, on_op=on_op)
+    except (RollbackIncomplete, TrashIncomplete):
+        raise
+    except (ApplyError, OSError) as exc:  # rolled back whole
+        held = held_paths(real, plan, R0)
+        if held:
+            raise HeldOpen(held) from exc
+        raise
 
 
 def file_sha(p: str) -> str:

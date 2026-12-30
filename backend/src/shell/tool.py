@@ -80,7 +80,7 @@ from src.shell.effects import (
     sentences_of,
     strictest,
 )
-from src.shell.session import Measured, ShellSession
+from src.shell.session import Measured, ShellSession, held_error
 
 BASH_DESCRIPTION = (
     "Run a bash command in this conversation's work folder, mounted at /workspace "
@@ -342,6 +342,9 @@ class ShellTurn:
         except cow.Conflict:
             self._log(measured, "not applied, the folder changed")
             return f"{measured.output()}\n{NOT_APPLIED_CONFLICT}"
+        except cow.HeldOpen as exc:
+            self._log(measured, "not applied, open in another program")
+            return f"{measured.output()}\n{held_error(exc.paths)}"
         except cow.TrashIncomplete as exc:
             # Every rename and creation is done: the command is applied, and
             # what it removed waits in the apply folder for the next start.

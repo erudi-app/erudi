@@ -104,10 +104,20 @@ UNMEASURED_ERROR = (
     "Not applied: the work folder could not be read or written while the command was "
     "prepared or measured ({reason}). Nothing was changed."
 )
+HELD_ERROR = (
+    "Not applied: {names} open in another program on this computer, which keeps it from "
+    "being changed, moved or deleted. Nothing was changed. Ask the user to close it there, "
+    "then run the command again."
+)
 # Whether ``ln`` makes links in a mounted folder. On Windows bashkit's answers
 # 0 and makes an empty file: there it is replaced by a clear failure.
 LINKS_WORK = os.name != "nt"
 LN_ERROR = "ln: this shell makes no links on Windows; copy the file instead (cp)\n"
+
+
+def held_error(paths: list) -> str:
+    more = f" and {len(paths) - 1} more file(s)" if len(paths) > 1 else ""
+    return HELD_ERROR.format(names=f"{paths[0]}{more} {'are' if more else 'is'}")
 
 
 def _no_links(_context):
@@ -337,10 +347,14 @@ class ShellSession:
     def _measure_effects(self, measured: Measured, M0: dict, clone: bool) -> None:
         """In a thread: scan the mirror, diff it, and what the card needs."""
         measured.M1 = cow.scan(self.mirror, skip_reserved=False)
-        measured.notes = _mode_notes(M0, measured.M1)
         changed = cow.content_changed_in(self.mirror, self.workdir) if clone else None
         plan = cow.diff(measured.R0, M0, measured.M1, None, changed)
         measured.plan = plan
+        measured.notes = _mode_notes(M0, measured.M1)
+        # Before the rules and their card: nothing asks for what cannot be done.
+        held = cow.held_paths(self.workdir, plan, measured.R0)
+        if held:
+            measured.error = held_error(held)
         measured.effects = ShellEffects(
             measured=plan.effects,
             folder_files=folder_file_counts(plan.effects, measured.R0),
@@ -375,7 +389,7 @@ class ShellSession:
             if pending is not None and mirrors.take_restore(pending):
                 await asyncio.to_thread(pending.run)
             if mirror is not None:
-                await asyncio.to_thread(mirrors.delete_tree, mirror)
+                await asyncio.to_thread(mirrors.delete, mirror)
 
         task = asyncio.get_running_loop().create_task(wait_then_delete())
         mirrors.track(task)
@@ -463,7 +477,7 @@ class ShellSession:
 
     async def release(self) -> None:
         """Empty the mirror after a command, whatever became of it; its
-        entries are deleted in the background."""
+        entries are deleted in the background. Never raises."""
         if self.mirror is None or self.mode == MODE_FALLBACK:
             return
         await self._release_now()
@@ -471,7 +485,21 @@ class ShellSession:
     async def _release_now(self) -> None:
         self._gc += 1
         aside = self.mirror.parent / f"{self.mirror.name}.gc-{self._gc}"
-        await asyncio.to_thread(cow.empty_folder, self.mirror, aside)
+        try:
+            await asyncio.to_thread(cow.empty_folder, self.mirror, aside)
+        except OSError as exc:
+            # An entry that refuses to move (another program, an access
+            # list): this mirror and its instance are given up, and the next
+            # command starts a new one where this one stood.
+            logger.warning(
+                f"Shell mirror {self.mirror.name} could not be emptied and is replaced: "
+                f"{type(exc).__name__}"
+            )
+            self._bash = None
+            if self.pwd != WORKSPACE:
+                self._restore = self.pwd
+            mirrors.discard(self.mirror)
+            self.mirror = None
         mirrors.discard(aside)
 
     def close(self) -> None:

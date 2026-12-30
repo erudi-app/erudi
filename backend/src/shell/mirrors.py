@@ -17,6 +17,7 @@ what it leaves, like what a crash leaves, goes at the next start
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from pathlib import Path
 
@@ -90,14 +91,29 @@ def new_mirror_dir() -> Path:
     return folder
 
 
+# What a deletion left behind (an entry another program holds): each later
+# one tries it again, and the next start's sweep takes the rest.
+_left: set = set()
+
+
+def delete(path: Path) -> None:
+    """Delete ``path`` (a mirror, or what one held) and what earlier
+    deletions left. Never raises."""
+    for folder in (path, *_left):
+        delete_tree(folder, ignore_errors=True)
+        if os.path.lexists(folder):
+            _left.add(folder)
+        else:
+            _left.discard(folder)
+
+
 def discard(path: Path) -> None:
-    """Delete ``path`` (a mirror, or what one held) in the background; what
-    cannot be deleted now stays for the next start's sweep."""
+    """``delete`` in the background."""
 
-    async def delete() -> None:
-        await asyncio.to_thread(delete_tree, path, ignore_errors=True)
+    async def delete_it() -> None:
+        await asyncio.to_thread(delete, path)
 
-    task = asyncio.get_running_loop().create_task(delete())
+    task = asyncio.get_running_loop().create_task(delete_it())
     _deletions.add(task)
     task.add_done_callback(_deletions.discard)
 

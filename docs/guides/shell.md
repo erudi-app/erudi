@@ -143,6 +143,13 @@ it take from a file its owner's right to read it, since a file nobody can read w
 every later command; the right to write it can be taken, and given back. No lock
 keeps a mirror from being deleted (`backend/src/utils/delete_tree.py`).
 
+**A file open in another program.** Windows keeps a file that a program such as Word has
+open from being moved, replaced or deleted. A command that leaves it alone runs as usual,
+its own mirror included. One that would touch it, or a folder that holds it, is not applied
+at all and asks for no card: the model reads which file is open and that you can close it
+(`cow.held_paths`). A mirror that cannot be emptied, whatever the reason, never fails an
+answer: the next command gets a new one, and the old one is deleted later.
+
 **No links on Windows.** There bashkit's `ln` would answer 0 and make an empty file; the
 shell replaces it with a failure that tells the model to copy the file.
 
