@@ -32,8 +32,8 @@ const PICKER = [
     reach: "internet",
     reachable: null,
     models: [
-      { id: 11, name: "Claude Opus 5.6", in_picker: true, supports_tools: true },
-      { id: 12, name: "Claude Haiku 5.5", in_picker: false, supports_tools: true },
+      { id: 11, name: "Mock Large", in_picker: true, supports_tools: true },
+      { id: 12, name: "Mock Small", in_picker: false, supports_tools: true },
     ],
   },
   {
@@ -111,7 +111,7 @@ describe("the model picker", () => {
     fireEvent.click(away);
     expect(onPick).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("option", { name: "Claude Opus 5.6" }));
+    fireEvent.click(screen.getByRole("option", { name: "Mock Large" }));
     expect(onPick.mock.calls[0][0].id).toBe(11);
   });
 
@@ -140,7 +140,7 @@ describe("the model picker", () => {
     await screen.findByText("unreachable");
     const [, away] = screen.getAllByRole("button", { name: /Gemma 4 E4B/ });
     expect(away.disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Claude Opus 5.6" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mock Large" }));
     expect(onPick.mock.calls[0][0].id).toBe(11);
   });
 });
@@ -150,7 +150,7 @@ describe("what leaves the computer", () => {
   const header = (reach) =>
     render(
       <ConversationHeader
-        modelName="Claude Opus 5.6"
+        modelName="Mock Large"
         provider={reach ? provider(reach) : null}
         models={INSTALLED}
         onPickModel={vi.fn()}
@@ -178,7 +178,7 @@ describe("what leaves the computer", () => {
   it("shows under the home page's composer", () => {
     render(
       <HomeModelLine
-        modelName="Claude Opus 5.6"
+        modelName="Mock Large"
         provider={provider("internet")}
         models={INSTALLED}
         onPickModel={vi.fn()}
