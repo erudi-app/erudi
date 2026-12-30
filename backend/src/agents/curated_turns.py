@@ -125,7 +125,7 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "{seconds} seconds, so the turn was stopped. Anything it had "
         "already written is kept above. Please try asking your question again."
     ),
-    # A runaway agent hit AGENT_RECURSION_LIMIT with nothing to fall back to (#277).
+    # A runaway agent hit its tool-step limit with nothing to fall back to (#277).
     "loop_limit": CuratedKind(
         "I couldn't reach a final answer for this request "
         "(the model kept retrying without making progress). Please try rephrasing "

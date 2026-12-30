@@ -7,6 +7,9 @@ import ToggleSwitch from "../ToggleSwitch";
 import EffortSlider from "../EffortSlider";
 import ModelPicker from "../ModelPicker";
 import UnloadModelButton from "../UnloadModelButton";
+import ConversationPermissions, {
+  DraftPermissionMode,
+} from "../permissions/ConversationPermissions";
 import { formatNumber } from "../../i18n/format";
 import { COMPACTION_THRESHOLDS, formatCompactionThreshold } from "../../utils/compactionThreshold";
 import { webSearchUnavailabilityReason } from "../../utils/modelCapabilities";
@@ -82,7 +85,11 @@ SaveFailedNotice.propTypes = { shown: PropTypes.bool };
  * by `modelLocked`; `modelAttention` when the conversation has no usable
  * model), and the Unload button of the model in memory (`UnloadModelButton`,
  * read again when `unloadRefreshKey` changes). Then Effort and the other
- * values. At the bottom, "Save as defaults for <model>" (#704) hands over to
+ * values. In a conversation (never on the new-conversation draft,
+ * `conversationId` null), its Permissions section: the conversation's mode and
+ * own rules (`ConversationPermissions`; `onPermissionsSettled` when a mode
+ * change refused a waiting card); on the draft, the new conversation's mode
+ * alone (`DraftPermissionMode`, carried by the creation). At the bottom, "Save as defaults for <model>" (#704) hands over to
  * `onSaveAsDefaults`, which opens the same popup as /config global: the same
  * save and the same confirmation. The instructions being edited are saved
  * first, so the defaults carry what is on screen.
@@ -99,6 +106,8 @@ export default function ConfigPopup({
   unloadRefreshKey,
   onSaveAsDefaults,
   saveAsDefaultsDisabled = false,
+  conversationId = null,
+  onPermissionsSettled,
 }) {
   const { t } = useTranslation();
   const { values, setField, saveFailed, isDraft } = settings;
@@ -340,6 +349,24 @@ export default function ConfigPopup({
           </Field>
         </div>
       </div>
+      {isDraft && isOpen && (
+        <div className="mt-6 border-t border-white/10 pt-5">
+          <DraftPermissionMode
+            value={settings.draftPermissionMode ?? null}
+            onChange={settings.setDraftPermissionMode}
+          />
+        </div>
+      )}
+      {conversationId !== null && !isDraft && isOpen && (
+        <div className="mt-6 border-t border-white/10 pt-5">
+          <ConversationPermissions
+            key={conversationId}
+            conversationId={conversationId}
+            onSettled={onPermissionsSettled}
+            onNavigate={close}
+          />
+        </div>
+      )}
       <SaveFailedNotice shown={saveFailed} />
       {onSaveAsDefaults && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
@@ -367,6 +394,8 @@ ConfigPopup.propTypes = {
     getValues: PropTypes.func.isRequired,
     saveFailed: PropTypes.bool,
     isDraft: PropTypes.bool,
+    draftPermissionMode: PropTypes.string,
+    setDraftPermissionMode: PropTypes.func,
   }).isRequired,
   model: PropTypes.object,
   models: PropTypes.array.isRequired,
@@ -376,4 +405,6 @@ ConfigPopup.propTypes = {
   unloadRefreshKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onSaveAsDefaults: PropTypes.func,
   saveAsDefaultsDisabled: PropTypes.bool,
+  conversationId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  onPermissionsSettled: PropTypes.func,
 };

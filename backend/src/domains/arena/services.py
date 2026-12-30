@@ -21,6 +21,7 @@ engine, so model swaps don't thrash the subprocess.
 """
 
 import contextlib
+import dataclasses
 import json
 import time
 from typing import AsyncGenerator, Dict, Any
@@ -45,8 +46,10 @@ from src.domains.arena.repository import ArenaRepository
 from src.domains.llms.conversation_defaults import read_conversation_defaults
 from src.domains.llms.repository import detect_supports_vision
 from src.domains.user_settings.repository import User_Settings_Repository
+from src.domains.permissions.repository import PermissionRepository
+from src.agents.permissions import kb_retrieval_refused, refused_tool_names
 from src.domains.arena.schemas import ArenaQueryPayload
-from src.domains.conversations.services import build_stream_error_event
+from src.domains.conversations.services import _no_kb_retrieval, build_stream_error_event
 from src.entities.Llm import Llm
 from src.core.exceptions import (
     EmbeddingModelMissingException,
@@ -158,6 +161,13 @@ class ArenaService:
         # the GLOBAL user setting directly (kept deliberately simple).
         settings_repo = User_Settings_Repository(self.db)
         web_search_enabled = await run_in_threadpool(settings_repo.get_web_search_enabled)
+        # #902: a panel cannot show an approval card, so Ask and the modes
+        # do not apply here; a global Refuse rule does: the refused tools are
+        # not offered (a refused web search turns the panel's search off).
+        global_rules = await run_in_threadpool(PermissionRepository(self.db).global_rules)
+        web_search_enabled = web_search_enabled and not refused_tool_names(
+            ("web_search",), global_rules
+        )
         # #609: effort, temperature and top_p a panel leaves out (None) follow
         # the model like a new conversation does: the values saved for it with
         # ``/config global``, else the Settings effort and the model's
@@ -173,11 +183,23 @@ class ArenaService:
             plan_turn,
             llm,
             question=payload.question,
-            retrieve=lambda: self._retrieve_kb_excerpts(llm, payload.question, strategy),
+            # A Refuse rule on the knowledge base also stops its systematic
+            # retrieval (#902).
+            retrieve=(
+                _no_kb_retrieval
+                if kb_retrieval_refused({}, global_rules)
+                else lambda: self._retrieve_kb_excerpts(llm, payload.question, strategy)
+            ),
             custom_prompt=payload.custom_prompt,
             web_search_enabled=web_search_enabled,
             effort_section=effort_plan.prompt_section,
         )
+        refused = refused_tool_names([getattr(t, "name", "") for t in plan.tools], global_rules)
+        if refused:
+            plan = dataclasses.replace(
+                plan, tools=[t for t in plan.tools if getattr(t, "name", None) not in refused]
+            )
+            logger.info(f"Arena tools refused by a permission rule: {sorted(refused)}")
 
         params = GenParams(
             temperature=resolved["temperature"].value

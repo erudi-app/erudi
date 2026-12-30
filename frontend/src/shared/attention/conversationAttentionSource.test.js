@@ -99,6 +99,14 @@ describe("the conversations as a source of answers", () => {
     expect(tracedFetchMock).not.toHaveBeenCalled();
   });
 
+  it("announces at once an answer paused on a permission card, queue or not, quoting nothing", () => {
+    const { answers } = setup();
+    store.endListener(ended({ outcome: "approval", content: "", queued: 2 }));
+    expect(answers).toEqual([
+      { key: "7", title: "Trip to Lyon", excerpt: null, outcome: "approval" },
+    ]);
+  });
+
   it("quotes nothing of a failed answer", () => {
     const { answers } = setup();
     store.endListener(ended({ outcome: "failed", content: "[ERROR_MESSAGE_SYSTEM] boom" }));

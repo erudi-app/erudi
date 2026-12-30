@@ -111,12 +111,14 @@ from src.domains.conversations.checkpoint_prunes import (
     request_checkpoint_prune_cancel,
 )
 from src.domains.conversations.endpoints import router as conversations_router
+from src.domains.conversations.approvals import close_interrupted_at_start
 from src.domains.conversations.ephemeral import purge_at_shutdown, sweep_at_start
 from src.domains.conversations.turns import interrupt_active_turns, stop_conversation_work
 from src.domains.hardware.endpoints import router as hardware_router
 from src.domains.knowledge_base.endpoints import router as knowledge_base_router
 from src.domains.startup.endpoints import router as startup_router
 from src.domains.user_settings.endpoints import router as user_settings_router
+from src.domains.permissions.endpoints import router as permissions_router
 from src.domains.diagnostics.endpoints import router as diagnostics_router
 from src.core.health import router as health_router
 
@@ -272,6 +274,7 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(health_router, prefix="/erudi")
     app.include_router(startup_router, prefix="/erudi")
     app.include_router(user_settings_router, prefix="/erudi")
+    app.include_router(permissions_router, prefix="/erudi")
     app.include_router(diagnostics_router, prefix="/erudi")
 
 
@@ -535,6 +538,14 @@ async def _start_services(app: FastAPI, _phase) -> None:
         await sweep_at_start(app.state.checkpointer)
     except Exception as exc:
         logger.error(f"Startup sweep of ephemeral conversations failed: {exc}", exc_info=exc)
+    # The approval cards that waited when Erudi was closed (#902) are closed
+    # as interrupted, from ``tool_approvals``, before the first request: the
+    # renderer's queue settle must find no paused step. Each conversation is
+    # its own try (``close_interrupted_at_start``); this guards the read.
+    try:
+        await close_interrupted_at_start(app.state.checkpointer)
+    except Exception as exc:
+        logger.error(f"Closing the approval cards left waiting failed: {exc}", exc_info=exc)
     config.LLM_Engine.start_cleanup_task()
     # The memory brake's idle samples (every engine binds one).
     config.LLM_Engine.start_pressure_task()
@@ -644,7 +655,9 @@ async def lifespan(app: FastAPI):
            / emit_engine_notice)
         7. Open the LangGraph checkpointer (app.state.checkpointer), then
            delete the ephemeral conversations a crash left over and the
-           threads whose conversation is gone (sweep_at_start)
+           threads whose conversation is gone (sweep_at_start), then close
+           the approval cards left waiting at the last quit
+           (close_interrupted_at_start)
         8. Start the cleanup background task (30s interval) and the memory
            pressure monitor (60s interval)
         9. Freeze the GC generations (``gc.freeze()``): boot objects are never

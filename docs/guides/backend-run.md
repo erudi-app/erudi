@@ -264,7 +264,9 @@ kills the process tree only when the backend has not exited
 than the backend's own outer bound (the stdin poll, `SHUTDOWN_HARD_LIMIT_SECONDS`, then
 `EXIT_GRACE_SECONDS`), so the kill only ever ends a backend that no longer runs its own
 shutdown. Every bounded wait of a clean shutdown fits inside the hard limit (the child stops,
-`src/core/child_stop.py`, included, and an allowance for the cluster's own stop). Both sides
+`src/core/child_stop.py`, and the deletion of a stopped child's log files, retried for at most
+`child_log_discard_seconds` while Windows still holds one, included, and an allowance for the
+cluster's own stop). Both sides
 are checked against one table, `backend/tests/fixtures/shutdown_budget.json`
 (`backend/tests/test_shutdown_budget.py`, `frontend/src/utils/backendShutdown.test.js`).
 At a quit the window is hidden at once, before the wait, and a second launch during it shows

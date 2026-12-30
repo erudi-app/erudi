@@ -503,3 +503,38 @@ describe("SettingsPage — privacy link", () => {
     expect(link.getAttribute("rel")).toBe("noreferrer");
   });
 });
+
+describe("SettingsPage — agent permissions", () => {
+  it("shows the permissions card, and opens scrolled to it from a conversation's link", async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      render(
+        <MemoryRouter
+          initialEntries={[{ pathname: "/erudi/settings", state: { focus: "permissions" } }]}
+        >
+          <SettingsPage />
+        </MemoryRouter>
+      );
+      const card = await screen.findByTestId("settings-permissions");
+      expect(card.textContent).toContain("Agent permissions");
+      expect(getMock).toHaveBeenCalledWith("/permissions/");
+      expect(scrollIntoView).toHaveBeenCalled();
+      expect(scrollIntoView.mock.contexts[0]).toBe(card);
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+
+  it("does not scroll when opened from anywhere else", async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      renderPage();
+      await screen.findByTestId("settings-permissions");
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+});

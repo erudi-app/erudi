@@ -27,7 +27,8 @@ const BODY_MAX_CHARS = 140;
 // Short enough for a Windows toast tag (64 characters) once prefixed.
 const SOURCE_PATTERN = /^[a-z][a-z-]{0,15}$/;
 const KEY_PATTERN = /^[A-Za-z0-9_-]{1,40}$/;
-const OUTCOMES = new Set(["answered", "failed"]);
+// "approval": an answer paused on a permission card, waiting for the user.
+const OUTCOMES = new Set(["answered", "failed", "approval"]);
 const MAX_UNSEEN = 1000;
 
 /** The OS identifier of a target's notification (toast tag, macOS identifier). */
@@ -243,8 +244,8 @@ export function createAttentionNotifier(deps) {
 
   return {
     /**
-     * An answer ended. `payload`: `{target, title, excerpt, outcome:
-     * "answered"|"failed", displayed}`, `displayed` true when the renderer
+     * An answer ended, or paused on a permission card. `payload`: `{target,
+     * title, excerpt, outcome: "answered"|"failed"|"approval", displayed}`, `displayed` true when the renderer
      * shows that answer's page in a visible, focused document. Returns what
      * happened ("quiet", "disabled", "unsupported", "invalid", "shown",
      * "summarized").
@@ -270,6 +271,24 @@ export function createAttentionNotifier(deps) {
       // Ended on the page shown in an unfocused window: never unseen, so
       // seen the moment the window comes back.
       const withdrawOnFocus = !unseen.has(id);
+      // A card waiting for the user is never summarized with answers: its
+      // own notification says what waits, and where.
+      if (payload.outcome === "approval") {
+        shown.get(id)?.notification.close();
+        shown.set(id, {
+          target,
+          withdrawOnFocus,
+          notification: show(
+            {
+              id: notificationIdFor(id),
+              title: oneLine(payload.title, TITLE_MAX_CHARS) || deps.appName,
+              body: t("attention.approvalWaiting"),
+            },
+            target
+          ),
+        });
+        return "shown";
+      }
       recent = recent.filter((entry) => at - entry.at < COALESCE_WINDOW_MS && entry.id !== id);
       recent.push({ id, at, outcome: payload.outcome, withdrawOnFocus });
 

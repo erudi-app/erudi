@@ -165,6 +165,24 @@ describe("createTurnAccumulator", () => {
     expect(view.engineFailure).toBe(null);
   });
 
+  it("a message refused while the conversation is busy says so, as an INFO", () => {
+    logMock.info.mockClear();
+    logMock.error.mockClear();
+    const a = acc();
+    a.apply({
+      t: "error",
+      text: `${ERROR_SENTINEL} The line the backend stored.`,
+      refused: "turn_in_progress",
+    });
+    const view = a.view();
+    expect(view.sawError).toBe(true);
+    expect(view.content).toBe(
+      `${ERROR_SENTINEL} The conversation is still busy; this message was not sent. Try again in a moment.`
+    );
+    expect(logMock.info).toHaveBeenCalled();
+    expect(logMock.error).not.toHaveBeenCalled();
+  });
+
   it("refusedTurnReuse (the 409 path) replaces the bubble with the refusal and erases the trace", () => {
     const a = acc();
     // A compaction is what an error turn's trace would keep (finalView below).
@@ -247,5 +265,58 @@ describe("createTurnAccumulator", () => {
     expect(final.sawError).toBe(true);
     expect(final.content).toBe(GENERIC_FAILURE);
     expect(final.trace).toBe(null);
+  });
+});
+
+describe("permission events", () => {
+  const request = {
+    t: "approval_request",
+    approval_id: "a1",
+    mode: "ask",
+    calls: [
+      { tool_call_id: "c1", tool: "web_search", tool_key: "web_search", args: { query: "q" } },
+    ],
+  };
+  const decided = {
+    t: "approval_decision",
+    approval_id: "a1",
+    decision: "allowed",
+    by: "user",
+    scope: "once",
+    reason: null,
+  };
+
+  it("keeps a request and the turn's end in the trace, painting at once", () => {
+    const a = acc();
+    a.apply({ t: "turn", user_message_id: 4, client_turn_id: "x" });
+    expect(a.apply(request)).toEqual({ flush: "now", immediate: false, done: false });
+    expect(a.apply({ t: "done", user_message_id: 4, assistant_message_id: 5 }).done).toBe(true);
+    const final = a.finalView();
+    expect(final.trace).toEqual([request]);
+    expect(final.assistantMessageId).toBe(5);
+    expect(final.firstEventSeen).toBe(true);
+  });
+
+  it("reads a resumed stream: its decision, then the turn as usual", () => {
+    const a = acc();
+    a.apply({ t: "turn", user_message_id: 4, client_turn_id: null, resumed: true });
+    expect(a.view().firstEventSeen).toBe(false);
+    a.apply(decided);
+    a.apply({ t: "tool_call", name: "web_search", args: { query: "q" }, permission: "auto" });
+    a.apply({ t: "answer", text: "Found it." });
+    a.apply({ t: "done", user_message_id: 4, assistant_message_id: 5 });
+    const final = a.finalView();
+    expect(final.userMessageId).toBe(4);
+    expect(final.content).toBe("Found it.");
+    expect(final.trace.map((e) => e.t)).toEqual(["approval_decision", "tool_call"]);
+    expect(final.trace[1].permission).toBe("auto");
+  });
+
+  it("keeps the permission events of a turn that failed after them", () => {
+    const a = acc();
+    a.apply(decided);
+    a.apply({ t: "thinking", text: "hm" });
+    a.apply({ t: "error", text: `${ERROR_SENTINEL} boom` });
+    expect(a.finalView().trace).toEqual([decided]);
   });
 });

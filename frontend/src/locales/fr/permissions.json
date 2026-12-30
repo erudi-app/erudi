@@ -1,0 +1,108 @@
+{
+  "modes": {
+    "ask": {
+      "label": "Demander",
+      "description": "Les règles ci-dessous s'appliquent ; ce qui est réglé sur « Demander » attend votre accord."
+    },
+    "auto": {
+      "label": "Auto",
+      "description": "Ce qui est réglé sur « Demander » s'exécute sans vous demander seulement quand Erudi a mesuré que l'action ne touche que des fichiers créés par l'agent dans cette conversation ou que vous avez nommés ; sinon, Erudi vous demande. Aucun outil de cette version n'indique les fichiers qu'il touche : Auto demande donc partout où Demander demande."
+    },
+    "never_ask": {
+      "label": "Ne jamais demander",
+      "description": "Toutes les actions s'exécutent sans vous demander, suppressions comprises. Les refus que vous avez réglés restent appliqués."
+    }
+  },
+  "decisions": {
+    "allow": "Autoriser",
+    "ask": "Demander",
+    "refuse": "Refuser"
+  },
+  "groups": {
+    "files": "Fichiers (shell)",
+    "search": "Recherche et mémoire",
+    "memory": "Mémoire",
+    "mcp": "MCP",
+    "other": "Autres outils"
+  },
+  "tools": {
+    "web_search": {
+      "label": "Recherche web",
+      "hint": "chercher sur internet"
+    },
+    "knowledge_base": {
+      "label": "Base de connaissances",
+      "hint": "chercher dans les documents d'un assistant"
+    },
+    "calculator": {
+      "label": "Calculatrice",
+      "hint": "faire un calcul"
+    }
+  },
+  "explain": {
+    "web_search": "Recherche « {{query}} » sur le web : la requête quitte cet ordinateur.",
+    "knowledge_base": "Cherche « {{query}} » dans les documents de l'assistant.",
+    "calculator": "Calcule {{expression}}.",
+    "generic": "Utilise l'outil « {{tool}} » avec les arguments ci-dessus."
+  },
+  "card": {
+    "titleTool": "Autoriser cet outil ?",
+    "titleCommand": "Autoriser cette commande ?",
+    "refuseWithReason": "Refuser et dire pourquoi…",
+    "reasonLabel": "Pourquoi vous refusez",
+    "reasonPlaceholder": "Le modèle lit votre raison.",
+    "sendReason": "Refuser avec cette raison",
+    "refuse": "Refuser",
+    "allowAlways": "Toujours autoriser",
+    "allowConversation": "Dans cette conversation",
+    "allowOnce": "Autoriser une fois",
+    "failed": "Votre réponse n'a pas pu être envoyée. Réessayez."
+  },
+  "line": {
+    "allowedByYou": "Autorisée par vous",
+    "allowedConversation": "Autorisée pour cette conversation",
+    "allowedAlways": "Toujours autorisée",
+    "refusedByYou": "Refusée par vous",
+    "reason": "Votre raison : « {{reason}} »",
+    "refusedStop": "Refusée : vous avez arrêté la réponse",
+    "refusedModelChange": "Refusée : le modèle a changé",
+    "refusedModeChange": "Refusée : le mode d'autorisation a changé",
+    "refusedCompaction": "Refusée : la conversation a été compactée",
+    "refusedNewMessage": "Refusée : un nouveau message a été envoyé",
+    "interrupted": "Demande interrompue",
+    "interruptedHint": "Erudi a été fermé pendant qu'il attendait votre réponse.",
+    "show": "Afficher l'appel",
+    "hide": "Masquer l'appel"
+  },
+  "notes": {
+    "never_ask": "Exécutée sans demander (mode Ne jamais demander)",
+    "auto": "Exécutée sans demander (mode Auto)",
+    "refused_by_rule": "Refusée par une règle"
+  },
+  "settings": {
+    "title": "Autorisations de l'agent",
+    "description": "Ce que l'agent peut faire sans vous demander, pour tous ses outils. Une conversation peut changer ces règles pour elle-même, dans ses réglages.",
+    "modeLabel": "Mode d'autorisation",
+    "rulesLabel": "Règles par outil",
+    "loadFailed": "Les autorisations n'ont pas pu être lues.",
+    "saveFailed": "Le changement n'a pas pu être enregistré."
+  },
+  "conversation": {
+    "title": "Autorisations",
+    "help": "Le mode d'autorisation de cette conversation et les règles posées pour elle seule. Elles l'emportent sur les règles des Paramètres.",
+    "modeLabel": "Mode",
+    "rulesTitle": "Règles posées dans cette conversation",
+    "noRules": "Aucune règle propre à cette conversation.",
+    "remove": "Retirer",
+    "removeLabel": "Retirer la règle de {{tool}}",
+    "allRules": "Toutes les règles dans les Paramètres",
+    "loadFailed": "Les autorisations de cette conversation n'ont pas pu être lues.",
+    "saveFailed": "Le changement n'a pas pu être enregistré."
+  },
+  "window": {
+    "title": "Autorisations de cette conversation"
+  },
+  "export": {
+    "requested": "Autorisation demandée : {{call}}"
+  }
+}

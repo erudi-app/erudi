@@ -248,6 +248,48 @@ class TestLifecycle:
         assert ("kill",) not in calls
         llama_embedder.terminate(None)  # no-op
 
+    def test_start_and_stop_go_through_the_child_tree_helpers(
+        self, monkeypatch, install_root, tmp_path, caplog
+    ):
+        """On Windows the child's stop must reach every process it started
+        before its log is deleted (#910): `child_stop` owns both ends."""
+        _put_server(install_root, "cpu")
+        gguf = _put_gguf(install_root)
+        started, stopped = [], []
+
+        def start(argv, **kwargs):
+            proc = FakePopen(argv, **kwargs)
+            started.append(proc)
+            return proc
+
+        monkeypatch.setattr(llama_embedder, "start_child", start)
+        monkeypatch.setattr(
+            llama_embedder,
+            "stop_child_tree",
+            lambda proc: stopped.append(proc) or llama_embedder.CHILD_KILLED,
+        )
+
+        proc = llama_embedder.spawn(
+            port=27400, api_key="k", model_path=gguf, log_path=str(tmp_path / "e.log")
+        )
+        with caplog.at_level(logging.INFO):
+            llama_embedder.terminate(proc)
+
+        assert started == [proc] and stopped == [proc]
+
+        # A tree that outlived the stop is degraded too.
+        caplog.clear()
+        monkeypatch.setattr(
+            llama_embedder, "stop_child_tree", lambda proc: llama_embedder.CHILD_TREE_KILLED
+        )
+        with caplog.at_level(logging.INFO):
+            llama_embedder.terminate(proc)
+        assert [r.levelname for r in caplog.records if "terminated" in r.getMessage()] == [
+            "WARNING"
+        ]
+        # A child that had to be killed is a degraded stop, said at WARNING.
+        assert any(r.levelname == "WARNING" and "killed" in r.getMessage() for r in caplog.records)
+
 
 # ====================== Platform dispatch ======================
 

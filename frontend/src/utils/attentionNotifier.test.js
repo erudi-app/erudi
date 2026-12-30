@@ -213,6 +213,27 @@ describe("what a notification says", () => {
     expect(title.endsWith("…")).toBe(true);
   });
 
+  it("says Erudi waits for the user's approval, never in a summary", () => {
+    const { notifier, instances, live } = setup({ language: "fr" });
+    notifier.answerEnded(ended("1"));
+    notifier.answerEnded(ended("2"));
+    expect(notifier.answerEnded(ended("3", { outcome: "approval", excerpt: null }))).toBe("shown");
+    expect(instances.at(-1).options).toMatchObject({
+      id: notificationIdFor("conversation:3"),
+      title: "Conversation 3",
+      body: "Erudi attend votre accord",
+    });
+    expect(live()).toHaveLength(3);
+  });
+
+  it("stays quiet for a card on the conversation displayed in the focused window", () => {
+    const { notifier, instances } = setup();
+    expect(notifier.answerEnded(ended("7", { outcome: "approval", displayed: true }))).toBe(
+      "quiet"
+    );
+    expect(instances).toHaveLength(0);
+  });
+
   it("writes in the interface language", () => {
     const { notifier, instances } = setup({ language: "fr" });
     notifier.answerEnded(ended("7", { outcome: "failed" }));

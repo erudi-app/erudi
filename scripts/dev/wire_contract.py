@@ -295,6 +295,7 @@ def _llama_chat_spawns(work: Path, norm: _Normalizer) -> Dict[str, Any]:
 
 def _llama_embedding_spawn(work: Path, norm: _Normalizer) -> Dict[str, Any]:
     from src.ingestion import llama_embedder
+    from src.launcher import windows_job
 
     program = work / "llama-server-embedding"
     model = work / "e5.gguf"
@@ -305,6 +306,8 @@ def _llama_embedding_spawn(work: Path, norm: _Normalizer) -> Dict[str, Any]:
         _spawn_environment() as parent,
         mock.patch.object(llama_embedder, "_find_llama_server", return_value=program),
         mock.patch.object(llama_embedder.subprocess, "Popen", _recorder_factory(calls)),
+        # The recorder starts no process: on Windows its pid goes in no job.
+        mock.patch.object(windows_job, "contain_suspended_child", return_value=None),
     ):
         llama_embedder.spawn(port=PORT, api_key=API_KEY, model_path=model, log_path=None)
     call = calls[0]

@@ -1,0 +1,108 @@
+{
+  "modes": {
+    "ask": {
+      "label": "Preguntar",
+      "description": "Se aplican las reglas de abajo; lo que está en «Preguntar» espera tu aprobación."
+    },
+    "auto": {
+      "label": "Auto",
+      "description": "Lo que está en «Preguntar» se ejecuta sin preguntarte solo cuando Erudi ha medido que la acción solo toca archivos que el agente creó en esta conversación o que tú nombraste; si no, Erudi te pregunta. Ninguna herramienta de esta versión indica los archivos que toca, así que Auto pregunta donde Preguntar pregunta."
+    },
+    "never_ask": {
+      "label": "No preguntar nunca",
+      "description": "Todas las acciones se ejecutan sin preguntarte, incluidas las eliminaciones. Los rechazos que configuraste se siguen aplicando."
+    }
+  },
+  "decisions": {
+    "allow": "Permitir",
+    "ask": "Preguntar",
+    "refuse": "Rechazar"
+  },
+  "groups": {
+    "files": "Archivos (shell)",
+    "search": "Búsqueda y memoria",
+    "memory": "Memoria",
+    "mcp": "MCP",
+    "other": "Otras herramientas"
+  },
+  "tools": {
+    "web_search": {
+      "label": "Búsqueda web",
+      "hint": "buscar en internet"
+    },
+    "knowledge_base": {
+      "label": "Base de conocimiento",
+      "hint": "buscar en los documentos de un asistente"
+    },
+    "calculator": {
+      "label": "Calculadora",
+      "hint": "hacer un cálculo"
+    }
+  },
+  "explain": {
+    "web_search": "Busca «{{query}}» en la web: la consulta sale de este ordenador.",
+    "knowledge_base": "Busca «{{query}}» en los documentos del asistente.",
+    "calculator": "Calcula {{expression}}.",
+    "generic": "Usa la herramienta «{{tool}}» con los argumentos de arriba."
+  },
+  "card": {
+    "titleTool": "¿Permitir esta herramienta?",
+    "titleCommand": "¿Permitir este comando?",
+    "refuseWithReason": "Rechazar y decir por qué…",
+    "reasonLabel": "Por qué rechazas",
+    "reasonPlaceholder": "El modelo lee tu motivo.",
+    "sendReason": "Rechazar con este motivo",
+    "refuse": "Rechazar",
+    "allowAlways": "Permitir siempre",
+    "allowConversation": "En esta conversación",
+    "allowOnce": "Permitir una vez",
+    "failed": "No se pudo enviar tu respuesta. Inténtalo de nuevo."
+  },
+  "line": {
+    "allowedByYou": "Permitida por ti",
+    "allowedConversation": "Permitida para esta conversación",
+    "allowedAlways": "Permitida siempre",
+    "refusedByYou": "Rechazada por ti",
+    "reason": "Tu motivo: «{{reason}}»",
+    "refusedStop": "Rechazada: detuviste la respuesta",
+    "refusedModelChange": "Rechazada: el modelo cambió",
+    "refusedModeChange": "Rechazada: el modo de permisos cambió",
+    "refusedCompaction": "Rechazada: la conversación se compactó",
+    "refusedNewMessage": "Rechazada: se envió un mensaje nuevo",
+    "interrupted": "Solicitud interrumpida",
+    "interruptedHint": "Erudi se cerró mientras esperaba tu respuesta.",
+    "show": "Mostrar la llamada",
+    "hide": "Ocultar la llamada"
+  },
+  "notes": {
+    "never_ask": "Ejecutada sin preguntar (modo No preguntar nunca)",
+    "auto": "Ejecutada sin preguntar (modo Auto)",
+    "refused_by_rule": "Rechazada por una regla"
+  },
+  "settings": {
+    "title": "Permisos del agente",
+    "description": "Lo que el agente puede hacer sin preguntarte, para todas sus herramientas. Una conversación puede cambiar estas reglas para sí misma, en su configuración.",
+    "modeLabel": "Modo de permisos",
+    "rulesLabel": "Reglas por herramienta",
+    "loadFailed": "No se pudieron leer los permisos.",
+    "saveFailed": "No se pudo guardar el cambio."
+  },
+  "conversation": {
+    "title": "Permisos",
+    "help": "El modo de permisos de esta conversación y las reglas fijadas solo para ella. Prevalecen sobre las reglas de la Configuración.",
+    "modeLabel": "Modo",
+    "rulesTitle": "Reglas fijadas en esta conversación",
+    "noRules": "Ninguna regla propia de esta conversación.",
+    "remove": "Quitar",
+    "removeLabel": "Quitar la regla de {{tool}}",
+    "allRules": "Todas las reglas en la Configuración",
+    "loadFailed": "No se pudieron leer los permisos de esta conversación.",
+    "saveFailed": "No se pudo guardar el cambio."
+  },
+  "window": {
+    "title": "Permisos de esta conversación"
+  },
+  "export": {
+    "requested": "Permiso solicitado: {{call}}"
+  }
+}

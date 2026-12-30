@@ -18,6 +18,8 @@ import useStopOnEscape from "../shared/turns/useStopOnEscape";
 import { composerContentOf, queueRestore } from "../shared/composerDrafts";
 import {
   acknowledgeSettled,
+  answerApproval,
+  approvalReadMark,
   cancelQueuedRewrite,
   clearEditNotice,
   clearEngineFailure,
@@ -35,8 +37,10 @@ import {
   returnQueued,
   returnQueuedItem,
   send as sendTurn,
+  setPendingApproval,
   setViewing,
   stop as stopTurn,
+  stopApproval,
   subscribe as subscribeTurns,
   takeBackLast as takeBackLastTurn,
 } from "../shared/turns/turnStore";
@@ -67,11 +71,13 @@ import {
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
 import TraceStrip from "../components/TraceStrip";
+import PermissionEvents from "../components/permissions/PermissionEvents";
 import CompactionMarker from "../components/CompactionMarker";
 import ErrorDetails from "../components/ErrorDetails";
 import { API_BASE_URL } from "../config/api.js";
 import apiClient, { tracedFetch } from "../services/api/client";
 import { createLogger } from "../utils/logger";
+import { useConversationList } from "../shared/conversationList";
 import { HOME_PATH } from "../utils/routes";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { COMMAND_SCOPES, commandsFor } from "../utils/slashCommands";
@@ -107,9 +113,12 @@ import {
   automaticCompactions,
   curatedErrorOf,
   errorDetailOf,
+  hasApprovalDecision,
   hasStripEvents,
   manualCompactions,
+  permissionItemsOf,
 } from "../utils/traceEvents";
+import { isWaitingForApproval, withoutApprovalMarker } from "../utils/permissions";
 import {
   anotherMessageFollows,
   keptFromSeparator,
@@ -338,9 +347,43 @@ const claimSettledAssistantRow = (rows, used, settled, userRow) => {
   return null;
 };
 
+// A card's answer continues the answer that paused on the card (the same
+// row): a refetch covers it once that row holds the card's decision.
+const resumeCoveredBy = (rows, resume) =>
+  rows.some(
+    (row) =>
+      row.id === resume.assistantMessageId && hasApprovalDecision(row.trace, resume.approvalId)
+  );
+
+// The bubble of a card's answer, in place of the paused row: that row's trace
+// up to the card, then what the answer streamed.
+const resumedBubble = (turn, streaming) => ({
+  id: `turn-${turn.turnId}-assistant`,
+  sender: "llm",
+  content: turn.assistant.content,
+  trace: [...turn.resume.priorTrace, ...(turn.assistant.trace ?? [])],
+  streaming,
+  reloading: streaming ? turn.assistant.reloading : undefined,
+  compacting: streaming ? turn.assistant.compacting : undefined,
+  local: true,
+});
+
+// The paused row a card's answer stands in for, hidden while the store shows
+// it (live, or settled and not covered by a refetch yet), or null.
+const resumedRowIdOf = (snapshot, rows) => {
+  if (snapshot.live?.resume) {
+    return snapshot.live.resume.assistantMessageId;
+  }
+  const resume = snapshot.settled?.resume;
+  return resume && !resumeCoveredBy(rows, resume) ? resume.assistantMessageId : null;
+};
+
 // Whether a refetch covers the settled turn (what releases it): its user row
 // first, then its assistant row by the rule above.
 const settledCoveredBy = (rows, settled) => {
+  if (settled.resume) {
+    return resumeCoveredBy(rows, settled.resume);
+  }
   const used = new Set();
   const userRow = claimCoveringRow(
     rows,
@@ -398,7 +441,11 @@ const turnTail = (snapshot, fetched) => {
     }
   };
   const { settled, live, queue, retracting } = snapshot;
-  if (settled) {
+  if (settled?.resume) {
+    if (!resumeCoveredBy(fetched, settled.resume) && !settledAssistantEmpty(settled)) {
+      tail.push(resumedBubble(settled, false));
+    }
+  } else if (settled) {
     const userRow = claimCoveringRow(
       fetched,
       used,
@@ -423,7 +470,9 @@ const turnTail = (snapshot, fetched) => {
       });
     }
   }
-  if (live) {
+  if (live?.resume) {
+    tail.push(resumedBubble(live, true));
+  } else if (live) {
     if (
       !claimCoveringRow(
         fetched,
@@ -480,6 +529,17 @@ const withoutReplacedRows = (rows, hidden) =>
       )
     : rows;
 
+// The paused row a card's answer stands in for leaves the thread meanwhile.
+const withoutResumedRow = (rows, rowId) =>
+  rowId === null || rowId === undefined ? rows : rows.filter((row) => row.id !== rowId);
+
+// An answer with nothing to show but its permission events: paused on a card
+// with no notice before its stored line (never shown), or settled before a
+// refetch with no text.
+const answerIsOnlyPermissions = (msg) =>
+  (isWaitingForApproval(msg.content) && !withoutApprovalMarker(msg.content).trim()) ||
+  (!msg.content && !msg.streaming && permissionItemsOf(msg.trace).length > 0);
+
 export default function ConversationPage() {
   const { t } = useTranslation();
   const { id } = useParams();
@@ -491,6 +551,10 @@ export default function ConversationPage() {
   // rows only; the snapshot's tail is appended at render.
   const turnSnapshot = useConversationTurn(id);
   const liveHere = turnSnapshot.live !== null;
+  // The answer paused on a permission card: nothing is sent until the user
+  // answers it (the composer stays editable, Stop refuses the card).
+  const approvalWaiting = turnSnapshot.pendingApproval !== null;
+  const sendBlockedByApproval = t("chat:composer.sendBlockedByApproval");
   // Whether ANY turn holds the engine (this conversation, another one, the
   // Arena): what gates "Free the graphics card" and pauses the contention poll.
   const engineBusy = useSyncExternalStore(subscribeEngineSlot, isEngineBusy);
@@ -844,9 +908,27 @@ export default function ConversationPage() {
   // the sequence guard would drop the older read's rows.
   const readsInFlightRef = useRef(0);
 
+  // The card this conversation waits on, as the backend has it now
+  // (`pending_approval`): read after a gesture that may have refused it (a
+  // model switch, a permission mode change, a compaction) or when the history
+  // list says one waits that this window does not hold.
+  const readPendingApproval = useCallback(async (conversationId) => {
+    const since = approvalReadMark();
+    try {
+      const conversation = await apiClient.get(`/conversations/${conversationId}`);
+      setPendingApproval(conversationId, conversation?.pending_approval ?? null, { since });
+    } catch {
+      // The API client recorded the failure; the card stays as it was.
+    }
+  }, []);
+
   const fetchMessages = useCallback(async () => {
     const seq = ++readSeqRef.current;
     readsInFlightRef.current += 1;
+    // A card held here may have gone since (a compaction, another window).
+    if (getSnapshot(id).pendingApproval) {
+      readPendingApproval(id);
+    }
     try {
       // The conversation list is the sidebar's: it reads it again itself
       // when a turn ends (Sidebar.jsx).
@@ -879,7 +961,19 @@ export default function ConversationPage() {
     } finally {
       readsInFlightRef.current -= 1;
     }
-  }, [id, sessionImageRows]);
+  }, [id, sessionImageRows, readPendingApproval]);
+
+  // The history list (the sidebar's) says a card waits here that this window
+  // does not hold: read it.
+  const { items: listedConversations } = useConversationList();
+  useEffect(() => {
+    const listed = listedConversations.find(
+      (conversation) => String(conversation.id) === String(id)
+    );
+    if (listed?.approval_pending === true && !getSnapshot(id).pendingApproval) {
+      readPendingApproval(id);
+    }
+  }, [id, listedConversations, readPendingApproval]);
 
   // The page's part of a turn: register the settings flush — a turn dispatched
   // for this conversation awaits it, so a change still within its save delay
@@ -1033,6 +1127,7 @@ export default function ConversationPage() {
 
     const loadConversationData = async () => {
       const seq = ++readSeqRef.current;
+      const approvalsSince = approvalReadMark();
       try {
         // A row older than a save or a /model made while it loads is dropped,
         // and so is a row of a conversation the page has left.
@@ -1088,6 +1183,9 @@ export default function ConversationPage() {
         const conversation = await convDetailRes.json();
         if (cancelled) return;
         adopt(conversation, stamp);
+        // The card the conversation waits on, if any: kept across a reload
+        // or a closed window.
+        setPendingApproval(id, conversation.pending_approval ?? null, { since: approvalsSince });
         if (conversation.ephemeral) markEphemeral(id);
         setEphemeral(Boolean(conversation.ephemeral));
         setLoadFailed(false);
@@ -1222,7 +1320,10 @@ export default function ConversationPage() {
   // and the stream keeps growing it).
   const displayedMessages = useMemo(
     () => [
-      ...withoutReplacedRows(messages, turnSnapshot.hidden),
+      ...withoutResumedRow(
+        withoutReplacedRows(messages, turnSnapshot.hidden),
+        resumedRowIdOf(turnSnapshot, messages)
+      ),
       ...turnTail(turnSnapshot, messages),
     ],
     [messages, turnSnapshot]
@@ -1408,7 +1509,36 @@ export default function ConversationPage() {
 
   // The header's picker and the Model popup pick through the same path: the
   // model's saved or recommended values come with it.
-  const pickModel = (model) => changeModel(model.id);
+  // A card waiting here is refused by the backend when the model changes: the
+  // conversation is read again once the switch is saved.
+  const pickModel = async (model) => {
+    const conversationId = id;
+    const hadCard = Boolean(turnSnapshot.pendingApproval);
+    const switched = await changeModel(model.id);
+    if (hadCard && switched) {
+      await readPendingApproval(conversationId);
+      if (idRef.current === conversationId) fetchMessages();
+    }
+    return switched;
+  };
+
+  // A permission mode change refused the card waiting here: read the
+  // conversation again (its answer then holds the refusal).
+  const permissionsSettled = () => {
+    const conversationId = id;
+    readPendingApproval(conversationId).then(() => {
+      if (idRef.current === conversationId) fetchMessages();
+    });
+  };
+
+  // The card's four answers: a turn of the conversation (the store's), which
+  // continues the paused answer whose trace holds the card.
+  const decideApproval = (msg, approvalId, answer, reason) => {
+    if (!answerApproval(id, { approvalId, answer, reason, priorTrace: msg.trace ?? [] })) {
+      // Not the card waiting (answered elsewhere meanwhile): read it again.
+      fetchMessages();
+    }
+  };
 
   // A command from the composer, its "+" menu or the header's settings icon
   // (/config). /context draws its panel and /export exports the conversation;
@@ -1549,7 +1679,7 @@ export default function ConversationPage() {
 
   const regenerateAnswer = (sourceRowId) => {
     const row = messages.find((m) => m.id === sourceRowId);
-    if (!row || !rewritesOpen) {
+    if (!row || !rewritesOpen || approvalWaiting) {
       return;
     }
     confirmIfFollowed(row.id, () => {
@@ -1569,6 +1699,7 @@ export default function ConversationPage() {
   // "Edit this message": its record (the words as typed, its images read
   // again from their files, its documents) prefills the inline composer.
   const openEditor = async (row) => {
+    if (approvalWaiting) return;
     const conversationId = id;
     const initial = await readMessageRecord(row);
     if (idRef.current !== conversationId) return;
@@ -1644,11 +1775,17 @@ export default function ConversationPage() {
   // composer, in order, above what is typed; nothing is sent by itself. The
   // backend says which come back: one that slipped into the answer stays in
   // the conversation (the store's `returnQueued`).
+  // While a card waits, Stop refuses it (the backend saves the answer as
+  // interrupted).
   const handleStop = () => {
     returnQueued(id);
+    if (!liveHere && approvalWaiting) {
+      stopApproval(id);
+      return;
+    }
     stopTurn(id);
   };
-  useStopOnEscape(liveHere || Boolean(pendingRewrite), handleStop);
+  useStopOnEscape(liveHere || Boolean(pendingRewrite) || approvalWaiting, handleStop);
 
   // Take back my message (1.4.0): the live turn is aborted and its exchange
   // removed, and the composer gets the message back with its images and
@@ -1873,12 +2010,19 @@ export default function ConversationPage() {
               const interrupted =
                 isUser || isError ? null : splitInterruptedAnswer(msg.content, msg.trace);
               const isInterrupted = !!interrupted?.interrupted;
+              // An answer paused on a permission card shows the card alone.
+              const onlyPermissions = !isUser && answerIsOnlyPermissions(msg);
               const content = isUser
                 ? msg.content
-                : withCuratedTurn(
-                    withNotices(isInterrupted ? interrupted.content : msg.content, msg.trace),
-                    msg.trace
-                  );
+                : onlyPermissions
+                  ? ""
+                  : withCuratedTurn(
+                      withNotices(
+                        isInterrupted ? interrupted.content : withoutApprovalMarker(msg.content),
+                        msg.trace
+                      ),
+                      msg.trace
+                    );
               const displayText = getDisplayContent(content, failureHeadline);
               const userNotices = isUser ? answerNoticesOf(msg.trace) : [];
               const waitsToRewrite = pendingRewriteRowId !== null && msg.id === pendingRewriteRowId;
@@ -1916,6 +2060,20 @@ export default function ConversationPage() {
                 >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
                   {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
+                  {/* Permission requests and the calls that ran without one,
+                      in the answer at their place in its trace. */}
+                  {!isUser && (
+                    <PermissionEvents
+                      trace={msg.trace}
+                      pendingApprovalId={turnSnapshot.pendingApproval?.approval_id ?? null}
+                      decidingApprovalId={turnSnapshot.deciding}
+                      streaming={Boolean(msg.streaming)}
+                      failed={turnSnapshot.approvalFailed}
+                      onDecide={(approvalId, answer, reason) =>
+                        decideApproval(msg, approvalId, answer, reason)
+                      }
+                    />
+                  )}
                   {/* Edit this message: the inline composer takes the place
                       of the message's images, documents and bubble. */}
                   {isEditing && (
@@ -1923,7 +2081,7 @@ export default function ConversationPage() {
                       initial={editing.initial}
                       onSend={submitEdit}
                       onCancel={closeEditor}
-                      sendDisabled={!offersEdit}
+                      sendDisabled={!offersEdit || approvalWaiting}
                     />
                   )}
                   {/* Attached images: their OWN glass panel (chat-header
@@ -1970,6 +2128,7 @@ export default function ConversationPage() {
                       no bubble: the label below takes its place. */}
                   {!isEditing &&
                     !(isInterrupted && !displayText) &&
+                    !onlyPermissions &&
                     ((!hasImages && !hasAttachments) ||
                       displayText ||
                       msg.imageRefusals?.length > 0 ||
@@ -2160,13 +2319,17 @@ export default function ConversationPage() {
                         fill={starredIds[msg.id] ? "currentColor" : "none"}
                       />
                     </button>
+                    {/* Edit and Regenerate wait while a permission card
+                        waits for the user's answer: shown, disabled, and
+                        saying why. */}
                     {offersEdit && (
                       <button
                         type="button"
                         data-testid="message-edit"
                         onClick={() => openEditor(msg)}
-                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
-                        title={t("chat:message.edit")}
+                        disabled={approvalWaiting}
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded disabled:opacity-40 disabled:hover:text-gray-400"
+                        title={approvalWaiting ? sendBlockedByApproval : t("chat:message.edit")}
                         aria-label={t("chat:message.edit")}
                       >
                         <Pencil size={16} />
@@ -2177,8 +2340,11 @@ export default function ConversationPage() {
                         type="button"
                         data-testid="message-regenerate"
                         onClick={() => regenerateAnswer(regenerateFrom)}
-                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded"
-                        title={t("chat:message.regenerate")}
+                        disabled={approvalWaiting}
+                        className="text-gray-400 hover:text-white focus-visible:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 rounded disabled:opacity-40 disabled:hover:text-gray-400"
+                        title={
+                          approvalWaiting ? sendBlockedByApproval : t("chat:message.regenerate")
+                        }
                         aria-label={t("chat:message.regenerate")}
                       >
                         <RotateCcw size={16} />
@@ -2310,7 +2476,8 @@ export default function ConversationPage() {
               onSend={sendMessage}
               onStop={handleStop}
               onRecallQueued={recallLastQueued}
-              answering={liveHere}
+              answering={liveHere || approvalWaiting}
+              sendBlockedReason={approvalWaiting && !liveHere ? sendBlockedByApproval : null}
               // Locked until the conversation's values are loaded: a turn
               // carries its instructions and sampling. Locked while /compact
               // runs too, its commands with it. NEVER locked by an answer
@@ -2357,6 +2524,8 @@ export default function ConversationPage() {
         // when the GPU contention notice unloaded it (cardsFreed).
         unloadRefreshKey={`${turnsEnded}:${liveHere}:${llmId}:${cardsFreed}`}
         onCompact={compactConversation}
+        conversationId={id}
+        onPermissionsSettled={permissionsSettled}
       />
 
       {/* An edit or a regenerate above another message of the user: what

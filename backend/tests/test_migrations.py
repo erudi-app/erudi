@@ -915,6 +915,92 @@ def test_system_notifications_land_on_for_a_populated_database_and_go_back_down(
 
 
 @pytest.mark.integration
+def test_tool_permissions_land_on_a_populated_database_and_go_back_down(fresh_cluster):
+    # #902: an install updated from a version without permissions asks
+    # nothing new: the global mode is ``ask`` and no rule is stored (every
+    # tool keeps its default, Allow today); an existing conversation follows
+    # the global mode (NULL); the rules and approvals tables follow their
+    # conversation.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "d8b3f5a7c2e4")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO user_settings (web_search_enabled) VALUES (false)"))
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, 'org/old', 'qwen', true, false, "
+                    "'general', false)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (llm_id, name, web_search_enabled) "
+                    "SELECT id, 'Old chat', false FROM llms WHERE link='org/old'"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            assert conn.execute(text("SELECT permission_mode FROM user_settings")).scalar() == "ask"
+            assert conn.execute(text("SELECT permission_mode FROM conversations")).scalar() is None
+            assert conn.execute(text("SELECT count(*) FROM permission_rules")).scalar() == 0
+            assert conn.execute(text("SELECT count(*) FROM tool_approvals")).scalar() == 0
+            conversation = conn.execute(text("SELECT id FROM conversations")).scalar()
+            conn.execute(
+                text(
+                    "INSERT INTO permission_rules (conversation_id, tool_key, decision) "
+                    "VALUES (NULL, 'calculator', 'ask'), (:c, 'calculator', 'allow')"
+                ),
+                {"c": conversation},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO tool_approvals (id, approval_id, conversation_id, message_id, "
+                    "tool_call_id, tool_name, tool_key, status) VALUES "
+                    "('r1', 'a1', :c, 'm1', 't1', 'calculator', 'calculator', 'pending')"
+                ),
+                {"c": conversation},
+            )
+        # One global rule per key.
+        with pytest.raises(Exception):
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "INSERT INTO permission_rules (conversation_id, tool_key, decision) "
+                        "VALUES (NULL, 'calculator', 'refuse')"
+                    )
+                )
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM conversations"))
+            assert conn.execute(text("SELECT count(*) FROM tool_approvals")).scalar() == 0
+            assert conn.execute(text("SELECT count(*) FROM permission_rules")).scalar() == 1
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "d8b3f5a7c2e4")
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("user_settings")}
+            tables = set(inspect(conn).get_table_names())
+    finally:
+        engine.dispose()
+    assert "permission_mode" not in columns
+    assert not {"permission_rules", "tool_approvals"} & tables
+
+
+@pytest.mark.integration
 def test_backup_database_writes_a_dump(fresh_cluster):
     # pg_dump (custom format) of the LIVE cluster produces a non-empty snapshot.
     engine = create_engine(fresh_cluster.sqlalchemy_url)

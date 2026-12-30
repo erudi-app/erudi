@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from "react";
 import apiClient from "../services/api/client";
 import { rememberConversationTitles } from "./conversationTitles";
+import { approvalReadMark, syncApprovalsFromList } from "./turns/turnStore";
 
 const EMPTY = Object.freeze({ items: Object.freeze([]), loaded: false });
 
@@ -40,6 +41,7 @@ function commit(items) {
 export async function refreshConversations() {
   const read = ++readsStarted;
   const changesAtStart = changes;
+  const approvalsSince = approvalReadMark();
   const rows = await apiClient.get("/conversations/");
   if (read < newestShown || !Array.isArray(rows)) return;
   if (changes !== changesAtStart) {
@@ -48,6 +50,9 @@ export async function refreshConversations() {
   }
   newestShown = read;
   commit([...rows].sort(byActivity));
+  // Which conversations wait for an approval: a card the backend no longer
+  // holds goes.
+  syncApprovalsFromList(rows, { since: approvalsSince });
 }
 
 /** A conversation was renamed (its PATCH succeeded): its row shows the new name. */

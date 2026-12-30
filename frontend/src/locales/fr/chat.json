@@ -12,7 +12,8 @@
       "answering": "Réponse en cours",
       "ready": "Réponse prête",
       "failed": "La réponse a échoué",
-      "waiting": "En attente"
+      "waiting": "En attente",
+      "approval": "Attend votre accord"
     },
     "recents": "Récents"
   },
@@ -83,6 +84,9 @@
     },
     "context": {
       "description": "Voir quelle part du contexte du modèle cette conversation occupe"
+    },
+    "permissions": {
+      "description": "Régler les autorisations de cette conversation"
     },
     "needsConversation": "{{command}} fonctionne une fois la conversation créée : envoyez un premier message.",
     "pickModelFirst": "Cette conversation n'a pas de modèle : choisissez-en d'abord un.",
@@ -190,7 +194,8 @@
       "noVision": "Ce modèle ne peut pas lire les images. Choisissez un modèle qui prend en charge les images pour en joindre une.",
       "noVisionAny": "Aucun des modèles sélectionnés ne peut lire les images. Choisissez un modèle qui prend en charge les images pour en joindre une."
     },
-    "removeFile": "Retirer le fichier"
+    "removeFile": "Retirer le fichier",
+    "sendBlockedByApproval": "Répondez d'abord à la demande d'autorisation"
   },
   "plusMenu": {
     "open": "Ajouter des fichiers et plus",
@@ -378,7 +383,8 @@
     "createConversation": "La création de la conversation a échoué",
     "generationFailed": "Je suis désolé, une erreur est survenue lors de la génération de la réponse. Veuillez reposer votre question.",
     "connectionInterrupted": "Connexion interrompue pendant la génération de la réponse.",
-    "turnIdReused": "Ce message a déjà été envoyé dans cette conversation ; il n'a pas été renvoyé."
+    "turnIdReused": "Ce message a déjà été envoyé dans cette conversation ; il n'a pas été renvoyé.",
+    "turnInProgress": "La conversation est encore occupée ; ce message n'a pas été envoyé. Réessayez dans un instant."
   },
   "curated": {
     "context_overflow": "Cette conversation ne tient plus dans la fenêtre de contexte du modèle (la requête demande environ {{prompt_tokens}} tokens ; la fenêtre en contient {{context_tokens}}). Démarrez une nouvelle conversation ou envoyez moins de texte à la fois.",
