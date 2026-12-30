@@ -55,14 +55,18 @@ path-generic helpers, exactly like the macOS embedding child (docs/logging.md).
 from __future__ import annotations
 
 import os
-import platform
 import subprocess
 from pathlib import Path
 from typing import Any, List, Optional
 
 from src.core import config
 from src.core.build_flags import smoke_build_enabled
-from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
+from src.core.child_stop import (
+    CHILD_ALREADY_EXITED,
+    CHILD_KILLED,
+    start_child,
+    stop_child_tree,
+)
 from src.core.exceptions import EmbeddingModelMissingException, EngineException
 from src.core.logging import logger
 from src.core.subprocess_flags import hidden_console_creationflags, signed_exit_code
@@ -243,7 +247,9 @@ def spawn(
                 f"{type(exc).__name__}: {exc}"
             )
     try:
-        proc = subprocess.Popen(
+        # On Windows in a job of its own, so its stop reaches every process
+        # it starts (`child_stop.start_child`).
+        proc = start_child(
             argv,
             stdin=subprocess.DEVNULL,
             stdout=stdout,
@@ -274,37 +280,21 @@ def spawn(
 
 
 def terminate(proc: Any) -> None:
-    """Idempotently terminate the child — the `BaseLlamaCppEngine` shape:
-    SIGINT (terminate on Windows), wait 5 s, then kill. The only place this
-    child's exit code is recorded, so the level says what happened: INFO for
-    an orderly stop, WARNING when it had to be killed or had already died
-    with a nonzero code."""
+    """Idempotently stop the child and, on Windows, every process it started
+    (`child_stop.stop_child_tree`: SIGINT or the job's termination, wait 5 s,
+    then kill), so nothing still holds its log when `discard_log` runs. The
+    only place this child's exit code is recorded, so the level says what
+    happened: INFO for an orderly stop, WARNING when it had to be killed or
+    had already died with a nonzero code."""
     if not proc:
         return
     try:
-        if proc.poll() is None:
-            if platform.system() == "Windows":
-                proc.terminate()
-            else:
-                import signal
-
-                proc.send_signal(signal.SIGINT)
-            try:
-                proc.wait(timeout=CHILD_STOP_TIMEOUT_S)
-                outcome = "terminated"
-                degraded = False
-            except Exception:
-                proc.kill()
-                try:
-                    proc.wait(timeout=CHILD_KILL_TIMEOUT_S)
-                except Exception:
-                    pass
-                outcome = "killed (after the stop signal timed out)"
-                degraded = True
-        else:
-            outcome = "already exited"
+        outcome = stop_child_tree(proc)
+        if outcome == CHILD_ALREADY_EXITED:
             code = exit_code(proc)
             degraded = isinstance(code, int) and code != 0
+        else:
+            degraded = outcome == CHILD_KILLED
         record = logger.warning if degraded else logger.info
         record(
             f"[llama_embedder] Embedding child terminated: {outcome}, "

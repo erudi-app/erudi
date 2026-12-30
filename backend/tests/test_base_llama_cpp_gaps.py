@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.core import child_stop
 from src.core.exceptions import EngineException
 from src.engines import base_llama_cpp_engine as base_mod
 from src.engines.cpu_engine import CPU_Engine
@@ -125,7 +126,7 @@ class TestProcessHelpers:
 
         proc = MagicMock()
         proc.poll.return_value = None
-        with patch.object(base_mod.platform, "system", return_value="Linux"):
+        with patch.object(child_stop.platform, "system", return_value="Linux"):
             CPU_Engine._terminate_process(proc)
         proc.send_signal.assert_called_once_with(signal_mod.SIGINT)
         proc.wait.assert_called_once()
@@ -134,7 +135,7 @@ class TestProcessHelpers:
     def test_terminate_running_windows_uses_terminate(self):
         proc = MagicMock()
         proc.poll.return_value = None
-        with patch.object(base_mod.platform, "system", return_value="Windows"):
+        with patch.object(child_stop.platform, "system", return_value="Windows"):
             CPU_Engine._terminate_process(proc)
         proc.terminate.assert_called_once()
 
@@ -142,7 +143,7 @@ class TestProcessHelpers:
         proc = MagicMock()
         proc.poll.return_value = None
         proc.wait.side_effect = TimeoutError("still alive")
-        with patch.object(base_mod.platform, "system", return_value="Linux"):
+        with patch.object(child_stop.platform, "system", return_value="Linux"):
             CPU_Engine._terminate_process(proc)
         proc.kill.assert_called_once()
 
@@ -216,6 +217,19 @@ class TestSpawnChild:
         # `_spawn_child` would lock Erudi out of its own server.
         argv = captured["argv"]
         assert handle["api_key"] == argv[argv.index("--api-key") + 1]
+
+    def test_the_child_starts_so_its_whole_tree_can_be_stopped(self, tmp_path, monkeypatch):
+        """`child_stop.start_child`, which on Windows gives the child a job
+        of its own (#910), is what starts it."""
+        started = []
+        real_start = base_mod.start_child
+        monkeypatch.setattr(
+            base_mod,
+            "start_child",
+            lambda argv, **kwargs: started.append(argv) or real_start(argv, **kwargs),
+        )
+        _, captured = self._spawn(tmp_path, monkeypatch, with_mmproj=False)
+        assert started == [captured["argv"]]
 
 
 # =====================================================================

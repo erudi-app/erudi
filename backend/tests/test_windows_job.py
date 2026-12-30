@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from src.launcher import windows_job
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
@@ -125,3 +127,283 @@ def test_grandchild_dies_with_hard_killed_intermediary(tmp_path):
             intermediary.stdout.close()
         except OSError:
             pass
+
+
+# =====================================================================
+# One child's process tree (#910): the Win32 calls, against a fake kernel32
+# =====================================================================
+
+
+def _value(arg):
+    """A handle or a pointer as the fake receives it, back to its Python value."""
+    obj = getattr(arg, "_obj", None)  # ctypes.byref(...)
+    if obj is not None:
+        return obj
+    return getattr(arg, "value", arg)
+
+
+class FakeKernel32:
+    """The kernel32 calls `windows_job`'s child-tree code makes, recorded.
+
+    ``threads`` is the system's thread list as (thread id, owner pid);
+    ``members`` the pids the job lists; ``foreign`` pids whose process is no
+    longer in the job when opened; ``gone`` pids that cannot be opened;
+    ``active`` the process counts the job reports, one per read (the last
+    one repeats); ``hung`` pids whose wait times out.
+    """
+
+    def __init__(self, *, threads=(), members=(), foreign=(), gone=(), active=(0,), hung=()):
+        self.threads = list(threads)
+        self.members = list(members)
+        self.foreign = set(foreign)
+        self.gone = set(gone)
+        self.active = list(active)
+        self.hung = set(hung)
+        self.refuse = set()
+        self.calls = []
+        self.closed = []
+        self._next = 1000
+        self._opened = {}
+
+    def _handle(self, kind, ref=None):
+        self._next += 1
+        self._opened[self._next] = (kind, ref)
+        return self._next
+
+    def CreateJobObjectW(self, attrs, name):
+        self.calls.append(("CreateJobObjectW",))
+        return None if "CreateJobObjectW" in self.refuse else self._handle("job")
+
+    def SetInformationJobObject(self, job, info_class, info, size):
+        flags = _value(info).BasicLimitInformation.LimitFlags
+        self.calls.append(("SetInformationJobObject", info_class, flags))
+        return 1
+
+    def OpenProcess(self, access, inherit, pid):
+        self.calls.append(("OpenProcess", access, pid))
+        if pid in self.gone:
+            return None
+        return self._handle("process", pid)
+
+    def AssignProcessToJobObject(self, job, process):
+        pid = self._opened[_value(process)][1]
+        self.calls.append(("AssignProcessToJobObject", _value(job), pid))
+        return 0 if "AssignProcessToJobObject" in self.refuse else 1
+
+    def CloseHandle(self, handle):
+        self.closed.append(_value(handle))
+        return 1
+
+    def CreateToolhelp32Snapshot(self, flags, pid):
+        self._cursor = 0
+        return self._handle("snapshot")
+
+    def _fill_thread(self, entry):
+        if self._cursor >= len(self.threads):
+            return 0
+        entry.th32ThreadID, entry.th32OwnerProcessID = self.threads[self._cursor]
+        self._cursor += 1
+        return 1
+
+    def Thread32First(self, snapshot, entry):
+        return self._fill_thread(_value(entry))
+
+    def Thread32Next(self, snapshot, entry):
+        return self._fill_thread(_value(entry))
+
+    def OpenThread(self, access, inherit, tid):
+        return self._handle("thread", tid)
+
+    def ResumeThread(self, thread):
+        self.calls.append(("ResumeThread", self._opened[_value(thread)][1]))
+        return 1
+
+    def QueryInformationJobObject(self, job, info_class, info, size, returned):
+        info = _value(info)
+        if info_class == windows_job.JobObjectBasicProcessIdList:
+            info.NumberOfAssignedProcesses = len(self.members)
+            info.NumberOfProcessIdsInList = len(self.members)
+            for index, pid in enumerate(self.members):
+                info.ProcessIdList[index] = pid
+        else:
+            info.ActiveProcesses = self.active.pop(0) if len(self.active) > 1 else self.active[0]
+        return 1
+
+    def IsProcessInJob(self, process, job, result):
+        pid = self._opened[_value(process)][1]
+        _value(result).value = pid not in self.foreign
+        return 1
+
+    def TerminateJobObject(self, job, exit_code):
+        self.calls.append(("TerminateJobObject", _value(job), exit_code))
+        return 1
+
+    def WaitForSingleObject(self, process, timeout_ms):
+        pid = self._opened[_value(process)][1]
+        self.calls.append(("WaitForSingleObject", pid))
+        return 0x102 if pid in self.hung else windows_job.WAIT_OBJECT_0
+
+    def named(self, name):
+        return [c for c in self.calls if c[0] == name]
+
+
+@pytest.mark.unit
+class TestContainSuspendedChild:
+    def test_a_child_gets_a_kill_on_close_job_before_it_resumes(self, monkeypatch):
+        fake = FakeKernel32(threads=[(1, 99), (2, 4242), (3, 7)])
+        monkeypatch.setattr(windows_job, "_kernel32", lambda: fake)
+
+        job = windows_job.contain_suspended_child(4242)
+
+        assert isinstance(job, windows_job.ChildJob)
+        assert fake.named("SetInformationJobObject") == [
+            (
+                "SetInformationJobObject",
+                windows_job.JobObjectExtendedLimitInformation,
+                windows_job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            )
+        ]
+        names = [c[0] for c in fake.calls]
+        # Assigned while still suspended, and only then resumed: its own thread.
+        assert names.index("AssignProcessToJobObject") < names.index("ResumeThread")
+        assert fake.named("ResumeThread") == [("ResumeThread", 2)]
+
+    def test_a_job_windows_refuses_costs_the_tree_stop_never_the_child(self, monkeypatch, caplog):
+        import logging
+
+        fake = FakeKernel32(threads=[(2, 4242)])
+        fake.refuse.add("AssignProcessToJobObject")
+        monkeypatch.setattr(windows_job, "_kernel32", lambda: fake)
+
+        with caplog.at_level(logging.WARNING):
+            job = windows_job.contain_suspended_child(4242)
+
+        assert job is None
+        assert fake.named("ResumeThread") == [("ResumeThread", 2)]
+        assert any("without a job of its own" in r.getMessage() for r in caplog.records)
+
+    def test_a_child_that_cannot_resume_raises_and_its_job_is_closed(self, monkeypatch):
+        fake = FakeKernel32(threads=[(1, 99)])  # no thread of 4242
+        monkeypatch.setattr(windows_job, "_kernel32", lambda: fake)
+
+        with pytest.raises(OSError, match="ResumeThread"):
+            windows_job.contain_suspended_child(4242)
+        job_handle = fake.named("AssignProcessToJobObject")[0][1]
+        # Kill-on-close: closing the job ends the suspended child.
+        assert job_handle in fake.closed
+
+
+@pytest.mark.unit
+class TestChildJob:
+    def _job(self, fake):
+        return windows_job.ChildJob(fake.CreateJobObjectW(None, None), fake)
+
+    def test_every_member_is_killed_at_once_and_waited_for(self):
+        # 10 is a member; 11 is gone already; 12's pid names a process
+        # outside the job by the time it is opened: never waited for.
+        fake = FakeKernel32(members=[10, 11, 12], gone=[11], foreign=[12])
+        job = self._job(fake)
+
+        job.terminate()
+        assert job.wait_gone(5.0) is True
+
+        assert fake.named("TerminateJobObject")[0][2] == 1  # Popen.terminate's code
+        assert fake.named("WaitForSingleObject") == [("WaitForSingleObject", 10)]
+        names = [c[0] for c in fake.calls]
+        # Members are opened while they are still members, before the kill.
+        assert names.index("OpenProcess") < names.index("TerminateJobObject")
+
+    def test_a_member_that_outlives_the_bound_is_reported(self):
+        fake = FakeKernel32(members=[10], hung=[10])
+        job = self._job(fake)
+
+        job.terminate()
+
+        assert job.wait_gone(0.1) is False
+
+    def test_a_member_started_after_the_listing_is_waited_for_through_the_count(self):
+        fake = FakeKernel32(members=[], active=[1, 1, 0])
+        job = self._job(fake)
+
+        job.terminate()
+
+        assert job.wait_gone(5.0) is True
+        assert fake.active == [0]
+
+    def test_close_releases_every_handle_and_ends_the_job(self):
+        fake = FakeKernel32(members=[10], hung=[10])
+        job = self._job(fake)
+        job.terminate()
+        job.wait_gone(0.0)
+        handles_before = set(fake.closed)
+
+        job.close()
+        job.close()  # idempotent
+        job.terminate()  # no-op once closed
+        assert job.wait_gone(1.0) is True
+
+        assert len(fake.named("TerminateJobObject")) == 1
+        assert len(set(fake.closed) - handles_before) == 2  # the member, the job
+
+
+TREE_SOURCE = textwrap.dedent(
+    """
+    # Stand-in for a venv's python.exe: it runs another interpreter as its own
+    # child, which inherits its stdout (the log file), then idles.
+    import subprocess
+    import sys
+    import time
+
+    subprocess.Popen(
+        [sys.executable, "-c", "import os, time; print(os.getpid(), flush=True); time.sleep(3600)"]
+    )
+    time.sleep(3600)
+    """
+)
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(platform.system() != "Windows", reason="job objects are Windows-only")
+def test_a_child_s_stop_ends_the_process_it_started_and_frees_its_log(tmp_path):
+    """The #910 reproduction: a child whose own child holds the log open.
+
+    Before the child's job, the stop ended the child alone; the process it
+    started still held the log, and deleting it failed with WinError 32.
+    """
+    import psutil
+
+    from src.core.child_stop import CHILD_TERMINATED, start_child, stop_child_tree
+    from src.core.subprocess_flags import hidden_console_creationflags
+
+    log = tmp_path / "embedder-child-27400.log"
+    with open(log, "ab") as handle:
+        proc = start_child(
+            [sys.executable, "-c", TREE_SOURCE],
+            stdin=subprocess.DEVNULL,
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            creationflags=hidden_console_creationflags(),
+        )
+    grandchild: psutil.Process | None = None
+    try:
+        deadline = time.time() + 30
+        while time.time() < deadline and grandchild is None:
+            text = log.read_text(encoding="utf-8", errors="replace").strip()
+            if text.isdigit():
+                grandchild = psutil.Process(int(text))
+            else:
+                time.sleep(0.1)
+        assert grandchild is not None, "the child never started its own child"
+
+        assert stop_child_tree(proc) == CHILD_TERMINATED
+
+        assert not grandchild.is_running(), "the stop left the child's own child running"
+        log.unlink()  # raised WinError 32 while the grandchild held it
+    finally:
+        if grandchild is not None and grandchild.is_running():
+            try:
+                grandchild.kill()
+            except psutil.Error:
+                pass  # gone, or no longer the grandchild: nothing of ours to end
+        if proc.poll() is None:
+            proc.kill()
