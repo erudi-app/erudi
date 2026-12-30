@@ -1863,8 +1863,9 @@ curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/e
 
 Streams `text/plain` (not NDJSON) — the title, sent once generation ends. The result is sanitized before use:
 code fences, backticks, wrapping quotes and list markers are stripped, only the first line is kept
-(a line ending with a colon announces the title, "Here is a title:", and is skipped),
-a leading label is dropped (the word "title" in a language a title prompt asks for, as a whole word
+(a sentence announcing the title, "Here is a title", "Voici un titre", "以下是标题", gives what follows
+its colon or else the next line, and a line ending with a colon is skipped when another one follows),
+a colon after the title is dropped, a leading label is dropped (the word "title" in a language a title prompt asks for, as a whole word
 at the start, with at most one of the few words that make a label of it, then a colon: "Titre : Les
 Volcans" gives "Les Volcans", and so do "Suggested title:", "Titre proposé :", "Título sugerido:"
 and "建议标题："; "Title IX: ...", "Job Title: ..." and "Subtitle: ..." keep the word), French
@@ -1880,9 +1881,7 @@ generic "same language as the user's message" line when detection is not confide
 message), never to English. Only the user's own words are read:
 attachment text, code, URLs, quoted lines and a pasted text following an instruction line do not
 set the language. Letters of a script the message does not use are then dropped (a stray Han word
-in a French title; Latin words and lone Greek letters are always kept, so "iPhone" or "π" survive). A title that is one of
-the prompt's own examples ("Japan Capital", "Compte De Pommes") and names nothing of the message is
-refused: the model copied the prompt. The stream carries the checked title, once,
+in a French title; Latin words and lone Greek letters are always kept, so "iPhone" or "π" survive). The stream carries the checked title, once,
 so the sidebar shows what is stored. If nothing usable remains, the conversation keeps the default
 name.
 

@@ -446,38 +446,47 @@ class TestTitleStreamFailure:
 
 
 class TestTitleThatIsNotOne:
-    """What a small model writes in the place of a title, and the cleaning used
-    to store as one: the line announcing it, or one of the prompt's own
-    examples."""
+    """A small model may announce its title instead of writing it, and a colon
+    is also part of real titles: only the announcement is dropped."""
 
     @pytest.mark.parametrize(
-        "raw,expected",
+        "raw,expected,source",
         [
-            ("Here is a title:\nPhotosynthesis Basics", "Photosynthesis Basics"),
-            ("Voici un titre court :\n\n**La Photosynthèse**", "La Photosynthèse"),
-            ("**Titre :**\nLa Photosynthèse", "La Photosynthèse"),
-            ("好的，标题如下：\n光合作用", "光合作用"),
-            # Nothing after the announcement: the default name stands.
-            ("Voici un titre pour votre message :", ""),
+            # Announced on a line of its own, with or without the colon.
+            ("Here is a title:\nPhotosynthesis Basics", "Photosynthesis Basics", ENGLISH),
+            ("Sure! Here is a title for you\nPhotosynthesis", "Photosynthesis", ENGLISH),
+            ("Voici un titre court :\n\n**La Photosynthèse**", "La Photosynthèse", FRENCH),
+            ("**Titre :**\nLa Photosynthèse", "La Photosynthèse", FRENCH),
+            ("Claro, aquí tienes un título:\nLa Fotosíntesis", "La Fotosíntesis", SPANISH),
+            ("好的，标题如下：\n光合作用", "光合作用", CHINESE),
+            # Announced on the title's own line.
+            ("Here is a title: Photosynthesis Basics", "Photosynthesis Basics", ENGLISH),
+            ("Voici un titre : La Photosynthèse", "La Photosynthèse", FRENCH),
+            ("Aquí tienes el título: La Fotosíntesis", "La Fotosíntesis", SPANISH),
+            ("以下是标题：光合作用", "光合作用", CHINESE),
+            # Cut by the token cap before any title.
+            ("Voici un titre pour votre message :", "", FRENCH),
+            ("Here is a short and descriptive", "", ENGLISH),
         ],
     )
-    def test_an_announcing_line_is_not_the_title(self, raw, expected):
-        source = CHINESE if "光" in raw else FRENCH
+    def test_an_announcement_is_not_the_title(self, raw, expected, source):
         assert _checked_title(raw, source) == expected
 
     @pytest.mark.parametrize(
-        "example", ["Pizza Recipe", "Google Founding Team", "Japan Capital", "Compte De Pommes"]
-    )
-    def test_a_prompt_example_unrelated_to_the_message_is_refused(self, example):
-        assert _checked_title(example, FRENCH) == ""
-
-    @pytest.mark.parametrize(
-        "example,question",
+        "raw,expected,source",
         [
-            ("Japan Capital", "What's the capital of Japan?"),
-            ("Pizza Recipe", "Give me a pizza recipe"),
-            ("Compte De Pommes", "Combien de pommes me reste-t-il ?"),
+            ("Python: Lists And Sets", "Python: Lists And Sets", ENGLISH),
+            ("Photosynthèse : les bases", "Photosynthèse : les bases", FRENCH),
+            ("Fotosíntesis: lo básico", "Fotosíntesis: lo básico", SPANISH),
+            ("光合作用：基础知识", "光合作用：基础知识", CHINESE),
+            ("Here Comes The Sun", "Here Comes The Sun", ENGLISH),
+            ("Voici Les Volcans", "Voici Les Volcans", FRENCH),
+            # A title alone on its line with a colon after it loses the colon.
+            ("Photosynthesis Basics:", "Photosynthesis Basics", ENGLISH),
+            ("**Photosynthesis Basics:**", "Photosynthesis Basics", ENGLISH),
+            ("Title: Volcanoes:", "Volcanoes", ENGLISH),
+            ("光合作用：", "光合作用", CHINESE),
         ],
     )
-    def test_an_example_that_names_the_message_is_kept(self, example, question):
-        assert _checked_title(example, question) == example
+    def test_a_title_with_a_colon_is_kept(self, raw, expected, source):
+        assert _checked_title(raw, source) == expected

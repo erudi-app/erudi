@@ -142,12 +142,6 @@ _TITLE_EXAMPLES_EN = (
     "female of the pig -> Pig Female Name\n"
 )
 _TITLE_EXAMPLE_FR = "combien de pommes me reste-t-il -> Compte De Pommes\n"
-# The titles those examples show: a small model sometimes answers with one of
-# them, whatever it was asked (``_copies_an_example``).
-_TITLE_EXAMPLE_TITLES = frozenset(
-    line.split(" -> ")[1].casefold()
-    for line in (_TITLE_EXAMPLES_EN + _TITLE_EXAMPLE_FR).splitlines()
-)
 
 # The stored name of a conversation with no title (a new one, a greeting, a
 # title that did not come out). One language-neutral value: the frontend
@@ -400,9 +394,37 @@ _TITLE_LABEL_RE = re.compile(
     r")\s*[:：]\s*",
     re.IGNORECASE,
 )
+# A sentence announcing the title instead of being it ("Sure! Here is a title
+# for you", "Voici un titre court :", "以下是标题："): it opens with a "here is"
+# and speaks of a title, or of its being short (a sentence the token cap cut
+# before the word "title"). "Voici Les Volcans" announces nothing.
+_TITLE_ANNOUNCEMENT_RE = re.compile(
+    r"^(?:(?:sure|certainly|of course|okay|ok|bien sûr|claro|好的|当然)[\s,.!，。！]*)?"
+    r"(?:(?:here(?:['’]s| is| are)\b|voici\b|voilà\b|aquí (?:está|tienes|va)\b|以下是|这是|這是)"
+    rf".*?(?:\b(?:{'|'.join(_TITLE_LABEL_WORDS)}|short|concise|brief|descriptive|court|bref"
+    rf"|concis|corto|breve)\b|{'|'.join(_TITLE_LABEL_CJK)})"
+    rf"|(?:{'|'.join(_TITLE_LABEL_CJK)})如下)",
+    re.IGNORECASE,
+)
+_TITLE_COLONS = (":", "：")
 # What wraps a title: quotes (ASCII, French and CJK), heading and list
 # markers, bold markers.
 _TITLE_WRAPPING = " \"'#*-•.«»《》「」"
+
+
+def _title_line(lines: list[str]) -> str:
+    """The title among the lines a model wrote. An announcement gives what
+    follows its colon, if anything does; otherwise it is skipped, as is a line
+    ending with a colon when another line follows."""
+    for index, line in enumerate(lines):
+        head = line.lstrip(_TITLE_WRAPPING)
+        if _TITLE_ANNOUNCEMENT_RE.match(head):
+            rest = re.split("[:：]", head, maxsplit=1)[1:]
+            if rest and rest[0].strip(_TITLE_WRAPPING):
+                return rest[0]
+        elif index + 1 == len(lines) or not line.rstrip(_TITLE_WRAPPING).endswith(_TITLE_COLONS):
+            return line
+    return ""
 
 
 def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str:
@@ -411,8 +433,8 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
     Tiny local models occasionally emit markdown noise on instruction-style first
     messages (e.g. a repeated ```json fence). Strip code fences / backticks /
     wrapping quotes / list markers and a leading label ("Titre :", "Title:"),
-    keep the first line that does not announce a title ("Here is a title:"),
-    collapse consecutive duplicate words, and cap length.
+    keep the line that is the title (``_title_line``) without a colon after
+    it, collapse consecutive duplicate words, and cap length.
     Returns "" when nothing usable remains so the caller can fall back to the
     default name.
     """
@@ -420,15 +442,13 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
         return ""
     # Remove fenced-code markers (```lang) and stray backticks.
     text = re.sub(r"```[a-zA-Z0-9]*", " ", raw).replace("`", " ")
-    # Titles are single-line; keep the first non-empty line. A line ending
-    # with a colon announces the title (or labels it) and is not one.
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    lines = [ln for ln in lines if not ln.rstrip(_TITLE_WRAPPING).endswith((":", "："))]
-    text = lines[0] if lines else ""
+    # Titles are single-line.
+    text = _title_line([ln.strip() for ln in text.splitlines() if ln.strip()])
     # Drop wrapping quotes and leading list/heading punctuation, then a
     # leading label and what wrapped it ("**Titre :** Les Volcans").
     text = text.strip(_TITLE_WRAPPING).strip()
-    text = _TITLE_LABEL_RE.sub("", text, count=1).strip(_TITLE_WRAPPING).strip()
+    text = _TITLE_LABEL_RE.sub("", text, count=1).strip(_TITLE_WRAPPING)
+    text = text.rstrip("".join(_TITLE_COLONS)).strip(_TITLE_WRAPPING).strip()
     # Collapse consecutive duplicate words ("json json json" -> "json").
     out: list[str] = []
     for word in text.split():
@@ -441,30 +461,17 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
     return text
 
 
-def _copies_an_example(title: str, question: str) -> bool:
-    """Whether ``title`` is one of the title prompt's examples and names nothing
-    of the message: copied from the prompt, not drawn from the conversation.
-    Words of one or two letters ("De") name nothing."""
-    if title.casefold() not in _TITLE_EXAMPLE_TITLES:
-        return False
-    asked = set(re.findall(r"\w+", question.casefold()))
-    return not any(len(word) > 2 and word in asked for word in title.casefold().split())
-
-
 def _checked_title(raw: str, question: str) -> str:
     """A generated title once cleaned and checked against the user's message:
     sanitized, then stripped of the letters of any script the message does not
     use. Stripping can leave punctuation behind ("« »", a leading hyphen), so
     a changed title is trimmed and sanitized again, and "" (the caller keeps
-    the default name) is returned unless a letter or a digit remains, or when
-    it is one of the prompt's examples copied back."""
+    the default name) is returned unless a letter or a digit remains."""
     sanitized = _sanitize_title(raw)
     stripped = strip_foreign_scripts(sanitized, question)
     if stripped != sanitized:
         stripped = _sanitize_title(re.sub(r"^[\W_]+|[\W_]+$", "", stripped))
-    if not any(c.isalnum() for c in stripped) or _copies_an_example(stripped, question):
-        return ""
-    return stripped
+    return stripped if any(c.isalnum() for c in stripped) else ""
 
 
 def _no_kb_retrieval() -> list:
