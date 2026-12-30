@@ -170,7 +170,7 @@ class _World:
 
     def catalog(self, repo, size, temperature=0.6):
         link = f"q/{repo.split('/')[1]}-GGUF"
-        return self._row(repo, size, temperature, local=0, is_base=True, link=link)
+        return self._row(repo, size, temperature, local=0, link=link)
 
     def installed(self, repo, size, temperature=0.7, files=("model.gguf",)):
         row = self._row(repo, size, temperature, local=1, supports_tools=False)

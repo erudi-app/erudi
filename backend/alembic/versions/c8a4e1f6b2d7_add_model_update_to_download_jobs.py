@@ -8,7 +8,7 @@ deletion, are finished by the next start when the app stops in between:
 ordinary download) and ``update_error_code`` (why nothing was moved).
 
 Revision ID: c8a4e1f6b2d7
-Revises: b6e2d9a4c8f3
+Revises: d3a7c9e1f4b2
 Create Date: 2026-12-30
 """
 
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 
 
 revision: str = "c8a4e1f6b2d7"
-down_revision: Union[str, Sequence[str], None] = "b6e2d9a4c8f3"
+down_revision: Union[str, Sequence[str], None] = "d3a7c9e1f4b2"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

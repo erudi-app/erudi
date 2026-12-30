@@ -986,8 +986,8 @@ def test_model_updates_land_on_a_populated_database_and_go_back_down(fresh_clust
         with engine.begin() as conn:
             conn.execute(
                 text(
-                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
-                    "is_attached_to_kb) VALUES ('Old', 1, '/models/1', 'qwen', true, false, "
+                    "INSERT INTO llms (name, local, link, type, quantized, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, '/models/1', 'qwen', true, "
                     "'general', false)"
                 )
             )
