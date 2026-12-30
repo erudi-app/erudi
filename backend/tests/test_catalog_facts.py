@@ -526,6 +526,20 @@ def test_every_update_the_bundled_snapshot_offers_holds_the_invariants(fmt):
     assert broken == []
 
 
+@pytest.mark.parametrize("fmt", ["mlx", "gguf"])
+def test_no_bundled_row_shows_a_download_lighter_than_any_quant(fmt):
+    """A download under 0.15 GB per billion parameters (about 1.2 bits per
+    weight) is a mismeasured selection (#922), never a real quant."""
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text())
+    light = []
+    for row in rows:
+        total = (row.get("catalog_facts") or {}).get("params_total_b") or row["param_size"]
+        size = row.get("artifact_size_bytes")
+        if row["is_base"] and size and total and size / 1e9 < 0.15 * total:
+            light.append((row["link"], round(size / 1e9, 2), total))
+    assert light == []
+
+
 def test_the_fit_constants_are_the_frontend_ones():
     js = (SNAPSHOTS.parents[2] / "frontend" / "src" / "utils" / "hardwareFit.js").read_text()
     assert f"GB_PER_BILLION_PARAMS_Q4 = {GB_PER_BILLION_PARAMS_Q4}" in js

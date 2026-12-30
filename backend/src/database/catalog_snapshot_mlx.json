@@ -4,7 +4,7 @@
   "link": "mlx-community/Llama-3.1-8B-Instruct-4bit",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-3.1-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-07-18 08:56:00+00:00\nDownloads: 3265744 \nLikes: 8582\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.5 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0e9e39f249a16976918f6564b8830bc894c89659\nLast Modified: 2024-09-25 17:00:57+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-3.1-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-07-18 08:56:00+00:00\nDownloads: 3265744 \nLikes: 8584\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.5 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0e9e39f249a16976918f6564b8830bc894c89659\nLast Modified: 2024-09-25 17:00:57+00:00",
   "param_size": 8.03,
   "supports_tools": null,
   "is_base": true,
@@ -14,7 +14,7 @@
    "base_repo": "meta-llama/Llama-3.1-8B-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -40,7 +40,7 @@
    "lineup": "llama:general:dense",
    "release_date": "2024-07-18T08:56:00+00:00",
    "downloads": 3265744,
-   "likes": 8582
+   "likes": 8584
   }
  },
  {
@@ -48,7 +48,7 @@
   "link": "mlx-community/Llama-3.2-1B-Instruct-4bit",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-3.2-1B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:12:47+00:00\nDownloads: 1413276 \nLikes: 2161\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.7 GB\nParameters: 1B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 9213176726f574b556790deb65791e0c5aa438b6\nLast Modified: 2024-10-24 15:07:51+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-3.2-1B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:12:47+00:00\nDownloads: 1413276 \nLikes: 2162\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.7 GB\nParameters: 1B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 9213176726f574b556790deb65791e0c5aa438b6\nLast Modified: 2024-10-24 15:07:51+00:00",
   "param_size": 1.24,
   "supports_tools": null,
   "is_base": true,
@@ -58,7 +58,7 @@
    "base_repo": "meta-llama/Llama-3.2-1B-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -84,7 +84,7 @@
    "lineup": "llama:general:dense",
    "release_date": "2024-09-18T15:12:47+00:00",
    "downloads": 1413276,
-   "likes": 2161
+   "likes": 2162
   }
  },
  {
@@ -102,7 +102,7 @@
    "base_repo": "meta-llama/Llama-3.2-3B-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -136,7 +136,7 @@
   "link": "mlx-community/Meta-Llama-3-8B-Instruct-4bit",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8429\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.3 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
+  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8446\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.3 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
   "param_size": 8.03,
   "supports_tools": null,
   "is_base": true,
@@ -146,7 +146,7 @@
    "base_repo": "meta-llama/Meta-Llama-3-8B-Instruct",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -171,7 +171,7 @@
    "lineup": "llama:general:dense",
    "release_date": "2024-04-17T09:35:12+00:00",
    "downloads": 416951,
-   "likes": 8429
+   "likes": 8446
   }
  },
  {
@@ -189,7 +189,7 @@
    "base_repo": "meta-llama/Llama-3.3-70B-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -233,7 +233,7 @@
    "base_repo": "meta-llama/Llama-Guard-3-1B",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -276,7 +276,7 @@
    "base_repo": "meta-llama/Llama-Guard-3-8B",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -319,7 +319,7 @@
    "base_repo": "meta-llama/Meta-Llama-3-70B-Instruct",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -362,7 +362,7 @@
    "base_repo": "meta-llama/Llama-3.1-405B-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -411,7 +411,7 @@
    },
    "supports_thinking": false,
    "context_length": 10485760,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -454,7 +454,7 @@
    "base_repo": "meta-llama/Llama-3.2-11B-Vision-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -488,7 +488,7 @@
   "link": "mlx-community/Llama-4-Maverick-17B-128E-Instruct-4bit",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-4-Maverick-17B-128E-Instruct\nAuthor: meta-llama\nCreated: 2025-04-01 22:17:20+00:00\nDownloads: 14655 \nLikes: 540\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~225.9 GB\nParameters: 17B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama4, image-text-to-text, facebook, meta, pytorch, llama, conversational, ar...\nSHA: 73d14711bcc77c16df3470856949c3764056b617\nLast Modified: 2025-05-22 23:46:12+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-4-Maverick-17B-128E-Instruct\nAuthor: meta-llama\nCreated: 2025-04-01 22:17:20+00:00\nDownloads: 14655 \nLikes: 541\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~225.9 GB\nParameters: 17B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama4, image-text-to-text, facebook, meta, pytorch, llama, conversational, ar...\nSHA: 73d14711bcc77c16df3470856949c3764056b617\nLast Modified: 2025-05-22 23:46:12+00:00",
   "param_size": 17.0,
   "supports_tools": null,
   "is_base": true,
@@ -503,7 +503,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -528,7 +528,7 @@
    "lineup": "llama:general:moe",
    "release_date": "2025-04-01T22:17:20+00:00",
    "downloads": 14655,
-   "likes": 540
+   "likes": 541
   }
  },
  {
@@ -552,7 +552,7 @@
    },
    "supports_thinking": true,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -601,7 +601,7 @@
    },
    "supports_thinking": true,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -651,7 +651,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -701,7 +701,7 @@
    },
    "supports_thinking": true,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -750,7 +750,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -799,7 +799,7 @@
    },
    "supports_thinking": true,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -849,7 +849,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -899,7 +899,7 @@
    },
    "supports_thinking": true,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -949,7 +949,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -999,7 +999,7 @@
    },
    "supports_thinking": true,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1049,7 +1049,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1100,7 +1100,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1143,7 +1143,7 @@
    "base_repo": "Qwen/Qwen3-8B-Base",
    "supports_thinking": true,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -1192,7 +1192,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1235,7 +1235,7 @@
    "base_repo": "Qwen/Qwen3Guard-Gen-0.6B",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -1284,7 +1284,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1333,7 +1333,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1382,7 +1382,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1433,7 +1433,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "Thinking mode for general tasks: `temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0`"
   },
@@ -1467,7 +1467,7 @@
   "link": "lmstudio-community/Qwen3.8-27B-MLX-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3.8-27B\nAuthor: Qwen\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 3102551 \nLikes: 21686\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~16.1 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, eval-results, endpoints_compatible, deploy:azure, deploy:sagemaker...\nSHA: 37561816e66b5b9153b1b64c10968c18c1e6f4a0\nLast Modified: 2026-11-07 04:42:17+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3.8-27B\nAuthor: Qwen\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 3102551 \nLikes: 21690\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~16.1 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, eval-results, endpoints_compatible, deploy:azure, deploy:sagemaker...\nSHA: 37561816e66b5b9153b1b64c10968c18c1e6f4a0\nLast Modified: 2026-11-07 04:42:17+00:00",
   "param_size": 27.78,
   "supports_tools": null,
   "is_base": true,
@@ -1483,7 +1483,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1509,7 +1509,7 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-08-05T08:22:59+00:00",
    "downloads": 3102551,
-   "likes": 21686
+   "likes": 21690
   }
  },
  {
@@ -1533,7 +1533,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1585,7 +1585,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "Thinking mode for general tasks: `temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0`"
   },
@@ -1637,7 +1637,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "Thinking mode for text tasks: `temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0`"
   },
@@ -1688,7 +1688,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1736,7 +1736,7 @@
    },
    "supports_thinking": false,
    "context_length": 128000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1785,7 +1785,7 @@
    },
    "supports_thinking": false,
    "context_length": 128000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1835,7 +1835,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1885,7 +1885,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -1929,7 +1929,7 @@
    "base_repo": "Qwen/Qwen3.5-0.8B-Base",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -1973,7 +1973,7 @@
    "base_repo": "Qwen/Qwen3.5-2B-Base",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2025,7 +2025,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "Thinking mode for text tasks: `temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0`"
   },
@@ -2069,7 +2069,7 @@
    "base_repo": "mistralai/Mistral-7B-Instruct-v0.2",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2113,7 +2113,7 @@
    "base_repo": "mistralai/Mistral-7B-Instruct-v0.1",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2147,7 +2147,7 @@
   "link": "Xylolabs/NemoChonk-Nano-95B-A7B-Preview-MLX-4bit",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3159\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~56.7 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
+  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3178\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~56.7 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
   "param_size": 95.0,
   "supports_tools": null,
   "is_base": true,
@@ -2162,7 +2162,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "**Recommended sampling:** `temperature=1.0`, `top_p=1.0` and `min_p=0.005`."
   },
@@ -2181,7 +2181,7 @@
    "lineup": null,
    "release_date": "2026-12-16T13:29:19+00:00",
    "downloads": 57587,
-   "likes": 3159
+   "likes": 3178
   }
  },
  {
@@ -2189,7 +2189,7 @@
   "link": "Xylolabs/NemoChonk-Flash-422B-A24B-Preview-MLX-4bit",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/NemoChonk-Flash-422B-A24B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:27:53+00:00\nDownloads: 13604 \nLikes: 1151\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~236.6 GB\nParameters: 422B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 5941d164b2d55751022d52304750b9878eafac29\nLast Modified: 2026-12-18 17:04:41+00:00",
+  "model_metadata": "Model ID: mistralai/NemoChonk-Flash-422B-A24B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:27:53+00:00\nDownloads: 13604 \nLikes: 1159\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~236.6 GB\nParameters: 422B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 5941d164b2d55751022d52304750b9878eafac29\nLast Modified: 2026-12-18 17:04:41+00:00",
   "param_size": 422.0,
   "supports_tools": null,
   "is_base": true,
@@ -2204,7 +2204,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "**Recommended sampling:** `temperature=1.0`, `top_p=1.0` and `min_p=0.005`."
   },
@@ -2223,7 +2223,7 @@
    "lineup": null,
    "release_date": "2026-12-16T13:27:53+00:00",
    "downloads": 13604,
-   "likes": 1151
+   "likes": 1159
   }
  },
  {
@@ -2241,7 +2241,7 @@
    "base_repo": "google/gemma-2-9b-it",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2284,7 +2284,7 @@
    "base_repo": "google/gemma-2-2b-it",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2327,7 +2327,7 @@
    "base_repo": "google/gemma-3-1b-it",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2370,7 +2370,7 @@
    "base_repo": "google/medgemma-27b-text-it",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2380,13 +2380,7 @@
    "family": "Gemma",
    "line": "medgemma",
    "kind": "medical",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 27.0,
    "params_total_b": 27.009,
    "moe": false,
@@ -2418,7 +2412,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -2461,7 +2455,7 @@
    "base_repo": "google/gemma-2-27b-it",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2504,7 +2498,7 @@
    "base_repo": "google/gemma-7b-it",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2514,13 +2508,7 @@
    "family": "Gemma",
    "line": "gemma",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 7.0,
    "params_total_b": 8.538,
    "moe": false,
@@ -2537,7 +2525,7 @@
   "link": "mlx-community/functiongemma-270m-it-4bit",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/functiongemma-270m-it\nAuthor: google\nCreated: 2025-10-08 17:33:31+00:00\nDownloads: 10909 \nLikes: 1178\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.2 GB\nParameters: 270M\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, gemma3_text, text-generation, gemma3, gemma, google, functiongemma, conversational, license:gemma...\nSHA: 39eccb091651513a5dfb56892d3714c1b5b8276c\nLast Modified: 2026-01-14 09:33:54+00:00",
+  "model_metadata": "Model ID: google/functiongemma-270m-it\nAuthor: google\nCreated: 2025-10-08 17:33:31+00:00\nDownloads: 10909 \nLikes: 1179\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.2 GB\nParameters: 270M\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, gemma3_text, text-generation, gemma3, gemma, google, functiongemma, conversational, license:gemma...\nSHA: 39eccb091651513a5dfb56892d3714c1b5b8276c\nLast Modified: 2026-01-14 09:33:54+00:00",
   "param_size": 0.27,
   "supports_tools": null,
   "is_base": true,
@@ -2552,7 +2540,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -2562,13 +2550,7 @@
    "family": "Gemma",
    "line": "functiongemma",
    "kind": "function",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 0.27,
    "params_total_b": 0.268,
    "moe": false,
@@ -2577,7 +2559,7 @@
    "lineup": "functiongemma:function:dense",
    "release_date": "2025-10-08T17:33:31+00:00",
    "downloads": 10909,
-   "likes": 1178
+   "likes": 1179
   }
  },
  {
@@ -2595,7 +2577,7 @@
    "base_repo": "google/gemma-1.1-7b-it",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2639,7 +2621,7 @@
    "base_repo": "google/gemma-1.1-2b-it",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2683,7 +2665,7 @@
    "base_repo": "google/gemma-2-2b-jpn-it",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2691,7 +2673,7 @@
   "catalog_facts": {
    "base_repo": "google/gemma-2-2b-jpn-it",
    "family": "Gemma",
-   "line": "gemma",
+   "line": "gemma-jpn",
    "kind": "general",
    "generation": {
     "version": [
@@ -2705,7 +2687,7 @@
    "moe": false,
    "multimodal": false,
    "thinking": false,
-   "lineup": "gemma:general:dense",
+   "lineup": "gemma-jpn:general:dense",
    "release_date": "2024-09-25T13:30:02+00:00",
    "downloads": 2232,
    "likes": 220
@@ -2732,7 +2714,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -2781,7 +2763,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -2824,7 +2806,7 @@
    "base_repo": "google/gemma-3-4b-it",
    "supports_thinking": false,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2867,7 +2849,7 @@
    "base_repo": "google/gemma-3-27b-it",
    "supports_thinking": false,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -2915,7 +2897,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -2925,13 +2907,7 @@
    "family": "Gemma",
    "line": "medgemma",
    "kind": "medical",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 4.0,
    "params_total_b": 4.3,
    "moe": false,
@@ -2958,7 +2934,7 @@
    "base_repo": "google/gemma-3-12b-it",
    "supports_thinking": false,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3006,7 +2982,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -3056,7 +3032,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -3105,7 +3081,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3154,7 +3130,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3187,7 +3163,7 @@
   "link": "lmstudio-community/gemma-4-E4B-it-MLX-4bit",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-E4B-it\nAuthor: google\nCreated: 2026-03-02 19:57:40+00:00\nDownloads: 2975288 \nLikes: 2200\nLibrary: transformers\nPipeline: any-to-any\nSize: ~6.9 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E4B, base_model:finetune:google/gemma-4-E4B, license:apache-2.0, eval-results...\nSHA: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c\nLast Modified: 2026-11-03 16:13:15+00:00",
+  "model_metadata": "Model ID: google/gemma-4-E4B-it\nAuthor: google\nCreated: 2026-03-02 19:57:40+00:00\nDownloads: 2975288 \nLikes: 2201\nLibrary: transformers\nPipeline: any-to-any\nSize: ~6.9 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E4B, base_model:finetune:google/gemma-4-E4B, license:apache-2.0, eval-results...\nSHA: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c\nLast Modified: 2026-11-03 16:13:15+00:00",
   "param_size": 8.0,
   "supports_tools": null,
   "is_base": true,
@@ -3203,7 +3179,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3228,7 +3204,7 @@
    "lineup": "gemma:general:dense",
    "release_date": "2026-03-02T19:57:40+00:00",
    "downloads": 2975288,
-   "likes": 2200
+   "likes": 2201
   }
  },
  {
@@ -3251,7 +3227,7 @@
    },
    "supports_thinking": false,
    "context_length": 163840,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3294,7 +3270,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V3",
    "supports_thinking": false,
    "context_length": 163840,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3342,7 +3318,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3390,7 +3366,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3438,7 +3414,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3486,7 +3462,7 @@
    },
    "supports_thinking": false,
    "context_length": 163840,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3529,7 +3505,7 @@
    "base_repo": "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3577,7 +3553,7 @@
    },
    "supports_thinking": false,
    "context_length": 163840,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3620,7 +3596,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V3-0324",
    "supports_thinking": false,
    "context_length": 163840,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3668,7 +3644,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3716,7 +3692,7 @@
    },
    "supports_thinking": false,
    "context_length": 163840,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3764,7 +3740,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3812,7 +3788,7 @@
    },
    "supports_thinking": false,
    "context_length": 163840,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -3855,7 +3831,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3889,7 +3865,7 @@
   "link": "Xylolabs/DeepSeek-V4.1-Flash-1214-MLX-4bit",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5548\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~432.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
+  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5562\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~432.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
   "param_size": 763.21,
   "supports_tools": null,
   "is_base": true,
@@ -3899,7 +3875,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3925,7 +3901,7 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-12-12T15:40:56+00:00",
    "downloads": 256332,
-   "likes": 5548
+   "likes": 5562
   }
  },
  {
@@ -3943,7 +3919,7 @@
    "base_repo": "deepseek-ai/deepseek-vl-1.3b-chat",
    "supports_thinking": null,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3953,13 +3929,7 @@
    "family": "DeepSeek",
    "line": "deepseek-vl",
    "kind": "vision",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 1.3,
    "params_total_b": 1.975,
    "moe": false,
@@ -3976,7 +3946,7 @@
   "link": "mlx-community/deepseek-vl-7b-chat-4bit",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/deepseek-vl-7b-chat\nAuthor: deepseek-ai\nCreated: 2024-03-07 06:14:29+00:00\nDownloads: 2514 \nLikes: 270\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~4.2 GB\nParameters: 7B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, multi_modality, image-text-to-text, arxiv:2403.05525, license:other, endpoints_compatible, region:us\nSHA: 6f16f00805f45b5249f709ce21820122eeb43556\nLast Modified: 2024-03-15 07:04:05+00:00",
+  "model_metadata": "Model ID: deepseek-ai/deepseek-vl-7b-chat\nAuthor: deepseek-ai\nCreated: 2024-03-07 06:14:29+00:00\nDownloads: 2514 \nLikes: 271\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~4.2 GB\nParameters: 7B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, multi_modality, image-text-to-text, arxiv:2403.05525, license:other, endpoints_compatible, region:us\nSHA: 6f16f00805f45b5249f709ce21820122eeb43556\nLast Modified: 2024-03-15 07:04:05+00:00",
   "param_size": 7.34,
   "supports_tools": null,
   "is_base": true,
@@ -3986,7 +3956,7 @@
    "base_repo": "deepseek-ai/deepseek-vl-7b-chat",
    "supports_thinking": null,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -3996,13 +3966,7 @@
    "family": "DeepSeek",
    "line": "deepseek-vl",
    "kind": "vision",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 7.0,
    "params_total_b": 7.344,
    "moe": false,
@@ -4011,7 +3975,7 @@
    "lineup": "deepseek-vl:vision:dense",
    "release_date": "2024-03-07T06:14:29+00:00",
    "downloads": 2514,
-   "likes": 270
+   "likes": 271
   }
  },
  {
@@ -4019,7 +3983,7 @@
   "link": "mlx-community/deepseek-vl2-small-4bit",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/deepseek-vl2-small\nAuthor: deepseek-ai\nCreated: 2024-12-13 09:01:03+00:00\nDownloads: 2429 \nLikes: 181\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~9.3 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_vl_v2, image-text-to-text, conversational, arxiv:2412.10302, license:other, endpoints_compatible, region:us\nSHA: 6033e16432a1d771cf9fe4a6f894ff5e5e1459af\nLast Modified: 2024-12-18 08:17:59+00:00",
+  "model_metadata": "Model ID: deepseek-ai/deepseek-vl2-small\nAuthor: deepseek-ai\nCreated: 2024-12-13 09:01:03+00:00\nDownloads: 2429 \nLikes: 182\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~9.3 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_vl_v2, image-text-to-text, conversational, arxiv:2412.10302, license:other, endpoints_compatible, region:us\nSHA: 6033e16432a1d771cf9fe4a6f894ff5e5e1459af\nLast Modified: 2024-12-18 08:17:59+00:00",
   "param_size": 16.15,
   "supports_tools": null,
   "is_base": true,
@@ -4029,7 +3993,7 @@
    "base_repo": "deepseek-ai/deepseek-vl2-small",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4054,7 +4018,7 @@
    "lineup": "deepseek-vl:vision:moe",
    "release_date": "2024-12-13T09:01:03+00:00",
    "downloads": 2429,
-   "likes": 181
+   "likes": 182
   }
  },
  {
@@ -4072,7 +4036,7 @@
    "base_repo": "microsoft/Phi-4-mini-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4109,7 +4073,7 @@
    "base_repo": "microsoft/phi-4",
    "supports_thinking": false,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4146,7 +4110,7 @@
    "base_repo": "microsoft/Phi-3-mini-4k-instruct",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4183,7 +4147,7 @@
    "base_repo": "microsoft/Phi-3.5-mini-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4220,7 +4184,7 @@
    "base_repo": "microsoft/Phi-3-mini-128k-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4257,7 +4221,7 @@
    "base_repo": "microsoft/Phi-4-mini-reasoning",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4294,7 +4258,7 @@
    "base_repo": "microsoft/Phi-3-vision-128k-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4331,7 +4295,7 @@
    "base_repo": "microsoft/Aion-1.0-Instruct-2.3B",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4374,7 +4338,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -4411,7 +4375,7 @@
    "base_repo": "microsoft/Phi-3.5-MoE-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4448,7 +4412,7 @@
    "base_repo": "microsoft/Phi-3-medium-4k-instruct",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4490,7 +4454,7 @@
    },
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -4527,7 +4491,7 @@
    "base_repo": "microsoft/Phi-3-medium-128k-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4564,7 +4528,7 @@
    "base_repo": "microsoft/Phi-3.5-vision-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4601,7 +4565,7 @@
    "base_repo": "microsoft/Sico-GUI-9B",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4638,7 +4602,7 @@
    "base_repo": "microsoft/Sico-GUI-4B",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4680,7 +4644,7 @@
    },
    "supports_thinking": false,
    "context_length": 128000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -4717,7 +4681,7 @@
    "base_repo": "microsoft/Fara1.5-9B",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4754,7 +4718,7 @@
    "base_repo": "microsoft/Mage-VL",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4791,7 +4755,7 @@
    "base_repo": "openai/gpt-oss-20b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4801,13 +4765,7 @@
    "family": "gpt-oss",
    "line": "gpt-oss",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 20.0,
    "params_total_b": 20.915,
    "moe": true,
@@ -4834,7 +4792,7 @@
    "base_repo": "openai/gpt-oss-120b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4844,13 +4802,7 @@
    "family": "gpt-oss",
    "line": "gpt-oss",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 120.0,
    "params_total_b": 116.829,
    "moe": true,
@@ -4877,7 +4829,7 @@
    "base_repo": "openai/gpt-oss-safeguard-20b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4887,13 +4839,7 @@
    "family": "gpt-oss",
    "line": "gpt-oss",
    "kind": "guard",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 20.0,
    "params_total_b": 20.915,
    "moe": true,
@@ -4920,7 +4866,7 @@
    "base_repo": "openai/gpt-oss-safeguard-120b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -4930,13 +4876,7 @@
    "family": "gpt-oss",
    "line": "gpt-oss",
    "kind": "guard",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 120.0,
    "params_total_b": 116.829,
    "moe": true,
@@ -4968,7 +4908,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5012,7 +4952,7 @@
    "base_repo": "ibm-granite/granite-4.0-h-micro",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5055,7 +4995,7 @@
    "base_repo": "ibm-granite/granite-3.3-8b-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5099,7 +5039,7 @@
    "base_repo": "ibm-granite/granite-4.1-3b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5143,7 +5083,7 @@
    "base_repo": "ibm-granite/granite-4.0-h-tiny",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5191,7 +5131,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5235,7 +5175,7 @@
    "base_repo": "ibm-granite/granite-4.1-8b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5279,7 +5219,7 @@
    "base_repo": "ibm-granite/granite-3.3-2b-instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5328,7 +5268,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5372,7 +5312,7 @@
    "base_repo": "ibm-granite/granite-4.0-micro",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5415,7 +5355,7 @@
    "base_repo": "ibm-granite/granite-4.0-350m",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5458,7 +5398,7 @@
    "base_repo": "ibm-granite/granite-vision-5.0-4b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5501,7 +5441,7 @@
    "base_repo": "ibm-granite/granite-vision-3.2-2b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5545,7 +5485,7 @@
    "base_repo": "ibm-granite/granite-4.0-3b-vision",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5592,7 +5532,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5626,7 +5566,7 @@
   "link": "mlx-community/GLM-5.3-4bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: zai-org/GLM-5.3\nAuthor: zai-org\nCreated: 2026-08-25 06:42:50+00:00\nDownloads: 693540 \nLikes: 2678\nLibrary: transformers\nPipeline: text-generation\nSize: ~418.3 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, arxiv:2602.15763, license:other, eval-results...\nSHA: ba32f8c19c8738e2c57c71798c601d477a7bf844\nLast Modified: 2026-10-14 12:22:48+00:00",
+  "model_metadata": "Model ID: zai-org/GLM-5.3\nAuthor: zai-org\nCreated: 2026-08-25 06:42:50+00:00\nDownloads: 693540 \nLikes: 2679\nLibrary: transformers\nPipeline: text-generation\nSize: ~418.3 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, arxiv:2602.15763, license:other, eval-results...\nSHA: ba32f8c19c8738e2c57c71798c601d477a7bf844\nLast Modified: 2026-10-14 12:22:48+00:00",
   "param_size": 753.33,
   "supports_tools": null,
   "is_base": true,
@@ -5640,7 +5580,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5666,7 +5606,7 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-08-25T06:42:50+00:00",
    "downloads": 693540,
-   "likes": 2678
+   "likes": 2679
   }
  },
  {
@@ -5687,7 +5627,7 @@
    },
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5731,7 +5671,7 @@
    "base_repo": "zai-org/GLM-4.5",
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5775,7 +5715,7 @@
    "base_repo": "zai-org/GLM-4.5-Air",
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5823,7 +5763,7 @@
    },
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5870,7 +5810,7 @@
    },
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -5914,7 +5854,7 @@
    "base_repo": "zai-org/GLM-4-9B-0414",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -5957,7 +5897,7 @@
    "base_repo": "zai-org/GLM-4-32B-0414",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6003,7 +5943,7 @@
    },
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6047,7 +5987,7 @@
    "base_repo": "zai-org/GLM-Z1-32B-0414",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6080,7 +6020,7 @@
   "link": "mlx-community/GLM-5.3-Flash-4bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3359\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~204.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
+  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3358\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~204.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
   "param_size": 321.32,
   "supports_tools": null,
   "is_base": true,
@@ -6094,7 +6034,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6120,7 +6060,7 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-08-25T06:43:14+00:00",
    "downloads": 2122332,
-   "likes": 3359
+   "likes": 3358
   }
  },
  {
@@ -6144,7 +6084,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6194,7 +6134,7 @@
    },
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6244,7 +6184,7 @@
    },
    "supports_thinking": true,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6294,7 +6234,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6338,7 +6278,7 @@
    "base_repo": "zai-org/AutoGLM-Phone-9B-Multilingual",
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6348,15 +6288,9 @@
    "family": "GLM",
    "line": "autoglm",
    "kind": "agent",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 9.0,
-   "params_total_b": 0.001,
+   "params_total_b": null,
    "moe": false,
    "multimodal": true,
    "thinking": false,
@@ -6381,7 +6315,7 @@
    "base_repo": "CohereLabs/c4ai-command-r-v01",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6418,7 +6352,7 @@
    "base_repo": "CohereLabs/tiny-aya-global",
    "supports_thinking": false,
    "context_length": 500000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6455,7 +6389,7 @@
    "base_repo": "CohereLabs/aya-expanse-8b",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6495,7 +6429,7 @@
    },
    "supports_thinking": false,
    "context_length": 500000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "<span style=\"font-size: 80%;\">We run each benchmark with 3 different seeds and report the average benchmark performance, using temperature=1.0 and top\\_p=0.95. We used publicly reported scores for competitor models, either from original reports or the Artificial Analysis Intelligence Index, where available. Additionally, Gemma4’s scores for agentic coding tasks were reported by [Qwen team](https:/"
   },
@@ -6532,7 +6466,7 @@
    "base_repo": "CohereLabs/aya-expanse-32b",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6569,7 +6503,7 @@
    "base_repo": "CohereLabs/c4ai-command-a-03-2025",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6612,7 +6546,7 @@
    },
    "supports_thinking": false,
    "context_length": 500000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6654,7 +6588,7 @@
    },
    "supports_thinking": false,
    "context_length": 500000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -6696,7 +6630,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6744,7 +6678,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6787,7 +6721,7 @@
    "base_repo": "nvidia/Nemotron-Mini-4B-Instruct",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6797,13 +6731,7 @@
    "family": "NVIDIA Nemotron",
    "line": "nemotron",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 4.0,
    "params_total_b": null,
    "moe": false,
@@ -6830,7 +6758,7 @@
    "base_repo": "nvidia/NVIDIA-Nemotron-Nano-9B-v2",
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -6863,7 +6791,7 @@
   "link": "mlx-community/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-bf16",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16\nAuthor: nvidia\nCreated: 2026-08-01 06:55:21+00:00\nDownloads: 115640 \nLikes: 286\nLibrary: transformers\nPipeline: text-generation\nSize: ~63.2 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, pytorch, nemotron-3.5, conversational, en, es...\nSHA: a9904d24bcc1d289a1950fa9d2b978c47cf903b9\nLast Modified: 2026-08-24 23:46:27+00:00",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16\nAuthor: nvidia\nCreated: 2026-08-01 06:55:21+00:00\nDownloads: 115640 \nLikes: 287\nLibrary: transformers\nPipeline: text-generation\nSize: ~63.2 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, pytorch, nemotron-3.5, conversational, en, es...\nSHA: a9904d24bcc1d289a1950fa9d2b978c47cf903b9\nLast Modified: 2026-08-24 23:46:27+00:00",
   "param_size": 31.58,
   "supports_tools": null,
   "is_base": true,
@@ -6878,7 +6806,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6904,7 +6832,7 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-08-01T06:55:21+00:00",
    "downloads": 115640,
-   "likes": 286
+   "likes": 287
   }
  },
  {
@@ -6926,7 +6854,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -6974,7 +6902,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -7007,7 +6935,7 @@
   "link": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1321\nLibrary: transformers\nPipeline: text-generation\nSize: ~17.8 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
+  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1329\nLibrary: transformers\nPipeline: text-generation\nSize: ~17.8 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
   "param_size": 31.58,
   "supports_tools": null,
   "is_base": true,
@@ -7017,7 +6945,7 @@
    "base_repo": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7027,13 +6955,7 @@
    "family": "NVIDIA Nemotron",
    "line": "nemotron",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 30.0,
    "params_total_b": 31.578,
    "moe": true,
@@ -7042,7 +6964,7 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-12-18T05:31:50+00:00",
    "downloads": 25566,
-   "likes": 1321
+   "likes": 1329
   }
  },
  {
@@ -7064,7 +6986,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "These results contain both “Reasoning On”, and “Reasoning Off”. We recommend using temperature=`0.6`, top_p=`0.95` for “Reasoning On” mode, and greedy decoding for “Reasoning Off” mode. All evaluations are done with 32k sequence length. We run the benchmarks up to 16 times and average the scores to be more accurate."
   },
@@ -7107,7 +7029,7 @@
    "base_repo": "nvidia/Llama3-ChatQA-1.5-8B",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7151,7 +7073,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -7188,7 +7110,7 @@
    "base_repo": "nvidia/Nemotron-3.5-Parse",
    "supports_thinking": false,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7237,7 +7159,7 @@
    },
    "supports_thinking": false,
    "context_length": 128000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -7279,7 +7201,7 @@
    },
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -7316,7 +7238,7 @@
    "base_repo": "01-ai/Yi-1.5-9B-Chat",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7353,7 +7275,7 @@
    "base_repo": "01-ai/Yi-1.5-34B-Chat",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7390,7 +7312,7 @@
    "base_repo": "01-ai/Yi-Coder-9B-Chat",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7427,7 +7349,7 @@
    "base_repo": "01-ai/Yi-1.5-34B-Chat-16K",
    "supports_thinking": false,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7464,7 +7386,7 @@
    "base_repo": "01-ai/Yi-1.5-6B-Chat",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7501,7 +7423,7 @@
    "base_repo": "internlm/internlm3-8b-instruct",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7538,7 +7460,7 @@
    "base_repo": "internlm/internlm2_5-7b-chat",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7575,7 +7497,7 @@
    "base_repo": "internlm/internlm2-chat-1_8b",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7612,7 +7534,7 @@
    "base_repo": "tiiuae/Falcon3-1B-Instruct",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7649,7 +7571,7 @@
    "base_repo": "tiiuae/Falcon3-3B-Instruct",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7686,7 +7608,7 @@
    "base_repo": "tiiuae/Falcon3-7B-Instruct",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7723,7 +7645,7 @@
    "base_repo": "tiiuae/Falcon-H1-Tiny-90M-Instruct",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7760,7 +7682,7 @@
    "base_repo": "tiiuae/Falcon3-10B-Instruct",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7797,7 +7719,7 @@
    "base_repo": "tiiuae/Falcon-H1-7B-Instruct",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7834,7 +7756,7 @@
    "base_repo": "tiiuae/Falcon-H1-0.5B-Instruct",
    "supports_thinking": false,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7871,7 +7793,7 @@
    "base_repo": "tiiuae/Falcon-H1-1.5B-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7908,7 +7830,7 @@
    "base_repo": "tiiuae/Falcon-H1-3B-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7945,7 +7867,7 @@
    "base_repo": "allenai/OLMo-2-0425-1B-Instruct",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -7982,7 +7904,7 @@
    "base_repo": "allenai/OLMoE-1B-7B-0125-Instruct",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8024,7 +7946,7 @@
    },
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8066,7 +7988,7 @@
    },
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8107,7 +8029,7 @@
    },
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8144,7 +8066,7 @@
    "base_repo": "allenai/OLMo-2-1124-7B-Instruct",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8186,7 +8108,7 @@
    },
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8223,7 +8145,7 @@
    "base_repo": "allenai/OLMo-2-0325-32B-Instruct",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8264,7 +8186,7 @@
    },
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8305,7 +8227,7 @@
    },
    "supports_thinking": false,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8342,7 +8264,7 @@
    "base_repo": "allenai/Molmo2-8B",
    "supports_thinking": false,
    "context_length": 36864,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8379,7 +8301,7 @@
    "base_repo": "allenai/Molmo3-4B",
    "supports_thinking": false,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8416,7 +8338,7 @@
    "base_repo": "allenai/Molmo3-8B",
    "supports_thinking": false,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8453,7 +8375,7 @@
    "base_repo": "allenai/Molmo-7B-D-0924",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8495,7 +8417,7 @@
    },
    "supports_thinking": true,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8532,7 +8454,7 @@
    "base_repo": "HuggingFaceTB/SmolVLM2-2.2B-Instruct",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8569,7 +8491,7 @@
    "base_repo": "HuggingFaceTB/SmolVLM-256M-Base",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8606,7 +8528,7 @@
    "base_repo": "HuggingFaceTB/SmolVLM-500M-Base",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -8633,7 +8555,7 @@
   "link": "mlx-community/MiniCPM5-2B-mlx-4Bit",
   "type": "minicpm",
   "quantized": true,
-  "model_metadata": "Model ID: openbmb/MiniCPM5-2B\nAuthor: openbmb\nCreated: 2026-09-06 11:12:19+00:00\nDownloads: 1437820 \nLikes: 1388\nLibrary: transformers\nPipeline: text-generation\nSize: ~1.4 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, llama, text-generation, minicpm, minicpm5, long-context, tool-calling, on-device, edge-ai...\nSHA: d51d4c66ed6602a87bb6db31e61f0517e04cac22\nLast Modified: 2026-12-19 05:53:40+00:00",
+  "model_metadata": "Model ID: openbmb/MiniCPM5-2B\nAuthor: openbmb\nCreated: 2026-09-06 11:12:19+00:00\nDownloads: 1437820 \nLikes: 1389\nLibrary: transformers\nPipeline: text-generation\nSize: ~1.4 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, llama, text-generation, minicpm, minicpm5, long-context, tool-calling, on-device, edge-ai...\nSHA: d51d4c66ed6602a87bb6db31e61f0517e04cac22\nLast Modified: 2026-12-19 05:53:40+00:00",
   "param_size": 2.52,
   "supports_tools": null,
   "is_base": true,
@@ -8648,7 +8570,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8667,7 +8589,7 @@
    "lineup": null,
    "release_date": "2026-09-06T11:12:19+00:00",
    "downloads": 1437820,
-   "likes": 1388
+   "likes": 1389
   }
  },
  {
@@ -8690,7 +8612,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8717,7 +8639,7 @@
   "link": "Xylolabs/MiniCPM5-15B-A2.5B-MLX-8bit",
   "type": "minicpm",
   "quantized": true,
-  "model_metadata": "Model ID: openbmb/MiniCPM5-15B-A2.5B\nAuthor: openbmb\nCreated: 2026-11-18 12:49:58+00:00\nDownloads: 206791 \nLikes: 1437\nLibrary: transformers\nPipeline: text-generation\nSize: ~15.5 GB\nParameters: 15B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, minicpm5_moe, text-generation, minicpm, minicpm5, moe, long-context, tool-calling, on-device...\nSHA: 060a32668a2363f99451509bac436c103e7c5268\nLast Modified: 2026-12-14 08:52:29+00:00",
+  "model_metadata": "Model ID: openbmb/MiniCPM5-15B-A2.5B\nAuthor: openbmb\nCreated: 2026-11-18 12:49:58+00:00\nDownloads: 206791 \nLikes: 1438\nLibrary: transformers\nPipeline: text-generation\nSize: ~15.5 GB\nParameters: 15B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, minicpm5_moe, text-generation, minicpm, minicpm5, moe, long-context, tool-calling, on-device...\nSHA: 060a32668a2363f99451509bac436c103e7c5268\nLast Modified: 2026-12-14 08:52:29+00:00",
   "param_size": 15.0,
   "supports_tools": null,
   "is_base": true,
@@ -8732,7 +8654,7 @@
    },
    "supports_thinking": true,
    "context_length": 524288,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8751,7 +8673,7 @@
    "lineup": null,
    "release_date": "2026-11-18T12:49:58+00:00",
    "downloads": 206791,
-   "likes": 1437
+   "likes": 1438
   }
  },
  {
@@ -8774,7 +8696,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8816,7 +8738,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8858,7 +8780,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8900,7 +8822,7 @@
    },
    "supports_thinking": true,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8942,7 +8864,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -8985,7 +8907,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9030,7 +8952,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "We recommend using the following set of sampling parameters for generation in instruct mode: `temperature=0.7`, `top_p=0.95`, `top_k=100`, `min_p=0.0`, `presence_penalty=0`, `repetition_penalty=1.03`."
   },
@@ -9074,7 +8996,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9116,7 +9038,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9153,7 +9075,7 @@
    "base_repo": "NousResearch/Nous-Hermes-2-Mixtral-8x7B-DPO",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9195,7 +9117,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9232,7 +9154,7 @@
    "base_repo": "NousResearch/Hermes-2-Theta-Llama-3-8B",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9269,7 +9191,7 @@
    "base_repo": "NousResearch/Nous-Hermes-2-SOLAR-10.7B",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9296,7 +9218,7 @@
   "link": "Xylolabs/Arete-27B-MLX-4bit",
   "type": "hermes",
   "quantized": true,
-  "model_metadata": "Model ID: NousResearch/Arete-27B\nAuthor: NousResearch\nCreated: 2026-11-06 19:31:28+00:00\nDownloads: 5310 \nLikes: 643\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.5 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: safetensors, qwen3_5, nous-research, arete, supervised-fine-tuning, value-alignment, text-generation, conversational, dataset:NousResearch/arete-data-pairs, base_model:Qwen/Qwen3.8-27B...\nSHA: 108f0afbdcfaa1ceeda4a635004304dfff6d4da2\nLast Modified: 2026-11-06 21:04:27+00:00",
+  "model_metadata": "Model ID: NousResearch/Arete-27B\nAuthor: NousResearch\nCreated: 2026-11-06 19:31:28+00:00\nDownloads: 5310 \nLikes: 644\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.5 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: safetensors, qwen3_5, nous-research, arete, supervised-fine-tuning, value-alignment, text-generation, conversational, dataset:NousResearch/arete-data-pairs, base_model:Qwen/Qwen3.8-27B...\nSHA: 108f0afbdcfaa1ceeda4a635004304dfff6d4da2\nLast Modified: 2026-11-06 21:04:27+00:00",
   "param_size": 27.36,
   "supports_tools": null,
   "is_base": true,
@@ -9312,7 +9234,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9331,7 +9253,7 @@
    "lineup": null,
    "release_date": "2026-11-06T19:31:28+00:00",
    "downloads": 5310,
-   "likes": 643
+   "likes": 644
   }
  },
  {
@@ -9354,7 +9276,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9396,7 +9318,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9433,7 +9355,7 @@
    "base_repo": "NousResearch/Hermes-4-14B",
    "supports_thinking": false,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9445,7 +9367,7 @@
    "kind": null,
    "generation": null,
    "size_b": 14.0,
-   "params_total_b": 0.0,
+   "params_total_b": null,
    "moe": false,
    "multimodal": false,
    "thinking": null,
@@ -9470,7 +9392,7 @@
    "base_repo": "NousResearch/Hermes-4.3-36B",
    "supports_thinking": false,
    "context_length": 524288,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9512,7 +9434,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9552,7 +9474,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "[!NOTE] The recommended temperature for Kimi-K2-Instruct is `temperature = 0.6`. If no special instructions are required, the system prompt above is a good default."
   },
@@ -9595,7 +9517,7 @@
    "base_repo": "moonshotai/Kimi-Linear-48B-A3B-Instruct",
    "supports_thinking": false,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9605,13 +9527,7 @@
    "family": "Kimi",
    "line": "kimi-linear",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 48.0,
    "params_total_b": 49.123,
    "moe": true,
@@ -9641,7 +9557,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "[!NOTE] The recommended temperature for Kimi-K2-Thinking is `temperature = 1.0`. If no special instructions are required, the system prompt above is a good default."
   },
@@ -9674,7 +9590,7 @@
   "link": "bdwalker/Moonlight-16B-A3B-Instruct-8bit",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: moonshotai/Moonlight-16B-A3B-Instruct\nAuthor: moonshotai\nCreated: 2025-02-22 04:15:17+00:00\nDownloads: 17108 \nLikes: 214\nLibrary: transformers\nPipeline: text-generation\nSize: ~17.0 GB\nParameters: 16B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v3, text-generation, conversational, custom_code, arxiv:2502.16982, license:mit, text-generation-inference, endpoints_compatible...\nSHA: 4e735b07a89f73647dfab71ab91b840f362ede5b\nLast Modified: 2026-01-30 04:52:43+00:00",
+  "model_metadata": "Model ID: moonshotai/Moonlight-16B-A3B-Instruct\nAuthor: moonshotai\nCreated: 2025-02-22 04:15:17+00:00\nDownloads: 17108 \nLikes: 215\nLibrary: transformers\nPipeline: text-generation\nSize: ~17.0 GB\nParameters: 16B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v3, text-generation, conversational, custom_code, arxiv:2502.16982, license:mit, text-generation-inference, endpoints_compatible...\nSHA: 4e735b07a89f73647dfab71ab91b840f362ede5b\nLast Modified: 2026-01-30 04:52:43+00:00",
   "param_size": 15.96,
   "supports_tools": null,
   "is_base": true,
@@ -9684,7 +9600,7 @@
    "base_repo": "moonshotai/Moonlight-16B-A3B-Instruct",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9703,7 +9619,7 @@
    "lineup": null,
    "release_date": "2025-02-22T04:15:17+00:00",
    "downloads": 17108,
-   "likes": 214
+   "likes": 215
   }
  },
  {
@@ -9724,7 +9640,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "[!NOTE] The recommended temperature for Kimi-K2-Instruct-0905 is `temperature = 0.6`. If no special instructions are required, the system prompt above is a good default."
   },
@@ -9757,7 +9673,7 @@
   "link": "mlx-community/Kimi-Dev-72B-4bit-DWQ",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: moonshotai/Kimi-Dev-72B\nAuthor: moonshotai\nCreated: 2025-06-16 11:40:59+00:00\nDownloads: 4106 \nLikes: 391\nLibrary: transformers\nPipeline: text-generation\nSize: ~40.9 GB\nParameters: 72B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen2, text-generation, code, swebench, software, issue-resolving, conversational, base_model:Qwen/Qwen2.5-72B...\nSHA: 8791d7981945752a51f692d66f2bbfb3573c9722\nLast Modified: 2025-06-17 06:27:40+00:00",
+  "model_metadata": "Model ID: moonshotai/Kimi-Dev-72B\nAuthor: moonshotai\nCreated: 2025-06-16 11:40:59+00:00\nDownloads: 4106 \nLikes: 392\nLibrary: transformers\nPipeline: text-generation\nSize: ~40.9 GB\nParameters: 72B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen2, text-generation, code, swebench, software, issue-resolving, conversational, base_model:Qwen/Qwen2.5-72B...\nSHA: 8791d7981945752a51f692d66f2bbfb3573c9722\nLast Modified: 2025-06-17 06:27:40+00:00",
   "param_size": 72.71,
   "supports_tools": null,
   "is_base": true,
@@ -9767,7 +9683,7 @@
    "base_repo": "moonshotai/Kimi-Dev-72B",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9777,13 +9693,7 @@
    "family": "Kimi",
    "line": "kimi-dev",
    "kind": "agent",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 72.0,
    "params_total_b": 72.706,
    "moe": false,
@@ -9792,7 +9702,7 @@
    "lineup": "kimi-dev:agent:dense",
    "release_date": "2025-06-16T11:40:59+00:00",
    "downloads": 4106,
-   "likes": 391
+   "likes": 392
   }
  },
  {
@@ -9810,7 +9720,7 @@
    "base_repo": "moonshotai/Kimi-K2.5",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9844,7 +9754,7 @@
   "link": "it-academy/Kimi-K3.1-Pro-MLX",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2808\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~1561.2 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
+  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2815\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~1561.2 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
   "param_size": 2780.11,
   "supports_tools": null,
   "is_base": true,
@@ -9854,7 +9764,7 @@
    "base_repo": "moonshotai/Kimi-K3.1-Pro",
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9880,7 +9790,7 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2026-11-02T04:13:51+00:00",
    "downloads": 180421,
-   "likes": 2808
+   "likes": 2815
   }
  },
  {
@@ -9898,7 +9808,7 @@
    "base_repo": "moonshotai/Kimi-K2.6",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -9946,7 +9856,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -9994,7 +9904,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10004,13 +9914,7 @@
    "family": "Kimi",
    "line": "kimi-vl",
    "kind": "vision",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": null,
    "params_total_b": 16.408,
    "moe": true,
@@ -10041,7 +9945,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10051,13 +9955,7 @@
    "family": "Kimi",
    "line": "kimi-vl",
    "kind": "vision",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": null,
    "params_total_b": 16.408,
    "moe": true,
@@ -10088,7 +9986,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10098,13 +9996,7 @@
    "family": "Kimi",
    "line": "kimi-vl",
    "kind": "vision",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": 2506,
-    "preview": false
-   },
+   "generation": null,
    "size_b": null,
    "params_total_b": 16.408,
    "moe": true,
@@ -10137,7 +10029,7 @@
    },
    "supports_thinking": false,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10187,7 +10079,7 @@
    },
    "supports_thinking": false,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10236,7 +10128,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10286,7 +10178,7 @@
    },
    "supports_thinking": false,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10335,7 +10227,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10383,7 +10275,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10433,7 +10325,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10443,13 +10335,7 @@
    "family": "Meta Muse",
    "line": "muse",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 30.0,
    "params_total_b": 29.777,
    "moe": false,
@@ -10466,7 +10352,7 @@
   "link": "lmstudio-community/Muse-Glimmer-1.5-30B-MLX-4bit",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2386\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
+  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2406\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
   "param_size": 29.78,
   "supports_tools": null,
   "is_base": true,
@@ -10482,7 +10368,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10508,7 +10394,7 @@
    "lineup": "muse:general:dense",
    "release_date": "2026-12-10T21:32:05+00:00",
    "downloads": 99263,
-   "likes": 2386
+   "likes": 2406
   }
  },
  {
@@ -10532,7 +10418,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -10542,13 +10428,7 @@
    "family": "Meta Muse",
    "line": "muse",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 816.0,
    "params_total_b": 822.037,
    "moe": true,
@@ -10565,7 +10445,7 @@
   "link": "mlx-community/Hy3-preview-4bit",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/Hy3-preview\nAuthor: tencent\nCreated: 2026-04-13 06:07:57+00:00\nDownloads: 145981 \nLikes: 313\nLibrary: transformers\nPipeline: text-generation\nSize: ~166.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v3, text-generation, conversational, license:other, eval-results, endpoints_compatible, region:us\nSHA: 549c2b3a0fd5b9a6c6059a9935bf0d59ab69d75a\nLast Modified: 2026-04-23 14:59:42+00:00",
+  "model_metadata": "Model ID: tencent/Hy3-preview\nAuthor: tencent\nCreated: 2026-04-13 06:07:57+00:00\nDownloads: 145981 \nLikes: 314\nLibrary: transformers\nPipeline: text-generation\nSize: ~166.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v3, text-generation, conversational, license:other, eval-results, endpoints_compatible, region:us\nSHA: 549c2b3a0fd5b9a6c6059a9935bf0d59ab69d75a\nLast Modified: 2026-04-23 14:59:42+00:00",
   "param_size": 298.79,
   "supports_tools": null,
   "is_base": true,
@@ -10581,7 +10461,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10606,7 +10486,7 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-04-13T06:07:57+00:00",
    "downloads": 145981,
-   "likes": 313
+   "likes": 314
   }
  },
  {
@@ -10631,7 +10511,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10641,13 +10521,7 @@
    "family": "Tencent Hy",
    "line": "hy",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": null,
    "params_total_b": 80.393,
    "moe": true,
@@ -10680,7 +10554,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10729,7 +10603,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10779,7 +10653,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10789,13 +10663,7 @@
    "family": "Tencent Hy",
    "line": "hy",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 7.0,
    "params_total_b": 7.505,
    "moe": false,
@@ -10822,7 +10690,7 @@
    "base_repo": "tencent/Hy-Memory-30B-A3B",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -10865,7 +10733,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10909,7 +10777,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10919,13 +10787,7 @@
    "family": "Tencent Hy",
    "line": "hy",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 1.8,
    "params_total_b": 1.791,
    "moe": false,
@@ -10959,7 +10821,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -10969,13 +10831,7 @@
    "family": "Tencent Hy",
    "line": "hy",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 0.5,
    "params_total_b": 0.539,
    "moe": false,
@@ -11009,7 +10865,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11036,7 +10892,7 @@
   "link": "nace-ai/Hy4-flash-MLX-4bit",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/Hy4-flash\nAuthor: tencent\nCreated: 2026-11-17 03:44:46+00:00\nDownloads: 28668 \nLikes: 627\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~133.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: 2c4299ecfbd53930f020d0ce4068d6682bf6e41d\nLast Modified: 2026-12-23 12:38:28+00:00",
+  "model_metadata": "Model ID: tencent/Hy4-flash\nAuthor: tencent\nCreated: 2026-11-17 03:44:46+00:00\nDownloads: 28668 \nLikes: 628\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~133.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: 2c4299ecfbd53930f020d0ce4068d6682bf6e41d\nLast Modified: 2026-12-23 12:38:28+00:00",
   "param_size": 220.25,
   "supports_tools": null,
   "is_base": true,
@@ -11052,7 +10908,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11077,7 +10933,7 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-11-17T03:44:46+00:00",
    "downloads": 28668,
-   "likes": 627
+   "likes": 628
   }
  },
  {
@@ -11103,7 +10959,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11130,7 +10986,7 @@
   "link": "Xylolabs/Hy4-MLX-4bit",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/Hy4\nAuthor: tencent\nCreated: 2026-10-29 08:29:16+00:00\nDownloads: 15622 \nLikes: 206\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~456.6 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_vl, image-text-to-text, hunyuan, hy4, moe, multimodal, instruct, conversational...\nSHA: d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d\nLast Modified: 2026-11-26 07:14:39+00:00",
+  "model_metadata": "Model ID: tencent/Hy4\nAuthor: tencent\nCreated: 2026-10-29 08:29:16+00:00\nDownloads: 15622 \nLikes: 207\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~456.6 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_vl, image-text-to-text, hunyuan, hy4, moe, multimodal, instruct, conversational...\nSHA: d5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d\nLast Modified: 2026-11-26 07:14:39+00:00",
   "param_size": 774.43,
   "supports_tools": null,
   "is_base": true,
@@ -11146,7 +11002,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11171,7 +11027,7 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-10-29T08:29:16+00:00",
    "downloads": 15622,
-   "likes": 206
+   "likes": 207
   }
  },
  {
@@ -11179,7 +11035,7 @@
   "link": "Xylolabs/Hy4.1-flash-MLX-4bit",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 669\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~131.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
+  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 682\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~131.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
   "param_size": 220.26,
   "supports_tools": null,
   "is_base": true,
@@ -11195,7 +11051,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11221,7 +11077,7 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-12-22T12:27:47+00:00",
    "downloads": 9351,
-   "likes": 669
+   "likes": 682
   }
  },
  {
@@ -11239,7 +11095,7 @@
    "base_repo": "tencent/WePocketModel1.0-4B",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11280,7 +11136,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "Recommended sampling: `temperature=1.0`, `top_p=0.95`."
   },
@@ -11328,7 +11184,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "Recommended sampling: `temperature=1.0`, `top_p=0.95`."
   },
@@ -11372,7 +11228,7 @@
    "base_repo": "XiaomiMiMo/MiMo-7B-RL",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11382,13 +11238,7 @@
    "family": "Xiaomi MiMo",
    "line": "mimo",
    "kind": "general",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 7.0,
    "params_total_b": 7.833,
    "moe": false,
@@ -11419,7 +11269,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "For local deployment, we recommend setting the sampling parameters to `temperature=1.0`, `top_p=0.95`."
   },
@@ -11467,7 +11317,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "For local deployment, we recommend setting the sampling parameters to `temperature=1.0`, `top_p=0.95`."
   },
@@ -11511,7 +11361,7 @@
    "base_repo": "XiaomiMiMo/MiMo-V2-Flash",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11554,7 +11404,7 @@
    "base_repo": "XiaomiMiMo/MiMo-VL-7B-SFT",
    "supports_thinking": false,
    "context_length": 128000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11564,13 +11414,7 @@
    "family": "Xiaomi MiMo",
    "line": "mimo",
    "kind": "vision",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": null,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 7.0,
    "params_total_b": 8.306,
    "moe": false,
@@ -11603,7 +11447,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11647,7 +11491,7 @@
    "base_repo": "XiaomiMiMo/MiMo-VL-7B-RL-2508",
    "supports_thinking": false,
    "context_length": 128000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11657,13 +11501,7 @@
    "family": "Xiaomi MiMo",
    "line": "mimo",
    "kind": "vision",
-   "generation": {
-    "version": [
-     1
-    ],
-    "date": 2508,
-    "preview": false
-   },
+   "generation": null,
    "size_b": 7.0,
    "params_total_b": 8.306,
    "moe": false,
@@ -11695,7 +11533,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11722,7 +11560,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11744,7 +11582,7 @@
    "base_repo": "meta-llama/Llama-3.2-11B-Vision-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11766,7 +11604,7 @@
    "base_repo": "mlx-community/Llama-2-7b-chat-mlx",
    "supports_thinking": null,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11793,7 +11631,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11815,7 +11653,7 @@
    "base_repo": "mlx-community/Llama-3-8B-Instruct-1048k-4bit",
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11837,7 +11675,7 @@
    "base_repo": "mlx-community/Llama-3-Groq-8B-Tool-Use-4bit",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11859,7 +11697,7 @@
    "base_repo": "mlx-community/Meta-Llama-3.1-70B-Instruct-4bit",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11881,7 +11719,7 @@
    "base_repo": "nvidia/Llama-3.1-Nemotron-70B-Instruct-HF",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11908,7 +11746,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -11930,7 +11768,7 @@
    "base_repo": "mlx-community/dolphin-2.9-llama3-70b-4bit",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11952,7 +11790,7 @@
    "base_repo": "meta-llama/Llama-4-Scout-17B-16E",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11974,7 +11812,7 @@
    "base_repo": "meta-llama/Llama-3.2-90B-Vision-Instruct",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -11996,7 +11834,7 @@
    "base_repo": "mlx-community/Meta-Llama-3.1-8B-4bit",
    "supports_thinking": null,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12018,7 +11856,7 @@
    "base_repo": "mlx-community/Meta-Llama-3-70B-4bit",
    "supports_thinking": null,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12040,7 +11878,7 @@
    "base_repo": "mlx-community/Llama-3.2-3B-bf16",
    "supports_thinking": null,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12062,7 +11900,7 @@
    "base_repo": "mlx-community/Meta-Llama-3-8B-4bit",
    "supports_thinking": null,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12084,7 +11922,7 @@
    "base_repo": "mlx-community/Llama-2-7b-mlx",
    "supports_thinking": null,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12106,7 +11944,7 @@
    "base_repo": "mlx-community/Llama-2-7b-chat-4-bit",
    "supports_thinking": null,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12134,7 +11972,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12162,7 +12000,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12184,7 +12022,7 @@
    "base_repo": "Qwen/Qwen2.5-Coder-7B",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12212,7 +12050,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12240,7 +12078,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12268,7 +12106,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12297,7 +12135,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12325,7 +12163,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12353,7 +12191,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12381,7 +12219,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12409,7 +12247,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12437,7 +12275,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12465,7 +12303,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12493,7 +12331,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12522,7 +12360,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12550,7 +12388,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12578,7 +12416,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12606,7 +12444,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12634,7 +12472,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12646,7 +12484,7 @@
   "link": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 41695 \nLikes: 62\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~35.6 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen4_moe, mlx-vlm, 4-bit, qwen4, uncensored, abliteration, atomic-chat, image-text-to-text...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 41695 \nLikes: 63\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~35.6 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen4_moe, mlx-vlm, 4-bit, qwen4, uncensored, abliteration, atomic-chat, image-text-to-text...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -12662,7 +12500,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12690,7 +12528,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -12712,7 +12550,7 @@
    "base_repo": "mlx-community/Mistral-7B-Instruct-v0.3-4bit",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12739,7 +12577,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -12766,7 +12604,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -12793,7 +12631,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -12815,7 +12653,7 @@
    "base_repo": "mlx-community/Mistral-Medium-3.5-128B-4bit",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12837,7 +12675,7 @@
    "base_repo": "mlx-community/Mistral-Small-4-119B-2603-4bit",
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12859,7 +12697,7 @@
    "base_repo": "mlx-community/Mistral-Nemo-Instruct-2407-4bit",
    "supports_thinking": false,
    "context_length": 1024000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12886,7 +12724,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "**Recommended sampling:** `temperature=1.0`, `top_p=1.0` and `min_p=0.005`."
   },
@@ -12908,7 +12746,7 @@
    "base_repo": "DavidAU/Mistral-Nemo-2407-12B-Thinking-Claude-Gemini-GPT5.2-Uncensored-HERETIC",
    "supports_thinking": false,
    "context_length": 1024000,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12930,7 +12768,7 @@
    "base_repo": "mistralai/Mistral-Small-3.1-24B-Base-2503",
    "supports_thinking": null,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12952,7 +12790,7 @@
    "base_repo": "mlx-community/llava-v1.6-mistral-7b-4bit",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -12978,7 +12816,7 @@
    },
    "supports_thinking": false,
    "context_length": 393216,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13004,7 +12842,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13026,7 +12864,7 @@
    "base_repo": "mlx-community/Mistral-7B-Instruct-v0.2-4-bit",
    "supports_thinking": null,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13052,7 +12890,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13077,7 +12915,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "**Temperature**: 0.7 for `reasoning_effort=\"high\"`. Temp between 0.0 and 0.7 for `reasoning_effort=\"none\"` depending on task."
   },
@@ -13099,7 +12937,7 @@
    "base_repo": "mlx-community/Mistral-7B-v0.2-4bit",
    "supports_thinking": null,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13124,7 +12962,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "**Temperature**: 0.7 for `reasoning_effort=\"high\"`. Temp between 0.0 and 0.7 for `reasoning_effort=\"none\"` depending on task."
   },
@@ -13146,7 +12984,7 @@
    "base_repo": "mistralai/Mistral-7B-v0.1",
    "supports_thinking": null,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13168,7 +13006,7 @@
    "base_repo": "mlx-community/mistral-7B-v0.1",
    "supports_thinking": null,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13190,7 +13028,7 @@
    "base_repo": "mlx-community/Mistral7B-Inst-v0.2-4bit-mlx-distilabel-capybara-dpo-7k",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13212,7 +13050,7 @@
    "base_repo": "mlx-community/OpenHermes-2.5-Mistral-7B",
    "supports_thinking": null,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13234,7 +13072,7 @@
    "base_repo": "reach-vb/mistral-lora-mlx-test",
    "supports_thinking": null,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13256,7 +13094,7 @@
    "base_repo": "mistralai/Mistral-7B-v0.1",
    "supports_thinking": null,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13278,7 +13116,7 @@
    "base_repo": "teknium/OpenHermes-2.5-Mistral-7B",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13306,7 +13144,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13334,7 +13172,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13362,7 +13200,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13389,7 +13227,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -13417,7 +13255,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13444,7 +13282,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -13471,7 +13309,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -13498,7 +13336,7 @@
    },
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -13520,7 +13358,7 @@
    "base_repo": "google/gemma-3-1b-it",
    "supports_thinking": false,
    "context_length": 32768,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13548,7 +13386,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13576,7 +13414,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13604,7 +13442,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13632,7 +13470,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13660,7 +13498,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13688,7 +13526,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13716,7 +13554,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13744,7 +13582,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13772,7 +13610,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13800,7 +13638,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13828,7 +13666,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13856,7 +13694,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13883,7 +13721,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -13905,7 +13743,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13927,7 +13765,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13949,7 +13787,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13971,7 +13809,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -13993,7 +13831,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14020,7 +13858,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14042,7 +13880,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14064,7 +13902,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14076,7 +13914,7 @@
   "link": "mlx-community/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-OptiQ-4bit",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-OptiQ-4bit\nAuthor: Unknown\nCreated: 2026-10-30 10:21:29+00:00\nDownloads: 3351 \nLikes: 9\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~8.2 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen3_5, optiq, quantized, 4bit, mixed-precision, qwen3.5, reasoning, distillation...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mlx-community/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-OptiQ-4bit\nAuthor: Unknown\nCreated: 2026-10-30 10:21:29+00:00\nDownloads: 3351 \nLikes: 10\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~8.2 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen3_5, optiq, quantized, 4bit, mixed-precision, qwen3.5, reasoning, distillation...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -14086,7 +13924,7 @@
    "base_repo": "xtools-at/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14108,7 +13946,7 @@
    "base_repo": "xtools-at/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14130,7 +13968,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14157,7 +13995,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -14184,7 +14022,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14206,7 +14044,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14228,7 +14066,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14250,7 +14088,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14272,7 +14110,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14294,7 +14132,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14321,7 +14159,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14343,7 +14181,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14365,7 +14203,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14387,7 +14225,7 @@
    "base_repo": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14413,7 +14251,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14435,7 +14273,7 @@
    "base_repo": "microsoft/phi-2",
    "supports_thinking": null,
    "context_length": 2048,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14463,7 +14301,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14485,7 +14323,7 @@
    "base_repo": "mrm8488/phi-2-coder",
    "supports_thinking": null,
    "context_length": 2048,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14513,7 +14351,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -14535,7 +14373,7 @@
    "base_repo": "mitkox/phi-2-super-OpenHermes-2.5-moe-mlx",
    "supports_thinking": false,
    "context_length": 2048,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14557,7 +14395,7 @@
    "base_repo": "unsloth/phi-4",
    "supports_thinking": false,
    "context_length": 16384,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14579,7 +14417,7 @@
    "base_repo": "mlx-community/llava-phi-3-mini-4bit",
    "supports_thinking": false,
    "context_length": 4096,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14601,7 +14439,7 @@
    "base_repo": "mlx-community/phi-2-dpo-7k",
    "supports_thinking": null,
    "context_length": 2048,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14623,7 +14461,7 @@
    "base_repo": "DavidAU/OpenAI-gpt-oss-20B-INSTRUCT-Heretic-Uncensored-MXFP4",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14645,7 +14483,7 @@
    "base_repo": "openai/gpt-oss-20b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14670,7 +14508,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "**Recommended temperature: `0.95`** — this model was trained on opencode agent traces where the assistant alternates between reasoning, tool calls, and code generation. Slightly higher temperature preserves this multi-modal behavior."
   },
@@ -14692,7 +14530,7 @@
    "base_repo": "openai/gpt-oss-20b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14714,7 +14552,7 @@
    "base_repo": "kldzj/gpt-oss-120b-heretic-v2",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14736,7 +14574,7 @@
    "base_repo": "openai/gpt-oss-120b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14758,7 +14596,7 @@
    "base_repo": "openai/gpt-oss-20b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14780,7 +14618,7 @@
    "base_repo": "ArliAI/gpt-oss-20b-Derestricted",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14802,7 +14640,7 @@
    "base_repo": "openai/gpt-oss-120b",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -14828,7 +14666,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14855,7 +14693,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14882,7 +14720,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14910,7 +14748,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14936,7 +14774,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14962,7 +14800,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -14988,7 +14826,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15014,7 +14852,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15040,7 +14878,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15066,7 +14904,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15092,7 +14930,7 @@
    },
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15114,7 +14952,7 @@
    "base_repo": "0xSero/GLM-4.7-185B",
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15140,7 +14978,7 @@
    },
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15166,7 +15004,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15192,7 +15030,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15218,7 +15056,7 @@
    },
    "supports_thinking": true,
    "context_length": 202752,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15244,7 +15082,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15270,7 +15108,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15292,7 +15130,7 @@
    "base_repo": "Jackrong/Qwen3.5-9B-GLM5.1-Distill-v1",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15314,7 +15152,7 @@
    "base_repo": "ArliAI/GLM-4.5-Air-Derestricted",
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15336,7 +15174,7 @@
    "base_repo": "mlx-community/c4ai-command-r-plus-4bit",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15364,7 +15202,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15392,7 +15230,7 @@
    },
    "supports_thinking": true,
    "context_length": 65536,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15419,7 +15257,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15445,7 +15283,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "We recommend setting the sampling parameters to temperature = 1.0 and top_p = 0.95."
   },
@@ -15472,7 +15310,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15499,7 +15337,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15526,7 +15364,7 @@
    },
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15553,7 +15391,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15575,7 +15413,7 @@
    "base_repo": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15597,7 +15435,7 @@
    "base_repo": "nvidia/NVIDIA-NemotronLabs-VoiceChat-11B",
    "supports_thinking": null,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15624,7 +15462,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15651,7 +15489,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15673,7 +15511,7 @@
    "base_repo": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15695,7 +15533,7 @@
    "base_repo": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15721,7 +15559,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "We recommend setting the sampling parameters to temperature = 1.0 and top_p = 0.95."
   },
@@ -15743,7 +15581,7 @@
    "base_repo": "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
    "supports_thinking": true,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15770,7 +15608,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15797,7 +15635,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15824,7 +15662,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15850,7 +15688,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "We recommend setting the sampling parameters to temperature = 1.0 and top_p = 0.95."
   },
@@ -15877,7 +15715,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15899,7 +15737,7 @@
    "base_repo": "mlx-community/SmolLM-135M-Instruct-4bit",
    "supports_thinking": false,
    "context_length": 2048,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15921,7 +15759,7 @@
    "base_repo": "HuggingFaceTB/SmolLM2-1.7B-Instruct",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -15948,7 +15786,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -15976,7 +15814,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16003,7 +15841,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16030,7 +15868,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16057,7 +15895,7 @@
    },
    "supports_thinking": true,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16085,7 +15923,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16113,7 +15951,7 @@
    },
    "supports_thinking": true,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16135,7 +15973,7 @@
    "base_repo": "Babsie/Hermes-4-14B-BF16-abliterated",
    "supports_thinking": false,
    "context_length": 40960,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16157,7 +15995,7 @@
    "base_repo": "MLXCreator/Qwen3.6-35B-A3B-Claude-4.7-Opus-abliterated-hermes-oQ4-fp16-mtp",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16183,7 +16021,7 @@
    },
    "supports_thinking": false,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16211,7 +16049,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -16233,7 +16071,7 @@
    "base_repo": "GestaltLabs/Ornstein-Hermes-3.6-27b-SABER",
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16255,7 +16093,7 @@
    "base_repo": "moonshotai/Kimi-K3.1-Pro",
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16277,7 +16115,7 @@
    "base_repo": "moonshotai/Kimi-K3",
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16302,7 +16140,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "[!NOTE] The recommended temperature for Kimi-K2-Instruct-0905 is `temperature = 0.6`. If no special instructions are required, the system prompt above is a good default."
   },
@@ -16324,7 +16162,7 @@
    "base_repo": "moonshotai/Kimi-K2.6",
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16346,7 +16184,7 @@
    "base_repo": "moonshotai/Kimi-K3",
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16368,7 +16206,7 @@
    "base_repo": "moonshotai/Kimi-K3",
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16396,7 +16234,7 @@
    },
    "supports_thinking": true,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16422,7 +16260,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16444,7 +16282,7 @@
    "base_repo": "moonshotai/Kimi-K3",
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16470,7 +16308,7 @@
    },
    "supports_thinking": false,
    "context_length": 262144,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16492,7 +16330,7 @@
    "base_repo": "MiniMaxAI/MiniMax-H3",
    "supports_thinking": null,
    "context_length": null,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -16520,7 +16358,7 @@
    },
    "supports_thinking": false,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16548,7 +16386,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16576,7 +16414,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16604,7 +16442,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16632,7 +16470,7 @@
    },
    "supports_thinking": false,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16659,7 +16497,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16686,7 +16524,7 @@
    },
    "supports_thinking": false,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16714,7 +16552,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16742,7 +16580,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16770,7 +16608,7 @@
    },
    "supports_thinking": true,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16798,7 +16636,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16826,7 +16664,7 @@
    },
    "supports_thinking": false,
    "context_length": 204800,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16854,7 +16692,7 @@
    },
    "supports_thinking": true,
    "context_length": 196608,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16882,7 +16720,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16910,7 +16748,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -16938,7 +16776,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -16966,7 +16804,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17009,7 +16847,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17037,7 +16875,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17062,7 +16900,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "temperature = 1.0"
   },
@@ -17087,7 +16925,7 @@
    },
    "supports_thinking": null,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "model_card",
    "evidence": "temperature = 1.0"
   },
@@ -17109,7 +16947,7 @@
    "base_repo": "mlx-community/Muse-Glimmer-30B-bf16",
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -17131,7 +16969,7 @@
    "base_repo": "Mantis2024/Dirty-Muse-Writer-v01-Uncensored-Erotica-NSFW",
    "supports_thinking": false,
    "context_length": 8192,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": null,
    "evidence": null
   },
@@ -17159,7 +16997,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17187,7 +17025,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17215,7 +17053,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17243,7 +17081,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17271,7 +17109,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17299,7 +17137,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "quant_generation_config",
    "evidence": null
   },
@@ -17327,7 +17165,7 @@
    },
    "supports_thinking": false,
    "context_length": 131072,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17355,7 +17193,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
@@ -17383,7 +17221,7 @@
    },
    "supports_thinking": false,
    "context_length": 1048576,
-   "captured_at": "2026-12-29",
+   "captured_at": "2026-12-30",
    "source_stage": "base_generation_config",
    "evidence": null
   },
