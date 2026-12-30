@@ -31,6 +31,7 @@ import time
 
 from langchain_core.embeddings import Embeddings
 
+from src.core.exceptions import EmbeddingModelConflictException
 from src.core.logging import logger
 from src.ingestion import embedder_child, embedding_model
 from src.ingestion.chunking import truncate_to_tokens
@@ -98,6 +99,23 @@ def start_embedding_artifact_download() -> dict:
         )
         return embedding_artifact_status()
     return embedding_model.start_download()
+
+
+def delete_embedding_artifact() -> None:
+    """Delete the downloaded embedding model; Knowledge Bases keep their
+    documents and need it downloaded again to search or index.
+
+    Waits for a search in progress and stops the embedding child first.
+
+    Raises:
+        EmbeddingModelConflictException: The model ships with the app, is
+            being downloaded, or documents are being indexed.
+        EmbeddingModelDeleteFailedException: Some of it is still on disk.
+    """
+    if not embedder_child.artifact_downloadable():
+        raise EmbeddingModelConflictException("EMBEDDING_MODEL_BUNDLED")
+    with embedding_model.no_download(), embedder_child.stopped_for_deletion():
+        embedding_model.remove_snapshot_on_request()
 
 
 def build_embedding_text(*, file_name: str, chunk_text: str) -> str:

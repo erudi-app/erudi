@@ -68,7 +68,7 @@ body:
 
         If you would rather attach the files themselves (details in [docs/logging.md](https://github.com/erudi-app/erudi/blob/main/docs/logging.md)):
 
-        **App log** — macOS: `$TMPDIR/erudi-backend.log` · Linux: `/tmp/erudi-backend.log` · Windows: `%TEMP%\erudi-backend.log`
+        **App log** — macOS: `~/Library/Logs/erudi/erudi-backend.log` · Linux: `~/.local/state/erudi/logs/erudi-backend.log` · Windows: `%LOCALAPPDATA%\erudi\logs\erudi-backend.log`
         **Backend log** — macOS: `~/Library/Logs/erudi/backend.log` · Linux: `~/.local/state/erudi/logs/backend.log` · Windows: `%LOCALAPPDATA%\erudi\logs\backend.log`
 
         ⚠️ Logs include your conversations and document names. Please read them and remove anything private before pasting.

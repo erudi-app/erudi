@@ -207,7 +207,6 @@ def test_every_restored_cache_has_its_writer():
 def test_no_macos_runner_reads_a_cache():
     # The warmer writes no macOS entry: a job that only runs on macOS has no
     # cache step, and a step shared with other runners skips itself there.
-    # catalog-snapshot.yml keeps its restore (a miss) until its macOS leg goes.
     for job_name in (("e2e-mac.yml", "e2e-mac"), ("quality.yml", "mlx-integration")):
         steps = _load(job_name[0])["jobs"][job_name[1]]["steps"]
         for step in steps:

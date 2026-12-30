@@ -10,8 +10,8 @@ import { useTranslation } from "react-i18next";
 export default function BackendErrorScreen({ error, onRetry, onQuit }) {
   const { t } = useTranslation();
   const { title, detail, hint, raw, code } = error || {};
-  // Resolve the OS-correct backend log path from the main process (Windows
-  // %TEMP%\erudi-backend.log vs POSIX /tmp/erudi-backend.log) — never hardcode it.
+  // The app log's path comes from the main process (it differs per OS): never
+  // hardcode it.
   const [logPath, setLogPath] = useState(null);
   useEffect(() => {
     let cancelled = false;

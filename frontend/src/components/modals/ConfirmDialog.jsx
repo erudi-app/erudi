@@ -1,6 +1,7 @@
-import React, { useEffect, useRef } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
+import { Trash2 } from "lucide-react";
 import ModalShell from "./ModalShell";
 
 /**
@@ -9,7 +10,7 @@ import ModalShell from "./ModalShell";
  * focus, so Enter right away backs out; Escape, the close button and a click
  * outside back out too. It confirms once per opening: a second click, while
  * the dialog plays its closing animation (still on screen, still clickable),
- * does nothing.
+ * does nothing. `danger` paints the confirm button as the deletion it is.
  */
 export default function ConfirmDialog({
   isOpen,
@@ -19,13 +20,15 @@ export default function ConfirmDialog({
   onConfirm,
   onClose,
   testId,
+  danger = false,
 }) {
   const { t } = useTranslation();
   // A ref, not state: the closing dialog keeps the handlers of its last
   // render, and only a ref is read fresh by them.
   const confirmedRef = useRef(false);
   const openRef = useRef(isOpen);
-  useEffect(() => {
+  // A layout effect: a click may come as soon as the dialog is on screen.
+  useLayoutEffect(() => {
     openRef.current = isOpen;
     if (isOpen) confirmedRef.current = false;
   }, [isOpen]);
@@ -51,8 +54,13 @@ export default function ConfirmDialog({
           type="button"
           data-testid={testId ? `${testId}-confirm` : undefined}
           onClick={confirm}
-          className="rounded-xl px-4 py-2 text-sm font-semibold bg-emerald-500/80 hover:bg-emerald-500 border border-emerald-400/40 text-white transition"
+          className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold border text-white transition ${
+            danger
+              ? "bg-red-500 hover:bg-red-600 border-white/20"
+              : "bg-emerald-500/80 hover:bg-emerald-500 border-emerald-400/40"
+          }`}
         >
+          {danger && <Trash2 aria-hidden className="w-4 h-4" />}
           {confirmLabel}
         </button>
       </div>
@@ -69,4 +77,6 @@ ConfirmDialog.propTypes = {
   onClose: PropTypes.func.isRequired,
   // Names the buttons for the end-to-end suite: `<testId>-cancel`, `<testId>-confirm`.
   testId: PropTypes.string,
+  // The confirmation destroys something: red button, as a model's deletion.
+  danger: PropTypes.bool,
 };

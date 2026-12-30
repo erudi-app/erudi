@@ -2,7 +2,7 @@
 started with ONLY an embedding model.
 
 This module implements the platform-adapter protocol `embedder_child`
-consumes (``server_name``, ``resolve_model``, ``model_value``,
+consumes (``server_name``, ``artifact_size_bytes``, ``resolve_model``, ``model_value``,
 ``prepare_log``, ``spawn``, ``terminate``, ``is_alive``, ``read_tail``,
 ``discard_log``); `llama_embedder` is its Windows/Linux sibling around the bundled CPU
 ``llama-server --embedding``.
@@ -40,7 +40,11 @@ from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.core.logging import logger
 from src.engines import mlx_child_log as child_log
 from src.engines._mlx_vlm_server_runner import run_mlx_vlm_server
-from src.ingestion.embedding_model import embedding_model_available, embedding_snapshot_path
+from src.ingestion.embedding_model import (
+    embedding_model_available,
+    embedding_snapshot_path,
+    snapshot_size_bytes,
+)
 from src.launcher import ensure_runtime_paths_initialized
 
 SERVER_NAME = "mlx_vlm.server (embedding child)"
@@ -58,6 +62,11 @@ EMBEDDER_LOG_PREFIX = "embedder-child-"
 def artifact_available() -> bool:
     """Whether the e5 snapshot the child serves is fully on disk (#146)."""
     return embedding_model_available()
+
+
+def artifact_size_bytes() -> int:
+    """What the snapshot takes on disk."""
+    return snapshot_size_bytes()
 
 
 def resolve_model() -> Path:

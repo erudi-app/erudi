@@ -21,6 +21,18 @@
   --fit-heavy: #cf7d72; /* needs more memory */
 }
 
+/* Fields and selects: @tailwindcss/forms draws their focus in blue (a 1px ring
+   and the border). Drawn here in the app's emerald; a field's own focus
+   utilities still win. */
+@layer base {
+  input:focus,
+  textarea:focus,
+  select:focus {
+    --tw-ring-color: theme("colors.emerald.400");
+    border-color: theme("colors.emerald.400");
+  }
+}
+
 html,
 body,
 #root {

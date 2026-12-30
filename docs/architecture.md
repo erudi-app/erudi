@@ -108,7 +108,7 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 - **Responsibility**: document ingestion and hybrid retrieval
 - **Endpoints**: `POST /erudi/knowledge_base/create`,
   `GET /erudi/knowledge_base/{llm_id}/status`,
-  `GET|POST /erudi/knowledge_base/embedding-model/status|download`
+  `GET|POST /erudi/knowledge_base/embedding-model/status|download`, `GET|DELETE /erudi/knowledge_base/embedding-model`
 - **Entities**: `KnowledgeBase`, `KnowledgeDocument`, `KBJob`; chunks live in the
   `rag.kb_chunks` table
 - **Formats**: `.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt`, `.md`. Images are accepted and
@@ -465,13 +465,15 @@ The remote catalog (which quant exists for each foundation model in a given engi
 format) is identical for every user, so it is resolved once at build time and shipped as
 JSON: `backend/src/database/catalog_snapshot_mlx.json` and
 `catalog_snapshot_gguf.json`. First boot loads the snapshot for the active engine's
-`FORMAT_TAG` with zero Hugging Face calls. Regeneration is a build-time CLI:
+`FORMAT_TAG` with zero Hugging Face calls. A weekly workflow builds both formats and publishes
+them, signed, on the GitHub release `catalog`; the maintainer refreshes the bundled files from it
+when preparing a release (see [Catalog publication](dev/catalog-publication.md)). The build is a
+CLI that takes the format, either one on any OS:
 
 ```bash
 cd backend
-python -m src.database.catalog_snapshot                     # active engine (mlx on Mac)
-ERUDI_FORCE_CPU=1 python -m src.database.catalog_snapshot   # gguf
-python -m src.database.catalog_snapshot --ranking-only mlx  # or gguf: rank again only
+python -m src.database.catalog_snapshot --format mlx                 # or gguf
+python -m src.database.catalog_snapshot --format mlx --ranking-only  # rank again only
 ```
 
 Each curated base row carries its structured facts (`catalog_facts`: family, line, kind,
@@ -481,8 +483,8 @@ them on `GET /erudi/llms/local` (see [LLMs](guides/llms.md#catalog-facts)).
 The same run reads the official card of every general base row of the retained families and
 ranks them by a league of duels on the benchmarks the cards publish
 (`src/database/catalog_ranking.py`, stored as `catalog_facts.benchmarks` and
-`catalog_facts.ranking`); it compares that ranking with the snapshot on disk and writes nothing
-when it regressed, unless the maintainer accepts it with a reason (see [Benchmark ranking](guides/llms.md#benchmark-ranking)).
+`catalog_facts.ranking`); it compares the result with the snapshot on disk and writes nothing
+when the ranking or the number of rows regressed, unless the maintainer accepts it with a reason (see [Benchmark ranking](guides/llms.md#benchmark-ranking)).
 
 ## Code conventions
 

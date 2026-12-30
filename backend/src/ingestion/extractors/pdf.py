@@ -39,8 +39,8 @@ class PdfExtractor:
             # pypdf's verdict on the file itself (PdfStreamError on a text
             # renamed .pdf, EmptyFileError, a damaged cross-reference table):
             # the user's file, not a defect. DependencyError (a package the
-            # build lacks, e.g. for AES) is not a PdfReadError: it stays a
-            # defect. Compromise: the guard spans the page extraction too, so
+            # build lacks: AES needs cryptography, which every build has) is
+            # not a PdfReadError: it stays a defect. Compromise: the guard spans the page extraction too, so
             # a PdfReadError pypdf raises there on a page it cannot parse
             # marks the whole file unreadable, even if pypdf were the one at
             # fault.

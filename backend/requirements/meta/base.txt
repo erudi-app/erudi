@@ -24,6 +24,13 @@ tokenizers==0.22.2
 # Windows Smart App Control has never seen is refused). No hiddenimports: the
 # PyInstaller hook collects the image plugins.
 pillow==13.0.0
+# cryptography: the published model catalog is signed with Ed25519, and
+# src/core/catalog_trust.py checks the signature before anything is read. A native
+# wheel, pinned weeks after its publication like Pillow. No hiddenimports: the
+# PyInstaller hook (pyinstaller-hooks-contrib) collects its binding and cffi's.
+# pypdf uses it too when it is there: it reads AES-encrypted PDFs that open without
+# a password.
+cryptography==51.0.1
 python-dotenv==1.2.2
 pypdf==7.4.2
 tqdm==4.67.1

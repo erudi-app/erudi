@@ -73,6 +73,16 @@ describe("SearchPalette", () => {
     expect(screen.queryByTestId("search-palette")).toBeNull();
   });
 
+  it("draws the field as the app's search fields: no box of its own, the row's line in emerald", () => {
+    render(<SearchPalette isOpen onClose={() => {}} />);
+    const input = screen.getByTestId("search-palette-input");
+    // @tailwindcss/forms gives every text input a border and a focus ring.
+    expect(input.classList).toContain("border-0");
+    expect(input.classList).toContain("focus:ring-0");
+    // The focus stays visible on the row that holds the field.
+    expect(input.parentElement.classList).toContain("focus-within:border-emerald-400");
+  });
+
   it("lists the most recent conversations while nothing is typed, the field focused", () => {
     render(<SearchPalette isOpen onClose={() => {}} />);
     expect(document.activeElement).toBe(screen.getByTestId("search-palette-input"));

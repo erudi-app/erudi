@@ -15,7 +15,9 @@ from the click in the UI down to the backend work it triggered.
 | File | Development | Packaged app |
 |------|-------------|--------------|
 | `backend.log` | `backend/logs/backend.log` | macOS: `~/Library/Logs/erudi/backend.log` · Windows: `%LOCALAPPDATA%\erudi\logs\backend.log` · Linux: `${XDG_STATE_HOME:-~/.local/state}/erudi/logs/backend.log` |
-| `erudi-backend.log` | OS temp directory (same as packaged) | macOS: `$TMPDIR/erudi-backend.log` (run `echo $TMPDIR` in a terminal to resolve the folder) · Windows: `%TEMP%\erudi-backend.log` · Linux: `/tmp/erudi-backend.log` |
+| `erudi-backend.log` | `backend/logs/erudi-backend.log` | macOS: `~/Library/Logs/erudi/erudi-backend.log` · Windows: `%LOCALAPPDATA%\erudi\logs\erudi-backend.log` · Linux: `${XDG_STATE_HOME:-~/.local/state}/erudi/logs/erudi-backend.log` |
+
+Both files share one folder. The Electron main process writes `erudi-backend.log` from its first line, and creates the folder itself, so the file is there when the backend never starts. When that folder cannot be created or written, the app log goes to the system's temporary directory instead, with a `WARNING` naming the failure; the error screen, Diagnostics and *Open log folder* give the file really written.
 
 With `ERUDI_DATA_ROOT` set, both files are in `<root>/logs/` (and the updater's `main.log` in `<root>/electron/logs/`), so an instance beside the installed app shares no log with it. *Help → Clear All Data* deletes every log above ([privacy.md](privacy.md#what-clear-all-data-removes)).
 
@@ -36,12 +38,9 @@ last start is kept beside each file (`backend.log.version`,
 `erudi-backend.log.version`); the backend learns the app version from the
 Electron main process (`ERUDI_APP_VERSION`), and a backend started by hand,
 without it, never moves its file. A version file that cannot be read as a
-version counts as unknown, and the file is moved. The app log's version file
-sits in the temp folder with the app log and is rewritten at every launch, so
-a temp cleaner that removes old files takes the two together. Only the
-installed app that holds the single-instance lock moves the app log: a second
-launch, which hands over to the running app, and a development run
-(`npm start`), which shares the temp folder with an installed app, never do.
+version counts as unknown, and the file is moved. Only the installed app that
+holds the single-instance lock moves the app log: a second launch, which hands
+over to the running app, and a development run (`npm start`) never do.
 
 The first line of a version's file says so: `Diagnostics starts here: … app
 version X`. When a file cannot be moved — on Windows, another program holding
