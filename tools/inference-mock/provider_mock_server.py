@@ -340,6 +340,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _stream(self, events, plan: dict, anthropic: bool) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
+        # Chunked, so that a connection that drops is not a normal end.
+        self.send_header("Transfer-Encoding", "chunked")
         self.send_header("Connection", "close")
         self.end_headers()
         words = 0
@@ -351,27 +353,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._until_the_client_leaves()
                     return
                 if words == 2 and plan["cut"]:
-                    self.close_connection = True
                     return
                 if words == 2 and plan["late"]:
                     error = {"type": plan["late"], "message": "Mock failure midway"}
                     late = {"type": "error", "error": error} if anthropic else {"error": error}
                     self._event(late, anthropic)
-                    return
-            if not anthropic:
-                self.wfile.write(b"data: [DONE]\n\n")
+                    break
+            else:
+                if not anthropic:
+                    self._chunk(b"data: [DONE]\n\n")
+            self._chunk(b"")
         except (BrokenPipeError, ConnectionResetError):
             self.server.left.set()
 
     def _until_the_client_leaves(self) -> None:
         for _ in range(600):
             time.sleep(0.05)
-            self.wfile.write(b": still here\n\n")
-            self.wfile.flush()
+            self._chunk(b": still here\n\n")
 
     def _event(self, event: dict, anthropic: bool) -> None:
         name = f"event: {event['type']}\n" if anthropic else ""
-        self.wfile.write(f"{name}data: {json.dumps(event)}\n\n".encode())
+        self._chunk(f"{name}data: {json.dumps(event)}\n\n".encode())
+
+    def _chunk(self, data: bytes) -> None:
+        self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
         self.wfile.flush()
 
     def _key(self) -> str:

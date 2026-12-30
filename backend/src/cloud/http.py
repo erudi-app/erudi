@@ -39,11 +39,21 @@ _SENT = frozenset(
 )
 
 
-async def _only_our_headers(request: Any) -> None:
-    for name in list(request.headers):
-        if name.lower() not in _SENT:
-            del request.headers[name]
+_HELD_BACK = "erudi_held_back"
+
+
+async def _hold_back(request: Any) -> None:
+    held = {name: value for name, value in request.headers.items() if name.lower() not in _SENT}
+    for name in held:
+        del request.headers[name]
     request.headers["User-Agent"] = USER_AGENT
+    request.extensions[_HELD_BACK] = held
+
+
+async def _give_back(response: Any) -> None:
+    # The SDKs read their own headers again on the request that was answered
+    # (how the caller wants the answer), and never send that object again.
+    response.request.headers.update(response.request.extensions.get(_HELD_BACK, {}))
 
 
 def async_client(library: ModuleType, *, silence_s: float = SILENCE_S) -> Any:
@@ -52,5 +62,5 @@ def async_client(library: ModuleType, *, silence_s: float = SILENCE_S) -> Any:
         follow_redirects=False,
         timeout=library.Timeout(silence_s, connect=min(CONNECT_TIMEOUT_S, silence_s)),
         limits=library.Limits(max_keepalive_connections=0),
-        event_hooks={"request": [_only_our_headers]},
+        event_hooks={"request": [_hold_back], "response": [_give_back]},
     )

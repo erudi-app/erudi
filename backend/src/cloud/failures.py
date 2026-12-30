@@ -69,8 +69,9 @@ def failure_of(
     key: Optional[str] = None,
     has_images: bool = False,
     optional_fields: Iterable[str] = (),
-) -> CloudCallException:
-    """The failure ``exc`` stands for.
+) -> Optional[CloudCallException]:
+    """The failure ``exc`` stands for; None when it is not one of a provider or
+    of the way to it (a bug of the app stays what it is).
 
     ``key`` is taken out of the provider's sentence (some quote it back),
     ``has_images`` says the request carried some, and ``optional_fields`` are
@@ -83,9 +84,8 @@ def failure_of(
     status = _status_of(exc, code, kind_name)
     message = _readable(sentence, key)
     if status is None:
-        # No answer at all: the network, a timeout, a stream cut midway. The
-        # HTTP libraries' own words hold addresses, never the key.
-        return CloudCallException(UNREACHABLE, message)
+        # No answer at all: the network, a timeout, a stream cut midway.
+        return CloudCallException(UNREACHABLE, message) if _is_network(exc) else None
 
     overflow = parse_context_overflow(exc)
     if overflow is not None or _is_overflow(status, code, sentence):
@@ -105,6 +105,17 @@ def failure_of(
     return CloudCallException(kind, message, http_status=status, refused_field=refused)
 
 
+def _is_network(exc: BaseException) -> bool:
+    """An error of the HTTP libraries, or the SDKs' name for one."""
+    if isinstance(exc, OSError):  # TimeoutError included
+        return True
+    return any(
+        cls.__module__.split(".")[0] in ("httpx", "httpx2", "httpcore", "httpcore2")
+        or cls.__name__ == "APIConnectionError"
+        for cls in type(exc).__mro__
+    )
+
+
 def _kind_of(status: int, code: str, type_name: str, sentence: str, has_images: bool) -> str:
     if status == 402 or _LOW_CREDIT_SENTENCE in sentence.lower():
         return NO_CREDIT
@@ -119,7 +130,7 @@ def _kind_of(status: int, code: str, type_name: str, sentence: str, has_images: 
         return MODEL_GONE
     if status >= 500:
         return OVERLOADED
-    if status in (408,) or 300 <= status < 400:
+    if status == 408 or 300 <= status < 400:
         # A redirect is never followed: the key would go with it.
         return UNREACHABLE
     if has_images and _IMAGES.search(sentence):

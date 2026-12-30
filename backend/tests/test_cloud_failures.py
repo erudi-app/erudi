@@ -20,6 +20,10 @@ class SdkError(Exception):
         self.body = body
 
 
+class APIConnectionError(SdkError):
+    """Both SDKs name it so."""
+
+
 def openai_error(status, message="", **fields):
     return SdkError(status, {"message": message, **fields}, message)
 
@@ -52,7 +56,7 @@ def anthropic_error(status, type_name, message=""):
         (openai_error(503, "", code="server_is_overloaded"), failures.OVERLOADED),
         (openai_error(404, "The model does not exist"), failures.MODEL_GONE),
         (SdkError(302, None, "Redirect"), failures.UNREACHABLE),
-        (SdkError(message="Connection error."), failures.UNREACHABLE),
+        (APIConnectionError(message="Connection error."), failures.UNREACHABLE),
         (ConnectionResetError(), failures.UNREACHABLE),
         (openai_error(400, "Bad tool schema"), failures.REFUSED),
         # Inside a stream that started with a 200.
@@ -122,6 +126,10 @@ def test_the_key_is_taken_out_of_what_the_provider_says():
     failure = failure_of(openai_error(401, f"Incorrect API key provided: {KEY}."), key=KEY)
     assert KEY not in failure.message
     assert "Incorrect API key provided" in failure.message
+
+
+def test_a_bug_of_the_app_is_not_a_failure_of_the_provider():
+    assert failure_of(TypeError("unexpected keyword argument")) is None
 
 
 def test_a_long_page_of_html_is_cut():
