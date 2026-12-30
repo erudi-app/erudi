@@ -532,11 +532,16 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 
 What Erudi remembers, as files: the global memory (`~/.erudi/memory`, every conversation) and each conversation's notes. Use a model whose tool calls are verified (`docs/guides/memory.md`).
 
-- [ ] When I ask "Remember that my reports are quarterly", then a card asks "Allow this command?" under **Global memory**, says what will be remembered, by its title, for every conversation, and nothing is kept while it waits; **Refuse** keeps nothing; **Allow once** keeps it, and `~/.erudi/memory` holds one new text file whose first line is the title (CH-K1).
+- [ ] When I ask "Remember that my reports are quarterly", then a card asks "Allow this command?" under **Global memory**, says what will be remembered, for every conversation, shows the title and the whole text that will be kept, and nothing is kept while it waits; **Refuse** keeps nothing; **Allow once** keeps it, and `~/.erudi/memory` holds one new text file whose first line is the title (CH-K1).
 - [ ] When I then open a **new** conversation and ask something it helps with, then the answer takes it into account; `/context` counts it in the system prompt. In an **ephemeral** conversation and in the **Arena**, the model knows nothing of it and cannot remember anything (CH-K2).
 - [ ] When I ask the agent to note something for this conversation, then no card shows, `/memory` lists it under **This conversation**, and another conversation does not know it (CH-K3).
 - [ ] When I open **Settings → Memory**, then the memories are listed, the last changed first, five at a time; the search finds a word of a title or of a detail, with or without its accents and capitals; a click or the pencil opens one, and **Save** changes the file (CH-K4).
 - [ ] When I open a memory in Settings, save its file from TextEdit or Notepad, then press **Save** in the app, then nothing is written over: the app shows the version of the file and lets me take it or save mine (CH-K4).
+- [ ] When I ask the agent to remember what a file of the conversation says (`remember "Short" "$(cat page.txt)"`), then the card shows the text of the file, not only the command; a long one is folded, says its length, and scrolls once opened.
+- [ ] When I search the memories and press **Forget everything**, then the confirmation gives the number of all my memories, not only the ones found; when I have an edit not saved, it asks me to save or cancel first.
+- [ ] When I type in a memory in Settings, go to a conversation and come back, then my text is there, open, and marked as not saved.
+- [ ] When I open a memory I wrote with a `# title`, blank lines and Windows line endings, and change one word, then only that word changes in the file; one saved in another encoding opens to be read, not changed.
+- [ ] When I have remembered, searched and edited memories, then no line of `backend.log` nor `erudi-backend.log` holds their words.
 - [ ] When I have typed in the editor and click another memory, a tab, the next page or press Escape in the `/memory` window, then my text stays and the app asks me to save or cancel first.
 - [ ] When I turn **Remember things between conversations** off, then no conversation reads or keeps anything, notes included, and the memories are still listed; on again, they are read again (CH-K5).
 - [ ] When I turn **Global memory** off in a conversation's settings, then that conversation no longer knows the global memory and keeps its own notes; **See** opens them.

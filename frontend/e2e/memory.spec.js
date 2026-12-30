@@ -104,6 +104,9 @@ test("remembering waits on a card; refused nothing is kept, allowed it is a file
     localeText(lang, "permissions:explain.shell.remembers", { title: TITLE })
   );
   await expect(card).toContainText(localeText(lang, "permissions:tools.memory.global.label"));
+  // The very text that would be kept, under its title.
+  await expect(appPage.getByTestId("approval-card-memory")).toContainText(TITLE);
+  await expect(appPage.getByTestId("approval-card-memory-detail")).toHaveText(DETAIL);
   await appPage.getByTestId("approval-refuse").click();
   await lastAnswer(api, conversationId, REMEMBER);
   expect(memoryFiles(e2e)).toEqual([]);
@@ -208,7 +211,7 @@ test("forgetting everything asks first, and says where it goes (CH-K6)", async (
   await memory.getByTestId("memory-forget-all").click();
   const lang = await windowLanguage(appPage);
   await expect(
-    appPage.getByText(localeText(lang, "memory:card.forgetAllBody"), { exact: true })
+    appPage.getByText(localeText(lang, "memory:card.forgetAllBody_one"), { exact: true })
   ).toBeVisible();
   await appPage.getByTestId("memory-forget-all-dialog-cancel").click();
   expect(memoryFiles(e2e)).toHaveLength(1);

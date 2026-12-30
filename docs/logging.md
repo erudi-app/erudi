@@ -259,10 +259,12 @@ the one `WARNING` (`Agent stopped inside a tool call that never ended: reason=..
 dropped=<n>`). A call the engine rejects on its preflight and the app retries
 once is one call and writes the single line of the attempt that answered. The lines carry counts
 only, no content and no path; they are one per call, like the `ChatOpenAI built` line of each turn,
-and the summary and title clients write none. A memory written or forgotten is one `INFO` line with
-its rule key and its id (`Memory written: key=memory.global, id=k3f9qz`), never its title nor its
-detail; the command that asked for it is in the shell's own line, cut to 200 characters like any
-command. The lines per call are what the prompt size per hop is read from
+and the summary and title clients write none. A memory kept or forgotten is one `INFO` line with
+its rule key and its id (`Memory kept: key=memory.global, id=k3f9qz`). **A memory's title, detail,
+search and file name reach no log**: the shell's line gives the length alone of a command that names
+a memory command, a request to `/erudi/memory/<id>` is logged with `<id>` (`loggable_path`), the
+interface's client logs neither its body nor its query, and the interaction tracer names what is
+used in a part marked `data-private` by its test id, without its words. The lines per call are what the prompt size per hop is read from
 when a memory problem is measured.
 
 ### Inference mocks (smoke builds only)

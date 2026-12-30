@@ -125,7 +125,8 @@ tool for a key without one).
 A shell command's card (`explanation.key` `shell`) carries one sentence per kind of effect
 under a key that asked, most destructive first (`sentences`, built by
 `backend/src/shell/effects.py` from the measured effects, then by `backend/src/memory/shelf.py`
-from the memories the command changes, each by its title): one file names the file, whole
+from the memories the command changes, each by its title; the titles and texts themselves are listed
+under it, `memories`): one file names the file, whole
 (never cut in the middle); more than one gives a count and the folder; and every sentence
 that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
 "Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",
