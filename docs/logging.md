@@ -264,7 +264,9 @@ its rule key and its id (`Memory kept: key=memory.global, id=k3f9qz`). **A memor
 search and file name reach no log**: the shell's line gives the length alone of a command that names
 a memory command, a request to `/erudi/memory/<id>` is logged with `<id>` (`loggable_path`), the
 interface's client logs neither its body nor its query, and the interaction tracer names what is
-used in a part marked `data-private` by its test id, without its words. The lines per call are what the prompt size per hop is read from
+used in a part marked `data-private` by its test id, without its words. A
+skill installed, switched, deleted or forced is one `INFO` line with its name, never its description
+nor its text. The lines per call are what the prompt size per hop is read from
 when a memory problem is measured.
 
 ### Inference mocks (smoke builds only)

@@ -36,7 +36,8 @@ and what your permissions ask about waits for your answer on a card
   `/home`) are a scratch space in memory that is gone at the end of the answer. There is
   no network (`curl` and `wget` answer that network access is not configured). `python3`
   runs, without packages and without network (bashkit's embedded Monty). `/erudi/memory` and
-  `/erudi/notes` hold what the agent remembers, read-only, and `/erudi/attachments` what you
+  `/erudi/notes` hold what the agent remembers, read-only, `/erudi/skills` the [skills](skills.md)
+  switched on, one folder each, and `/erudi/attachments` what you
   attached ([Documents and images](#documents-and-images)); `notes` and `attachments` in a free
   conversation's work folder are hidden from it ([The agent's memory](memory.md)).
 - **Deleting a conversation** sends its work folder to the Trash; **leaving an ephemeral
@@ -49,8 +50,8 @@ The shell is offered on the same gate as the web search: a model whose tool call
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on
 the systematic knowledge-base path. It is not offered either when every
 [file rule](permissions.md) in effect is Refuse. It adds the tool and its description to the
-request and, where the conversation has a [memory](memory.md), the memory's section of the system
-prompt.
+request, the list of the [skills](skills.md) to the system prompt and, where the conversation has a
+[memory](memory.md), the memory's section.
 
 ## A folder of yours
 
@@ -397,7 +398,9 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/cow.py` | the mirror, the identity diff, the journaled apply, `recover` |
 | `backend/src/shell/attributes.py` | the access list and the tags a rewritten file keeps |
 | `backend/src/shell/documents.py` | `doc` and `look`, their bounds, the threads they read in |
-| `backend/src/shell/readonly.py` | the read-only `/erudi`: the memory's folders and the attachments |
+| `backend/src/shell/readonly.py` | the read-only `/erudi`: the memory's folders, the skills and the attachments |
+| `backend/src/shell/recorder.py` | the commands that ask for a change beside the files: the memory's, `install-skill` |
+| `backend/src/shell/places.py` | where a path of the shell is on the disk, for `doc`, `look` and `install-skill` |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
 | `backend/src/shell/effects.py` | effects to rule keys, the card's sentences, Auto mode's paths |
 | `backend/src/shell/tool.py` | the `bash` tool and its permission step |

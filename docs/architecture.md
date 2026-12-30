@@ -262,7 +262,9 @@ replaces going to the Trash (except a write that keeps the file on a hard-link m
 fallback mode, which runs on the folder itself). What the agent remembers (`src/memory`, [The
 agent's memory](guides/memory.md)) is files of the agent's home: their titles end the system prompt
 of a turn that carries the shell, their details are read there, and three commands of the shell
-change them under the same decision.
+change them under the same decision. So are the skills (`src/skills`, [Skills](guides/skills.md)): their
+names and descriptions go in the prompt, each one in use is a read-only folder of the shell, and
+installing one always asks.
 
 Every turn runs through one streaming primitive, `AgentRunner`
 (`backend/src/agents/runner.py`), built on LangChain's `create_agent`. An
