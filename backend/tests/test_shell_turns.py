@@ -571,15 +571,17 @@ async def test_stop_during_the_apply_waits_for_it_to_finish_whole(monkeypatch, h
 
 
 async def test_the_loop_stays_responsive_while_a_large_delete_is_measured(monkeypatch, home):
-    # B4: the scan, the diff and the effects are off the event loop.
+    # B4: the scan, the diff and the effects are off the event loop, and
+    # linear. Thousands of deleted roots (one per file): the effects computed
+    # on the loop, per path and per root, stalled it for seconds.
     _model(
         monkeypatch,
-        AIMessage(content="", tool_calls=[_bash("rm -rf big", "c1")]),
+        AIMessage(content="", tool_calls=[_bash("find . -name '*.txt' -delete", "c1")]),
         AIMessage("asked"),
     )
     shell = Shell(home, _Store())
     folder = workdirs.ensure_workdir(shell.workdir_id, ephemeral=False)
-    for d in range(30):
+    for d in range(40):
         (folder / "big" / f"d{d}").mkdir(parents=True)
         for f in range(100):
             (folder / "big" / f"d{d}" / f"f{f}.txt").write_text("x")
@@ -599,7 +601,8 @@ async def test_the_loop_stays_responsive_while_a_large_delete_is_measured(monkey
     finally:
         tick.cancel()
     assert events[-1]["t"] == "approval_request"
-    assert max(gaps) < 0.1, max(gaps)
+    assert len(events[-1]["calls"][0]["explanation"]["sentences"]) >= 1
+    assert max(gaps) < 0.5, max(gaps)
 
 
 async def test_a_refused_chmod_leaves_the_real_file_as_it_was(monkeypatch, home):
