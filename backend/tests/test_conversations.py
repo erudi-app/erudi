@@ -33,6 +33,7 @@ from src.utils.kb_utils import KbExcerpt
 from src.agents.answer_notices import notice_text
 from src.agents.curated_turns import curated_text
 from src.agents.runner import ERROR_SENTINEL
+from src.domains.conversations.attachments import attachments_folder
 from src.domains.conversations.schemas import ConversationQuery
 
 # ERROR sentinel (hardcoded on purpose: the tests pin the wire/DB contract, not
@@ -759,7 +760,10 @@ class TestConversationService:
 
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert messages[0].sender == "user"
-        assert messages[0].content == f"What does it say? [file_path:{doc}]"
+        folder = attachments_folder(
+            service.conversation_repo.get_conversation_by_id(conversation.id).workdir_id
+        )
+        assert messages[0].content == f"What does it say? [file_path:{folder / 'report.txt'}]"
         # The extracted text is NOT persisted as visible content.
         assert "Revenue grew" not in messages[0].content
 

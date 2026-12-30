@@ -132,8 +132,11 @@ def enter_turn(slipped: TurnSlipped) -> None:
 def bounds_a_turn(message: Any) -> bool:
     """Whether ``message`` is a user message that bounds a turn: every
     ``human`` message, except one slipped into the turn being run, whose
-    bounds are its question's."""
+    bounds are its question's, and the one a request carries for the images of
+    a tool result (``middleware.show_images``)."""
     if getattr(message, "type", None) != "human":
+        return False
+    if (getattr(message, "additional_kwargs", None) or {}).get("erudi_shown_images"):
         return False
     running = _RUNNING.get()
     return running is None or getattr(message, "id", None) not in running.ids()

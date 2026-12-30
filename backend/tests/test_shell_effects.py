@@ -682,7 +682,7 @@ _EXPANDED = [
 ]
 _ALLOWED = sorted(
     {
-        "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "grep", "head", "ls",
+        "basename", "cat", "cd", "cut", "dirname", "doc", "du", "echo", "false", "grep", "head", "look", "ls",
         "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
         "stat", "tail", "test", "tr", "true", "wc",
         "remember", "note", "forget",

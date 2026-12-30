@@ -40,7 +40,7 @@ import stat
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
@@ -74,6 +74,7 @@ from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
 from src.memory import shelf as memory_shelf
 from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
 from src.shell import cow, mirrors
+from src.shell.documents import Documents
 from src.shell.effects import (
     WHERE_CONVERSATION,
     WHERE_FOLDER,
@@ -114,6 +115,14 @@ BASH_FOLDER_DESCRIPTION = (
     "only reads apart from one that writes: it is faster. Each call stops after 30 "
     "seconds; a long output is cut in the middle."
 )
+
+# What every description ends with, then what a model that sees images reads.
+DOCUMENTS_LINE = (
+    " /erudi/attachments (read-only) holds the files and images the user attached to this "
+    "conversation. Command of this shell: doc <file> [5-9] prints the text of a PDF, Word or "
+    "Excel file (pages of a PDF, lines of the others)."
+)
+LOOK_LINE = " Command of this shell: look <image> shows you an image again."
 
 NOT_RUN_AFTER_CARD = (
     "Not run: an earlier shell command of this step waits for the user's approval. "
@@ -226,9 +235,11 @@ class ShellTurn:
         store,
         chosen: Optional[ChosenSpace] = None,
         memory: Optional[Shelf] = None,
+        documents: Optional[Documents] = None,
         hidden: frozenset = frozenset(),
     ):
         self.memory = memory
+        self.documents = documents or Documents()
         self._hidden = hidden
         # The folder the user chose (``workdir`` is then theirs), or None:
         # the conversation's own work folder.
@@ -249,6 +260,7 @@ class ShellTurn:
             allowed_root=self._home,
             chosen=self.chosen,
             memory=self.memory,
+            documents=self.documents,
             hidden=self._hidden,
         )
         self._lock = asyncio.Lock()
@@ -263,7 +275,9 @@ class ShellTurn:
 
     # ------------------------------------------------------------ a call
 
-    async def call(self, command: str, call_id: str, state: Any) -> str:
+    async def call(self, command: str, call_id: str, state: Any) -> Union[str, list]:
+        """What the model reads of the command: its text, followed by the
+        images it showed (``look``)."""
         if self.session is None:
             return NOT_AUTHORIZED
         if self.chosen is None:
@@ -278,7 +292,7 @@ class ShellTurn:
                     turn.release_after(self.session._detached)
                 raise
 
-    async def _call(self, command: str, call_id: str, state: Any) -> str:
+    async def _call(self, command: str, call_id: str, state: Any) -> Union[str, list]:
         async with self._lock:
             if self._asked:
                 return NOT_RUN_AFTER_CARD
@@ -308,7 +322,7 @@ class ShellTurn:
 
     async def _decide_and_run(
         self, measured: Measured, call_id: str, message_id: str, approved, pwd: str
-    ) -> str:
+    ) -> Union[str, list]:
         if measured.error:
             self._log(measured, "not applied")
             return measured.error
@@ -360,7 +374,11 @@ class ShellTurn:
                 await self._ask(measured, call_id, message_id, settings, keys, asking, pwd)
             permission = verdict.by if verdict.by in ("never_ask", "auto") else None
         self.verdicts[call_id] = CallVerdict(VERDICT_RUN, permission)
-        return await self._run(measured, message_id)
+        text = await self._run(measured, message_id)
+        if not measured.images:
+            return text
+        shown = [{"type": "image_url", "image_url": {"url": url}} for url in measured.images]
+        return [{"type": "text", "text": text}, *shown]
 
     async def _ask(self, measured, call_id, message_id, settings, keys, asking, pwd) -> None:
         if measured.effects.unknown and self.chosen is not None:
@@ -587,25 +605,29 @@ def _trash(path: str) -> None:
     send_to_trash(Path(path))
 
 
-async def _bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
+async def _bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> Union[str, list]:
     shell: Optional[ShellTurn] = getattr(runtime.context, "shell", None)
     if shell is None:
         return "The shell is not available in this conversation."
     return await shell.call(command, runtime.tool_call_id, runtime.state)
 
 
-@tool(SHELL_TOOL, description=BASH_DESCRIPTION)
-async def bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
+@tool(SHELL_TOOL, description=BASH_DESCRIPTION + DOCUMENTS_LINE)
+async def bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> Union[str, list]:
     """See ``BASH_DESCRIPTION`` (what the model reads)."""
     return await _bash(command, runtime)
 
 
-@tool(SHELL_TOOL, description=BASH_FOLDER_DESCRIPTION)
-async def bash_in_folder(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
+@tool(SHELL_TOOL, description=BASH_FOLDER_DESCRIPTION + DOCUMENTS_LINE)
+async def bash_in_folder(command: str, runtime: ToolRuntime[TurnToolContext]) -> Union[str, list]:
     """The same tool in a folder the user chose (``BASH_FOLDER_DESCRIPTION``)."""
     return await _bash(command, runtime)
 
 
 def bash_tool(shell: Any):
     """The ``bash`` tool as the model reads it for this conversation."""
-    return bash_in_folder if getattr(shell, "chosen", None) is not None else bash
+    offered = bash_in_folder if getattr(shell, "chosen", None) is not None else bash
+    documents = getattr(shell, "documents", None)
+    if documents is None or not documents.vision:
+        return offered
+    return offered.model_copy(update={"description": offered.description + LOOK_LINE})

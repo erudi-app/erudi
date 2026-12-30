@@ -29,6 +29,7 @@ lives in the LangGraph checkpointer (via ``SummarizationMiddleware``).
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, List, Optional
 
 from src.agents.language import names_an_answer_language, question_language
@@ -472,3 +473,30 @@ def answer_language_line(question: str) -> str:
     if names_an_answer_language(question):
         return _REQUESTED_LANGUAGE_LINE
     return _LANGUAGE_LINES.get(question_language(question), _GENERIC_LANGUAGE_LINE)
+
+
+# What follows a summary when files are attached to the conversation (#890).
+ATTACHMENTS_LISTING_OPENING = "\n\n[Files and images the user attached to this conversation, "
+ATTACHMENTS_SHOWN = 20
+ATTACHMENTS_LISTING_CHARS = 800
+
+
+def attachments_listing(names: list) -> str:
+    """The attached files named to the model, in the order given, each quoted
+    on a line of its own; ``""`` without any. Bounded, the same bytes for the
+    same names."""
+    if not names:
+        return ""
+    lines: list = []
+    for name in names[:ATTACHMENTS_SHOWN]:
+        line = f"- {json.dumps(name, ensure_ascii=False)}"
+        if lines and sum(map(len, lines)) + len(line) > ATTACHMENTS_LISTING_CHARS:
+            break
+        lines.append(line)
+    if len(names) > len(lines):
+        lines.append(f"and {len(names) - len(lines)} more: ls /erudi/attachments")
+    shown = "\n".join(lines)
+    return (
+        f"{ATTACHMENTS_LISTING_OPENING}still there to read in /erudi/attachments with the bash "
+        f"tool:\n{shown}]"
+    )

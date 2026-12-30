@@ -610,9 +610,17 @@ def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     characters, with how many were left out between them: a later turn
     keeps what the command did and how it ended (its exit code is the last
     line), not a long listing. An output already that short is kept whole.
+    The images a command showed stay with it.
     """
     if name == SHELL_TOOL and isinstance(text, str):
         return _past_shell_output(text)
+    if name == SHELL_TOOL and isinstance(text, list):
+        return [
+            {**part, "text": _past_shell_output(part["text"])}
+            if part.get("type") == "text"
+            else part
+            for part in text
+        ]
     if name not in SEARCH_TOOLS or not isinstance(text, str):
         return text
     if status == "error":

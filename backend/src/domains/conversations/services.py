@@ -15,6 +15,7 @@ wrapped in ``run_in_threadpool`` so DB commits never block the loop.
 import asyncio
 import contextlib
 import dataclasses
+import functools
 import json
 import re
 import time
@@ -36,6 +37,7 @@ from src.agents.language import (
     language_code,
     strip_foreign_scripts,
 )
+from src.agents.prompts import attachments_listing
 from src.agents.answer_notices import (
     NOTICE_EVENT,
     attachment_notice_answers,
@@ -61,6 +63,13 @@ from src.agents.runner import (
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.agents.mid_turn import USER_INJECTED_EVENT
 from src.domains.conversations import approvals, workdirs
+from src.domains.conversations.attachments import (
+    ATTACHMENTS_FOLDER,
+    AttachmentKeeper,
+    attachments_folder,
+    listing,
+    tidy,
+)
 from src.shell import folders
 from src.domains.conversations.approvals import (
     APPROVAL_DECISION_EVENT,
@@ -848,6 +857,68 @@ class ConversationService:
             f"Pasted images of conversation {conversation_id} deleted: {removed} "
             f"(kept, still shown elsewhere: {len(images) - len(unshared)})"
         )
+
+    def _settle_attachments(self, conversation_id: int, keeper: AttachmentKeeper) -> None:
+        """Once a turn's question is written: the pasted images it copied go
+        from the pasted-images folder, and so does every copy of the
+        conversation no message names any more. Never the turn's failure."""
+        try:
+            self.drop_pasted(conversation_id, keeper)
+            if keeper.folder.is_dir():
+                queued = self.queue_repo.list_for(conversation_id)
+                tidy(
+                    keeper.workdir_id,
+                    [
+                        *self.message_repo.attached_paths(conversation_id),
+                        *(
+                            p
+                            for q in queued
+                            for p in [*(q.image_paths or []), *(q.attachments or [])]
+                        ),
+                    ],
+                )
+        except Exception:
+            self.db.rollback()
+            logger.warning(
+                f"The attachments of conversation {conversation_id} could not be tidied; "
+                f"the next turn tries again",
+                exc_info=True,
+            )
+
+    def drop_pasted(self, conversation_id: int, keeper: AttachmentKeeper) -> None:
+        """The pasted images the conversation now has a copy of, but for the
+        ones another message still names."""
+        copied, keeper.copied_images = keeper.copied_images, []
+        marked = [self._user_display_content("", copied, copied)]
+        images = pasted_images_in(marked, pasted_images_dir())
+        if images:
+            self._remove_pasted_images(conversation_id, images)
+
+    def _keep_stored(self, keeper: AttachmentKeeper, message_id: int, stored: StoredQuestion):
+        """``stored`` with the copies of what it carried; a message whose files
+        had none yet (put back from the queue, or written before copies were
+        made) names them from now on."""
+        kept = dataclasses.replace(
+            stored,
+            image_paths=tuple(keeper.stored_images(stored.image_paths)),
+            attachment_paths=tuple(str(p) for p in keeper.files(stored.attachment_paths)),
+        )
+        if kept == stored:
+            return stored
+        try:
+            row = self.db.get(Message, message_id)
+            images = list(kept.image_paths)
+            row.content = self._user_display_content(
+                kept.question, images, images, list(kept.attachment_paths)
+            )
+            row.attachments = question_record(
+                kept.question, len(images), images, list(kept.attachment_paths)
+            )
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+        return kept
 
     def _delete_conversation_db(self, conversation_id: int) -> None:
         self.conversation_repo.delete_conversation(conversation_id)
@@ -2273,6 +2344,7 @@ class ConversationService:
             conversation, llm = await run_in_threadpool(
                 self._load_conversation_and_llm, conversation_id
             )
+            workdir_id, ephemeral = conversation.workdir_id, bool(conversation.ephemeral)
         except Exception as exc:
             # The response has started (an NDJSON stream), so no exception
             # handler will see this: the record is written here.
@@ -2393,6 +2465,8 @@ class ConversationService:
 
         question = payload.question
         images = payload.images
+        # What its messages carry is copied into the conversation's folder.
+        keeper = AttachmentKeeper(workdir_id, ephemeral=ephemeral)
         # The turn's shell, once its plan carries one; its run's mirror goes
         # when the turn ends, however it ends.
         shell_turn = None
@@ -2450,9 +2524,10 @@ class ConversationService:
                     yield _ndjson(_done_event(None, None))
                     return
             elif payload.edit_of_message_id is not None:
-                # The edited message's documents, read like a normal send's,
-                # before anything is written. Blocking parsing -> threadpool.
-                attachments = await run_in_threadpool(resolve_attachments, payload.attachments)
+                # The edited message's documents and images, copied and read
+                # like a normal send's, before anything is written. Blocking
+                # parsing -> threadpool.
+                payload, attachments = await run_in_threadpool(_keep_attachments, keeper, payload)
                 if stop.requested:
                     # Stopped while it read its documents: still nothing written.
                     yield _ndjson(_stopping_refusal(conversation_id))
@@ -2497,11 +2572,11 @@ class ConversationService:
                     yield _ndjson(_done_event(None, None))
                     return
             else:
-                # Documents attached to this question (#492): read on this
-                # machine through the KB's DocumentReader and injected as
-                # delimited blocks ahead of the user's words. Blocking
-                # parsing -> threadpool.
-                attachments = await run_in_threadpool(resolve_attachments, payload.attachments)
+                # Documents attached to this question (#492): copied into the
+                # conversation's folder (#890), read there through the KB's
+                # DocumentReader and injected as delimited blocks ahead of
+                # the user's words. Blocking parsing -> threadpool.
+                payload, attachments = await run_in_threadpool(_keep_attachments, keeper, payload)
                 # Read BEFORE the user message is persisted: a new conversation
                 # shows its first-reply hint, not the idle-reload notice.
                 has_turns = await run_in_threadpool(self.message_repo.has_messages, conversation_id)
@@ -2550,29 +2625,26 @@ class ConversationService:
                 yield _ndjson(resume.decision)
             if payload.regenerate:
                 question = stored.question
+                stored = await run_in_threadpool(self._keep_stored, keeper, user_message_id, stored)
                 images, image_issues = await run_in_threadpool(
                     _read_stored_images, stored.image_paths
                 )
                 attachments = await run_in_threadpool(
-                    resolve_attachments, list(stored.attachment_paths)
+                    functools.partial(
+                        resolve_attachments,
+                        list(stored.attachment_paths),
+                        readable_in=keeper.folder,
+                    )
                 )
+                attachments = dataclasses.replace(attachments, not_kept=list(keeper.not_kept))
                 if image_issues:
                     # Named in the answer's notice like a document that could
                     # not be read.
                     attachments = dataclasses.replace(
                         attachments, issues=[*image_issues, *attachments.issues]
                     )
-            # Every image goes to the model as its reduced copy, made from the
-            # original here (``src.utils.model_images``). Blocking -> threadpool.
-            user_message = (
-                ""
-                if resume is not None
-                else await run_in_threadpool(
-                    build_user_message,
-                    prepend_attachment_block(attachments.block, question),
-                    images,
-                )
-            )
+            if resume is None:
+                await run_in_threadpool(self._settle_attachments, conversation_id, keeper)
 
             starred = await run_in_threadpool(
                 self.message_repo.get_starred_messages, conversation_id
@@ -2600,13 +2672,19 @@ class ConversationService:
             # A Refuse rule on the knowledge base also stops its systematic
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
+            supports_vision = await run_in_threadpool(detect_supports_vision, llm.link)
             # A resumed turn keeps its shell: the command its card waited on is
             # answered, by the rule if every one now refuses.
             if resume is not None or not await run_in_threadpool(
                 self._shell_refused, conversation_id
             ):
                 shell_turn = await run_in_threadpool(
-                    self._shell_turn_of, conversation, resumed=resume is not None
+                    functools.partial(
+                        self._shell_turn_of,
+                        conversation,
+                        resumed=resume is not None,
+                        vision=supports_vision is True,
+                    )
                 )
             plan = await run_in_threadpool(
                 plan_turn,
@@ -2644,6 +2722,20 @@ class ConversationService:
                 await _persist_assistant_once(interrupted=True)
                 yield _ndjson(_done_event(user_message_id, assistant_message_id))
                 return
+            with_shell = getattr(plan.context, "shell", None) is not None
+            # Every image goes to the model as its reduced copy, made from the
+            # original here (``src.utils.model_images``). Blocking -> threadpool.
+            user_message = (
+                ""
+                if resume is not None
+                else await run_in_threadpool(
+                    build_user_message,
+                    prepend_attachment_block(
+                        attachments.shell_block if with_shell else attachments.block, question
+                    ),
+                    images,
+                )
+            )
             params = GenParams(
                 temperature=payload.temperature
                 if payload.temperature is not None
@@ -2675,7 +2767,6 @@ class ConversationService:
             # rather than dropped in silence. Each notice is persisted with the
             # answer, its English line in the content and its kind in the
             # trace, what the interface translates it from (#764).
-            supports_vision = await run_in_threadpool(detect_supports_vision, llm.link)
             notices = attachment_notice_answers(attachments) if attachments is not None else []
             if images and supports_vision is not True:
                 notices.insert(0, images_ignored_answer())
@@ -2720,12 +2811,18 @@ class ConversationService:
                     # The messages sent while it answers slip in at its tool
                     # boundaries (#798).
                     mid_turn=ConversationMidTurn.for_turn(
-                        conversation_id, queued_before, stop, supports_vision
+                        conversation_id,
+                        queued_before,
+                        stop,
+                        supports_vision,
+                        keeper=keeper,
+                        with_shell=with_shell,
                     ),
                     # Its tool calls are decided by the conversation's
                     # permissions (#902); a card pauses the turn.
                     permissions=TurnPermissions(conversation_id, DbPermissionStore()),
                     resume={"approval_id": resume.approval_id} if resume is not None else None,
+                    attachments=functools.partial(_attachments_listing, workdir_id),
                 )
             ) as events:
                 while True:
@@ -2836,6 +2933,7 @@ class ConversationService:
         finally:
             if shell_turn is not None:
                 shell_turn.end_run()
+            keeper.release()
             duration_ms = (time.perf_counter() - start_s) * 1000
             logger.info(
                 f"Query completed for conversation {conversation_id}: "
@@ -3510,6 +3608,7 @@ class ConversationService:
             ),
             compaction_threshold=conversation.compaction_threshold,
             store=_ConversationCompactionStore(self, conversation_id),
+            attachments=functools.partial(_attachments_listing, conversation.workdir_id),
         )
         return {key: event[key] for key in ("summarized", "reason", "summary") if key in event}
 
@@ -3538,7 +3637,12 @@ class ConversationService:
         # section. ``resumed``: without a look at the folder the user chose.
         shell = None
         if not await run_in_threadpool(self._shell_refused, conversation_id):
-            shell = await run_in_threadpool(self._shell_turn_of, conversation, resumed=True)
+            vision = await run_in_threadpool(detect_supports_vision, llm.link)
+            shell = await run_in_threadpool(
+                functools.partial(
+                    self._shell_turn_of, conversation, resumed=True, vision=vision is True
+                )
+            )
         plan = await run_in_threadpool(
             plan_turn,
             llm,
@@ -3562,13 +3666,15 @@ class ConversationService:
         )
         return {**usage, "kb_excerpts_excluded": plan.systematic_kb}
 
-    def _shell_turn_of(self, conversation, *, resumed: bool = False):
-        """The conversation's shell with the memory it may use."""
+    def _shell_turn_of(self, conversation, *, resumed: bool = False, vision: bool = False):
+        """The conversation's shell with the memory it may use, for a model
+        that sees images or not (``vision``)."""
         settings = User_Settings_Repository(self.db).get()
         return _shell_turn_for(
             conversation,
             resumed=resumed,
             memory_enabled=settings is None or bool(settings.agent_memory_enabled),
+            vision=vision,
         )
 
     def _memory_section_of(self, conversation_id: int, shell):
@@ -3664,7 +3770,27 @@ class _ConversationCompactionStore:
             raise CompactionSeparatorException() from exc
 
 
-def _shell_turn_for(conversation, *, resumed: bool = False, memory_enabled: bool = True):
+def _attachments_listing(workdir_id: str) -> str:
+    """What a summary says of the conversation's attachments. Blocking."""
+    return attachments_listing(listing(workdir_id))
+
+
+def _keep_attachments(keeper: AttachmentKeeper, payload: ConversationQuery):
+    """A question's images and documents copied into the conversation's folder:
+    the payload with the images' copies, and the documents read from theirs."""
+    attachments = resolve_attachments(
+        payload.attachments, keep=keeper.files, readable_in=keeper.folder
+    )
+    image_paths = keeper.images(payload.images or [], payload.image_paths or [])
+    return (
+        payload.model_copy(update={"image_paths": image_paths}),
+        dataclasses.replace(attachments, not_kept=list(keeper.not_kept)),
+    )
+
+
+def _shell_turn_for(
+    conversation, *, resumed: bool = False, memory_enabled: bool = True, vision: bool = False
+):
     """The shell of a conversation's turn, and the permissions it reads: on
     the folder the user chose, or on its own work folder in the agent's home
     (created at the first write).
@@ -3675,16 +3801,19 @@ def _shell_turn_for(conversation, *, resumed: bool = False, memory_enabled: bool
     ``resumed`` asks the disk nothing.
 
     It carries the memory the conversation may use (``memory_access``;
-    ``memory_enabled`` is the general switch), and never shows the notes in
-    its own work folder, whether or not it may use them."""
+    ``memory_enabled`` is the general switch), shows what is attached to it
+    read-only (``src.shell.documents``; ``vision``: the model sees images),
+    and never shows the notes nor the attachments in its own work folder."""
     from functools import partial
 
     from src.launcher.runtime_paths import home_dir
+    from src.shell.documents import Documents
     from src.shell.session import ChosenSpace
     from src.shell.tool import ShellTurn
 
     access = memory_access(conversation, enabled=memory_enabled)
-    memory = Shelf(access, home_dir()) if access is not None else None
+    memory = Shelf(access) if access is not None else None
+    documents = Documents(attachments_folder(conversation.workdir_id), vision=vision)
     if conversation.folder_path is not None:
         folder, volume = Path(conversation.folder_path), conversation.folder_volume
         if not resumed and not folders.reachable(folder, volume):
@@ -3699,6 +3828,7 @@ def _shell_turn_for(conversation, *, resumed: bool = False, memory_enabled: bool
             store=DbPermissionStore(),
             chosen=ChosenSpace(volume),
             memory=memory,
+            documents=documents,
         )
     return ShellTurn(
         conversation.id,
@@ -3709,5 +3839,8 @@ def _shell_turn_for(conversation, *, resumed: bool = False, memory_enabled: bool
         home=home_dir(),
         store=DbPermissionStore(),
         memory=memory,
-        hidden=frozenset() if conversation.ephemeral else frozenset({NOTES_FOLDER}),
+        documents=documents,
+        hidden=frozenset(
+            {ATTACHMENTS_FOLDER} | (set() if conversation.ephemeral else {NOTES_FOLDER})
+        ),
     )

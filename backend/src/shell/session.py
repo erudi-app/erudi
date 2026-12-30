@@ -87,7 +87,8 @@ from typing import Callable, Optional
 
 from src.core.logging import logger
 from src.memory.shelf import MEMORY_COMMANDS, Shelf
-from src.shell import applies, compose, cow, folders, mirrors
+from src.shell import applies, compose, cow, folders, mirrors, readonly
+from src.shell.documents import Documents
 from src.shell.effects import (
     FILES_READ,
     ShellEffects,
@@ -176,10 +177,11 @@ PROTECTED_ERROR = (
     "Not applied: {name} is, holds or leads to the app's own data, so it can be neither "
     "created, moved, replaced nor deleted. Nothing was changed."
 )
-NOTES_ERROR = (
-    'Not applied: "notes" in this folder is where the app keeps this conversation\'s notes '
-    '(read them in /erudi/notes; add one with: note "title" "detail"). Nothing was changed. '
-    "Use another folder name."
+KEPT_ERROR = (
+    'Not applied: "notes" and "attachments" at the top of this folder are where the app keeps '
+    'this conversation\'s notes (read them in /erudi/notes; add one with: note "title" '
+    '"detail") and what the user attached to it (read it in /erudi/attachments). Nothing was '
+    "changed. Use another folder name."
 )
 TOO_MANY_ERROR = (
     "Not run: the folder holds too many folders for this computer to open at once. Nothing was "
@@ -257,6 +259,8 @@ class Measured:
     touches: bool = False
     # The memories it adds or forgets (``src.memory.shelf.Change``), none written yet.
     memory: tuple = ()
+    # The images it shows the model (``src.shell.documents``).
+    images: tuple = ()
     # What the output alone would hide from the model.
     notes: list = field(default_factory=list)
 
@@ -278,8 +282,10 @@ class ShellSession:
     """See the module docstring. ``ensure_workdir`` creates the work folder
     (marked) and returns it; ``allowed_root`` is the folder bashkit may
     mount from (the agent's home). ``memory``: what the shell reads and keeps
-    of the conversation's memory, or None. ``hidden``: the names of the work
-    folder's top that are Erudi's, never the agent's (its notes)."""
+    of the conversation's memory, or None. ``documents``: its ``doc`` and
+    ``look``, and the conversation's attachments. ``hidden``: the names of the
+    work folder's top that are Erudi's, never the agent's (its notes, its
+    attachments)."""
 
     def __init__(
         self,
@@ -289,12 +295,14 @@ class ShellSession:
         allowed_root: Path,
         chosen: Optional[ChosenSpace] = None,
         memory: Optional[Shelf] = None,
+        documents: Optional[Documents] = None,
         hidden: frozenset = frozenset(),
     ):
         self.chosen = chosen
         self.memory = memory
+        self.documents = documents or Documents()
         self.hidden = hidden
-        self._shelved = None  # the memory folders ``_bash`` has mounted
+        self._shown: Optional[tuple] = None  # what ``_bash`` shows at ``/erudi``
         # What is Erudi's in it, read with its presence at each command.
         self._parts = folders.ErudiParts()
         self._no_mirror = False
@@ -354,7 +362,7 @@ class ShellSession:
         )
         mounted = self.workdir if self._on_folder else self.mirror
         self._bash = await asyncio.to_thread(self._make_bash, mounted)
-        self._shelved = None
+        self._shown = None
         logger.info(f"Shell started: mode={self.mode}, folder={self.workdir.name}")
 
     def _survey(self) -> None:
@@ -406,13 +414,14 @@ class ShellSession:
         builtins = {} if LINKS_WORK else {"ln": _no_links}
         if self.memory is not None:
             builtins.update(self.memory.builtins())
+        builtins.update(self.documents.builtins())
         bash = Bash(
             cwd=WORKSPACE,
             timeout_seconds=SHELL_TIMEOUT_S,
             python=True,
             mounts=mounts,
             allowed_mount_paths=[str(root) for root in roots],
-            custom_builtins=builtins or None,
+            custom_builtins=builtins,
         )
         # A mount bashkit refuses only warns and leaves /workspace missing.
         if bash.execute_sync(f"test -d {WORKSPACE}").exit_code != 0:
@@ -464,7 +473,11 @@ class ShellSession:
             await self._go_to_pwd(bash)
             if not writable:
                 self._open_memory()
-            result = await self._execute(command, bash)
+            places = [(WORKSPACE, self.workdir)]
+            if composed is not None:
+                places = [(WORKSPACE, base)]
+                places += [(f"{WORKSPACE}/{rel}", path) for rel, path in composed.mounts]
+            result = await self._execute(command, bash, places)
             if writable or not refused_a_write(result.stderr):
                 self._hand_over(bash, self._bash)
                 self._restore = None
@@ -566,6 +579,7 @@ class ShellSession:
             stdout=result.stdout or "",
             stderr=result.stderr or "",
             memory=self._memory_changes(),
+            images=self.documents.taken(),
             notes=_left_out_notes(result, composed),
         )
 
@@ -604,7 +618,7 @@ class ShellSession:
         if verdict == RESERVED:
             return self._refused(command, RESERVED_ERROR.format(detail=""))
         if self.hidden and await asyncio.to_thread(self._names_hidden, command, analysis):
-            return self._refused(command, NOTES_ERROR)
+            return self._refused(command, KEPT_ERROR)
         # In the user's folder a read ran above, read-only: what comes here
         # is left to the rules.
         if self.chosen is not None or not self._proven_reads_hold():
@@ -622,6 +636,7 @@ class ShellSession:
                 stdout=result.stdout or "",
                 stderr=result.stderr or "",
                 memory=self._memory_changes(),
+                images=self.documents.taken(),
             )
         return Measured(command, ShellEffects(unknown=verdict is None, safe=verdict), ran=False)
 
@@ -682,6 +697,7 @@ class ShellSession:
                 R0=R0,
                 touches=_touches(analysis),
                 memory=self._memory_changes(),
+                images=self.documents.taken(),
             )
             try:
                 await asyncio.to_thread(self._measure_effects, measured, M0, clone)
@@ -722,7 +738,7 @@ class ShellSession:
             return
         if plan.protected:
             measured.error = (
-                PROTECTED_ERROR.format(name=plan.protected[0]) if self.chosen else NOTES_ERROR
+                PROTECTED_ERROR.format(name=plan.protected[0]) if self.chosen else KEPT_ERROR
             )
             return
         # Before the rules and their card: nothing asks for what cannot be done.
@@ -736,12 +752,20 @@ class ShellSession:
             moved_folders=moved_folders(plan.effects, measured.R0),
         )
 
-    async def _execute(self, command: str, bash):
-        if self.memory is not None:
-            mounted = self._shelved if bash is self._bash else None
-            mounted = await asyncio.to_thread(self.memory.refresh, bash, mounted)
-            if bash is self._bash:
-                self._shelved = mounted
+    async def _execute(self, command: str, bash, places: Optional[list] = None):
+        """``places``: the folders ``bash`` has mounted, when it is not the
+        run's own instance."""
+        shown = [*(self.memory.folders() if self.memory else ()), *self.documents.folders()]
+        mounted = self._shown if bash is self._bash else None
+        mounted = await asyncio.to_thread(
+            readonly.refresh, bash, shown, self._allowed_root, mounted
+        )
+        if bash is self._bash:
+            self._shown = mounted
+        if places is None:
+            places = [(WORKSPACE, self.workdir if self._on_folder else self.mirror)]
+        places = places + [(f"{readonly.MOUNT}/{one.name}", one.folder) for one in shown]
+        self.documents.begin(command, places)
         self._running = bash
         future = asyncio.ensure_future(bash.execute(command))
         try:
@@ -878,6 +902,7 @@ class ShellSession:
         measured.stdout = result.stdout or ""
         measured.stderr = result.stderr or ""
         measured.ran = True
+        measured.images = self.documents.taken()
         measured.notes = _left_out_notes(result, composed)
         if composed is not None and (
             measured.exit_code or measured.stderr or hides_errors(measured.command)
@@ -896,7 +921,7 @@ class ShellSession:
     async def _mount_folder(self) -> None:
         """From the mirror to the work folder itself, standing at the same place."""
         self._bash = await asyncio.to_thread(self._make_bash, self.workdir)
-        self._shelved = None
+        self._shown = None
         self._on_folder = True
         self._restore = self.pwd
         await self._go_to_pwd(self._bash)

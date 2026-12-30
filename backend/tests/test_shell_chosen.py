@@ -343,8 +343,8 @@ async def test_a_folder_that_goes_during_the_command_gets_nothing(
 ):
     execute = ShellSession._execute
 
-    async def meanwhile(self, command, bash):
-        result = await execute(self, command, bash)
+    async def meanwhile(self, command, bash, *places):
+        result = await execute(self, command, bash, *places)
         folder.rename(folder.parent / "away")
         return result
 
@@ -587,9 +587,9 @@ async def test_the_fallback_leaves_no_mark_in_the_users_folder(
     seen = []
     execute = ShellSession._execute
 
-    async def watch(self, command, bash):
+    async def watch(self, command, bash, *places):
         seen.append(sorted(os.listdir(folder)))
-        return await execute(self, command, bash)
+        return await execute(self, command, bash, *places)
 
     monkeypatch.setattr(ShellSession, "_execute", watch)
     shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK))

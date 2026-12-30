@@ -61,6 +61,7 @@ from src.agents.answer_notices import (
 from src.agents.mid_turn import SlippedCandidate, SlippedMessage
 from src.core.logging import logger
 from src.database import core
+from src.domains.conversations.attachments import AttachmentKeeper
 from src.domains.conversations.regenerate import question_record
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
@@ -120,7 +121,9 @@ class ConversationMidTurn:
     ``queued_before``: the queue ids present when the turn's question was
     committed. ``supports_vision``: the turn's model sees images
     (``True`` only when positively detected). ``sessions``: the drain
-    engine's session factory (``core.drain_session_factory``)."""
+    engine's session factory (``core.drain_session_factory``). ``keeper``:
+    copies what the messages carry into the conversation's folder;
+    ``with_shell``: the turn's model has the shell that reads it."""
 
     def __init__(
         self,
@@ -129,7 +132,12 @@ class ConversationMidTurn:
         stop: TurnStop,
         supports_vision: Optional[bool],
         sessions: Callable,
+        *,
+        keeper: AttachmentKeeper,
+        with_shell: bool = False,
     ):
+        self.keeper = keeper
+        self.with_shell = with_shell
         self.conversation_id = conversation_id
         self.queued_before = frozenset(queued_before)
         self.stop = stop
@@ -146,13 +154,24 @@ class ConversationMidTurn:
         queued_before: frozenset,
         stop: TurnStop,
         supports_vision: Optional[bool],
+        *,
+        keeper: AttachmentKeeper,
+        with_shell: bool,
     ) -> Optional["ConversationMidTurn"]:
         """The source of a conversation turn, or None before the database is
         bound (nothing slips in then)."""
         sessions = core.drain_session_factory()
         if sessions is None:
             return None
-        return cls(conversation_id, queued_before, stop, supports_vision, sessions)
+        return cls(
+            conversation_id,
+            queued_before,
+            stop,
+            supports_vision,
+            sessions,
+            keeper=keeper,
+            with_shell=with_shell,
+        )
 
     # ===================== read =====================
     async def read(self) -> List[SlippedCandidate]:
@@ -214,7 +233,7 @@ class ConversationMidTurn:
 
         image_paths = [p for p in item.image_paths or [] if p and p.strip()]
         attached = [str(Path(p.strip())) for p in item.attachments or [] if p and p.strip()]
-        attachments = await run_in_threadpool(resolve_attachments, attached)
+        attachments, image_paths = await run_in_threadpool(self._kept, attached, image_paths)
         images, image_issues = await run_in_threadpool(
             _read_stored_images, image_paths, "Slipped message"
         )
@@ -241,7 +260,11 @@ class ConversationMidTurn:
         if image_paths and self.supports_vision is not True:
             answers.insert(0, images_ignored_answer())
         model_content = await run_in_threadpool(
-            build_user_message, prepend_attachment_block(attachments.block, item.question), images
+            build_user_message,
+            prepend_attachment_block(
+                attachments.shell_block if self.with_shell else attachments.block, item.question
+            ),
+            images,
         )
         facts = _Facts(
             queued=item,
@@ -250,6 +273,18 @@ class ConversationMidTurn:
             notices=[answer[NOTICE_EVENT] for answer in answers],
         )
         return SlippedCandidate(queue_id=item.queue_id, content=model_content, facts=facts)
+
+    def _kept(self, attached: list, image_paths: list) -> tuple:
+        """The documents, read from their copies, and the images' copies."""
+        said = len(self.keeper.not_kept)
+        attachments = resolve_attachments(
+            attached, keep=self.keeper.files, readable_in=self.keeper.folder
+        )
+        image_paths = self.keeper.stored_images(image_paths)
+        return (
+            dataclasses.replace(attachments, not_kept=self.keeper.not_kept[said:]),
+            image_paths,
+        )
 
     # ===================== take =====================
     async def take(self, candidates: List[SlippedCandidate]) -> List[SlippedMessage]:
@@ -304,12 +339,27 @@ class ConversationMidTurn:
             except BaseException:
                 db.rollback()
                 raise
+            if taken:
+                self._drop_pasted(db)
         if taken:
             logger.info(
                 f"Queued message(s) slipped into the answer: conversation={self.conversation_id}, "
                 f"count={len(taken)} of {len(candidates)}"
             )
         return taken
+
+    def _drop_pasted(self, db) -> None:
+        # Imported here: the service imports this module.
+        from src.domains.conversations.services import ConversationService
+
+        try:
+            ConversationService(db, None).drop_pasted(self.conversation_id, self.keeper)
+        except Exception:
+            # The messages are in the conversation: a leftover file only.
+            logger.warning(
+                f"The pasted images of conversation {self.conversation_id} were not removed",
+                exc_info=True,
+            )
 
     def _unprepared_once(self, queue_id: str, exc: BaseException) -> None:
         if queue_id in self._unprepared:

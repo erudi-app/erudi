@@ -59,8 +59,7 @@ class MemoryShell(Shell):
             store=store,
             chosen=ChosenSpace(os.path.realpath("/")) if chosen else None,
             memory=Shelf(
-                MemoryAccess(self.notes, self.shared if shared else None, make, lambda: None),
-                home,
+                MemoryAccess(self.notes, self.shared if shared else None, make, lambda: None)
             ),
             hidden=frozenset() if chosen else frozenset({NOTES_FOLDER}),
         )

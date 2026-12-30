@@ -19,6 +19,7 @@ on rows committed for real and deleted afterwards.
 from __future__ import annotations
 
 import asyncio
+import uuid
 import logging
 import threading
 import time
@@ -36,6 +37,7 @@ from src.agents.kb_mode import TurnPlan
 from src.agents.tools import calculator
 from src.core import config
 from src.database import core
+from src.domains.conversations.attachments import AttachmentKeeper, attachments_folder
 from src.domains.conversations.mid_turn import ConversationMidTurn
 from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.regenerate import question_record
@@ -341,7 +343,12 @@ async def test_what_the_model_will_not_get_is_noticed_on_the_slipped_row(
     slipped = _rows(service, conversation.id)[1]
     assert slipped.trace == [{"t": "notice", **notice} for notice in notices]
     assert slipped.content.startswith("look [image_path:")
-    assert slipped.attachments["image_paths"] == [str(image)]
+    # The image is the conversation's copy; the document that is gone, its path.
+    folder = attachments_folder(
+        service.conversation_repo.get_conversation_by_id(conversation.id).workdir_id
+    )
+    assert slipped.attachments["image_paths"] == [str(folder / "photo.png")]
+    assert slipped.attachments["attachments"] == [gone]
     (injected,) = [e for e in events if e["t"] == "user_injected"]
     assert injected["items"][0]["notices"] == notices
     assert injected["items"][0]["content"] == slipped.content
@@ -358,7 +365,12 @@ async def test_what_the_model_will_not_get_is_noticed_on_the_slipped_row(
 
 def _source(conversation_id, factory, queued_before=frozenset(), stop=None):
     return ConversationMidTurn(
-        conversation_id, queued_before, stop or TurnStop(), False, sessions=factory
+        conversation_id,
+        queued_before,
+        stop or TurnStop(),
+        False,
+        sessions=factory,
+        keeper=AttachmentKeeper(str(uuid.uuid4()), ephemeral=False),
     )
 
 

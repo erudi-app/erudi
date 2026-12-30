@@ -20,10 +20,8 @@ is allowed; the three commands then refuse to run among others.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Iterable, Optional
 
 from src.core.logging import logger
@@ -31,6 +29,7 @@ from src.core.logutils import truncate_for_log
 from src.memory import files
 from src.memory.access import MemoryAccess
 from src.memory.index import NOTES_MOUNT, SHARED_MOUNT
+from src.shell.readonly import Shown
 
 MEMORY_GLOBAL = "memory.global"
 MEMORY_CONVERSATION = "memory.conversation"
@@ -135,66 +134,20 @@ def loggable_command(command: str) -> str:
     return truncate_for_log(command, 200)
 
 
-def _state(folder: Optional[Path]):
-    """What tells a folder from another put at its place; None: absent."""
-    try:
-        st = folder.stat() if folder is not None else None
-    except OSError:
-        return None
-    return (st.st_dev, st.st_ino) if st is not None else None
-
-
 class Shelf:
     """The memory of one conversation, in its shell. One command at a time
     records in it (``ShellTurn``'s lock): ``open`` before it runs, ``taken``
     once it returned. A command a Stop detached goes on adding to a list
     nobody reads any more."""
 
-    def __init__(self, access: MemoryAccess, root: Path):
+    def __init__(self, access: MemoryAccess):
         self.access = access
-        self._root = root
         self._changes: Optional[list] = None
 
-    # ------------------------------------------------------------ reading
-
-    def _folders(self) -> tuple:
-        return (self.access.shared, self.access.notes)
-
-    def state(self) -> tuple:
-        """What the mount shows: it is made again when this changes."""
-        return tuple(_state(folder) for folder in self._folders())
-
-    def refresh(self, bash, mounted) -> tuple:
-        """``mount`` unless ``bash`` already shows the folders of now
-        (``mounted``: the state it was given)."""
-        return mounted if mounted == self.state() else self.mount(bash)
-
-    def mount(self, bash) -> tuple:
-        """Mount the folders in ``bash``, read-only; the ``state`` mounted.
-        They are mounted in an instance of their own, whose file system is
-        then mounted whole: a folder that appears later is mounted the same
-        way, which the constructor of the shell's instance cannot do. One
-        that is a link (a synced folder of the user's) is mounted where it
-        leads."""
-        from bashkit import Bash
-
-        state = self.state()
-        real = [
-            os.path.realpath(folder) if folder is not None else None for folder in self._folders()
-        ]
-        mounts = [
-            {"host_path": place, "vfs_path": path, "writable": False}
-            for place, path, there in zip(real, ("/memory", "/notes"), state)
-            if there is not None
-        ]
-        holder = Bash(mounts=mounts, allowed_mount_paths=[str(self._root), *(p for p in real if p)])
-        for path, shown, there in zip(
-            ("/memory", "/notes"), (self.access.shared is not None, True), state
-        ):
-            if shown and there is None:
-                holder.mkdir(path)
-        bash.mount("/erudi", holder.fs(), read_only=True)
-        return state
+    def folders(self) -> tuple:
+        """What the shell shows of it (``src.shell.readonly``)."""
+        shared = self.access.shared
+        return (*([Shown("memory", shared)] if shared else []), Shown("notes", self.access.notes))
 
     # ------------------------------------------------------------ writing
 

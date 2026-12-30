@@ -9,6 +9,7 @@ later release.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
 from src.core.logging import logger
@@ -17,37 +18,57 @@ from src.core.exceptions import UnreadableDocumentException
 from src.ingestion.types import ExtractedDocument, ExtractedPage
 
 
+@contextmanager
+def _verdicts():
+    """pypdf's verdict on the file itself, as what the readers report."""
+    from pypdf.errors import FileNotDecryptedError, PdfReadError
+
+    try:
+        yield
+    except FileNotDecryptedError as e:
+        # Locked by a password the user did not give: nothing can be read.
+        raise UnreadableDocumentException(
+            f"PDF protected by a password ({type(e).__name__})"
+        ) from e
+    except PdfReadError as e:
+        # pypdf's verdict on the file itself (PdfStreamError on a text
+        # renamed .pdf, EmptyFileError, a damaged cross-reference table):
+        # the user's file, not a defect. DependencyError (a package the
+        # build lacks: AES needs cryptography, which every build has) is
+        # not a PdfReadError: it stays a defect. Compromise: the guard spans the page extraction too, so
+        # a PdfReadError pypdf raises there on a page it cannot parse
+        # marks the whole file unreadable, even if pypdf were the one at
+        # fault.
+        raise UnreadableDocumentException(f"not a valid PDF ({type(e).__name__})") from e
+
+
+class PdfPages:
+    """A PDF read one page at a time, each only when it is asked for."""
+
+    def __init__(self, path: Path):
+        # Function scope: pypdf stays out of the boot heap until the first PDF (#621).
+        from pypdf import PdfReader
+
+        with _verdicts():
+            self._pages = PdfReader(str(path)).pages
+            self.count = len(self._pages)
+
+    def text(self, number: int) -> str:
+        """The cleaned text of the page ``number``, from 1."""
+        with _verdicts():
+            return clean_extracted_text(self._pages[number - 1].extract_text() or "")
+
+
 class PdfExtractor:
     # Below this average per page the "text layer" is noise (page numbers,
     # stray watermark glyphs), not content — treat as scanned.
     MIN_AVG_CHARS_PER_PAGE = 25
 
     def extract(self, path: Path) -> ExtractedDocument:
-        # Function scope: pypdf stays out of the boot heap until the first PDF (#621).
-        from pypdf import PdfReader
-        from pypdf.errors import FileNotDecryptedError, PdfReadError
-
-        try:
-            reader = PdfReader(str(path))
-            raw_pages = [page.extract_text() or "" for page in reader.pages]
-        except FileNotDecryptedError as e:
-            # Locked by a password the user did not give: nothing can be read.
-            raise UnreadableDocumentException(
-                f"PDF protected by a password ({type(e).__name__})"
-            ) from e
-        except PdfReadError as e:
-            # pypdf's verdict on the file itself (PdfStreamError on a text
-            # renamed .pdf, EmptyFileError, a damaged cross-reference table):
-            # the user's file, not a defect. DependencyError (a package the
-            # build lacks: AES needs cryptography, which every build has) is
-            # not a PdfReadError: it stays a defect. Compromise: the guard spans the page extraction too, so
-            # a PdfReadError pypdf raises there on a page it cannot parse
-            # marks the whole file unreadable, even if pypdf were the one at
-            # fault.
-            raise UnreadableDocumentException(f"not a valid PDF ({type(e).__name__})") from e
+        reader = PdfPages(path)
         pages = [
-            ExtractedPage(page_number=number, text=clean_extracted_text(text))
-            for number, text in enumerate(raw_pages, start=1)
+            ExtractedPage(page_number=number, text=reader.text(number))
+            for number in range(1, reader.count + 1)
         ]
 
         total_chars = sum(len(p.text) for p in pages)

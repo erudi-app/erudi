@@ -65,7 +65,7 @@ import time
 import uuid
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Optional, Protocol
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable, Optional, Protocol
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -79,6 +79,7 @@ from src.agents.chat_model import (
     first_chunk_ceiling_s,
     is_child_prefill_timeout,
 )
+from src.agents.prompts import ATTACHMENTS_LISTING_OPENING
 from src.agents.image_costs import IMAGE_COSTS_KWARG, ImagePricer, cost_entries, image_parts
 from src.engines.image_tokens import UNKNOWN_RULE, ImageTokenRule
 from src.agents.isolated_stream import isolated_stream
@@ -1292,6 +1293,15 @@ def is_previous_summary(message: Any) -> bool:
     return kwargs.get("lc_source") == SUMMARY_SOURCE_MARKER
 
 
+def _without_listing(summary: Any) -> Any:
+    """A previous summary without the attached files named after it: they are
+    named again after the next one, never summarized."""
+    if summary is None or ATTACHMENTS_LISTING_OPENING not in summary.content:
+        return summary
+    text = summary.content.rpartition(ATTACHMENTS_LISTING_OPENING)[0]
+    return summary.model_copy(update={"content": text})
+
+
 def _answer_part(text: str) -> str:
     """``text`` without its inline ``<think>`` blocks: a model that thinks in
     its content even at effort "none" must not store its reasoning as the
@@ -1949,6 +1959,7 @@ def _summarization_middleware_class():
             single_image: bool = False,
             mid_turn: Optional[MidTurnSource] = None,
             slipped: Optional[TurnSlipped] = None,
+            attachments: Optional[Callable[[], str]] = None,
             **kwargs: Any,
         ):
             # The frozen per-call context, initialised before ``super()``
@@ -1958,6 +1969,11 @@ def _summarization_middleware_class():
             # and the turn's registry of the ones that slipped in.
             self.mid_turn = mid_turn
             self.slipped = slipped
+            # What the message of a summary says of the files attached to the
+            # conversation (``prompts.attachments_listing``), read when one is
+            # written.
+            self.attachments = attachments
+            self._listing = ""
             self.pricer = pricer
             self.vision = vision
             self.single_image = single_image
@@ -2365,6 +2381,9 @@ def _summarization_middleware_class():
             # said before it starts.
             self._announce(lambda: {"t": COMPACTION_EVENT, "phase": "start"})
             previous = next((m for m in messages_to_summarize if is_previous_summary(m)), None)
+            pool = [m for m in messages_to_summarize if m is not previous]
+            previous = _without_listing(previous)
+            await self._read_listing()
             # The pool holds only past turns: their KB/web results are read as
             # the light copies the model last saw (excerpts, snippets and
             # sources, no instruction lines), so what the summarizer reads is
@@ -2375,9 +2394,7 @@ def _summarization_middleware_class():
             # otherwise finish it.
             pool = note_cut_answers_in_transcript(
                 note_stopped_questions(
-                    strip_stale_tool_results(
-                        [m for m in messages_to_summarize if m is not previous], all_past=True
-                    ),
+                    strip_stale_tool_results(pool, all_past=True),
                     self._stopped_ids,
                 )
             )
@@ -2398,6 +2415,24 @@ def _summarization_middleware_class():
             if summary is None:
                 return None
             return self._compacted(messages_to_summarize, summary)
+
+        async def _read_listing(self) -> None:
+            """The files attached to the conversation, for the summary that is
+            written; none when their folder cannot be read (one WARNING)."""
+            self._listing = ""
+            if self.attachments is None:
+                return
+            try:
+                self._listing = await asyncio.to_thread(self.attachments)
+            except OSError as exc:
+                logger.warning(f"Attached files not listed in the summary: {type(exc).__name__}")
+
+        def _build_new_messages(self, summary: str) -> list:
+            (message,) = super()._build_new_messages(summary)
+            if not self._listing:
+                return [message]
+            content = f"{message.content}{self._listing}"
+            return [message.model_copy(update={"content": content})]
 
         def _bound_pool(self, pool, budget: int) -> list:
             """``pool`` bounded to ``budget``: its oldest images first become
@@ -3153,6 +3188,7 @@ class AgentRunner:
         mid_turn: Optional[MidTurnSource] = None,
         permissions: Optional[TurnPermissions] = None,
         resume: Optional[dict] = None,
+        attachments: Optional[Callable[[], str]] = None,
     ) -> AsyncIterator[dict]:
         """The turn's event stream (:meth:`_astream_events`), closed with its
         consumer.
@@ -3220,6 +3256,7 @@ class AgentRunner:
                 mid_turn=mid_turn,
                 permissions=permissions,
                 resume=resume,
+                attachments=attachments,
             )
         ) as events:
             async for event in events:
@@ -3245,6 +3282,7 @@ class AgentRunner:
         mid_turn: Optional[MidTurnSource] = None,
         permissions: Optional[TurnPermissions] = None,
         resume: Optional[dict] = None,
+        attachments: Optional[Callable[[], str]] = None,
     ) -> AsyncIterator[dict]:
         """The single capture loop: structured events for the whole turn (#90).
 
@@ -3283,6 +3321,7 @@ class AgentRunner:
             _KbBeforeWebMiddleware,
             _KbContextMiddleware,
             _LastImageOnlyMiddleware,
+            _ShownImagesMiddleware,
             _StopNotesMiddleware,
             _StripImagesForTextModel,
         )
@@ -3449,6 +3488,7 @@ class AgentRunner:
                     images=images,
                     mid_turn=mid_turn,
                     slipped=slipped,
+                    attachments=attachments,
                 )
                 budget = compaction.budget
                 allocated_window = compaction.allocated_window
@@ -3492,6 +3532,8 @@ class AgentRunner:
                     # as it goes.
                     one_image = [_LastImageOnlyMiddleware()] if images.single_image else []
                     middleware = [_ImageCostMiddleware(images.rule), *one_image, *middleware]
+                    # The images a command showed go in a user message.
+                    middleware = [*middleware, _ShownImagesMiddleware()]
                 if not await run_in_threadpool(
                     model_supports_system_role, getattr(llm, "link", None)
                 ):
@@ -4302,6 +4344,7 @@ class AgentRunner:
         params: GenParams,
         compaction_threshold: int,
         store: CompactionStore,
+        attachments: Optional[Callable[[], str]] = None,
     ) -> dict:
         """Summarize the conversation's history now (``/compact``, #585).
 
@@ -4427,6 +4470,7 @@ class AgentRunner:
                     compaction_threshold=compaction_threshold,
                     images=images,
                     manual=True,
+                    attachments=attachments,
                 )
                 try:
                     update, facts = await asyncio.wait_for(
@@ -5102,6 +5146,7 @@ class AgentRunner:
         manual: bool = False,
         mid_turn: Optional[MidTurnSource] = None,
         slipped: Optional[TurnSlipped] = None,
+        attachments: Optional[Callable[[], str]] = None,
     ) -> _CompactionSetup:
         """What a compacting turn -- or ``/compact`` (``manual``) -- runs its
         compaction with, built once the child is up (the turn's chat model
@@ -5153,6 +5198,7 @@ class AgentRunner:
             single_image=images.single_image,
             mid_turn=mid_turn,
             slipped=slipped,
+            attachments=attachments,
         )
         return _CompactionSetup(
             budget=budget,
@@ -5175,6 +5221,7 @@ class AgentRunner:
         single_image: bool = False,
         mid_turn: Optional[MidTurnSource] = None,
         slipped: Optional[TurnSlipped] = None,
+        attachments: Optional[Callable[[], str]] = None,
     ):
         """Auto-summarization using the SAME local model, on token pressure.
 
@@ -5210,7 +5257,9 @@ class AgentRunner:
         cannot be written fails instead of degrading. ``mid_turn`` is where
         the messages sent while a conversation turn answers come from, taken
         in at its tool boundaries, and ``slipped`` the turn's registry of
-        the ones that slipped in (``src.agents.mid_turn``).
+        the ones that slipped in (``src.agents.mid_turn``). ``attachments``
+        gives what the message of a summary says of the files attached to the
+        conversation (blocking).
         """
         from src.agents.middleware import _StripStaleToolResults
 
@@ -5241,6 +5290,7 @@ class AgentRunner:
                 single_image=single_image,
                 mid_turn=mid_turn,
                 slipped=slipped,
+                attachments=attachments,
             ),
         ]
 
