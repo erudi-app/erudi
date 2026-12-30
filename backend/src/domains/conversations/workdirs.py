@@ -4,9 +4,10 @@ A conversation's work folder is ``<home>/conversations/<workdir_id>``
 (``runtime_paths.home_dir``, ``Conversation.workdir_id``): what the shell
 mounts at ``/workspace``. Its life:
 
-* **created lazily**, at the first file the agent writes there
-  (``ensure_workdir``), never when the conversation is created: most
-  conversations never write a file;
+* **created lazily** (``ensure_workdir``), at the first file the agent writes
+  there or the first one attached to the conversation
+  (``src.domains.conversations.attachments``), never when the conversation is
+  created: many hold neither;
 * **marked** at creation with ``MARKER_NAME``, which names the instance that
   created it (``instance_id``: one per data folder) and whether the
   conversation is ephemeral. Every name at the root of a work folder that

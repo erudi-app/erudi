@@ -2,9 +2,10 @@
 
 A user message stores one ``[image_path:<path>]`` marker per image it carried
 (``ConversationService._user_display_content``, the path percent-encoded by
-``_encode_marker_path``). The path is either a file the user picked from the
-disk, which is theirs, or a clipboard image the Electron main process wrote
-into the app's pasted-images folder (``PASTED_IMAGES_FOLDER`` in the data
+``_encode_marker_path``). The path is the conversation's own copy
+(``src.domains.conversations.attachments``), or, when no copy was made, a file
+the user picked from the disk, which is theirs, or a clipboard image the
+Electron main process wrote into the app's pasted-images folder (``PASTED_IMAGES_FOLDER`` in the data
 folder, ``src.launcher.runtime_paths``), which is the app's.
 
 Deleting a conversation removes a file only when its real path (symlinks
