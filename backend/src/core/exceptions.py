@@ -772,11 +772,12 @@ class ConversationNotFoundException(AppBaseException):
 
 class MemoryNotFoundException(AppBaseException):
     """No memory of that id in the folder (``/erudi/memory``): it was
-    forgotten, renamed or deleted, or never existed."""
+    forgotten, renamed or deleted, or never existed. The message, which is
+    logged, leaves the id out: it may be the name the user gave a file."""
 
-    def __init__(self, memory_id: str, trace: Optional[str] = None):
+    def __init__(self, trace: Optional[str] = None):
         super().__init__(
-            message=f"Memory {memory_id} not found",
+            message="Memory not found",
             status_code=status.HTTP_404_NOT_FOUND,
             erudi_code="MEMORY_NOT_FOUND",
             trace=trace,

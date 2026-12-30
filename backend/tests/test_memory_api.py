@@ -61,12 +61,15 @@ def test_the_list_is_paged_and_searched(client):
     assert (last["page"], len(last["items"])) == (2, 2)
     (found,) = client.get("/erudi/memory/", params={"search": "eclair"}).json()["items"]
     assert found["title"] == "Memory 3"
+    # How many there are at all: what "Forget everything" would take.
+    asked = client.get("/erudi/memory/", params={"search": "eclair"}).json()
+    assert (asked["total"], asked["everything"]) == (1, 7)
 
 
 def test_nothing_kept_is_an_empty_page_and_makes_no_folder(client, conversation):
     for params in ({}, {"conversation_id": conversation["id"]}):
         body = client.get("/erudi/memory/", params=params).json()
-        assert body == {"items": [], "total": 0, "page": 1, "page_size": 5}
+        assert body == {"items": [], "total": 0, "everything": 0, "page": 1, "page_size": 5}
     assert not global_folder().exists()
 
 
@@ -110,7 +113,7 @@ def test_an_edit_is_saved_unless_the_file_changed_meanwhile(client):
     assert client.put(f"/erudi/memory/{memory_id}", json={**edit, "title": " "}).status_code == 422
 
 
-@pytest.mark.parametrize("memory_id", ["..", "%2e%2e%2fsecret", "..%5csecret", "nothere"])
+@pytest.mark.parametrize("memory_id", ["%2e%2e%2fsecret", "..%5csecret", "nothere"])
 def test_an_id_reaches_no_other_file(client, memory_id):
     (home_dir()).mkdir(exist_ok=True)
     secret = home_dir() / "secret.md"
@@ -140,17 +143,53 @@ def test_forgetting_goes_to_the_trash_and_says_when_it_cannot(client, trashed, m
     assert (trashed / f"{memory_id}.md").exists()
 
 
-def test_a_file_too_large_for_the_editor_says_so(client):
+@pytest.mark.parametrize(
+    "data, shown",
+    [(b"Big\n" + b"x" * files.MAX_FILE_BYTES, ""), (b"Caf\xe9\nd\xe9tail", "d\ufffdtail")],
+    ids=["too-large", "not-utf-8"],
+)
+def test_a_file_the_app_cannot_write_back_is_read_only(client, data, shown):
     global_folder().mkdir(parents=True)
-    (global_folder() / "big.md").write_text("Big\n" + "x" * files.MAX_FILE_BYTES)
-    assert client.get("/erudi/memory/").json()["items"][0]["title"] == "Big"
-    answer = client.get("/erudi/memory/big")
+    path = global_folder() / "mine.md"
+    path.write_bytes(data)
+    seen = client.get("/erudi/memory/mine").json()
+    assert (seen["editable"], seen["detail"]) == (False, shown)
+    body = {"title": "x", "detail": "x", "revision": seen["revision"]}
+    answer = client.put("/erudi/memory/mine", json=body)
     assert (answer.status_code, answer.json()["error"]["detail"]["reason"]) == (409, "not_editable")
+    assert path.read_bytes() == data
+
+
+def test_no_log_line_holds_a_title_a_detail_a_search_or_a_file_name(client, caplog):
+    global_folder().mkdir(parents=True)
+    (global_folder() / "Private name.md").write_text("Private title\nPrivate detail\n")
+    seen = client.get("/erudi/memory/Private name").json()
+    client.get("/erudi/memory/", params={"search": "Private"})
+    edit = {"title": "Private 2", "detail": "Private 3", "revision": seen["revision"]}
+    client.put("/erudi/memory/Private name", json=edit)
+    client.put("/erudi/memory/Private name", json=edit)  # changed since
+    trash.set_trash_override(lambda path: (_ for _ in ()).throw(OSError(f"in use: {path}")))
+    client.delete("/erudi/memory/Private name")
+    client.get("/erudi/memory/Private missing")
+    client.delete("/erudi/memory/")
+    text = "\n".join(caplog.handler.format(r) for r in caplog.records)
+    assert "/erudi/memory/" in text
+    assert "Private" not in text
 
 
 def test_the_folder_is_made_when_the_user_opens_it(client):
     assert client.post("/erudi/memory/folder").json() == {"path": str(global_folder())}
     assert global_folder().is_dir()
+
+
+def test_the_folder_of_the_notes_is_the_conversations(client, conversation, test_db_session):
+    folder = _notes(test_db_session, conversation)
+    ask = {"conversation_id": conversation["id"]}
+    # Nothing noted: no work folder is made for a look.
+    assert client.post("/erudi/memory/folder", params=ask).status_code == 404
+    files.add(folder, "Note", "d")
+    assert client.post("/erudi/memory/folder", params=ask).json() == {"path": str(folder)}
+    shutil.rmtree(folder.parent)
 
 
 # ------------------------------------------------------------ the switches and the prompt

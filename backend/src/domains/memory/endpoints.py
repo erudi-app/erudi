@@ -63,6 +63,7 @@ def _detail(memory: files.Memory) -> MemoryDetail:
         title=memory.title,
         updated_at=_when(memory.mtime_ns),
         detail=memory.detail,
+        editable=memory.editable,
         revision=memory.revision,
     )
 
@@ -74,28 +75,30 @@ def _refused(message: str, reason: str) -> StateConflictException:
 async def _on_files(work, *args):
     """``work`` on the files, in a thread, its failures as the API's: 404,
     422, or a 409 whose ``detail.reason`` is ``changed`` (saved elsewhere
-    since it was read), ``not_editable`` (too large, or not a text),
+    since it was read), ``not_editable`` (the app could not write it back as it is),
     ``no_trash`` or ``in_use`` (the system refused: open in another program,
     read-only)."""
     try:
         return await run_in_threadpool(work, *args)
     except files.UnknownMemory as exc:
-        raise MemoryNotFoundException(str(exc)) from exc
+        raise MemoryNotFoundException() from exc
     except files.InvalidMemory as exc:
         raise InvalidInputException(f"Memory not saved: {exc}") from exc
     except files.ChangedMeanwhile as exc:
         raise _refused("The memory changed since it was read.", "changed") from exc
     except files.NotEditable as exc:
-        raise _refused("This file cannot be opened in the app.", "not_editable") from exc
+        raise _refused("This file cannot be edited in the app.", "not_editable") from exc
     except files.NoTrash as exc:
         raise _refused("The Trash of this disk keeps nothing.", "no_trash") from exc
     except OSError as exc:
-        logger.warning("A memory's file could not be changed", exc_info=True)
+        # The error's own text names the file, which is the user's.
+        logger.warning(f"A memory's file could not be changed: {type(exc).__name__}")
         raise _refused("The file could not be changed.", "in_use") from exc
 
 
 def _page(folder: Path, search: str, page: int, page_size: int) -> MemoryPage:
-    found = files.entries(folder, search)
+    everything = files.entries(folder)
+    found = files.entries(folder, search) if search.strip() else everything
     page = min(page, max(1, -(-len(found) // page_size)))
     start = (page - 1) * page_size
     return MemoryPage(
@@ -104,6 +107,7 @@ def _page(folder: Path, search: str, page: int, page_size: int) -> MemoryPage:
             for e in found[start : start + page_size]
         ],
         total=len(found),
+        everything=len(everything),
         page=page,
         page_size=page_size,
     )
@@ -122,7 +126,8 @@ async def list_memories(
     Example:
         GET /erudi/memory/?search=report
         -> {"items": [{"id": "k3f9qz", "title": "Reports are quarterly",
-            "updated_at": "2026-12-27T09:12:00Z"}], "total": 1, "page": 1, "page_size": 5}
+            "updated_at": "2026-12-27T09:12:00Z"}], "total": 1, "everything": 9, "page": 1,
+            "page_size": 5}
     """
     return await _on_files(_page, folder, search, page, page_size)
 
@@ -136,14 +141,17 @@ async def forget_memories(folder: Path = Depends(memory_folder)):
 
 
 @router.post("/folder", response_model=MemoryFolder)
-async def make_folder():
-    """The global memory's folder, made if it does not exist yet: "Open the
-    folder" shows it, and a file the user puts there is a memory."""
+async def the_folder(folder: Path = Depends(memory_folder)):
+    """The memories' folder, for "Open the folder". The global one is made if
+    it does not exist yet, since a file the user puts there is a memory; a
+    conversation's notes only exist once it has some (404)."""
 
     def make() -> Path:
-        ensure_home_dir()
-        folder = global_folder()
-        folder.mkdir(exist_ok=True)
+        if folder == global_folder():
+            ensure_home_dir()
+            folder.mkdir(exist_ok=True)
+        elif not folder.is_dir():
+            raise files.UnknownMemory(folder.name)
         return folder
 
     return MemoryFolder(path=str(await _on_files(make)))
@@ -164,7 +172,7 @@ async def update_memory(
     memory = await _on_files(
         files.replace, folder, memory_id, payload.title, payload.detail, payload.revision
     )
-    logger.info(f"Memory edited by the user: id={memory.id}")
+    logger.info(f"Memory edited by the user: id={files.loggable_id(memory.id)}")
     return _detail(memory)
 
 
@@ -172,4 +180,4 @@ async def update_memory(
 async def forget_memory(memory_id: str, folder: Path = Depends(memory_folder)):
     """Send a memory to the Trash."""
     await _on_files(files.forget, folder, memory_id)
-    logger.info(f"Memory forgotten by the user: id={memory_id!r}")
+    logger.info(f"Memory forgotten by the user: id={files.loggable_id(memory_id)}")

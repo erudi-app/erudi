@@ -340,7 +340,8 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
     ``{"key": "shell", "params": {"where": ...}, "sentences": [...]}``
     (``params.folder``: the name of the folder the user chose; ``tool_keys``:
     every rule key it asks under, when there are several, since "Always
-    allow" answers for all of them)."""
+    allow" answers for all of them; ``memories``: the memories it adds or
+    forgets, with the very text it would keep)."""
     if tool_name in SELF_DECIDING_TOOLS and isinstance(effects, Mapping):
         params = {"where": effects.get("where") or ""}
         if effects.get("folder"):
@@ -350,6 +351,8 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
             "params": params,
             "sentences": list(effects.get("sentences") or []),
         }
+        if effects.get("memories"):
+            said["memories"] = list(effects["memories"])
         if len(effects.get("asked_keys") or []) > 1:
             said["tool_keys"] = list(effects["asked_keys"])
         return said

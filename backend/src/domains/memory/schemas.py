@@ -17,19 +17,24 @@ class MemoryItem(BaseModel):
 
 class MemoryPage(BaseModel):
     """A page of a memory's list, the last changed first. ``total`` counts
-    what the search found, over every page; ``page`` is the one returned (the
+    what the search found, over every page, and ``everything`` the memories
+    of the folder, whatever the search; ``page`` is the one returned (the
     last one when the page asked for is past it)."""
 
     items: List[MemoryItem]
     total: int
+    everything: int
     page: int
     page_size: int
 
 
 class MemoryDetail(MemoryItem):
-    """A memory whole, and the ``revision`` an edit of it must carry."""
+    """A memory whole, and the ``revision`` an edit of it must carry.
+    ``editable`` False: the app only shows it, since it could not write the
+    file back as it is (``src.memory.files``)."""
 
     detail: str
+    editable: bool
     revision: str
 
 

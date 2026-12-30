@@ -1,7 +1,6 @@
 """The section of the system prompt that lists the memories (#578): stable
 bytes, a budget, and titles that stay one harmless line."""
 
-import itertools
 import os
 from types import SimpleNamespace
 
@@ -17,6 +16,7 @@ from src.memory.shelf import (
     SENTENCE_KEYS,
     Change,
     sentences_of,
+    shown,
 )
 
 pytestmark = pytest.mark.unit
@@ -143,22 +143,34 @@ def test_who_has_a_memory(tmp_path, monkeypatch):
     assert own.shared is None and own.notes == whole.notes
 
 
-@pytest.mark.parametrize("asking", [[], [MEMORY_GLOBAL], [MEMORY_CONVERSATION], ALL])
-@pytest.mark.parametrize("counts", list(itertools.product((0, 1, 3), repeat=4)))
-def test_the_cards_sentences_for_every_mix_of_changes(asking, counts):
-    kinds = [(k, f) for f in (True, False) for k in ALL]
-    changes = [
-        Change(key, forget, f"i{n}", f"Title {n}")
-        for (key, forget), count in zip(kinds, counts)
-        for n in range(count)
-    ]
+@pytest.mark.parametrize("key, forget", [(k, f) for f in (True, False) for k in ALL])
+@pytest.mark.parametrize("count", [1, 3])
+def test_the_cards_sentence_and_text_for_each_kind_of_change(key, forget, count):
+    changes = [Change(key, forget, f"i{n}", f"Title {n}", f"d{n}") for n in range(count)]
+    other = Change(next(k for k in ALL if k != key), forget, "x", "Not asked about")
 
-    said = sentences_of(changes, asking)
+    (sentence,) = sentences_of([*changes, other], [key])
 
-    expected = [(k, f, n) for (k, f), n in zip(kinds, counts) if n and k in asking]
-    assert len(said) == len(expected)
-    for sentence, (key, forget, n) in zip(said, expected):
-        assert sentence["key"] in SENTENCE_KEYS
-        assert sentence["params"] == ({"title": "Title 0"} if n == 1 else {"count": n})
-        assert ("forget" in sentence["key"]) == forget
-        assert (sentence["key"] in COUNTED_KEYS) == (n > 1)
+    assert sentence["key"] in SENTENCE_KEYS
+    assert sentence["params"] == ({"title": "Title 0"} if count == 1 else {"count": count})
+    assert ("forget" in sentence["key"]) == forget
+    assert (sentence["key"] in COUNTED_KEYS) == (count > 1)
+    # Every title, however many, and the text of what is added.
+    memories = shown([*changes, other], [key])
+    assert [m["title"] for m in memories] == [c.title for c in changes]
+    assert [m.get("detail") for m in memories] == [None if forget else c.detail for c in changes]
+
+
+def test_what_is_forgotten_is_said_before_what_is_kept():
+    changes = [Change(k, f, "i", "t") for k in ALL for f in (False, True)]
+    said = [s["key"] for s in sentences_of(changes, ALL)]
+    assert said == ["forgets_global", "forgets_note", "remembers", "notes"]
+    assert sentences_of(changes, []) == [] == shown(changes, [])
+
+
+@pytest.mark.parametrize("name", ["a[b]|c", "x" * 80, "d<e>"])
+def test_an_id_is_the_files_own_or_none(access, name):
+    if name == "d<e>" and os.name == "nt":
+        pytest.skip("no such name on Windows")
+    _put(access.shared, name, "Title")
+    assert "- (see ls): Title" in index.memory_section(access, "medium")

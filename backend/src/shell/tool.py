@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
+from collections import Counter
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
@@ -68,7 +69,6 @@ from src.agents.permissions import (
 )
 from src.agents.tools import TurnToolContext
 from src.core.logging import logger
-from src.core.logutils import truncate_for_log
 from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
 from src.memory import shelf as memory_shelf
 from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
@@ -138,7 +138,6 @@ APPLY_UNFINISHED = (
     "Not applied whole: the command's changes could not be written to the folder, nor "
     "undone ({reason}). Erudi finishes applying them at the next start."
 )
-MEMORY_FAILED = "The memory could not be changed: {failed}."
 MEMORY_KEYS = frozenset({MEMORY_GLOBAL, MEMORY_CONVERSATION})
 
 
@@ -174,6 +173,7 @@ def _payload(measured: Measured, keys: dict, asking: list, pwd: str, folder: Opt
         "keys": {key: list(paths) for key, paths in keys.items()},
         "asked_keys": list(asking),
         "sentences": _sentences(measured, asking),
+        "memories": memory_shelf.shown(measured.memory, asking),
         "where": WHERE_FOLDER if folder else WHERE_CONVERSATION,
         "folder": folder,
     }
@@ -185,7 +185,7 @@ def _within_approval(keys: dict, asking: list, effects: ShellEffects, approved: 
         return False
     granted = approved.get("keys") or {}
     for key in asking:
-        if key not in granted or not set(keys.get(key, [])) <= set(granted[key]):
+        if key not in granted or Counter(keys.get(key, [])) - Counter(granted[key]):
             return False
     if FILES_MOVE in asking and effects.measured is not None:
         # Each item to the place the card said, not only the same places.
@@ -466,12 +466,11 @@ class ShellTurn:
             )
             identities = await asyncio.to_thread(_identities, self.workdir, add)
             await self.store.update_created_paths(self.conversation_id, identities, remove, moves)
+        self._log(measured, "applied" if not note else "applied, Trash incomplete")
         if measured.memory:
             self._changed_steps.add(message_id)
-            failed = await asyncio.to_thread(self.memory.apply, measured.memory)
-            if failed:
-                note += "\n" + MEMORY_FAILED.format(failed=", ".join(failed))
-        self._log(measured, "applied" if not note else "applied in part")
+            said = await asyncio.to_thread(self.memory.apply, measured.memory)
+            note += "".join(f"\n{line}" for line in said)
         return measured.output() + note
 
     def _log(self, measured: Measured, outcome: str) -> None:
@@ -483,7 +482,7 @@ class ShellTurn:
         )
         logger.info(
             f"Shell command: conversation={self.conversation_id}, "
-            f"command={truncate_for_log(measured.command, 200)!r}, exit={measured.exit_code}, "
+            f"command={memory_shelf.loggable_command(measured.command)!r}, exit={measured.exit_code}, "
             f"effects={summary}, memories={len(measured.memory)}, outcome={outcome}"
         )
 

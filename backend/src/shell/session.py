@@ -96,6 +96,7 @@ from src.shell.effects import (
     moved_folders,
 )
 from src.shell.fallback import RESERVED, classify
+from src.shell.hidden import ignores_case, names_one
 from src.shell.reads import hides_errors, reads_only, reads_widely, refused_a_write
 from src.utils import trash
 
@@ -174,6 +175,11 @@ MISSING_ERROR = (
 PROTECTED_ERROR = (
     "Not applied: {name} is, holds or leads to the app's own data, so it can be neither "
     "created, moved, replaced nor deleted. Nothing was changed."
+)
+NOTES_ERROR = (
+    'Not applied: "notes" in this folder is where the app keeps this conversation\'s notes '
+    '(read them in /erudi/notes; add one with: note "title" "detail"). Nothing was changed. '
+    "Use another folder name."
 )
 TOO_MANY_ERROR = (
     "Not run: the folder holds too many folders for this computer to open at once. Nothing was "
@@ -595,6 +601,8 @@ class ShellSession:
         verdict = classify(command, analysis, pwd=self.pwd)
         if verdict == RESERVED:
             return self._refused(command, RESERVED_ERROR.format(detail=""))
+        if self.hidden and await asyncio.to_thread(self._names_hidden, command, analysis):
+            return self._refused(command, NOTES_ERROR)
         # In the user's folder a read ran above, read-only: what comes here
         # is left to the rules.
         if self.chosen is not None or not self._proven_reads_hold():
@@ -614,6 +622,10 @@ class ShellSession:
                 memory=self._memory_changes(),
             )
         return Measured(command, ShellEffects(unknown=verdict is None, safe=verdict), ran=False)
+
+    def _names_hidden(self, command: str, analysis) -> bool:
+        any_case = ignores_case(self.workdir.parent)
+        return names_one(command, analysis, self.pwd, self.hidden, any_case)
 
     async def _measure_on_mirror(self, command: str, analysis) -> Optional[Measured]:
         """Run the command on a mirror; None when the chosen folder turns out
@@ -704,7 +716,9 @@ class ShellSession:
             measured.error = NO_TRASH_ERROR
             return
         if plan.protected:
-            measured.error = PROTECTED_ERROR.format(name=plan.protected[0])
+            measured.error = (
+                PROTECTED_ERROR.format(name=plan.protected[0]) if self.chosen else NOTES_ERROR
+            )
             return
         # Before the rules and their card: nothing asks for what cannot be done.
         held = cow.held_paths(self.workdir, plan, measured.R0)
@@ -719,10 +733,10 @@ class ShellSession:
 
     async def _execute(self, command: str, bash):
         if self.memory is not None:
-            if bash is not self._bash:
-                await asyncio.to_thread(self.memory.mount, bash)
-            elif self.memory.state() != self._shelved:
-                self._shelved = await asyncio.to_thread(self.memory.mount, bash)
+            mounted = self._shelved if bash is self._bash else None
+            mounted = await asyncio.to_thread(self.memory.refresh, bash, mounted)
+            if bash is self._bash:
+                self._shelved = mounted
         self._running = bash
         future = asyncio.ensure_future(bash.execute(command))
         try:
@@ -832,7 +846,8 @@ class ShellSession:
         """The fallback mode: run the classified command on the folder. A
         command that is not a read mounts the work folder first (creating
         it); the user's folder is mounted for it alone (``_in_place``)."""
-        before = await asyncio.to_thread(_reserved_names, self.workdir)
+        self._memory_changes()  # it is not measured: no list is open for it
+        before = await asyncio.to_thread(_reserved_names, self.workdir, self.hidden)
         composed = None
         try:
             if self.chosen is not None:
@@ -864,7 +879,7 @@ class ShellSession:
         ):
             levels = ", ".join(f"{WORKSPACE}/{p}" if p else WORKSPACE for p in composed.levels)
             measured.notes.append(LEVELS_NOTE.format(levels=levels))
-        planted = (await asyncio.to_thread(_reserved_names, self.workdir)) - before
+        planted = (await asyncio.to_thread(_reserved_names, self.workdir, self.hidden)) - before
         if planted:
             for name in sorted(planted):
                 await asyncio.to_thread(trash, str(self.workdir / name))
@@ -995,8 +1010,10 @@ def _more(names: list) -> str:
     return f" and {len(names) - 1} more" if len(names) > 1 else ""
 
 
-def _reserved_names(folder: Path) -> set:
-    """The names at the folder's top that Erudi reserves, the marker aside. None are seen in a folder that cannot be listed."""
+def _reserved_names(folder: Path, hidden: frozenset = frozenset()) -> set:
+    """The names at the folder's top that Erudi reserves, the marker aside,
+    and the ``hidden`` ones that are there, whatever the spelling the disk
+    takes for them. None are seen in a folder that cannot be listed."""
     if not folder.is_dir():
         return set()
     try:
@@ -1007,7 +1024,7 @@ def _reserved_names(folder: Path) -> set:
         name
         for name in names
         if name.startswith(cow.RESERVED_PREFIX) and name != ".erudi-workdir.json"
-    }
+    } | {name for name in hidden if os.path.lexists(folder / name)}
 
 
 def _restore_metadata(folder: Path, R0: dict, ended_ns: int, skip=frozenset()) -> None:
