@@ -335,7 +335,7 @@ export default function ConfigPopup({
                 value={values.compaction_threshold ?? ""}
                 disabled={values.compaction_threshold === null}
                 onChange={setThreshold}
-                className="text-[11px] font-semibold rounded-md border border-emerald-400/25 bg-emerald-500/10 text-emerald-200/90 px-2 py-1 focus:outline-none focus:border-emerald-400/50 transition-colors cursor-pointer"
+                className="text-[11px] font-semibold rounded-md border border-emerald-400/25 bg-emerald-500/10 text-emerald-200/90 pl-2 pr-7 py-1 focus:outline-none focus:border-emerald-400/50 transition-colors cursor-pointer"
               >
                 {!hasValue(values.compaction_threshold) && (
                   <option value="" disabled hidden>
