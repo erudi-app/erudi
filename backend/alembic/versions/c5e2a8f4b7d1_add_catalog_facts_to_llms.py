@@ -8,7 +8,7 @@ fills the catalog rows from the bundled snapshot, and the startup backfill
 completes the installed rows it can.
 
 Revision ID: c5e2a8f4b7d1
-Revises: d8b3f5a7c2e4
+Revises: b9c4e1a7d3f2
 Create Date: 2026-12-29
 
 """
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 
 
 revision: str = "c5e2a8f4b7d1"
-down_revision: Union[str, Sequence[str], None] = "d8b3f5a7c2e4"
+down_revision: Union[str, Sequence[str], None] = "b9c4e1a7d3f2"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
