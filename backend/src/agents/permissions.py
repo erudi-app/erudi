@@ -170,6 +170,17 @@ def kb_retrieval_refused(
     return effective_rule(KNOWLEDGE_BASE_KEY, conversation_rules, global_rules) == RULE_REFUSE
 
 
+def shell_refused(conversation_rules: Mapping[str, str], global_rules: Mapping[str, str]) -> bool:
+    """Whether no command can run: every file rule, reading included, is
+    Refuse. The turn then does not offer the shell, whose description every
+    request would carry for calls that are all refused."""
+    return all(
+        effective_rule(entry.key, conversation_rules, global_rules) == RULE_REFUSE
+        for entry in PERMISSION_TOOLS
+        if entry.group == GROUP_FILES
+    )
+
+
 def default_rule(tool_key: str) -> str:
     """A key's default rule: its entry's, ``ask`` for a key with none."""
     entry = _BY_KEY.get(tool_key)

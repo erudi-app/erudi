@@ -46,6 +46,10 @@ a command rewrote while keeping it on a hard-link copy (Windows, Linux: the card
 earlier content cannot be recovered) and every write in the fallback mode, which acts on the folder
 itself ([The agent's shell](shell.md)).
 
+When every one of the five file rules in effect is **Refuse**, the shell is not offered at all:
+the request no longer carries its description (about 250 tokens). A command whose card waited
+is still answered, by the rule.
+
 The web search switch of a conversation still says whether the tool is offered to the
 model at all; its rule says whether a call needs your approval. Only the calls of the tools a
 turn offers are decided: a call to any other name (a tool the model invented, or one a

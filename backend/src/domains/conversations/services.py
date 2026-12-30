@@ -68,7 +68,7 @@ from src.domains.conversations.approvals import (
     APPROVAL_REQUEST_EVENT,
 )
 from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
-from src.agents.permissions import kb_retrieval_refused
+from src.agents.permissions import kb_retrieval_refused, shell_refused
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.store import DbPermissionStore
 from src.domains.conversations.mid_turn import ConversationMidTurn
@@ -2558,9 +2558,14 @@ class ConversationService:
             # A Refuse rule on the knowledge base also stops its systematic
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
-            shell_turn = await run_in_threadpool(
-                _shell_turn_for, conversation, resumed=resume is not None
-            )
+            # A resumed turn keeps its shell: the command its card waited on is
+            # answered, by the rule if every one now refuses.
+            if resume is not None or not await run_in_threadpool(
+                self._shell_refused, conversation_id
+            ):
+                shell_turn = await run_in_threadpool(
+                    _shell_turn_for, conversation, resumed=resume is not None
+                )
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -3290,6 +3295,10 @@ class ConversationService:
         repo = PermissionRepository(self.db)
         return kb_retrieval_refused(repo.conversation_rules(conversation_id), repo.global_rules())
 
+    def _shell_refused(self, conversation_id: int) -> bool:
+        repo = PermissionRepository(self.db)
+        return shell_refused(repo.conversation_rules(conversation_id), repo.global_rules())
+
     def _continue_assistant_message(
         self, conversation_id: int, answer_id: int, content: str, trace: Optional[list]
     ) -> Optional[int]:
@@ -3483,6 +3492,7 @@ class ConversationService:
         effort_plan = await run_in_threadpool(
             plan_reasoning_effort, llm, conversation.reasoning_effort
         )
+        shell_offered = not await run_in_threadpool(self._shell_refused, conversation_id)
         plan = await run_in_threadpool(
             plan_turn,
             llm,
@@ -3496,7 +3506,7 @@ class ConversationService:
             context_count=True,
             # Counted as a turn carries it (the schema only): on the event
             # loop, so without a look at the folder.
-            shell=_shell_turn_for(conversation, resumed=True),
+            shell=_shell_turn_for(conversation, resumed=True) if shell_offered else None,
         )
         usage = await self.runner.acontext_usage(
             llm=llm,

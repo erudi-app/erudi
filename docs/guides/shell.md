@@ -41,7 +41,8 @@ and what your permissions ask about waits for your answer on a card
 
 The shell is offered on the same gate as the web search: a model whose tool calls are
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on
-the systematic knowledge-base path; the Arena has none. It adds only the tool and its
+the systematic knowledge-base path; the Arena has none. It is not offered either when every
+[file rule](permissions.md) in effect is Refuse. It adds only the tool and its
 description to the request: the system prompt is the same as without it.
 
 ## A folder of yours
