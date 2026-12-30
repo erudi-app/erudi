@@ -103,9 +103,20 @@ What refuses a waiting card, before anything else happens:
 
 Setting a conversation to the mode it already follows changes nothing in effect and keeps
 its card; a change that is refused (an invalid rule in the same request, an unknown model)
-refuses no card, since the card is settled only once the change is saved. Each of these
-gestures closes the paused step in the conversation's exclusive section, after the work
-still open on it, never beside a turn that writes the thread.
+refuses no card, since the card is settled only once the change is saved.
+
+Where each gesture closes the paused step:
+
+- Stop, a model change and a mode change (the conversation's or the global one) close it in
+  the conversation's exclusive section, after the work still open on it (at most
+  `OPEN_WORK_WAIT_S`, 15 s), and only when a card waits.
+- A new message is a turn of its own: it waits for the earlier work like any turn, then
+  closes the step; when earlier work other than a title is still open past that wait, it
+  is refused (`refused: "turn_in_progress"`, nothing written) and the card still waits.
+- `/compact` closes it after the exclusive sections only, without waiting for an open
+  turn. A paused turn still writing its answer then finds its card settled: it writes the
+  row and marks it at once ("Answer interrupted", with the decision in its trace).
+- Quitting leaves the step to the next start, which closes it before the first request.
 
 Taking the message back removes the paused turn with its card; while the card waits, the
 window disables Regenerate and Edit (the backend supersedes the card if one arrives anyway),

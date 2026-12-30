@@ -786,6 +786,53 @@ async def test_a_new_message_is_refused_while_earlier_work_still_runs_beside_a_c
     assert _types(await _thread(checkpointer, cid)) == ["human", "ai"]
 
 
+async def test_a_send_after_a_card_s_answer_checks_the_thread_once(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2-S3: the conversation's last row is a card's answer, so the next
+    send may find an open step (a resume that never ended) and reads the
+    thread; once another answer follows, sends skip it again."""
+    service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    _events, card = await _paused(service, cid, monkeypatch)
+    await _answer(service, cid, card["approval_id"], "allow_once")
+
+    assert approvals.pending_approval_of(test_db_session, cid) is None
+    assert approvals.needs_settle(test_db_session, cid) is True
+    _model(monkeypatch, [AIMessage("Hi.")])
+    await _send(service, cid, "hello", TURN_2)
+    assert approvals.needs_settle(test_db_session, cid) is False
+
+
+async def test_a_card_settled_before_its_answer_row_is_written_is_marked_once_written(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2-S3: a /compact settles the card while the paused turn has not yet
+    written its answer row (a compaction does not wait for turns); the
+    settle finds no row to mark, so the turn marks it as it writes it."""
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    _model(monkeypatch, [AIMessage("", tool_calls=[CALL])])
+    real = service.runner.astream_text
+
+    async def _compacted_at_the_pause(**kwargs):
+        async for event in real(**kwargs):
+            yield event
+        # The compaction's settle, between the pause and the answer row.
+        await approvals.settle(test_db_session, service.runner, cid, approvals.CAUSE_COMPACTION)
+
+    monkeypatch.setattr(service.runner, "astream_text", _compacted_at_the_pause)
+
+    events = await _send(service, cid)
+
+    card = next(e for e in events if e["t"] == "approval_request")
+    test_db_session.expire_all()
+    answer = _rows(service, cid)[-1]
+    assert answer.content == INTERRUPTED_ANSWER_MESSAGE
+    assert answer.trace[-1] == approvals.decision_event(
+        card["approval_id"], "refused", "compaction"
+    )
+    assert _statuses(test_db_session, cid) == [("abcdefghi", "refused", "compaction")]
+
+
 async def test_a_settle_gives_its_cause_to_a_call_whose_id_is_longer_than_recorded(
     test_db_session, mock_llm, monkeypatch
 ):
