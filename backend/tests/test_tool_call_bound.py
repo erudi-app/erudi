@@ -13,7 +13,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 import src.agents.runner as runner_module
 from src.agents.chat_model import erudi_chat_openai_class
 from src.agents.runner import AgentRunner, GenParams
-from src.agents.tool_call_bound import MAX_ARGUMENT_CHARS, MAX_CALLS_PER_COMPLETION
+from src.agents.tool_call_bound import (
+    MAX_ARGUMENT_CHARS,
+    MAX_CALLS_PER_COMPLETION,
+    TOOL_ARGUMENT_CHARS,
+)
 from src.core import config
 from src.core.exceptions import RunawayToolCallException
 from src.engines.base_engine import BaseEngine
@@ -398,3 +402,41 @@ async def test_a_call_that_never_ends_ends_the_turn_on_the_loop_line(server, mon
     lines = [r.getMessage() for r in caplog.records]
     assert any(line.startswith("Model call: thread_id=t hop=1 cut est_") for line in lines)
     assert not any(" failed" in line for line in lines)
+
+
+@tool
+def bash(command: str) -> str:
+    """Run a command."""
+    return "done"
+
+
+async def _shell_step(server, hop):
+    server.hops = [hop]
+    total = None
+    async for chunk in _client().bind_tools([web_search, bash]).astream([HumanMessage("q")]):
+        total = chunk if total is None else total + chunk
+    return total
+
+
+async def test_a_file_written_by_a_long_command_is_not_lost(server):
+    """A file of some three hundred lines, written whole by one command."""
+    command = "cat > notes.md <<'EOF'\n" + "A line of the user's report, as asked.\n" * 300 + "EOF"
+    assert MAX_ARGUMENT_CHARS * 2 < len(command) < TOOL_ARGUMENT_CHARS["bash"]
+    hop = itertools.chain(_fragments(0, json.dumps({"command": command}), name="bash"), _ending())
+    step = await _shell_step(server, hop)
+    assert [c["args"] for c in step.tool_calls] == [{"command": command}]
+
+
+async def test_a_command_that_never_ends_is_still_cut(server):
+    endless = '{"command": "' + "x" * (TOOL_ARGUMENT_CHARS["bash"] * 4)
+    with pytest.raises(RunawayToolCallException):
+        await _shell_step(server, _fragments(0, endless, name="bash"))
+    assert server.closed == 1
+    assert server.read * 7 < TOOL_ARGUMENT_CHARS["bash"] + 100
+
+
+async def test_the_longer_bound_is_the_shells_alone(server):
+    endless = '{"query": "' + "x" * (TOOL_ARGUMENT_CHARS["bash"] * 4)
+    with pytest.raises(RunawayToolCallException):
+        await _shell_step(server, _fragments(0, endless))
+    assert server.read * 7 < MAX_ARGUMENT_CHARS + 100

@@ -538,7 +538,8 @@ Tools run when the model's completion ends, and some models never end it: Qwen2.
 `web_search` call, then the same calls again and again. The chat client bounds the tool calls of one
 completion while they stream (`backend/src/agents/tool_call_bound.py`). It stops reading, and closes
 the request so the server stops generating, on a call already made in the completion (same tool, same
-arguments whatever the case and spacing), on a sixth call, or on arguments past 4,000 characters. The
+arguments whatever the case and spacing), on a sixth call, or on arguments past 4,000 characters
+(20,000 for the shell's `bash`, whose command holds the file it writes: `TOOL_ARGUMENT_CHARS`). The
 complete calls received before the cut run, and the turn goes on with their results. With none to run,
 the turn ends on the last tool result, else on the `loop_limit` line. mlx_vlm.server reports its calls
 once the generation is over: the excess ones are dropped and nothing is cut.
@@ -554,7 +555,7 @@ or ending the completion when the model stops right after it. Only an answer tha
 `{"name"` (after blanks and the token Qwen2.5 writes for `<tool_call>`) is held back while the client
 waits to see which it is, and only until the value of `"name"` can no longer be an offered tool's
 (`{"name": "Ada Lovelace", ...}` streams from its name on). A JSON answer whose `"name"` is an offered
-tool's (`{"name": "web_search", "description": ...}`) is held to its end, or to 4,000 characters, and
+tool's (`{"name": "web_search", "description": ...}`) is held to its end, or to that tool's bound, and
 a Stop during that hold loses it; any other text, JSON included, streams as it comes and is the
 answer, untouched.
 

@@ -15,8 +15,9 @@ parse as JSON, then releases it whole, and asks for the stream to be cut on:
   only read, so running it twice brings nothing;
 - a call past ``MAX_CALLS_PER_COMPLETION``: what is dropped is not lost, the
   model reads the results next and can call again;
-- arguments past ``MAX_ARGUMENT_CHARS`` without closing: the call is dropped,
-  never released. LangChain repairs partial JSON into a runnable call, which is
+- arguments past the tool's bound without closing (``TOOL_ARGUMENT_CHARS``,
+  ``MAX_ARGUMENT_CHARS`` for a tool with none): the call is dropped, never
+  released. LangChain repairs partial JSON into a runnable call, which is
   why the bound never releases a call it cut.
 
 A call whose arguments do not parse is still released as written when the
@@ -44,7 +45,7 @@ completion, is read as one; any other text goes through untouched. The answer is
 held back only while it may still be such a call: once the value of its
 ``"name"`` cannot be an offered tool's, it streams. A JSON answer naming an
 offered tool (``{"name": "web_search", "description": ...}``) is held to its end
-or to ``MAX_ARGUMENT_CHARS``, and a Stop during that hold loses it.
+or to that tool's bound, and a Stop during that hold loses it.
 """
 
 from __future__ import annotations
@@ -55,9 +56,14 @@ import uuid
 from typing import Any, Iterable, Optional
 
 MAX_CALLS_PER_COMPLETION = 5
-#: The tools take a query or an expression; about a thousand tokens is far past
+#: Most tools take a query or an expression; about a thousand tokens is far past
 #: both, and half a minute of decoding on a slow machine.
 MAX_ARGUMENT_CHARS = 4000
+#: The shell's command holds the file it writes (``cat > file <<EOF``): about
+#: 5,000 tokens, some 400 lines. A longer call could not be answered from
+#: anyway: it stays in the turn's history, and would fill half of the 12,000-token
+#: window a 4B model gets on a 16 GB computer.
+TOOL_ARGUMENT_CHARS = {"bash": 20_000}
 
 CUT_DUPLICATE = "duplicate call"
 CUT_TOO_MANY = "too many calls"
@@ -86,12 +92,22 @@ def offered_tool_names(tools: Optional[Iterable[Any]]) -> frozenset:
     return frozenset(f["name"] for f in functions if isinstance(f, dict) and f.get("name"))
 
 
+def _argument_bound(name: str) -> int:
+    return TOOL_ARGUMENT_CHARS.get(name, MAX_ARGUMENT_CHARS)
+
+
 def _json_object(raw: str) -> Optional[dict]:
     try:
         value = json.loads(raw)
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def _text_bound(text: str) -> int:
+    """How long an answer that opens like a call may be held back."""
+    named = _NAME_VALUE.match(text)
+    return _argument_bound(named.group(1) if named and named.group(2) else "")
 
 
 def _names_no_offered_tool(text: str, names: frozenset) -> bool:
@@ -172,7 +188,7 @@ class ToolCallBound:
             _CLOSING_TAG not in self._opening_text
             and not message.tool_call_chunks
             and not ended
-            and len(self._opening_text) <= MAX_ARGUMENT_CHARS
+            and len(self._opening_text) <= _text_bound(self._opening_text)
             and _MAYBE_CALL.fullmatch(self._opening_text)
             and not _names_no_offered_tool(self._opening_text, self._names)
         ):
@@ -256,7 +272,7 @@ class ToolCallBound:
             and (_json_object(call.args) is not None)
         ):
             return out + self._settle(call, generating)
-        if generating and len(call.args) > MAX_ARGUMENT_CHARS:
+        if generating and len(call.args) > _argument_bound(call.name):
             self._drop(call, CUT_ARGUMENTS, generating)
         elif (
             not call.settled
