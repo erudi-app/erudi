@@ -115,7 +115,8 @@ under a key that asked, most destructive first (`sentences`, built by
 that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
 "Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",
 "Modifies 12 files in this conversation's folder; their previous versions will go to the
-Trash."). In a folder you chose, the sentence names it ("in the folder Rapport-Q4"). The templates live under `permissions:explain.shell`, one per key in
+Trash."). In a folder you chose, a sentence that
+counts files names it ("in the folder Rapport-Q4"). The templates live under `permissions:explain.shell`, one per key in
 `backend/tests/fixtures/shell_sentences.json`, which both sides are held to; the interface
 renders the whole matrix in each language in its tests. **In this conversation** and
 **Always allow** on a shell card set Allow for every key the command asked under.

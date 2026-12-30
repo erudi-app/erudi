@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { conversationIdFromUrl, openNewChat, sendFromComposer } from "./helpers/conversation";
+import { localeText, windowLanguage } from "./helpers/locales";
 import { pollUntil } from "./helpers/poll";
 import { provisionKnowledgeBaseAssistant, provisionModel } from "./helpers/provision";
 import { expect, test } from "./fixtures";
@@ -19,6 +20,7 @@ let assistant = null;
 let folder = null;
 let conversationId = null;
 
+const say = async (page, key, values) => localeText(await windowLanguage(page), key, values);
 const toolRows = async (api, id) => {
   const { messages } = await api.get(`/conversations/${id}`);
   return messages.flatMap((m) => (m.trace || []).filter((e) => e.t === "tool_result"));
@@ -35,6 +37,8 @@ test("an assistant and a folder a conversation already works in", async ({ api, 
   });
   folder = path.join(e2e.dataRoot, "Rapport-Q4");
   fs.mkdirSync(folder);
+  // Its one path, as the backend resolves it (a temporary folder can be a link).
+  folder = fs.realpathSync.native(folder);
   fs.writeFileSync(path.join(folder, "report.txt"), "the user's report\n");
   const first = await api.post("/conversations/", { llm_id: assistant.id, folder_path: folder });
   expect(first.folder.name).toBe("Rapport-Q4");
@@ -51,7 +55,9 @@ test("a conversation started in a recent folder reads it, and changes it (CH-S9)
   api,
 }) => {
   await openNewChat(appPage, assistant.id);
-  await expect(appPage.getByTestId("folder-picker")).toHaveText("Free conversation");
+  await expect(appPage.getByTestId("folder-picker")).toHaveText(
+    await say(appPage, "chat:folder.free")
+  );
   await appPage.getByTestId("folder-picker").click();
   await appPage.getByTestId("folder-recent").filter({ hasText: "Rapport-Q4" }).click();
   await expect(appPage.getByTestId("folder-picker")).toHaveText("Rapport-Q4");
@@ -62,7 +68,8 @@ test("a conversation started in a recent folder reads it, and changes it (CH-S9)
   });
   await pollUntil(
     async () =>
-      (await toolRows(api, conversationId)).some((r) => r.text.includes("the user's report")),
+      (await toolRows(api, conversationId)).some((r) => r.text.includes("the user's report")) ||
+      null,
     { timeoutMs: 30_000, what: "the file read by the agent" }
   );
   await expect(
@@ -75,7 +82,7 @@ test("a conversation started in a recent folder reads it, and changes it (CH-S9)
     appPage,
     "mkdir sorted && mv report.txt sorted/ [MOCK:tool=bash][MOCK:tokens=2]"
   );
-  await pollUntil(async () => fs.existsSync(path.join(folder, "sorted", "report.txt")), {
+  await pollUntil(async () => fs.existsSync(path.join(folder, "sorted", "report.txt")) || null, {
     timeoutMs: 30_000,
     what: "the file moved in the user's folder",
   });
@@ -83,7 +90,7 @@ test("a conversation started in a recent folder reads it, and changes it (CH-S9)
   expect(fs.readdirSync(folder)).toEqual(["sorted"]);
 });
 
-test("a delete in it waits on a card that names the folder (CH-S10)", async ({ appPage }) => {
+test("a delete in it waits on a card, the file still there (CH-S10)", async ({ appPage }) => {
   await sendFromComposer(appPage, "rm -r sorted [MOCK:tool=bash][MOCK:tokens=2]");
   await expect(appPage.getByTestId("approval-card")).toBeVisible({ timeout: 30_000 });
   await expect(appPage.getByTestId("approval-card-explanation")).toContainText("sorted");
@@ -99,7 +106,9 @@ test("a folder moved away is said missing, and comes back by itself (CH-S11)", a
   const away = `${folder}-away`;
   fs.renameSync(folder, away);
   await appPage.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(appPage.getByTestId("folder-missing")).toContainText("Folder not found");
+  await expect(appPage.getByTestId("folder-missing")).toContainText(
+    await say(appPage, "chat:folder.missingNotice", { path: folder })
+  );
   await expect(appPage.getByTestId("conversation-folder")).toHaveAttribute("data-missing", "true");
   expect(fs.existsSync(folder)).toBe(false);
   fs.renameSync(away, folder);
@@ -111,11 +120,16 @@ test("deleting the conversation leaves the folder (CH-S12)", async ({ appPage, a
     `[data-testid="conversation-row"][data-conversation-id="${conversationId}"]`
   );
   await row.hover();
-  await row.getByRole("button", { name: "Delete conversation" }).click();
+  await row
+    .getByRole("button", { name: await say(appPage, "chat:history.deleteConversation") })
+    .click();
   await expect(appPage.getByTestId("delete-keeps-folder")).toContainText("Rapport-Q4");
-  await appPage.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await appPage
+    .getByRole("dialog")
+    .getByRole("button", { name: await say(appPage, "common:actions.delete") })
+    .click();
   await pollUntil(
-    async () => !(await api.get("/conversations/")).some((c) => c.id === conversationId),
+    async () => !(await api.get("/conversations/")).some((c) => c.id === conversationId) || null,
     { what: "the conversation deleted" }
   );
   expect(fs.readFileSync(path.join(folder, "sorted", "report.txt"), "utf8")).toBe(
