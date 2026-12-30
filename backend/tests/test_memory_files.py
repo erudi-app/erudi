@@ -42,9 +42,9 @@ def test_a_memory_is_a_file_whose_first_line_is_its_title(folder):
     assert files.ID_PATTERN.fullmatch(memory_id)
     assert [p.name for p in folder.iterdir()] == [f"{memory_id}.md"]
     raw = (folder / f"{memory_id}.md").read_bytes()
-    assert raw == b"Reports are due on the 3rd\n  line one\nline two\n"
+    assert raw == b"Reports are due on the 3rd\n  line one\nline two  \n"
     memory = files.read(folder, memory_id)
-    assert (memory.title, memory.detail) == ("Reports are due on the 3rd", "  line one\nline two")
+    assert (memory.title, memory.detail) == ("Reports are due on the 3rd", "  line one\nline two  ")
 
 
 def test_a_folder_that_does_not_exist_holds_no_memory_and_stays_absent(folder):
@@ -58,12 +58,10 @@ def test_a_folder_that_does_not_exist_holds_no_memory_and_stays_absent(folder):
     "data",
     [
         b"\xef\xbb\xbfTitle\r\nbody\r\n",
-        b"Title\rbody\r",
         b"\n\n  Title  \nbody",
         b"# Title\n\nbody\n",
-        "Title\r\nbody".encode("utf-16"),
     ],
-    ids=["bom-crlf", "cr", "blank-lines", "heading", "utf-16"],
+    ids=["bom-crlf", "blank-lines", "heading"],
 )
 def test_what_an_editor_saves_reads_the_same(folder, data):
     _put(folder, "mine.md", data)
@@ -71,22 +69,70 @@ def test_what_an_editor_saves_reads_the_same(folder, data):
     (entry,) = files.entries(folder)
     assert (entry.id, files.title_of(entry)) == ("mine", "Title")
     memory = files.read(folder, "mine")
-    assert (memory.title, memory.detail) == ("Title", "body")
+    assert (memory.title, memory.detail, memory.editable) == ("Title", "body", True)
 
 
-def test_bytes_that_are_no_text_never_raise(folder):
-    _put(folder, "latin.md", "Déjà vu\nété".encode("latin-1"))
+@pytest.mark.parametrize(
+    "before, after",
+    [
+        ("# Shopping\n\n- milk\n", "# Shopping\n\n- milk\n- eggs\n"),
+        ("\ufeffT\r\na\r\nb\r\n", "\ufeffT\r\na\r\nb\r\n- eggs\r\n"),
+        ("می\u200cخواهم  پاسخ\nx\n\n\n", "می\u200cخواهم  پاسخ\nx\n- eggs\n\n\n"),
+        ("Family 👨\u200d👩\u200d👧 trip\nx", "Family 👨\u200d👩\u200d👧 trip\nx\n- eggs"),
+        ("Code\n\n    indented\n", "Code\n\n    indented\n- eggs\n"),
+        ("long " * 100 + "\nx\n", "long " * 100 + "\nx\n- eggs\n"),
+    ],
+    ids=["heading", "bom-crlf", "persian", "emoji", "indent", "long-title"],
+)
+def test_an_edit_of_the_detail_leaves_the_rest_as_the_user_wrote_it(folder, before, after):
+    path = _put(folder, "mine.md", before)
+    seen = files.read(folder, "mine")
+
+    files.replace(folder, "mine", seen.title, seen.detail + "\n- eggs", seen.revision)
+
+    assert path.read_bytes().decode("utf-8") == after
+
+
+def test_an_edit_of_the_title_keeps_its_mark_and_the_files_mode(folder):
+    path = _put(folder, "mine.md", "# Shopping\n\n- milk\n")
+    path.chmod(0o600)
+    seen = files.read(folder, "mine")
+    files.replace(folder, "mine", "Groceries", seen.detail, seen.revision)
+    assert path.read_text(encoding="utf-8") == "# Groceries\n\n- milk\n"
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        "Prix café\n".encode() + b"\xe9 mixed",
+        "Déjà vu\nété".encode("latin-1"),
+        "Title\r\nbody".encode("utf-16"),
+        b"\x00\x01\x02" * 100,
+        b"T\r\na\nb\n",
+        b"T\ra\r",
+        b"T\n" + b"x" * (256 * 1024),
+    ],
+    ids=["bad-byte", "latin-1", "utf-16", "binary", "mixed-line-ends", "old-mac", "too-large"],
+)
+def test_a_file_the_app_could_not_write_back_as_it_is_opens_read_only(folder, data):
+    path = _put(folder, "mine.md", data)
+
+    seen = files.read(folder, "mine")
+
+    assert seen.editable is False
+    with pytest.raises(files.NotEditable):
+        files.replace(folder, "mine", "New", "text", seen.revision)
+    assert path.read_bytes() == data
+
+
+def test_a_file_without_a_title_is_called_by_its_name(folder):
     _put(folder, "empty.md", b"")
     _put(folder, "binary.md", b"\x00\x01\x02" * 100)
-
+    _put(folder, "SHOUT.MD", b"Loud\n")
     titles = {e.id: files.title_of(e) for e in files.entries(folder)}
-    assert titles["latin"] == "Déjà vu"  # an older Windows editor
-    # No title in the file: the name stands for it.
-    assert titles["empty"] == "empty"
-    assert titles["binary"] == "binary"
-    # An edit would lose what it holds.
-    with pytest.raises(files.NotEditable):
-        files.read(folder, "binary")
+    assert titles == {"empty": "empty", "binary": "binary", "SHOUT": "Loud"}
 
 
 def test_only_plain_md_files_are_memories(folder, tmp_path):
@@ -142,9 +188,8 @@ def test_a_huge_file_is_listed_from_its_head_and_never_opened_whole(folder, monk
 
     (entry,) = files.entries(folder)
     assert files.title_of(entry) == "Big one"
-    with pytest.raises(files.NotEditable):
-        files.read(folder, "big")
-    assert reads == [files.HEAD_BYTES]
+    assert files.read(folder, "big").editable is False
+    assert reads == [files.HEAD_BYTES] * 2
 
 
 def test_an_edit_replaces_only_the_version_it_read(folder):
@@ -179,7 +224,7 @@ def test_an_edit_that_fails_leaves_the_file_and_no_draft(folder, monkeypatch):
 def test_forgetting_sends_the_file_to_the_trash(folder, trashed):
     memory_id = files.add(folder, "One", "first")
 
-    assert files.forget(folder, memory_id) == "One"
+    files.forget(folder, memory_id)
 
     assert files.entries(folder) == []
     assert (trashed / f"{memory_id}.md").read_text(encoding="utf-8") == "One\nfirst\n"
@@ -220,16 +265,40 @@ def test_ids_tell_apart_on_a_disk_that_ignores_case(folder):
     assert all(i == i.lower() and not set("aeiou01l") & set(i) for i in ids)
 
 
-@pytest.mark.parametrize("title, detail", [("", "x"), ("  \n ", "x"), ("t" * 201, "x")])
-def test_a_title_is_one_short_line(folder, title, detail):
+@pytest.mark.parametrize("title", ["", "  \n ", "t" * 201])
+def test_a_title_is_one_short_line(folder, title):
     with pytest.raises(files.InvalidMemory):
-        files.add(folder, title, detail)
+        files.add(folder, title, "x")
     assert not folder.exists()
 
 
-def test_a_detail_has_a_limit(folder):
+def test_what_opens_can_be_saved_up_to_one_limit(folder):
+    _put(folder, "mine.md", "T\n" + "x" * (200 * 1024))
+    seen = files.read(folder, "mine")
+    files.replace(folder, "mine", "T", seen.detail + "y", seen.revision)
+    seen = files.read(folder, "mine")
     with pytest.raises(files.InvalidMemory):
-        files.add(folder, "t", "é" * files.MAX_DETAIL_BYTES)
+        files.replace(folder, "mine", "T", "é" * files.MAX_FILE_BYTES, seen.revision)
+
+
+def test_forgetting_is_of_the_version_it_names(folder, trashed):
+    memory_id = files.add(folder, "One", "first")
+    revision = files.read(folder, memory_id).revision
+    _put(folder, f"{memory_id}.md", "Precious new text\n")
+
+    with pytest.raises(files.ChangedMeanwhile):
+        files.forget(folder, memory_id, revision)
+    files.forget(folder, memory_id, files.read(folder, memory_id).revision)
+    assert files.entries(folder) == []
+
+
+def test_an_unreadable_folder_is_said_once(folder, caplog, monkeypatch):
+    monkeypatch.setattr(
+        files.os, "scandir", lambda *a: (_ for _ in ()).throw(PermissionError("no"))
+    )
+    monkeypatch.setattr(files, "_unread", set())
+    assert files.entries(folder) == [] == files.entries(folder)
+    assert sum("not read" in r.message for r in caplog.records) == 1
 
 
 def test_search_reads_titles_and_details_whatever_the_case_and_accents(folder):
