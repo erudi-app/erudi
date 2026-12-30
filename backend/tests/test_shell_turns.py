@@ -49,7 +49,7 @@ from src.domains.conversations import workdirs
 from src.engines.base_engine import BaseEngine
 from src.launcher import runtime_paths as rp
 from src.shell import mirrors
-from src.shell.effects import apply_created_changes
+from src.shell.effects import IN_THE_TRASH, apply_created_changes
 from src.shell.tool import NEEDS_OWN_STEP, NOT_APPLIED_CHANGED, ShellTurn, bash
 from tests._helpers import ToolableFakeChatModel
 
@@ -1192,7 +1192,7 @@ async def test_the_fallback_never_proves_what_a_brace_or_a_glob_expands(monkeypa
     [
         "sed -i 's/work/play/' thesis.txt",
         "echo more >> thesis.txt",
-        "cp thesis.txt t && mv t thesis.txt",
+        "cp thesis.txt t && echo more >> t && mv t thesis.txt",
     ],
 )
 async def test_a_file_of_the_user_s_an_approved_edit_rewrote_stays_theirs(monkeypatch, home, edit):
@@ -1462,3 +1462,136 @@ async def test_a_stop_never_puts_back_the_date_of_a_file_the_user_saved(monkeypa
     assert after.st_mtime_ns == mine.st_mtime_ns != before.st_mtime_ns
     assert after.st_mode == before.st_mode
     assert _metadata(os.stat(other)) == _metadata(other_before)
+
+
+# ------------------------------------------------------------ what is said of the effects
+
+
+async def _results_of(monkeypatch, shell, *commands, answer=None):
+    """The model's reads of ``commands``, one per step; ``answer``: what the
+    user does on each card."""
+    _model(
+        monkeypatch,
+        *[AIMessage(content="", tool_calls=[_bash(c, f"c{i}")]) for i, c in enumerate(commands)],
+        AIMessage("Done."),
+    )
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
+    events = await _turn(runner, shell)
+    cards = []
+    while events[-1]["t"] == "approval_request":
+        cards.append(events[-1])
+        shell.store.answer(events[-1]["approval_id"], answer)
+        events = await _turn(runner, shell, resume={"approval_id": events[-1]["approval_id"]})
+    return [m.content for m in await _tool_results(checkpointer)], cards
+
+
+async def test_the_model_reads_which_files_a_command_changed(monkeypatch, home, fake_trash):
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    shell.user_file("notes.md", "a\n")
+    shell.user_file("old/x.txt")
+    results, _ = await _results_of(
+        monkeypatch,
+        shell,
+        "ls",
+        "mkdir out && echo hi > out/a.txt",
+        "mv notes.md out/ && sed -i 's/hi/ho/' out/a.txt",
+        "rm -r old",
+        "sed -i 's/nothing/like it/' out/a.txt",
+        "cat out/a.txt; ls gone",
+    )
+    for result, said in zip(
+        results,
+        [
+            "none",
+            "created out/ (1 file)",
+            "changed out/a.txt; moved notes.md -> out/notes.md",
+            "deleted old/ (1 file)",
+            "none",
+            "none",
+        ],
+        strict=True,
+    ):
+        assert f"[changed in /workspace: {said}]" in result.splitlines()
+    # What was deleted, or replaced, can come back: by the user's hand alone.
+    assert IN_THE_TRASH in results[2] and IN_THE_TRASH in results[3]
+    assert not any(IN_THE_TRASH in results[i] for i in (0, 1, 4, 5))
+    # The exit code stays the last line.
+    assert all(r.splitlines()[-1].startswith("[exit code ") for r in results)
+
+
+async def test_nothing_is_said_changed_that_was_not_applied(monkeypatch, home, fake_trash):
+    from src.shell import cow
+
+    shell = Shell(home, _Store())
+    shell.user_file("notes.md")
+    (refused,), _ = await _results_of(monkeypatch, shell, "rm notes.md", answer="refused")
+    assert "[changed" not in refused
+
+    def conflict(*args, **kwargs):
+        raise cow.Conflict("saved meanwhile")
+
+    monkeypatch.setattr(cow, "apply", conflict)
+    shell = Shell(home, _Store())
+    (failed,), _ = await _results_of(monkeypatch, shell, "echo x > n.txt")
+    assert "Nothing was changed" in failed and "[changed" not in failed
+
+
+async def test_a_command_without_a_copy_claims_no_changes(monkeypatch, home):
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: "fallback")
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    results, _ = await _results_of(monkeypatch, shell, "ls", "echo x > n.txt")
+    assert "[changed in /workspace: none]" in results[0]
+    assert "[changed" not in results[1]
+
+
+async def test_the_card_of_a_folder_names_the_users_files_in_it(monkeypatch, home, fake_trash):
+    """The undo that lost a file: the agent's own folder, holding the file
+    the user asked it to put there."""
+    shell = Shell(home, _Store(rules={"files.move": "allow"}))
+    shell.user_file("report.txt")
+    results, cards = await _results_of(
+        monkeypatch,
+        shell,
+        "mkdir archive && echo x > archive/index.txt && mv report.txt archive/",
+        "rm -rf archive",
+        answer="approved",
+    )
+    (card,) = cards
+    assert card["calls"][0]["explanation"]["sentences"] == [
+        {"key": "deleted_folder", "params": {"name": "archive", "count": 2}},
+        {"key": "users_files", "params": {"names": "archive/report.txt"}},
+    ]
+    assert IN_THE_TRASH in results[1]
+
+
+@pytest.mark.parametrize(
+    "since, applied",
+    [("b.txt", False), (".env", False), (".DS_Store", True), ("in/Thumbs.db", True)],
+)
+async def test_a_file_put_in_the_folder_since_its_card_is_not_deleted_with_it(
+    monkeypatch, home, fake_trash, since, applied
+):
+    """Theirs is not; what the system writes when they open it to look is no
+    file of theirs, and does not undo their approval."""
+    shell = Shell(home, _Store())
+    shell.user_file("archive/a.txt")
+    (shell.folder / "archive" / "in").mkdir()
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("rm -r archive", "c1")]),
+        AIMessage("Done."),
+    )
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
+    card = (await _turn(runner, shell))[-1]
+    since = shell.user_file(f"archive/{since}")
+
+    shell.store.answer(card["approval_id"], "approved")
+    await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
+
+    (result,) = await _tool_results(checkpointer)
+    assert (result.content == NOT_APPLIED_CHANGED) is not applied
+    assert since.exists() is not applied and (fake_trash.items == []) is not applied

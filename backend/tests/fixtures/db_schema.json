@@ -318,7 +318,6 @@
         "generation_hints": "json",
         "id": "integer not null default nextval('public.llms_id_seq'::regclass)",
         "is_attached_to_kb": "boolean not null",
-        "is_base": "boolean not null",
         "kb_id": "integer",
         "link": "character varying",
         "local": "integer not null",

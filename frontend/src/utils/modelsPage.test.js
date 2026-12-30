@@ -17,7 +17,6 @@ const model = (name, over = {}) => {
   return {
     id: name,
     name,
-    is_base: true,
     param_size: 8,
     catalog_facts: {
       family: "Qwen",

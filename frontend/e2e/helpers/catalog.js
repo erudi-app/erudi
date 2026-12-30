@@ -28,9 +28,9 @@ export const TEST_PUBLIC_KEY = crypto
   .subarray(-32)
   .toString("base64");
 
-/** A base model's row. */
+/** A model's row. */
 export function catalogRow(name, link) {
-  return { name, link, type: "qwen", is_base: true, conversational: true, category: "general" };
+  return { name, link, type: "qwen", conversational: true, category: "general" };
 }
 
 // One release of the Qwen main lineup, downloaded from a fixture repository.

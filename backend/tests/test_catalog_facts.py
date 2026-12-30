@@ -360,7 +360,7 @@ def test_bundled_snapshot_base_rows_get_a_line_and_kind(fmt):
     only when its name states one (about 84 % of them: gpt-oss, the first
     medgemma, Hunyuan-*-Instruct, Kimi-VL or Muse-Glimmer-30B state none)."""
     rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
-    lineages = [derive_lineage(r["catalog_facts"]["base_repo"]) for r in rows if r["is_base"]]
+    lineages = [derive_lineage(r["catalog_facts"]["base_repo"]) for r in rows]
     in_family = [f for f in lineages if f.family]
     assert in_family and all(f.line and f.kind for f in in_family)
 
@@ -400,7 +400,7 @@ def test_a_lab_release_is_not_of_the_main_lineup():
 def test_bundled_snapshot_kinds_are_the_ones_the_name_rules_give(fmt):
     """The Models page reads the stored kind: it must be the current rules'."""
     rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
-    for facts in (r["catalog_facts"] for r in rows if r["is_base"]):
+    for facts in (r["catalog_facts"] for r in rows):
         assert facts["kind"] == derive_lineage(facts["base_repo"]).kind, facts["base_repo"]
 
 
@@ -490,13 +490,7 @@ def test_an_implausible_hub_total_is_stored_as_missing():
 
 
 def _snapshot_candidates(fmt):
-    rows = [
-        r
-        for r in json.loads(
-            (SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8")
-        )
-        if r["is_base"]
-    ]
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
     out = []
     for row in rows:
         f = row["catalog_facts"]
@@ -517,7 +511,7 @@ def _snapshot_candidates(fmt):
 
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
 def test_every_update_the_bundled_snapshot_offers_holds_the_invariants(fmt):
-    """Every base row of a shipped snapshot taken as installed, on a computer
+    """Every row of a shipped snapshot taken as installed, on a computer
     where everything fits: no target released before the installed model, in
     another family, line or architecture, a preview, a text-only model for a
     multimodal one, or another kind (but vision to a multimodal general)."""
@@ -543,7 +537,7 @@ def test_every_update_the_bundled_snapshot_offers_holds_the_invariants(fmt):
 
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
 def test_no_bundled_row_shows_a_download_lighter_than_any_quant(fmt):
-    """No row, base or derived, shows a download under 0.15 GB per billion
+    """No row shows a download under 0.15 GB per billion
     parameters (about 1.2 bits per weight): that measures an adapter, a draft
     or a patch (#922), never a real quant, and the build leaves it out."""
     rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))

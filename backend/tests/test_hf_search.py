@@ -232,7 +232,6 @@ class TestFinishedDownloadNamesItsRepositories:
             type="llama",
             quantized=True,
             param_size=1.0,
-            is_base=True,
             model_metadata=f"Model ID: {base}\nSize: ~0.7 GB",
         )
         test_db_session.add(catalog_row)

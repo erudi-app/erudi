@@ -81,7 +81,6 @@ import LandingPage from "./LandingPage.jsx";
 const official = (id, name, param_size, { position = null, ...facts } = {}) => ({
   id,
   name,
-  is_base: true,
   param_size,
   category: "general",
   link: `org/${name}`,
@@ -102,7 +101,6 @@ const remoteModels = [
   official(5, "Heavy", 70, { position: 1 }),
   official(6, "Newest", 7),
   official(7, "Distilled", 7, { kind: "distill" }),
-  { id: 103, name: "Communo", is_base: false, param_size: 1, model_metadata: "", link: "x/c" },
 ];
 
 const baseLocal = {
@@ -203,11 +201,11 @@ describe("LandingPage sections", () => {
     const moment = await screen.findByTestId("models-of-the-moment");
     expect(moment).toBeTruthy();
     // Newest first among those that run here, then the one that does not; the
-    // distilled and the community models are not of the main lineup.
+    // distilled model is not of the main lineup.
     expect(explored()).toEqual(["Newest", "Fourth", "Heavy"]);
   });
 
-  it("counts the official models of a domain, and opens them in place of the moment", async () => {
+  it("counts the models of a domain, and opens them in place of the moment", async () => {
     render(<LandingPage />);
     fireEvent.click(await screen.findByRole("button", { name: /^General\s*7$/ }));
     expect(screen.queryByTestId("models-of-the-moment")).toBeNull();

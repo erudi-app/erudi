@@ -124,7 +124,6 @@ export default function LandingPage() {
       publishedAt: model.published_at ?? null,
       description: model.description,
       runnable: model.runnable !== false,
-      is_base: model.is_base === true,
       category: model.category || "general",
       type: model.type,
       param_size: model.param_size,
@@ -321,11 +320,9 @@ export default function LandingPage() {
   const installedKeys = installedRepoKeys(localModels);
   const isInstalled = (model) => isInstalledIn(model, installedKeys);
 
-  // The official catalog: a community quant is found through the search.
-  const officialModels = remoteModels.filter((model) => model.is_base);
-  const recommendations = pickRecommendations(officialModels, range, isInstalled);
+  const recommendations = pickRecommendations(remoteModels, range, isInstalled);
   const moment = runnableFirst(
-    latestReleases(officialModels).filter((model) => !recommendations.includes(model)),
+    latestReleases(remoteModels).filter((model) => !recommendations.includes(model)),
     range
   );
 
@@ -562,7 +559,7 @@ export default function LandingPage() {
 
             <HuggingFaceSearchPanel
               range={range}
-              domains={groupByCategory(officialModels)}
+              domains={groupByCategory(remoteModels)}
               onDownload={handleDownload}
               onInfo={handleInfo}
               isInstalled={isInstalled}

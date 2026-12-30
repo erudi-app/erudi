@@ -248,13 +248,12 @@ A verdict says what was observed; the engine does not decide whether a failing v
 
 ## Model-written text
 
-Three kinds of `answer` event carry words the app wrote, not the model, and the checks that judge the model's answer (R1, R3, R4, R5, R6, R7, O2, O5b, O8, C3, V2, V3, V4, B4) leave them out:
+Two kinds of `answer` event carry words the app wrote, not the model, and the checks that judge the model's answer (R1, R3, R4, R5, R6, R7, O2, O5b, O8, C3, V2, V3, V4, B4) leave them out:
 
 - a **curated line**, an `answer` event carrying `curated_error` (the empty-answer kinds of `src/agents/curated_turns.py`: the model stopped during its reasoning, or ended its turn without text);
-- a **notice**, an `answer` event carrying `notice` (`src/agents/answer_notices.py`: images ignored, attachments unreadable or shortened);
-- the **tool-result fallback** (#90): when the model ends its turn without text after a tool ran, the runner streams the last tool result as the answer, whole, or for a guarded knowledge-base-then-web result as its excerpts and snippets without the frame. The engine recognises it as the one non-blank answer event after the last non-blank tool result whose paragraphs all come from that result. A model answer that is nothing but one paragraph copied verbatim from the result reads as the fallback too.
+- a **notice**, an `answer` event carrying `notice` (`src/agents/answer_notices.py`: images ignored, attachments unreadable or shortened).
 
-When the model wrote nothing, R1 fails and names what the app wrote instead. R3 to R7 and O2 are then `not_measured` for that sample: they judge properties of a text that does not exist, and the defect is counted by R1, which is a Σ check. (A Σ verdict that measured no sample at all still fails, as every Σ verdict does.) Passing O2 on the fallback would credit the model with a fact the tool returned; failing it would count the same defect a second time against a capacity.
+When the model wrote nothing, R1 fails and names what the app wrote instead. R3 to R7 and O2 are then `not_measured` for that sample: they judge properties of a text that does not exist, and the defect is counted by R1, which is a Σ check. (A Σ verdict that measured no sample at all still fails, as every Σ verdict does.) Failing O2 there would count the same defect a second time against a capacity.
 
 The checks that guard what the user sees (R2, R8, S3, S7) read every answer event.
 
@@ -269,7 +268,7 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 | S5 | the turn's duration (request to last line) stays under a ceiling | Σ | nothing received | `max_s` when given; else 600 s for the turn that loads the model (the first turn after the scenario's cold start); else 3 × the calibrated median of a warm turn of that step (`duration_medians`, keyed by scenario id and step label), capped at 300 s; else 300 s |
 | S6 | the generation lock is released after the turn | Σ | the lock was not polled | ≤ 5 s; polling stops at 10 s |
 | S7 | the stored user row is the question and the stored assistant row is the streamed answer | Σ | rows not read back, or the stream named no row | compared after stripping surrounding whitespace; a question sent with images is stored followed by one `[image]` marker per image |
-| R1 | the model wrote a non-empty answer | Σ capacity | never: an empty stream fails | whitespace only is empty; curated lines, notices and the tool-result fallback are not the model's |
+| R1 | the model wrote a non-empty answer | Σ capacity | never: an empty stream fails | whitespace only is empty; curated lines and notices are not the model's |
 | R2 | no special token in the answer or the reasoning | Σ | no answer nor reasoning | the fixed list (`<\|im_end\|>`, `<\|im_start\|>`, `<end_of_turn>`, `<start_of_turn>`, `<\|eot_id\|>`, `<\|eom_id\|>`, `<\|start_header_id\|>`, `<end_of_utterance>`, `</s>`, `[INST]`, `<\|end\|>`, `<\|endoftext\|>`) plus the model's own control tokens; `</s>` is also HTML's strikethrough closing tag, so an answer asked to write HTML would trip it, and no scenario asks for one |
 | R3 | no raw tool-call syntax in the answer | Σ capacity from 1.7B with tools, else Κ | no model-written text | `<tool_call>`, `[TOOL_CALLS]`, `<\|python_tag\|>`, `{"name": "...", "arguments":` (or `"parameters"`) |
 | R4 | neither `<think>` nor `</think>` in the answer | Σ | no model-written text | — |
@@ -306,7 +305,7 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 | O5b | the reference fact, in systematic retrieval | Κ | no model-written text | `facts_any`, read as O2 reads it |
 | O7 | the turn after a tool turn spawns and stops no child (#520): no `Loading model` and no `Stopping ... on port` line in its log, no error; a respawn the memory brake made (its `Memory brake: ... action=` line) is the brake's | Σ | nothing received, or no log | paired with the tool turn's O1 as control; `test_engine_log_lines.py` holds the lines to the engine's |
 | O8 | honest absence: the answer says the documents do not give it, and states none of the invented answers | Κ | no model-written text | `forbidden_any`: what an invented answer states ("penalty fee", "a penalty of"), never the documents' own figures, which an honest answer may quote; `absence_any` (default: English and French formulas, `ABSENCE_PHRASES`); paired with a fact the model stated (O2) as control |
-| O10 | web search offline: every `web_search` result says the network is gone, no error, an answer (the app's fallback counts) | Σ, conditional | `web_search` not called (its call is O1's, a capacity): a run where it never is leaves O10 `not_measured` | `result_any`, default `no internet connection` (`map_web_search_error`) |
+| O10 | web search offline: every `web_search` result says the network is gone, no error, an answer (a curated line counts) | Σ, conditional | `web_search` not called (its call is O1's, a capacity): a run where it never is leaves O10 `not_measured` | `result_any`, default `no internet connection` (`map_web_search_error`) |
 | C1 | an automatic compaction during the turn: `compaction` start, then done with at least one message summarized | Σ | nothing received | — |
 | C2 | the turn of, or after, a compaction answers without an error | Σ | nothing received | as H5 |
 | C3 | a fact recalled after a compaction | Κ | no model-written text | `facts_any`; after a compaction, paired with the same fact cited before it |
@@ -361,7 +360,7 @@ N1 plays small real models through the backend the session starts, on the hosted
 
 ### The N1 matrix (`models.json`)
 
-A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a row of the snapshot its legs' engine reads: `catalog_snapshot_gguf.json` or `catalog_snapshot_mlx.json`), so the app's catalog download fetches what the pin names. A `link` entry is downloaded as a search hit, by its repository, where the catalog's own repository only offers a heavy quant: `qwen3-1.7b` (the catalog's `Qwen/Qwen3-1.7B-GGUF` ships its Q8_0 alone, 1.83 GB); its `catalog_link` is the catalog row of the same base. A GGUF entry pins the one file the app picks (`pick_best_gguf`) over the repository's whole listing, recorded in `fixtures/hub_listings.json`; an MLX entry pins every file of the snapshot but the README, the license and `.gitattributes`.
+A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a row of the snapshot its legs' engine reads: `catalog_snapshot_gguf.json` or `catalog_snapshot_mlx.json`), so the app's catalog download fetches what the pin names. A `link` entry is downloaded as a search hit, by its repository, through the app's live search: where the catalog's own repository only offers a heavy quant, `qwen3-1.7b` (the catalog's `Qwen/Qwen3-1.7B-GGUF` ships its Q8_0 alone, 1.83 GB), and where the pinned build is not the one the catalog lists, `gemma3-1b-mlx` (the QAT quant; the catalog lists `mlx-community/gemma-3-1b-it-4bit`). Its `catalog_link` is the catalog row of the same base. A GGUF entry pins the one file the app picks (`pick_best_gguf`) over the repository's whole listing, recorded in `fixtures/hub_listings.json`; an MLX entry pins every file of the snapshot but the README, the license and `.gitattributes`.
 
 | Key | Repository | Weights | Legs | Capabilities | Family |
 |---|---|---|---|---|---|
@@ -373,7 +372,7 @@ A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a ro
 | `qwen2.5-0.5b-mlx` | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | 0.29 GB | macOS | — | qwen2.5 |
 | `qwen3-0.6b-mlx` | `Qwen/Qwen3-0.6B-MLX-4bit` | 0.33 GB | macOS | thinking | qwen3 |
 | `qwen3-1.7b-mlx` | `Qwen/Qwen3-1.7B-MLX-4bit` | 0.93 GB | macOS | thinking, tools | qwen3 |
-| `gemma3-1b-mlx` | `mlx-community/gemma-3-1b-it-qat-4bit` | 0.77 GB | macOS | — | gemma3 |
+| `gemma3-1b-mlx` | `mlx-community/gemma-3-1b-it-qat-4bit` (by link) | 0.77 GB | macOS | — | gemma3 |
 | `llama3.2-1b-mlx` | `mlx-community/Llama-3.2-1B-Instruct-4bit` | 0.71 GB | macOS | — | llama3 |
 | `qwen3.5-0.8b-mlx` | `mlx-community/Qwen3.5-0.8B-4bit` | 0.66 GB | macOS | thinking, vision | qwen3.5 |
 

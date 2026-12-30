@@ -380,7 +380,9 @@
     "loop_limit": "Je n'ai pas pu aboutir à une réponse finale pour cette demande (le modèle a réessayé sans progresser). Essayez de reformuler votre question.",
     "metal_out_of_memory": "La mémoire graphique de cet ordinateur a été saturée pendant que le modèle répondait : ce modèle est probablement trop volumineux pour lui en ce moment. Fermez les autres applications gourmandes en mémoire ou passez à un modèle plus petit, puis réessayez.",
     "empty_answer_length": "La génération s'est arrêtée pendant le raisonnement, avant qu'une réponse ne soit écrite. Envoyez un message demandant directement la réponse finale, ou baissez l'effort de raisonnement.",
-    "empty_answer_stop": "Le modèle a terminé son tour sans écrire de réponse. Envoyez un message lui demandant de continuer."
+    "empty_answer_stop": "Le modèle a terminé son tour sans écrire de réponse. Envoyez un message lui demandant de continuer.",
+    "empty_answer_after_tools": "Le modèle a appelé ses outils, puis a terminé son tour sans écrire de réponse. Ce qu'ils ont pu modifier est conservé. Envoyez un message lui demandant ce qu'il a fait ou trouvé.",
+    "tool_call_cut": "Le dernier appel d'outil du modèle a été coupé avant la fin ou n'a pas pu être lu : il n'a pas été exécuté. Ce qui a été fait avant est conservé. Demandez la suite en plus petites étapes."
   },
   "notices": {
     "images_ignored": "Ce modèle ne prend pas en charge les images : votre image a été ignorée.",

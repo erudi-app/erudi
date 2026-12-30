@@ -115,7 +115,7 @@ def db(test_db_session, monkeypatch):
     test_db_session.query(Llm).delete()
     test_db_session.query(StartupVariables).delete()
     test_db_session.add(StartupVariables(catalog_sequence=T0))
-    test_db_session.add(Llm(name="B", link="org/Bundled-GGUF", local=0, type="qwen", is_base=True))
+    test_db_session.add(Llm(name="B", link="org/Bundled-GGUF", local=0, type="qwen"))
     test_db_session.commit()
     return test_db_session
 
@@ -142,8 +142,8 @@ def _records(caplog):
 @pytest.mark.integration
 class TestANewerCatalog:
     async def test_it_is_applied_saved_and_announced(self, signer, github, db, events, caplog):
-        db.add(Llm(name="Mine", link="/models/7", local=1, type="qwen", is_base=True))
-        db.add(Llm(name="Coming", link="/models/8", local=2, type="qwen", is_base=True))
+        db.add(Llm(name="Mine", link="/models/7", local=1, type="qwen"))
+        db.add(Llm(name="Coming", link="/models/8", local=2, type="qwen"))
         db.commit()
         github.files = signer.publish(T0 + 60, [NEW])
 
@@ -274,7 +274,7 @@ class TestRefusals:
             T0 + 60, [NEW], schema=2, min_app_schema=2
         ),
         "a date in the future": lambda s: s.publish(trust.MAX_SEQUENCE, [NEW]),
-        "no base model": lambda s: s.publish(T0 + 60, [row("org/C", is_base=False)]),
+        "no row": lambda s: s.publish(T0 + 60, []),
         "not a manifest": lambda s: {trust.MANIFEST_NAME: b"<html>Sign in to the wifi</html>"},
     }
 

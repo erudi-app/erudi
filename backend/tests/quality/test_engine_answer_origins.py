@@ -1,13 +1,9 @@
 """Model-written text versus the answer events the app writes itself.
 
-Three kinds of `answer` event carry words the model did not write:
+Two kinds of `answer` event carry words the model did not write:
 - a curated line (`curated_error` on the event: `src/agents/curated_turns.py`,
   `curated_answer`; the empty-answer kinds reach the stream as `answer`);
-- a notice (`notice` on the event: `src/agents/answer_notices.py`);
-- the #90 fallback: when the model ends a turn without text after a tool ran,
-  the runner streams the last tool result as the answer (`runner.py`), or for
-  a guarded KB-then-web result its content without the frame
-  (`tools.kb_then_web_answer`).
+- a notice (`notice` on the event: `src/agents/answer_notices.py`).
 
 The checks that judge the model's answer (R1, R3-R7, O2) read only the model's
 text. These tests build the events with the app's own functions, so they follow
@@ -20,7 +16,7 @@ from src.agents.answer_notices import images_ignored_answer
 from src.agents.curated_turns import curated_answer
 from src.agents.answer_notices import notice_trace_event
 from src.agents.curated_turns import curated_trace_event
-from src.agents.tools import format_kb_tool_result, kb_then_web_answer, kb_then_web_result
+from src.agents.tools import format_kb_tool_result
 from src.domains.conversations.services import _error_detail_event, build_stream_error_event
 from src.utils.kb_utils import KbExcerpt
 from tests.quality._turns import events, make_turn
@@ -37,7 +33,6 @@ from tests.quality.engine import (
 
 QUESTION = "Quel est le préavis de résiliation du contrat Nimbus ?"
 EXCERPTS = [KbExcerpt("nimbus.pdf", "Le préavis de résiliation du contrat Nimbus est de 90 jours.")]
-WEB = [{"title": "Nimbus", "href": "https://example.com/nimbus", "body": "Notice is 90 days."}]
 CTX = CheckContext(
     model=ModelInfo(id="m", params_b=1.7, capabilities=frozenset({"tools"})), step_lang="fr"
 )
@@ -48,21 +43,16 @@ def turn_of(*middle):
     return make_turn(events(None, extra=list(middle)), question=QUESTION)
 
 
-def kb_fallback():
-    result = format_kb_tool_result(EXCERPTS, QUESTION)
+def after_tools():
+    """A turn whose model wrote nothing after its tool, asked twice (#90)."""
     return turn_of(
         {"t": "tool_call", "name": "search_knowledge_base", "args": {"query": "préavis Nimbus"}},
-        {"t": "tool_result", "name": "search_knowledge_base", "text": result},
-        {"t": "answer", "text": result},
-    )
-
-
-def guarded_fallback():
-    result = kb_then_web_result(QUESTION, EXCERPTS, WEB, 500)
-    return turn_of(
-        {"t": "tool_call", "name": "web_search", "args": {"query": "préavis Nimbus"}},
-        {"t": "tool_result", "name": "web_search", "text": result},
-        {"t": "answer", "text": kb_then_web_answer(result)},
+        {
+            "t": "tool_result",
+            "name": "search_knowledge_base",
+            "text": format_kb_tool_result(EXCERPTS, QUESTION),
+        },
+        curated_answer("empty_answer_after_tools"),
     )
 
 
@@ -73,8 +63,7 @@ def curated_empty():
 NO_MODEL_TEXT = {
     "curated": curated_empty,
     "notice-only": lambda: turn_of(images_ignored_answer()),
-    "kb-fallback": kb_fallback,
-    "guarded-fallback": guarded_fallback,
+    "after-tools": after_tools,
 }
 
 
@@ -110,7 +99,7 @@ def test_no_model_text_leaves_the_answer_checks_not_measured(name, check_id, par
 @pytest.mark.unit
 def test_the_origin_is_named():
     assert "empty_answer_stop" in run_check("R1", curated_empty(), {}, CTX).detail
-    assert "fallback" in run_check("R1", kb_fallback(), {}, CTX).detail
+    assert "empty_answer_after_tools" in run_check("R1", after_tools(), {}, CTX).detail
 
 
 @pytest.mark.unit
@@ -171,7 +160,7 @@ def test_a_curated_failure_reaches_the_stream_as_an_error():
 def test_retracted_narration_is_reasoning_not_answer():
     """A hop's narration streams as answer, then `answer_retracted` (#297)
     moves it to the reasoning: neither the answer nor the model's text holds
-    it, and an empty final answer still reads as the #90 fallback."""
+    it."""
     result = format_kb_tool_result(EXCERPTS, QUESTION)
     turn = turn_of(
         {"t": "thinking", "text": "Je cherche. "},
@@ -180,10 +169,8 @@ def test_retracted_narration_is_reasoning_not_answer():
         {"t": "answer_retracted", "text": "Environ 30 jours."},
         {"t": "tool_call", "name": "search_knowledge_base", "args": {"query": "préavis"}},
         {"t": "tool_result", "name": "search_knowledge_base", "text": result},
-        {"t": "answer", "text": result},
+        {"t": "answer", "text": "90 jours."},
     )
     assert "answer_retracted" in STREAM_EVENTS
-    assert turn.answer == result
+    assert turn.answer == turn.model_answer == "90 jours."
     assert turn.thinking == "Je cherche. Environ 30 jours."
-    assert turn.model_answer == ""
-    assert "fallback" in run_check("R1", turn, {}, CTX).detail

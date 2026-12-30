@@ -46,7 +46,7 @@ describe("LandingPage and a refreshed catalog", () => {
     tracedFetchMock.mockImplementation(async (url) => ({
       ok: true,
       json: async () =>
-        String(url).includes("/llms/remote") ? [{ id: 1, name, link: "a/b", is_base: true }] : [],
+        String(url).includes("/llms/remote") ? [{ id: 1, name, link: "a/b" }] : [],
     }));
     render(<LandingPage />);
     await waitFor(() => expect(screen.getByTestId("names").textContent).toBe("Before"));

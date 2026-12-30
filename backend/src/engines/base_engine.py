@@ -958,33 +958,9 @@ class BaseEngine(ABC, metaclass=EngineMeta):
     KNOWN_BROKEN: frozenset = frozenset()
 
     @classmethod
-    def community_search_kwargs(cls, term: str) -> dict:
-        """`HfApi.list_models` kwargs to find models in THIS engine's runnable
-        format across ALL of HF (any author), so community fine-tunes surface and
-        are runnable by construction. Searches by the format TAG, not by org —
-        e.g. ``filter="mlx"`` catches non-mlx-community quants the org never holds.
-        An empty ``term`` is the global pass: filter by format only, ranked by
-        downloads.
-
-        ``expand`` pulls pipeline_tag + tags (alongside the downloads/likes the
-        quality floor needs) in the one call, so the non-chat task filter (#242)
-        can gate ASR/embedding/OCR/media-gen repos out of the derived catalog,
-        plus ``gated`` so a repo the token-less app cannot download is dropped
-        (``model_resolver.is_gated``), and ``createdAt`` so the card can show
-        the repo's publication date (#561).
-        """
-        kwargs = {
-            "filter": cls.FORMAT_TAG,
-            "expand": ["pipeline_tag", "tags", "downloads", "likes", "gated", "createdAt"],
-        }
-        if term:
-            kwargs["search"] = term
-        return kwargs
-
-    @classmethod
     def is_runnable(cls, link: str) -> bool:
-        """Whether a catalog model (already engine-format by construction, since it
-        came from a filter=FORMAT_TAG search) can actually run. The only exclusion
+        """Whether a catalog model (already engine-format by construction, resolved
+        for this format) can actually run. The only exclusion
         is KNOWN_BROKEN — quants that load-crash on this engine. Compared without
         case: Hugging Face resolves repo ids case-insensitively, so a by-link
         download in another case reaches the same quant."""

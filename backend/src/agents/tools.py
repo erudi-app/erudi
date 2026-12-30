@@ -42,7 +42,6 @@ from src.agents.language import language_deciding_text
 from src.agents.permissions import SHELL_TOOL
 from src.agents.prompts import (
     ANSWER_LANGUAGE_LINES,
-    KB_EXCERPT_HEADERS,
     KB_REMINDERS,
     answer_language_line,
     build_kb_context_block,
@@ -541,8 +540,7 @@ def kb_then_web_result(
     the fact that there were none, or that the store failed), the web's part
     (snippets, no results, or the error text), the arbitration, and the
     answer-language line in ``question``'s language (the user's words,
-    ``turn_question``), once, last. Paragraphs are separated by a blank
-    line, which ``kb_then_web_answer`` relies on to drop the frame."""
+    ``turn_question``), once, last."""
     return "\n\n".join(
         [
             KB_THEN_WEB_DOCUMENTS_HEADER,
@@ -553,22 +551,6 @@ def kb_then_web_result(
             answer_language_line(question),
         ]
     )
-
-
-def kb_then_web_answer(result_text: str) -> str:
-    """What the user is shown when the model answers a guarded turn with no
-    text (#90 fallback): the result's content -- the attributed excerpts and
-    snippets, or what stood for them -- without the frame written for the
-    model (headers, arbitration, excerpt header, answer-language line)."""
-    frame = {
-        KB_THEN_WEB_DOCUMENTS_HEADER,
-        KB_THEN_WEB_WEB_HEADER,
-        KB_THEN_WEB_ARBITRATION,
-        *KB_EXCERPT_HEADERS,
-        *ANSWER_LANGUAGE_LINES,
-    }
-    paragraphs = [p for p in result_text.split("\n\n") if p.strip() not in frame]
-    return "\n\n".join(paragraphs).strip()
 
 
 # ===================== Past turns' results =====================

@@ -22,7 +22,6 @@ def row(link: str, **fields) -> dict:
         "name": link.split("/")[-1],
         "link": link,
         "type": "qwen",
-        "is_base": True,
         "category": "general",
         **fields,
     }

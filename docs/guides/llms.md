@@ -57,17 +57,18 @@ fetches, or an estimate when Hugging Face does not answer. A row whose download 
 measured an adapter, a draft or a patch, never the model: the snapshot build leaves it out and lists
 it in one INFO line.
 
-### Base models vs community models
+### What the catalog holds
 
-`LLMResponse.is_base` marks a curated foundation model (`true`) versus a derived or community quant
-(`false`). The Models page shows the rows marked `true` only — there is no hand-maintained list of
-base model names.
+The catalog holds the publishers' models the discovery finds in the Hub listings of the
+foundation publishers (`Database_Seeder.FOUNDATION_ORGS`): there is no hand-maintained list of
+model names. A community quant or fine-tune is not in it; the
+[Hugging Face search](#searching) finds it.
 
 ### Catalog facts
 
-Each curated base row carries `catalog_facts`, a JSON object built with the catalog
+Each catalog row carries `catalog_facts`, a JSON object built with the catalog
 (`backend/src/database/catalog_facts.py`, called by the snapshot build) and served as is on
-`LLMResponse.catalog_facts`. A community row carries none (`null`).
+`LLMResponse.catalog_facts`.
 
 | Key | Source | Meaning |
 |-----|--------|---------|
@@ -75,7 +76,7 @@ Each curated base row carries `catalog_facts`, a JSON object built with the cata
 | `family` | the org and a name check | One of the 15 retained families (`Qwen`, `DeepSeek`, `GLM`, `Kimi`, `MiniMax`, `Mistral`, `Gemma`, `Llama`, `Amazon Ergo`, `Meta Muse`, `NVIDIA Nemotron`, `IBM Granite`, `gpt-oss`, `Tencent Hy`, `Xiaomi MiMo`), or `null` |
 | `line` | the name | What one version counter counts: `deepseek-v` and `deepseek-r`, `mistral` and `ministral`, `gemma` and `medgemma` are separate lines, and so is a language variant (`gemma-jpn` for `gemma-2-2b-jpn-it`) |
 | `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `task` (`chart2csv`), `medical`, `function`, `agent` (embodied models included), `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion`, `lab` (a research lab's side release: `Nemotron-Labs-*`) |
-| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read: a version is never guessed, so `gpt-oss-20b`, the first `medgemma-4b-it`, `Hunyuan-7B-Instruct`, `Kimi-VL-A3B-Instruct` or `Nemotron-Labs-Cascade-3-30B-A3B` carry none (about 16 % of the retained-family base rows) and read `none` |
+| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read: a version is never guessed, so `gpt-oss-20b`, the first `medgemma-4b-it`, `Hunyuan-7B-Instruct`, `Kimi-VL-A3B-Instruct` or `Nemotron-Labs-Cascade-3-30B-A3B` carry none (about 16 % of the retained-family rows) and read `none` |
 | `size_b` | the name | The size the name states, in billions (`E4B` reads 4, `30B-A3B` reads 30) |
 | `params_total_b` | `safetensors.total` of the base | **Total** parameters in billions, never the active count a mixture-of-experts name states (`Llama-4-Scout-17B-16E` holds about 108.6) |
 | `moe` | `config.json` (the quant's when the base is gated) | `true` for a mixture of experts (an expert count above 1), `false` for dense; without a readable config, `true` only when the name states experts (`-A3B`, `-16E`, `8x7B`), else `null` |
@@ -174,9 +175,9 @@ and a build that fails publishes nothing. Each reason has a code:
 | `ranked-lost` | More than 10 % or more than 3 of those models lose their rank, newly ranked models hiding none of them. A model whose row is there but is no longer read as one to rank counts |
 | `ranked-gone` | More than 20 % of the ranked models left the catalog |
 | `family-<name>` | A family keeps no ranked model while the card of one that lost its rank did not change |
-| `base-rows`, `community-rows` | These rows fall below 85 % of what they were |
-| `publisher-<type>` | A publisher that had five base rows or more keeps less than 40 % of them |
-| `base-size`, `base-date`, `base-hints`, `base-sampling`, `base-lineup`, and the same for `community-` | The share of the rows that carry a download size, a publication date or facts read from the repository falls below 95 % of what it was; sampling settings or a lineup, below 80 % |
+| `rows` | The rows fall below 85 % of what they were |
+| `publisher-<type>` | A publisher that had five rows or more keeps less than 40 % of them |
+| `size`, `date`, `hints`, `sampling`, `lineup` | The share of the rows that carry a download size, a publication date or facts read from the repository falls below 95 % of what it was; sampling settings or a lineup, below 80 % |
 | `repeated-links` | Two rows have the same link |
 | `unreadable-reference` | The snapshot on disk cannot be read. A snapshot without any ranking has none to compare, only its rows |
 
@@ -238,11 +239,7 @@ the row's stored `model_metadata`, so there is no column and no network call at 
 card shows when the **publisher** released the model, never a quant's upload date, and the date is
 the creation of the base repository on Hugging Face, which can precede the public release.
 
-- A curated base row holds its base repo's creation date.
-- A derived or community row resolves its base through the `base_model:*` card tag
-  (`resolve_base_repo`) when the catalog is built (snapshot generation), with one `model_info` call,
-  and stores the base's date. A base that cannot be read leaves no date; a repo with no
-  `base_model:` tag is its own publisher.
+- A catalog row holds its base repo's creation date.
 - A Hugging Face search hit carries a date only when it is itself a base (no `base_model:` tag);
   a quant hit carries `null`, since resolving its base would cost a Hub call per hit.
 - A by-link download sends the hit's `published_at` in `HFDownloadRequest`, and the placeholder row
@@ -296,17 +293,16 @@ From top to bottom (`frontend/src/pages/LandingPage.jsx`, the selection and the 
    models that run on this computer and are not installed. A model outside the ranking is never
    recommended.
 4. **The search** over Hugging Face, the only one of the page, with the catalog's domains (`category`,
-   official rows only) as chips under the box. Its results, or the models of the domain clicked, show
+   catalog rows) as chips under the box. Its results, or the models of the domain clicked, show
    under the box in place of the models of the moment until they are closed.
-5. **The models of the moment**: the official main lineup (`catalog_facts.family` set, `kind`
+5. **The models of the moment**: the publishers' main lineup (`catalog_facts.family` set, `kind`
    `general`, no preview) released within the twelve months before the catalog's newest such release,
    without the recommendations. The window follows the catalog's dates, not today's, so a computer
    that stays offline keeps its section.
 
 Every list of cards comes four a page and puts what runs on this computer first: newest to oldest for
 a domain and the models of the moment, by fit or by the chosen sort for a search (by fit: the largest
-first among what runs comfortably, the smallest first above it). Community rows (`is_base: false`)
-show nowhere on the page; the search finds those models.
+first among what runs comfortably, the smallest first above it).
 
 A list that cannot be read says so in its place, with **Try again** (the installed models and the
 catalog are read separately, and a failure is logged); a list already on screen stays.
@@ -684,7 +680,7 @@ offers no second download) when it shares a Hugging Face repository with an inst
 case-insensitively). Each side answers to several repositories:
 
 - an installed row: its `Model ID:` line (a catalog download copies its catalog row's: the base
-  repository for a curated base row, the repository itself for a community row; a by-link download
+  repository; a by-link download
   writes the repository it fetched) and its `Source Repo:` line (the repository its weights came
   from);
 - a catalog card: its `Model ID:` line and its `link` (the quant a download fetches);

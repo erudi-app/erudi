@@ -485,8 +485,8 @@ _CONTEXT_KEYS: Tuple[str, ...] = (
 )
 _CONTEXT_CONTAINERS: Tuple[str, ...] = ("text_config", "language_config", "llm_config")
 
-# Memoized for the life of the process: the ~640 derived catalog rows collapse
-# onto ~300 unique bases. Files are cached per (repo, filename) so a base
+# Memoized for the life of the process: several catalog rows can share
+# one base. Files are cached per (repo, filename) so a base
 # shared by several quants is fetched once; the GGUF metadata per quant repo;
 # the assembled hints per (base, quant, format) triple; failures are remembered
 # too, so a gated family is not re-probed for every quant of it.

@@ -46,7 +46,7 @@ def api(github):
 
 
 def rows(mark: str) -> list:
-    row = {"name": f"Modèle {mark}", "link": f"org/{mark}", "type": "x", "is_base": True}
+    row = {"name": f"Modèle {mark}", "link": f"org/{mark}", "type": "x"}
     return [{**row, "catalog_facts": None}]
 
 

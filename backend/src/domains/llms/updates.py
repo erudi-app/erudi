@@ -1,7 +1,7 @@
 """The Update state of installed models (``GET /llms/local``).
 
 The rule itself is ``src.database.catalog_facts.update_target``, pure. This
-module feeds it from the database: the installed rows, the catalog base rows
+module feeds it from the database: the installed rows, the catalog rows
 of the active engine format (a release with no build in that format is no
 catalog row, so it is never a target), the computer's recommended model-size
 window, and the user's default reasoning effort for the tie-break.
@@ -70,12 +70,12 @@ def identity_of(llm: Any) -> Optional[str]:
 
 
 def _catalog_candidates(db: Session) -> List[Candidate]:
-    """The catalog base rows that carry facts, read column by column (the
+    """The catalog rows that carry facts, read column by column (the
     rule needs five). Filtered here rather than in SQL: a JSON column set to
     ``None`` holds a JSON ``null``, not SQL NULL."""
     rows = (
         db.query(Llm.id, Llm.name, Llm.param_size, Llm.artifact_size_bytes, Llm.catalog_facts)
-        .filter(Llm.local == 0, Llm.is_base.is_(True))
+        .filter(Llm.local == 0)
         .all()
     )
     out = []
@@ -95,13 +95,9 @@ def _catalog_candidates(db: Session) -> List[Candidate]:
 
 
 def catalog_facts_for_link(db: Session, link: str) -> Optional[Dict[str, Any]]:
-    """The facts of the catalog base row whose repository is ``link`` (a
+    """The facts of the catalog row whose repository is ``link`` (a
     by-link download of a catalog row's quant), or None."""
-    row = (
-        db.query(Llm.catalog_facts)
-        .filter(Llm.local == 0, Llm.is_base.is_(True), Llm.link == link)
-        .first()
-    )
+    row = db.query(Llm.catalog_facts).filter(Llm.local == 0, Llm.link == link).first()
     facts = row[0] if row else None
     return dict(facts) if isinstance(facts, dict) and facts else None
 
