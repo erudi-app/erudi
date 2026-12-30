@@ -15,6 +15,12 @@ import {
 const secondaryButton =
   "rounded-lg border border-[var(--line-strong)] px-3.5 py-1.5 text-[13px] text-[var(--ink)] hover:bg-white/5 transition-colors disabled:cursor-not-allowed disabled:opacity-50";
 
+// The refusal being written on each waiting card, by request. A card is made
+// anew when its answer's stored row replaces the streamed one, a moment after
+// it shows, and when the user comes back to the conversation: neither may
+// close the field nor lose its words. Forgotten with the answer.
+const refusalDrafts = new Map();
+
 // Past these a text is folded: about the lines the fold shows.
 const FOLD_LINES = 4;
 const FOLD_CHARS = 280;
@@ -156,8 +162,12 @@ ApprovalCalls.propTypes = {
 export default function ApprovalCard({ request, onDecide, disabled = false, failed = false }) {
   const { t } = useTranslation();
   const reasonId = useId();
-  const [reasonOpen, setReasonOpen] = useState(false);
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(() => refusalDrafts.get(request.approval_id) ?? null);
+  const reasonOpen = reason !== null;
+  const writeReason = (text) => {
+    refusalDrafts.set(request.approval_id, text);
+    setReason(text);
+  };
   const calls = Array.isArray(request.calls) ? request.calls : [];
   // Every rule the card asks under: "Always allow" answers for all of them.
   const keys = calls.flatMap(askedKeys);
@@ -165,9 +175,11 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
   // Such a card is allowed once: no rule could answer the next one.
   const onceOnly = keys.some((key) => ALWAYS_ASKED.includes(key));
   const decide = (answer, withReason = null) => {
-    if (!disabled) onDecide(answer, withReason);
+    if (disabled) return;
+    refusalDrafts.delete(request.approval_id);
+    onDecide(answer, withReason);
   };
-  const trimmedReason = reason.trim();
+  const trimmedReason = (reason ?? "").trim();
   // A call without a kind is a tool.
   const title = t(
     keys.includes("skill.install")
@@ -203,7 +215,8 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
               rows={2}
               value={reason}
               autoFocus
-              onChange={(e) => setReason(e.target.value)}
+              onFocus={(e) => e.target.setSelectionRange(reason.length, reason.length)}
+              onChange={(e) => writeReason(e.target.value)}
               placeholder={t("permissions:card.reasonPlaceholder")}
               className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--line-strong)] bg-black/20 px-3 py-2 text-[13px] text-[var(--ink)] placeholder-[var(--ink-faint)] focus:border-amber-300/60 focus:outline-none focus:ring-amber-300/60"
             />
@@ -223,7 +236,7 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
           type="button"
           data-testid="approval-refuse-reason-toggle"
           disabled={disabled}
-          onClick={() => setReasonOpen(true)}
+          onClick={() => writeReason("")}
           className="w-fit text-[13px] text-[var(--ink-dim)] hover:text-[var(--ink)] disabled:opacity-50"
         >
           {t("permissions:card.refuseWithReason")}

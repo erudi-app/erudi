@@ -106,7 +106,12 @@
     "unsupported": "tipo de archivo no compatible",
     "failed": "la aplicación no pudo extraer su texto",
     "empty_folder": "ningún documento compatible en esta carpeta",
-    "too_many": "solo se adjuntaron los primeros {{limit}} archivos"
+    "too_many": "solo se adjuntaron los primeros {{limit}} archivos",
+    "too_large": "demasiado grande",
+    "conversation_full": "esta conversación ya guarda todos los archivos que puede",
+    "disk_full": "el disco está casi lleno",
+    "no_access": "no se pudo leer",
+    "not_saved": "no se pudo guardar su copia"
   },
   "relative": {
     "yesterday": "ayer",

@@ -553,6 +553,13 @@ def detect_supports_vision(local_path: Optional[str]) -> Optional[bool]:
         return None
 
 
+def detect_reads_one_image(local_path: Optional[str]) -> bool:
+    """Whether the active engine sends this model one image per request
+    (``BaseEngine.model_reads_one_image``)."""
+    probe = getattr(config.LLM_Engine, "model_reads_one_image", None)
+    return callable(probe) and bool(local_path) and probe(local_path) is True
+
+
 def update_db_with_progress(job_tracker, job_id: int, model_id: int) -> None:
     """Background thread function that polls DownloadTracker and persists progress to database.
 

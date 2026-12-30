@@ -17,8 +17,9 @@ nothing ``cat`` does not. (bashkit's own file handle stops at 10 MB.)
 **Bounds.** A parser may be slow or stuck on a hostile file, and no thread can
 be killed. Each command works in a thread of its own, ``READERS`` at most in
 the process: past its time, or on a Stop, an exception is raised in the thread
-(the extractors are pure Python, so it ends at the next instruction) and its
-place is free again once it has ended.
+and ends it at its next Python instruction (a call into C, lxml's or zlib's on
+an input the bounds below and ``src.ingestion.bounds`` keep small, returns
+first); its place is free again once it has ended.
 """
 
 from __future__ import annotations
@@ -30,27 +31,28 @@ import re
 import tempfile
 import threading
 import time
-import zipfile
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 
-from src.core.exceptions import InvalidInputException, UnreadableDocumentException
+from src.core.exceptions import (
+    DocumentTooLargeException,
+    InvalidInputException,
+    UnreadableDocumentException,
+)
 from src.core.logging import logger
 from src.ingestion.extractors import pdf
 from src.ingestion.reader import IMAGE_EXTENSIONS, DocumentReader
 from src.shell.places import absolute, on_disk
 from src.shell.reads import DOC, LOOK, _unquoted
 from src.shell.readonly import Shown
-from src.utils.attachment_utils import document_parts
+from src.utils.attachment_utils import counted, document_parts
 from src.utils.image_files import read_image_data_url
 from src.utils.model_images import model_image_url
 
 ATTACHMENTS = "attachments"  # under ``readonly.MOUNT``
 MAX_DOC_BYTES = 100 * 1024 * 1024
-# A Word or Excel file is a zip: what it holds once open.
-MAX_UNZIPPED_BYTES = 300 * 1024 * 1024
 # A PDF stops between two pages at this time; past the grace, whatever is read
 # is interrupted. Under the shell's own limit, so the command can say so.
 DOC_SECONDS = 20.0
@@ -71,6 +73,7 @@ DOC_USAGE = (
     "as 5, 5-9 or 5-\n"
 )
 LOOK_USAGE = "usage: look <image>\n"
+ONE_IMAGE = "this model reads one image at a time"
 NO_VISION = "look: this model cannot see images\n"
 BUSY = "{name}: other documents are still being read; run it again in a moment\n"
 TOO_LONG = "{name}: it took too long to read and was stopped\n"
@@ -154,11 +157,18 @@ class _Run:
 class Documents:
     """``doc`` and ``look`` in one conversation's shell. ``attachments``: the
     folder of its copies, shown at ``/erudi/attachments``; ``vision``: whether
-    the model sees images."""
+    the model sees images; ``one_image``: only one per request."""
 
-    def __init__(self, attachments: Optional[Path] = None, *, vision: bool = False):
+    def __init__(
+        self,
+        attachments: Optional[Path] = None,
+        *,
+        vision: bool = False,
+        one_image: bool = False,
+    ):
         self.attachments = attachments
         self.vision = vision
+        self.one_image = one_image
         self._run = _Run()
 
     def folders(self) -> tuple:
@@ -181,6 +191,8 @@ class Documents:
 
     async def _doc(self, context):
         words = [arg for arg in context.argv if arg not in _RANGE_OPTIONS]
+        if len(words) == 2 and _range(words[1]) is None:
+            words.reverse()  # ``doc -p 3 report.pdf``
         asked = _range(words[1]) if len(words) == 2 else (1, None)
         if not 1 <= len(words) <= 2 or asked is None:
             return _result(stderr=DOC_USAGE)
@@ -206,6 +218,9 @@ class Documents:
         run = self._run
         out, errors = [], []
         for name in context.argv:
+            if self.one_image and run.images:
+                errors.append(f"look: {ONE_IMAGE}; run look again for the next\n")
+                break
             if len(run.images) >= MAX_IMAGES:
                 errors.append(f"look: at most {MAX_IMAGES} images in one command\n")
                 break
@@ -222,7 +237,8 @@ class Documents:
                 errors.append(said)
             else:
                 run.images.append(said[0])
-                out.append(f"{name}: shown to you after this result\n")
+                only = f" ({ONE_IMAGE}: the last one shown)" if self.one_image else ""
+                out.append(f"{name}: shown to you after this result{only}\n")
         return _result("".join(out), "".join(errors), 1 if errors else 0)
 
     @staticmethod
@@ -310,7 +326,7 @@ def _read(path: Path, name: str, asked: tuple, room: Optional[int], vision: bool
 
     first, last = asked[0], min(asked[1] or count, count)
     if first > last:
-        raise _Failed(f"{name}: it has {count} {unit}s")
+        raise _Failed(f"{name}: it has {counted(count, unit + 's')}")
     until = time.monotonic() + DOC_SECONDS
     limit = MAX_PIPED_CHARS if room is None else room
     out, size, number, reason = [], 0, first, "the output is long"
@@ -349,7 +365,8 @@ def _read(path: Path, name: str, asked: tuple, room: Optional[int], vision: bool
         )
     end = f" Go on with: {following}]" if number <= count else ": the end]"
     dot = "." if number <= count else ""
-    return f"{text}[{unit}s {first}-{number - 1} of {count}{dot}{end}\n", ""
+    shown = f"{unit} {first}" if number - 1 == first else f"{unit}s {first}-{number - 1}"
+    return f"{text}[{shown} of {count}{dot}{end}\n", ""
 
 
 def _damaged(name: str) -> str:
@@ -359,14 +376,6 @@ def _damaged(name: str) -> str:
 def _check_size(path: Path, name: str) -> None:
     if path.stat().st_size > MAX_DOC_BYTES:
         raise _Failed(f"{name}: too large to be read ({MAX_DOC_BYTES // 1024**2} MB at most)")
-    if path.suffix.lower() in (".docx", ".xlsx"):
-        try:
-            with zipfile.ZipFile(path) as package:
-                unzipped = sum(item.file_size for item in package.infolist())
-        except zipfile.BadZipFile:
-            return  # the extractor says what it is
-        if unzipped > MAX_UNZIPPED_BYTES:
-            raise _Failed(f"{name}: too large to be read once unzipped")
 
 
 def _lines(path: Path, name: str, vision: bool) -> list:
@@ -378,6 +387,8 @@ def _lines(path: Path, name: str, vision: bool) -> list:
         document = DocumentReader().read(path)
     except InvalidInputException:
         raise _Failed(f"{name}: not a type it reads; use cat for a text file") from None
+    except DocumentTooLargeException as exc:
+        raise _Failed(f"{name}: too large to be read ({exc.reason})") from None
     except UnreadableDocumentException:
         raise _Failed(_damaged(name)) from None
     _unit, lines = document_parts(document)

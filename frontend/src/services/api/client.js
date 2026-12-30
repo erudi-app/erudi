@@ -9,7 +9,7 @@ import { truncateValue } from "../../utils/interactionLogger";
 import { isMemoryPath, loggedMemoryPath } from "../../utils/memoryPaths";
 import { reportNetworkFailure, reportNetworkSuccess } from "../../utils/networkStatus";
 import i18n from "../../i18n";
-import { apiErrorDetail, apiErrorMessage } from "../../utils/apiErrors";
+import { apiErrorDetail, apiErrorMessage, apiErrorReason } from "../../utils/apiErrors";
 import { markIfBackendStopping } from "../../utils/backendStopping";
 
 const log = createLogger("APIClient");
@@ -434,6 +434,7 @@ class APIClient {
     error.status = response.status;
     error.code = `HTTP_${response.status}`;
     error.data = errorData;
+    error.reason = apiErrorReason(errorData);
     error.detail = apiErrorDetail(errorData);
 
     return error;

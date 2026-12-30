@@ -16,6 +16,7 @@ import pytest
 
 from tests.test_ingestion_reader import INVALID_DOCUMENTS
 
+from src.ingestion import bounds
 from src.ingestion.types import ExtractedDocument, ExtractedPage
 from src.utils import attachment_utils
 from src.utils.attachment_utils import (
@@ -434,3 +435,24 @@ class TestWhereTheRestIs:
         path.write_text("short")
         resolved = resolve_attachments([str(path)], readable_in=tmp_path)
         assert resolved.shell_block == resolved.block
+
+    def test_one_line_is_said_in_the_singular(self, tmp_path, monkeypatch):
+        path = tmp_path / "notes.txt"
+        path.write_text("word " * 500)
+        assert "[1 line in all." in self._resolved(path, monkeypatch).shell_block
+
+    def test_a_folder_of_cut_files_adds_a_bounded_number_of_lines(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(attachment_utils, "ATTACHMENT_TOKEN_BUDGET", 60)
+        for i in range(attachment_utils.MAX_ATTACHMENT_FILES):
+            (tmp_path / f"{i:02}.txt").write_text("word " * 100)
+        resolved = resolve_attachments([str(tmp_path)], readable_in=tmp_path)
+        added = len(resolved.shell_block) - len(resolved.block)
+        assert 0 < added < 1000
+        assert resolved.shell_block.endswith(attachment_utils.OTHERS_WHOLE)
+
+    def test_a_document_too_large_to_read_says_so(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(bounds, "MAX_TEXT_CHARS", 10)
+        path = tmp_path / "a.csv"
+        path.write_text("a,b\n" * 50)
+        resolved = resolve_attachments([str(path)])
+        assert [issue.reason for issue in resolved.issues] == ["too_large"]

@@ -38,6 +38,42 @@ const decision = (extra) => ({
 });
 
 describe("the approval card", () => {
+  // The answer's bubble takes another key when its stored row replaces the
+  // streamed one, a moment after the card shows: the card is made anew.
+  it("keeps a refusal being written when its message is replaced by the stored one", () => {
+    const thread = (messageId) => (
+      <div key={messageId}>
+        <PermissionEvents trace={[request("kept")]} pendingApprovalId="kept" onDecide={onDecide} />
+      </div>
+    );
+    const onDecide = vi.fn();
+    const view = render(thread("turn-1-assistant"));
+    fireEvent.click(screen.getByTestId("approval-refuse-reason-toggle"));
+    fireEvent.change(screen.getByTestId("approval-refuse-reason-input"), {
+      target: { value: "not no" },
+    });
+
+    view.rerender(thread(42));
+
+    const input = screen.getByTestId("approval-refuse-reason-input");
+    expect(input.value).toBe("not no");
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe("not no".length);
+    fireEvent.change(input, { target: { value: "not now" } });
+    fireEvent.click(screen.getByTestId("approval-refuse-reason-submit"));
+    expect(onDecide).toHaveBeenCalledWith("kept", "refuse", "not now");
+  });
+
+  it("starts another request's refusal empty", () => {
+    const card = (id) => (
+      <PermissionEvents trace={[request(id)]} pendingApprovalId={id} onDecide={vi.fn()} />
+    );
+    const view = render(card("first"));
+    fireEvent.click(screen.getByTestId("approval-refuse-reason-toggle"));
+    view.rerender(card("second"));
+    expect(screen.queryByTestId("approval-refuse-reason-input")).toBeNull();
+  });
+
   it("shows every call whole, with its explanation", () => {
     render(<PermissionEvents trace={[request()]} pendingApprovalId="a1" onDecide={vi.fn()} />);
     const card = screen.getByTestId("approval-card");

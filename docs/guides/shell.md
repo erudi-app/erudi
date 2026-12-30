@@ -358,14 +358,14 @@ run in place on a folder of yours, and reach nothing `cat` does not.
   whole range, and says on the error output where it stopped if it did.
 - **`look <image>`** shows an image again to a model that sees images, reduced like any image
   ([what the model reads of an image](conversations.md#what-the-model-reads-of-an-image)); four
-  at most per command. Its result keeps the image, and the request that follows carries it in a
+  at most per command, one with a model that reads one image per request, which is told so. Its result keeps the image, and the request that follows carries it in a
   user message right after the results of the step (`middleware.show_images`): `mlx_vlm.server` reads the images of
   user messages alone, and `llama-server` leaves a tool result's to each model's template.
   The image counts in `/context` and stays until a summary absorbs it, like one you attach. With a
   model that sees no image the command says so, and the tool's description does not name it.
 
-A hostile or huge file is bounded: 100 MB for a document, 300 MB once a Word or Excel file is
-unzipped, 20 MB for an image, and 20 seconds. A PDF stops between two pages at that time and says
+A hostile or huge file is bounded: 100 MB for a document, 20 MB for an image, 20 seconds, and
+[what its reading may take of the memory](knowledge_base.md#supported-formats). A PDF stops between two pages at that time and says
 where; any other reader is interrupted 4 seconds later. Each one works in a thread of its own, two at
 most in the app, interrupted by a Stop too. A scanned PDF has no text to print, and the command
 says so.

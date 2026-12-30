@@ -106,7 +106,12 @@
     "unsupported": "a file type that is not supported",
     "failed": "the app could not extract its text",
     "empty_folder": "no supported document in this folder",
-    "too_many": "only the first {{limit}} files were attached"
+    "too_many": "only the first {{limit}} files were attached",
+    "too_large": "too large",
+    "conversation_full": "this conversation already keeps as many files as it can",
+    "disk_full": "the disk is nearly full",
+    "no_access": "it could not be read",
+    "not_saved": "its copy could not be saved"
   },
   "relative": {
     "yesterday": "yesterday",

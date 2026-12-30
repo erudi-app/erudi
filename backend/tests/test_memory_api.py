@@ -213,7 +213,7 @@ def test_a_draft_may_start_without_the_global_memory(client, mock_llm):
 
 
 def _prompt(service, row, llm):
-    shell = service._shell_turn_of(row, resumed=True)
+    shell = service._shell_turn_of(row, llm, vision=False, resumed=True)
     return plan_turn(
         llm,
         question="q",

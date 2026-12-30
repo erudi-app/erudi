@@ -67,7 +67,7 @@ from src.domains.conversations.attachments import (
     ATTACHMENTS_FOLDER,
     AttachmentKeeper,
     attachments_folder,
-    listing,
+    names_of,
     tidy,
 )
 from src.shell import folders
@@ -100,7 +100,7 @@ from src.domains.conversations.repository import (
     MessageRepository,
 )
 from src.domains.llms.conversation_defaults import SOURCE_SAVED, read_conversation_defaults
-from src.domains.llms.repository import detect_supports_vision
+from src.domains.llms.repository import detect_reads_one_image, detect_supports_vision
 from src.domains.conversations.regenerate import (
     HISTORY_UNCLEAR,
     NOTHING_TO_REGENERATE,
@@ -862,13 +862,18 @@ class ConversationService:
             f"(kept, still shown elsewhere: {len(images) - len(unshared)})"
         )
 
-    def _settle_attachments(self, conversation_id: int, keeper: AttachmentKeeper) -> None:
+    def _settle_attachments(
+        self, conversation_id: int, keeper: AttachmentKeeper, *, from_composer: bool
+    ) -> None:
         """Once a turn's question is written: the pasted images it copied go
-        from the pasted-images folder, and so does every copy of the
-        conversation no message names any more. Never the turn's failure."""
+        from the pasted-images folder. On a message sent from the composer
+        (``from_composer``), so does every copy of the conversation no message
+        names any more: what the composer held is in that message, or given up.
+        On any other turn it may still hold a message taken back, whose copies
+        may be all that is left of its files. Never the turn's failure."""
         try:
             self.drop_pasted(conversation_id, keeper)
-            if keeper.folder.is_dir():
+            if from_composer and keeper.folder.is_dir():
                 queued = self.queue_repo.list_for(conversation_id)
                 tidy(
                     keeper.workdir_id,
@@ -885,9 +890,19 @@ class ConversationService:
             self.db.rollback()
             logger.warning(
                 f"The attachments of conversation {conversation_id} could not be tidied; "
-                f"the next turn tries again",
+                f"the next message sent tries again",
                 exc_info=True,
             )
+
+    def _attachments_listing(self, conversation_id: int, workdir_id: str) -> str:
+        """What a summary says of the attachments: the copies the messages
+        name, never one only a message taken back did."""
+        try:
+            paths = self.message_repo.attached_paths(conversation_id)
+            return attachments_listing(names_of(workdir_id, paths))
+        except OSError as exc:
+            logger.warning(f"Attachments not listed for a summary: {type(exc).__name__}")
+            return ""
 
     def drop_pasted(self, conversation_id: int, keeper: AttachmentKeeper) -> None:
         """The pasted images the conversation now has a copy of, but for the
@@ -2648,7 +2663,20 @@ class ConversationService:
                         attachments, issues=[*image_issues, *attachments.issues]
                     )
             if resume is None:
-                await run_in_threadpool(self._settle_attachments, conversation_id, keeper)
+                await run_in_threadpool(
+                    functools.partial(
+                        self._settle_attachments,
+                        conversation_id,
+                        keeper,
+                        from_composer=not payload.regenerate
+                        and payload.edit_of_message_id is None
+                        and payload.queue_id is None,
+                    )
+                )
+            # What a summary written during this turn names.
+            attached = await run_in_threadpool(
+                self._attachments_listing, conversation_id, workdir_id
+            )
 
             starred = await run_in_threadpool(
                 self.message_repo.get_starred_messages, conversation_id
@@ -2686,6 +2714,7 @@ class ConversationService:
                     functools.partial(
                         self._shell_turn_of,
                         conversation,
+                        llm,
                         resumed=resume is not None,
                         vision=supports_vision is True,
                     )
@@ -2822,7 +2851,7 @@ class ConversationService:
                     # permissions (#902); a card pauses the turn.
                     permissions=TurnPermissions(conversation_id, DbPermissionStore()),
                     resume={"approval_id": resume.approval_id} if resume is not None else None,
-                    attachments=functools.partial(_attachments_listing, workdir_id),
+                    attachments=attached,
                 )
             ) as events:
                 while True:
@@ -3598,6 +3627,9 @@ class ConversationService:
         conversation, llm = await run_in_threadpool(
             self._load_conversation_and_llm_read_only, conversation_id
         )
+        attached = await run_in_threadpool(
+            self._attachments_listing, conversation_id, conversation.workdir_id
+        )
         event = await self.runner.acompact(
             llm=llm,
             thread_id=str(conversation_id),
@@ -3608,7 +3640,7 @@ class ConversationService:
             ),
             compaction_threshold=conversation.compaction_threshold,
             store=_ConversationCompactionStore(self, conversation_id),
-            attachments=functools.partial(_attachments_listing, conversation.workdir_id),
+            attachments=attached,
         )
         return {key: event[key] for key in ("summarized", "reason", "summary") if key in event}
 
@@ -3640,7 +3672,7 @@ class ConversationService:
             vision = await run_in_threadpool(detect_supports_vision, llm.link)
             shell = await run_in_threadpool(
                 functools.partial(
-                    self._shell_turn_of, conversation, resumed=True, vision=vision is True
+                    self._shell_turn_of, conversation, llm, resumed=True, vision=vision is True
                 )
             )
         plan = await run_in_threadpool(
@@ -3666,9 +3698,9 @@ class ConversationService:
         )
         return {**usage, "kb_excerpts_excluded": plan.systematic_kb}
 
-    def _shell_turn_of(self, conversation, *, resumed: bool = False, vision: bool = False):
+    def _shell_turn_of(self, conversation, llm, *, vision: bool, resumed: bool = False):
         """The conversation's shell with the memory it may use and the skills,
-        for a model that sees images or not (``vision``)."""
+        for the model ``llm``, which sees images or not (``vision``)."""
         settings = User_Settings_Repository(self.db).get()
         return _shell_turn_for(
             conversation,
@@ -3676,6 +3708,7 @@ class ConversationService:
             memory_enabled=settings is None or bool(settings.agent_memory_enabled),
             vision=vision,
             skills=tuple(all_skills(self.db)),
+            one_image=vision and detect_reads_one_image(llm.link),
         )
 
     def _shell_section_of(self, conversation_id: int, shell):
@@ -3784,11 +3817,6 @@ class _ConversationCompactionStore:
             raise CompactionSeparatorException() from exc
 
 
-def _attachments_listing(workdir_id: str) -> str:
-    """What a summary says of the conversation's attachments. Blocking."""
-    return attachments_listing(listing(workdir_id))
-
-
 def _model_message(db, question: str, attachments, images, with_shell: bool):
     """What the model reads of a question: the skill it names (``/name``), its
     documents, its words as typed, and its images. Blocking."""
@@ -3820,6 +3848,7 @@ def _shell_turn_for(
     memory_enabled: bool = True,
     vision: bool = False,
     skills: tuple = (),
+    one_image: bool = False,
 ):
     """The shell of a conversation's turn, and the permissions it reads: on
     the folder the user chose, or on its own work folder in the agent's home
@@ -3833,8 +3862,9 @@ def _shell_turn_for(
     It carries the memory the conversation may use (``memory_access``;
     ``memory_enabled`` is the general switch) and the ``skills`` in use, which
     every conversation has, an ephemeral one too; it shows what is attached to it
-    read-only (``src.shell.documents``; ``vision``: the model sees images),
-    and never shows the notes nor the attachments in its own work folder."""
+    read-only (``src.shell.documents``; ``vision``: the model sees images;
+    ``one_image``: only one per request), and never shows the notes nor the
+    attachments in its own work folder."""
     from functools import partial
 
     from src.launcher.runtime_paths import home_dir
@@ -3845,7 +3875,9 @@ def _shell_turn_for(
     access = memory_access(conversation, enabled=memory_enabled)
     memory = Shelf(access) if access is not None else None
     shelf = SkillShelf(skills, on_installed=record_installed)
-    documents = Documents(attachments_folder(conversation.workdir_id), vision=vision)
+    documents = Documents(
+        attachments_folder(conversation.workdir_id), vision=vision, one_image=one_image
+    )
     if conversation.folder_path is not None:
         folder, volume = Path(conversation.folder_path), conversation.folder_volume
         if not resumed and not folders.reachable(folder, volume):

@@ -26,7 +26,7 @@ from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
 from tests.test_approval_cards import _engine  # noqa: F401
-from tests.test_regenerate_turn import _regenerate, _spy_user_message
+from tests.test_regenerate_turn import TURN_4, _regenerate, _spy_user_message
 from tests.test_shell_conversations import _call, _model
 from tests.test_shell_turns import home  # noqa: F401
 from tests.test_turn_lifecycle import TURN_1, TURN_2, TURN_3, _consume, _thread
@@ -234,7 +234,12 @@ async def test_past_a_bound_the_question_goes_and_the_answer_says_it(
 
     assert "the whole text" in captured["user_message"]
     notices = [e["notice"] for e in events if e.get("notice")]
-    assert notices == [{"kind": "attachments_not_kept", "params": {"files": ["big.txt"]}}]
+    assert notices == [
+        {
+            "kind": "attachments_not_kept",
+            "params": {"files": [{"name": "big.txt", "reason": "too_large"}]},
+        }
+    ]
     assert _record(service, cid)["attachments"] == [str(original)] and _names(folder) == []
 
 
@@ -253,3 +258,52 @@ async def test_the_copies_go_with_their_conversation(
 
     assert not folder.parent.exists() and original.exists()
     assert fake_trash.originals == ([] if ephemeral else [folder.parent])
+
+
+@pytest.mark.parametrize("gesture", ["regenerate", "edit", "queued"])
+async def test_what_the_composer_holds_survives_every_other_turn(
+    test_db_session, llm, monkeypatch, tmp_path, gesture
+):
+    service, cid, folder = _service(test_db_session, llm)
+    original = tmp_path / "contract.txt"
+    original.write_text("the only copy")
+    _model(monkeypatch, [AIMessage(str(n)) for n in range(4)])
+    await _ask(service, cid, "First", TURN_1)
+    await _ask(service, cid, "Read", TURN_2, attachments=[str(original)])
+    held = _record(service, cid, 1)["attachments"]
+    original.unlink()
+    await service.retract_turn(cid, TURN_2)
+
+    first = service.message_repo.get_messages_by_conversation(cid)[0].id
+    if gesture == "regenerate":
+        await _regenerate(service, cid, TURN_3, question_id=first)
+    elif gesture == "edit":
+        await _ask(service, cid, "First, again", TURN_3, edit_of_message_id=first)
+    else:
+        ConversationQueueService(test_db_session).add(cid, TURN_3, "waiting", None, None)
+        await _ask(service, cid, "waiting", TURN_3, queue_id=TURN_3)
+    assert _names(folder) == ["contract.txt"]
+
+    captured = _spy_user_message(monkeypatch, service)
+    await _ask(service, cid, "Read", TURN_4, attachments=held)
+    assert "the only copy" in captured["user_message"]
+
+
+async def test_a_summary_names_only_what_the_messages_carry(
+    test_db_session, llm, monkeypatch, tmp_path
+):
+    service, cid, _folder = _service(test_db_session, llm)
+    _model(monkeypatch, [AIMessage("a"), AIMessage("b")])
+    for name, turn in (("kept.txt", TURN_1), ("taken.txt", TURN_2)):
+        (tmp_path / name).write_text(name)
+        await _ask(service, cid, "Read", turn, attachments=[str(tmp_path / name)])
+    await service.retract_turn(cid, TURN_2)
+    seen: dict = {}
+
+    async def compact(**kwargs):
+        seen.update(kwargs)
+        return {"summarized": 0}
+
+    monkeypatch.setattr(service.runner, "acompact", compact)
+    await service._compact(cid)
+    assert "kept.txt" in seen["attachments"] and "taken.txt" not in seen["attachments"]

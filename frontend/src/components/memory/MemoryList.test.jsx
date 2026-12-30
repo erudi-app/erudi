@@ -18,7 +18,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../../services/api/client", () => ({ default: api }));
 
 const refusal = (status, reason) =>
-  Object.assign(new Error("refused"), { status, detail: { reason } });
+  Object.assign(new Error("refused"), { status, reason, detail: "An English sentence." });
 
 let files;
 let settings;

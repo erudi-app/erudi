@@ -8,6 +8,7 @@ home and a Trash of the test's own (``test_shell_turns``' harness).
 
 import asyncio
 import os
+import sys
 from functools import partial
 
 import pytest
@@ -18,6 +19,7 @@ from src.agents.permission_middleware import REFUSED_BY_RULE
 from src.agents.permissions import MODE_AUTO, MODE_NEVER_ASK
 from src.agents.runner import AgentRunner
 from src.domains.conversations import workdirs
+from src.domains.permissions.schemas import ApprovalExplanation
 from src.memory import files
 from src.memory.access import MemoryAccess, NOTES_FOLDER, global_folder
 from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
@@ -226,6 +228,9 @@ async def test_a_card_that_asks_two_things_names_both(monkeypatch, home):
     (call,) = _cards(events)[0]["calls"]
     assert call["tool_key"] == "files.delete"
     assert set(call["explanation"]["tool_keys"]) == {"files.delete", MEMORY_GLOBAL}
+    # What a window opened again reads (GET /conversations/{id}) is the whole card.
+    again = ApprovalExplanation(**call["explanation"]).model_dump(exclude_none=True)
+    assert again == call["explanation"]
     assert [s["key"] for s in call["explanation"]["sentences"]] == ["deleted_file", "remembers"]
 
 
@@ -396,7 +401,6 @@ async def test_no_detour_changes_a_memory(monkeypatch, home, command, where):
         "ls -a",
         "rm -rf /workspace/* ; ls -a",
         "mkdir -p notes; echo x > notes/a.md",
-        "mkdir -p Notes; echo x > Notes/a.md",
         "mkdir x; mv x notes",
         "python3 -c \"import os; os.mkdir('notes')\"",
     ],
@@ -413,6 +417,21 @@ async def test_the_notes_are_out_of_reach_from_the_work_folder(monkeypatch, home
     if command != "ls -a" and "rm -rf" not in command:
         # It says whose the name is, and what to do.
         assert "Not applied" in said[0] and "another folder name" in said[0]
+
+
+async def test_the_notes_name_in_capitals_is_theirs_only_where_case_does_not_count(
+    monkeypatch, home
+):
+    shell = MemoryShell(home, _Store(MODE_NEVER_ASK))
+    shell.user_file("mine.txt")
+    files.add(shell.notes, "Title", "detail")
+    before = {p.name: p.read_bytes() for p in shell.notes.iterdir()}
+
+    _events, said = await _run(monkeypatch, shell, "mkdir -p Notes; echo x > Notes/a.md")
+
+    assert {p.name: p.read_bytes() for p in shell.notes.iterdir()} == before
+    # Linux tells the two names apart: Notes is a folder of the user's there.
+    assert ("Not applied" in said[0]) is not sys.platform.startswith("linux")
 
 
 async def test_a_link_in_the_folder_leads_nowhere(monkeypatch, home, tmp_path):

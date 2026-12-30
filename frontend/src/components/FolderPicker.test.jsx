@@ -90,7 +90,7 @@ describe("FolderPicker", () => {
     apiClient.post.mockRejectedValue(
       Object.assign(new Error("x"), {
         status: 422,
-        data: { error: { type: "FOLDER_REFUSED", detail: { reason: "system" } } },
+        reason: "system",
       })
     );
     render(<Page onChange={onChange} />);

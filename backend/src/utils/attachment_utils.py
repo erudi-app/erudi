@@ -31,7 +31,11 @@ from pathlib import Path
 from typing import Callable, Iterable, List, Optional, Sequence
 
 from src.agents.token_accounting import counter_head, counter_text_tokens
-from src.core.exceptions import InvalidInputException, UnreadableDocumentException
+from src.core.exceptions import (
+    DocumentTooLargeException,
+    InvalidInputException,
+    UnreadableDocumentException,
+)
 from src.core.logging import logger
 from src.ingestion.reader import IMAGE_EXTENSIONS, DocumentReader
 from src.ingestion.types import ExtractedDocument
@@ -74,8 +78,11 @@ TRUNCATION_MARKER = "[truncated: file too large to include fully]"
 # (``src.shell.readonly``), and what a turn that carries it is told of a file
 # shortened, or of a type the reader does not know.
 ATTACHMENTS_MOUNT = "/erudi/attachments"
-_READ_ON = '[{total} {unit} in all. Read on with bash: doc "{path}" {start}-]'
+_READ_ON = '[{total} in all. Read on with bash: doc "{path}" {start}-]'
 _ITSELF = '[The file itself: "{path}"]'
+# Said of the first files only: a dropped folder may hold fifty.
+MAX_POINTERS = 5
+OTHERS_WHOLE = f"[Every file above is whole in {ATTACHMENTS_MOUNT}: doc reads it, or cat]"
 
 # What stands around the skill a question names with ``/name``.
 SKILL_HEADER = "[Skill the user chose: {name}]"
@@ -103,6 +110,14 @@ REASON_TEXT = {
     "failed": "the app could not extract its text",
     "empty_folder": "no supported document in this folder",
     "too_many": "only the first {limit} files were attached",
+    # Too much for the reader, or for the conversation to keep.
+    "too_large": "too large",
+    # Why the conversation keeps no copy
+    # (``src.domains.conversations.attachments``).
+    "conversation_full": "this conversation already keeps as many files as it can",
+    "disk_full": "the disk is nearly full",
+    "no_access": "it could not be read",
+    "not_saved": "its copy could not be saved",
 }
 
 
@@ -135,7 +150,8 @@ class ResolvedAttachments:
         truncated_names: Files whose text was cut to fit the budget.
         shell_block: ``block``, with where the rest of each file is, for a turn
             that carries the shell.
-        not_kept: Files the conversation could not keep a copy of.
+        not_kept: ``(name, reason)`` of the files the conversation could not
+            keep a copy of.
     """
 
     block: str = ""
@@ -143,7 +159,7 @@ class ResolvedAttachments:
     paths: list[str] = field(default_factory=list)
     issues: list[AttachmentIssue] = field(default_factory=list)
     truncated_names: list[str] = field(default_factory=list)
-    not_kept: list[str] = field(default_factory=list)
+    not_kept: list[tuple] = field(default_factory=list)
 
 
 def _supported_extensions() -> set[str]:
@@ -248,6 +264,11 @@ def document_parts(document: ExtractedDocument) -> tuple[str, list[str]]:
     return "lines", document.markdown.strip().split("\n")
 
 
+def counted(count: int, unit: str) -> str:
+    """``count`` of ``document_parts``'s unit, in words."""
+    return f"{count} {unit[:-1] if count == 1 else unit}"
+
+
 def _reached(unit: str, parts: list[str], shown: int) -> int:
     """The number of the part the first ``shown`` characters end in."""
     # Between two pages with text the reader leaves a blank line.
@@ -276,6 +297,9 @@ def _read_one(
         # own and tells the user, so a WARNING with no traceback is the record.
         logger.warning(f"Attachment {path.name}: unsupported document type, skipped")
         return None, "unsupported"
+    except DocumentTooLargeException as e:
+        logger.warning(f"Attachment {path.name}: skipped: {e.reason}")
+        return None, "too_large"
     except UnreadableDocumentException as e:
         # The user's file is not what its extension says (a text renamed
         # .docx, a PDF locked by a password): the same WARNING, no traceback.
@@ -330,6 +354,7 @@ def resolve_attachments(
     remaining = ATTACHMENT_TOKEN_BUDGET
     kept_chars = 0
     kept_tokens = 0
+    pointed = 0
 
     for path in files:
         document, reason = _read_one(reader, path)
@@ -362,8 +387,7 @@ def resolve_attachments(
                 remaining = 0
                 unit, parts = document_parts(document)
                 pointer = _READ_ON.format(
-                    total=len(parts),
-                    unit=unit,
+                    total=counted(len(parts), unit),
                     path=shown_at,
                     start=_reached(unit, parts, len(text)),
                 )
@@ -374,8 +398,12 @@ def resolve_attachments(
             kept_tokens += cost
         header = _BLOCK_HEADER.format(name=path.name)
         blocks.append(f"{header}\n{body}\n{_BLOCK_FOOTER}")
-        more = f"\n{pointer}" if pointer and shown_at else ""
+        pointed += bool(pointer and shown_at)
+        more = f"\n{pointer}" if pointer and shown_at and pointed <= MAX_POINTERS else ""
         shell_blocks.append(f"{header}\n{body}{more}\n{_BLOCK_FOOTER}")
+
+    if pointed > MAX_POINTERS:
+        shell_blocks.append(OTHERS_WHOLE)
 
     logger.info(
         f"Attachments resolved: files={len(files)}, chars={kept_chars}, "

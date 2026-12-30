@@ -137,7 +137,7 @@ def _plan(test_db_session, client, llm, **body):
     created = client.post("/erudi/conversations/", json={"llm_id": llm.id, **body}).json()
     service = ConversationService(test_db_session, None)
     row = service.conversation_repo.get_conversation_by_id(created["id"])
-    shell = service._shell_turn_of(row)
+    shell = service._shell_turn_of(row, llm, vision=False)
     plan = plan_turn(
         llm,
         question="q",

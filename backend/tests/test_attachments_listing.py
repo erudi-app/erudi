@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from src.agents.prompts import ATTACHMENTS_SHOWN, attachments_listing
 from src.agents.runner import AgentRunner
+from src.shell.tool import bash
 from tests.test_compaction_keep import (
     _PREVIOUS,
     SUMMARY,
@@ -40,7 +41,7 @@ async def _compact(mw, messages):
 
 async def test_the_names_follow_the_summary_and_the_event_shows_the_summary_alone():
     listing = attachments_listing(["report.pdf"])
-    mw = _compactor(_ScriptedSummaryModel(messages=iter([]), script=[SUMMARY]), lambda: listing)
+    mw = _compactor(_ScriptedSummaryModel(messages=iter([]), script=[SUMMARY]), listing)
     first = (await _compact(mw, _alternating(12, 400)))[0]
     assert first.content.endswith(f"{SUMMARY}{listing}")
     assert mw._last_compaction["summary"] == SUMMARY
@@ -49,7 +50,7 @@ async def test_the_names_follow_the_summary_and_the_event_shows_the_summary_alon
 async def test_the_next_summary_does_not_read_them_and_writes_the_ones_of_now():
     old, new = attachments_listing(["old.pdf"]), attachments_listing(["old.pdf", "new.png"])
     summary = _ScriptedSummaryModel(messages=iter([]), script=[SUMMARY])
-    mw = _compactor(summary, lambda: new, manual=True)
+    mw = _compactor(summary, new, manual=True)
     previous = _previous_summary_message()
     previous = previous.model_copy(update={"content": previous.content + old})
     update, _facts = await mw.asummarize_head([previous, *_alternating(6, 400)], 5)
@@ -60,17 +61,17 @@ async def test_the_next_summary_does_not_read_them_and_writes_the_ones_of_now():
 
 async def test_a_conversation_without_files_says_nothing():
     mw = _compactor(
-        _ScriptedSummaryModel(messages=iter([]), script=[SUMMARY]), lambda: attachments_listing([])
+        _ScriptedSummaryModel(messages=iter([]), script=[SUMMARY]), attachments_listing([])
     )
     assert (await _compact(mw, _alternating(12, 400)))[0].content.endswith(SUMMARY)
 
 
-async def test_a_folder_that_cannot_be_listed_keeps_the_summary():
-    def fails():
-        raise PermissionError("denied")
-
-    mw = _compactor(_ScriptedSummaryModel(messages=iter([]), script=[SUMMARY]), fails)
-    assert (await _compact(mw, _alternating(12, 400)))[0].content.endswith(SUMMARY)
+def test_the_line_promises_no_tool_the_model_may_not_have():
+    """It stays in the thread whatever model reads it later: how to read the
+    files is said by the shell's own description, on the turns that have it."""
+    line = attachments_listing(["report.pdf"])
+    assert "bash" not in line and "/erudi" not in line
+    assert "/erudi/attachments" in bash.description and "doc <file>" in bash.description
 
 
 def test_a_name_is_quoted_on_its_line_and_the_list_is_bounded():
@@ -81,7 +82,7 @@ def test_a_name_is_quoted_on_its_line_and_the_list_is_bounded():
     shown = [line for line in listing.splitlines() if line.startswith("- ")]
     assert 0 < len(shown) <= ATTACHMENTS_SHOWN
     assert json.loads(shown[0][2:]) == names[0]
-    assert f"and {40 - len(shown)} more: ls /erudi/attachments" in listing
+    assert f"and {40 - len(shown)} more" in listing
 
 
 def test_the_language_of_the_answers_is_not_read_from_it():
