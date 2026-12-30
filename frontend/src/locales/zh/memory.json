@@ -8,7 +8,8 @@
     "folderFailed": "无法打开该文件夹。",
     "forgetAll": "全部忘记",
     "forgetAllTitle": "全部忘记？",
-    "forgetAllBody": "此列表中的所有记忆都会移到这台电脑的废纸篓，您仍可从中恢复。对话笔记不受影响。",
+    "forgetAllBody_one": "唯一的一条记忆（无论列表显示什么）会移到这台电脑的废纸篓，您仍可从中恢复。对话笔记不受影响。",
+    "forgetAllBody_other": "全部 {{count}} 条记忆都会移到这台电脑的废纸篓，而不仅是列表中显示的。您仍可从中恢复。对话笔记不受影响。",
     "left_one": "有 {{count}} 条记忆无法移到废纸篓，仍保留在这里。",
     "left_other": "有 {{count}} 条记忆无法移到废纸篓，仍保留在这里。"
   },
@@ -37,7 +38,11 @@
     "saveFirst": "请先保存或取消此修改。",
     "changed": "您编辑期间，这条记忆在别处被修改了。没有保存任何内容。以下是文件中现在的版本：",
     "takeTheirs": "采用此版本",
-    "keepMine": "改为保存我的版本"
+    "keepMine": "改为保存我的版本",
+    "restored": "此修改尚未保存。",
+    "readOnly": "无法在此修改该文件：应用无法将其原样写回（由于编码、换行符或大小）。请用创建它的程序打开。",
+    "titleTooLong": "标题最多 {{count}} 个字符。",
+    "detailTooLong": "内容最多 {{size}} KB。"
   },
   "window": {
     "here": "此对话",
@@ -52,8 +57,8 @@
     "generalOff": "记忆已在设置中关闭。",
     "notes": "对话笔记",
     "noNotes": "还没有笔记",
-    "notesCount_one": "{{count}} 条笔记，在其文件夹中",
-    "notesCount_other": "{{count}} 条笔记，在其文件夹中",
+    "notesCount_one": "{{count}} 条笔记",
+    "notesCount_other": "{{count}} 条笔记",
     "see": "查看"
   },
   "errors": {

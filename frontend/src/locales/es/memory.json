@@ -8,7 +8,8 @@
     "folderFailed": "No se pudo abrir la carpeta.",
     "forgetAll": "Olvidarlo todo",
     "forgetAllTitle": "¿Olvidarlo todo?",
-    "forgetAllBody": "Todos los recuerdos de esta lista irán a la Papelera de este ordenador, donde aún podrá recuperarlos. Las notas de las conversaciones no se tocan.",
+    "forgetAllBody_one": "El único recuerdo, muestre lo que muestre la lista, irá a la Papelera de este ordenador, donde aún podrá recuperarlo. Las notas de las conversaciones no se tocan.",
+    "forgetAllBody_other": "Los {{count}} recuerdos irán a la Papelera de este ordenador, no solo los que muestra la lista. Aún podrá recuperarlos de ahí. Las notas de las conversaciones no se tocan.",
     "left_one": "{{count}} recuerdo no pudo ir a la Papelera y sigue aquí.",
     "left_other": "{{count}} recuerdos no pudieron ir a la Papelera y siguen aquí."
   },
@@ -37,7 +38,11 @@
     "saveFirst": "Guarde o cancele primero este cambio.",
     "changed": "Este recuerdo se modificó en otro lugar mientras lo editaba. No se ha guardado nada. Esta es la versión que hay ahora en el archivo:",
     "takeTheirs": "Tomar esta versión",
-    "keepMine": "Guardar la mía en su lugar"
+    "keepMine": "Guardar la mía en su lugar",
+    "restored": "Este cambio aún no se ha guardado.",
+    "readOnly": "Este archivo no se puede modificar aquí: la aplicación no podría volver a escribirlo exactamente como está (su codificación, sus finales de línea o su tamaño). Ábralo con el programa del que procede.",
+    "titleTooLong": "El título está limitado a {{count}} caracteres.",
+    "detailTooLong": "El contenido está limitado a {{size}} KB."
   },
   "window": {
     "here": "Esta conversación",
@@ -52,8 +57,8 @@
     "generalOff": "La memoria está desactivada en los Ajustes.",
     "notes": "Notas de la conversación",
     "noNotes": "ninguna nota por ahora",
-    "notesCount_one": "{{count}} nota, en su carpeta",
-    "notesCount_other": "{{count}} notas, en su carpeta",
+    "notesCount_one": "{{count}} nota",
+    "notesCount_other": "{{count}} notas",
     "see": "Ver"
   },
   "errors": {

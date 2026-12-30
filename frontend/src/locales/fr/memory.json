@@ -8,7 +8,8 @@
     "folderFailed": "Le dossier n'a pas pu être ouvert.",
     "forgetAll": "Tout oublier",
     "forgetAllTitle": "Tout oublier ?",
-    "forgetAllBody": "Tous les souvenirs de cette liste iront dans la Corbeille de cet ordinateur, où vous pourrez encore les reprendre. Les notes des conversations ne sont pas touchées.",
+    "forgetAllBody_one": "Le seul souvenir, quoi que montre la liste, ira dans la Corbeille de cet ordinateur, où vous pourrez encore le reprendre. Les notes des conversations ne sont pas touchées.",
+    "forgetAllBody_other": "Les {{count}} souvenirs iront dans la Corbeille de cet ordinateur, pas seulement ceux que montre la liste. Vous pourrez encore les y reprendre. Les notes des conversations ne sont pas touchées.",
     "left_one": "{{count}} souvenir n'a pas pu aller dans la Corbeille et reste ici.",
     "left_other": "{{count}} souvenirs n'ont pas pu aller dans la Corbeille et restent ici."
   },
@@ -37,7 +38,11 @@
     "saveFirst": "Enregistrez ou annulez d'abord cette modification.",
     "changed": "Ce souvenir a été modifié ailleurs pendant que vous l'éditiez. Rien n'a été enregistré. Voici la version qui est maintenant dans le fichier :",
     "takeTheirs": "Prendre cette version",
-    "keepMine": "Enregistrer la mienne à la place"
+    "keepMine": "Enregistrer la mienne à la place",
+    "restored": "Cette modification n'est pas encore enregistrée.",
+    "readOnly": "Ce fichier ne peut pas être modifié ici : l'application ne saurait pas le réécrire exactement tel qu'il est (son encodage, ses fins de ligne ou sa taille). Ouvrez-le avec le programme d'où il vient.",
+    "titleTooLong": "Le titre est limité à {{count}} caractères.",
+    "detailTooLong": "Le contenu est limité à {{size}} Ko."
   },
   "window": {
     "here": "Cette conversation",
@@ -52,8 +57,8 @@
     "generalOff": "La mémoire est désactivée dans les Paramètres.",
     "notes": "Notes de la conversation",
     "noNotes": "aucune note pour l'instant",
-    "notesCount_one": "{{count}} note, dans son dossier",
-    "notesCount_other": "{{count}} notes, dans son dossier",
+    "notesCount_one": "{{count}} note",
+    "notesCount_other": "{{count}} notes",
     "see": "Voir"
   },
   "errors": {

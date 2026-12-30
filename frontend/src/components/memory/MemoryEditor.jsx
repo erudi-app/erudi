@@ -1,10 +1,12 @@
 import React, { useEffect, useId, useState } from "react";
 import PropTypes from "prop-types";
-import { Trash2 } from "lucide-react";
+import { FolderOpen, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import apiClient from "../../services/api/client";
 import { formatDate } from "../../i18n/format";
-import { memoryErrorText, memoryPath } from "../../utils/memories";
+import { draftOf, keepDraft } from "../../utils/memoryDrafts";
+import { editProblem, memoryErrorText } from "../../utils/memories";
+import { memoryPath } from "../../utils/memoryPaths";
 
 const fieldClass =
   "w-full rounded-lg border border-[var(--line-strong)] bg-[var(--canvas)] px-3 py-2 text-[13px] text-[var(--ink)] focus:border-[var(--fit-good)] focus:outline-none";
@@ -16,7 +18,9 @@ const quietButton =
  * Save. What is saved is the edit of the version that was read: a file saved
  * elsewhere meanwhile (the user's own editor, the agent) is not written over.
  * Both versions are then on screen, and the user takes the file's or keeps
- * theirs. `onDirty(true)` while an edit is not saved.
+ * theirs. A file the app could not write back as it is (`editable` false) is
+ * only shown. `onDirty(true)` while an edit is not saved; the edit itself is
+ * kept (utils/memoryDrafts.js) and found again if the editor goes away.
  */
 export default function MemoryEditor({
   id,
@@ -33,9 +37,13 @@ export default function MemoryEditor({
   const path = memoryPath(id, conversationId);
   // The version read last, the texts being edited, and the file's version when
   // it changed meanwhile.
-  const [read, setRead] = useState(null);
-  const [title, setTitle] = useState("");
-  const [detail, setDetail] = useState("");
+  const [restored] = useState(() => {
+    const draft = draftOf(conversationId);
+    return draft?.id === id ? draft : null;
+  });
+  const [read, setRead] = useState(restored?.read ?? null);
+  const [title, setTitle] = useState(restored?.title ?? "");
+  const [detail, setDetail] = useState(restored?.detail ?? "");
   const [theirs, setTheirs] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -49,6 +57,7 @@ export default function MemoryEditor({
   };
 
   useEffect(() => {
+    if (restored) return undefined;
     let live = true;
     apiClient.get(path).then(
       (memory) => {
@@ -62,13 +71,21 @@ export default function MemoryEditor({
     return () => {
       live = false;
     };
-  }, [path]);
+  }, [path, restored]);
 
   const dirty = read !== null && (title !== read.title || detail !== read.detail);
   useEffect(() => {
     onDirty(dirty);
     return () => onDirty(false);
   }, [dirty, onDirty]);
+  useEffect(() => {
+    if (read) keepDraft(conversationId, dirty ? { id, read, title, detail } : null);
+  }, [conversationId, id, read, title, detail, dirty]);
+  const problem = dirty ? editProblem({ title, detail }, read) : null;
+  const end = (then) => {
+    keepDraft(conversationId, null);
+    then();
+  };
 
   const run = async (work) => {
     setBusy(true);
@@ -87,20 +104,32 @@ export default function MemoryEditor({
   const save = (revision) =>
     run(async () => {
       try {
-        onSaved(await apiClient.put(path, { title, detail, revision }));
+        await apiClient.put(path, { title, detail, revision });
+        end(onSaved);
       } catch (err) {
         if (err.detail?.reason !== "changed") throw err;
         const now = await apiClient.get(path);
         // Our own save, sent again after an answer that never came.
-        if (now.title === title.trim() && now.detail === detail) onSaved(now);
+        if (now.title === title.trim() && now.detail === detail) end(onSaved);
         else setTheirs(now);
       }
     });
 
+  const openFolder = async () => {
+    if (!(await window.memoryAPI?.openFolder(conversationId))) {
+      setError(t("memory:card.folderFailed"));
+    }
+  };
+
   const forget = () =>
     run(async () => {
-      await apiClient.delete(path);
-      onForgotten();
+      try {
+        await apiClient.delete(path);
+      } catch (err) {
+        // Gone already: what the user asked for.
+        if (err.status !== 404) throw err;
+      }
+      end(onForgotten);
     });
 
   return (
@@ -108,7 +137,26 @@ export default function MemoryEditor({
       data-testid="memory-editor"
       className="flex flex-col gap-3 border-b border-[var(--line)] bg-white/[0.04] px-4 py-4 last:border-b-0"
     >
-      {read && (
+      {read?.editable === false && (
+        <div data-testid="memory-read-only" className="flex flex-col items-start gap-2">
+          <p className="text-[12.5px] text-[var(--ink-dim)]">{t("memory:editor.readOnly")}</p>
+          {read.detail && (
+            <pre className="custom-scroll max-h-60 w-full overflow-y-auto whitespace-pre-wrap break-words text-[12.5px] text-[var(--ink)]">
+              {read.detail}
+            </pre>
+          )}
+          <button
+            type="button"
+            data-testid="memory-read-only-folder"
+            onClick={openFolder}
+            className="flex items-center gap-1.5 text-[13px] text-[var(--ink-dim)] hover:text-[var(--ink)]"
+          >
+            <FolderOpen className="h-4 w-4" aria-hidden />
+            {t("memory:card.openFolder")}
+          </button>
+        </div>
+      )}
+      {read?.editable && (
         <>
           <div className="flex flex-col gap-1.5">
             <label htmlFor={titleId} className="text-[12px] text-[var(--ink-faint)]">
@@ -118,7 +166,6 @@ export default function MemoryEditor({
               id={titleId}
               data-testid="memory-title"
               type="text"
-              maxLength={200}
               value={title}
               autoFocus
               disabled={busy}
@@ -174,10 +221,13 @@ export default function MemoryEditor({
           </div>
         </div>
       )}
-      {(error || notice) && (
+      {(error || problem || notice) && (
         <p role="alert" className="text-[12px] text-red-300/90">
-          {error ?? notice}
+          {error ?? problem ?? notice}
         </p>
+      )}
+      {restored && dirty && (
+        <p className="text-[12px] text-amber-100">{t("memory:editor.restored")}</p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-[12px] text-[var(--ink-faint)]">
@@ -199,20 +249,24 @@ export default function MemoryEditor({
             type="button"
             data-testid="memory-cancel"
             disabled={busy}
-            onClick={onCancel}
+            onClick={() => end(onCancel)}
             className={quietButton}
           >
-            {t("common:actions.cancel")}
+            {t(read?.editable === false ? "common:actions.close" : "common:actions.cancel")}
           </button>
-          <button
-            type="button"
-            data-testid="memory-save"
-            disabled={busy || !dirty || theirs !== null || title.trim() === ""}
-            onClick={() => save(read.revision)}
-            className="rounded-lg bg-emerald-400 px-3.5 py-1.5 text-[13px] font-semibold text-[#0b2a22] transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {t("memory:editor.save")}
-          </button>
+          {read?.editable !== false && (
+            <button
+              type="button"
+              data-testid="memory-save"
+              disabled={
+                busy || !dirty || problem !== null || theirs !== null || title.trim() === ""
+              }
+              onClick={() => save(read.revision)}
+              className="rounded-lg bg-emerald-400 px-3.5 py-1.5 text-[13px] font-semibold text-[#0b2a22] transition-colors hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {t("memory:editor.save")}
+            </button>
+          )}
         </span>
       </div>
     </div>

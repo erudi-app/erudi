@@ -8,7 +8,8 @@
     "folderFailed": "The folder could not be opened.",
     "forgetAll": "Forget everything",
     "forgetAllTitle": "Forget everything?",
-    "forgetAllBody": "Every memory listed here goes to the Trash of this computer, where you can still take it back. The conversations' notes are not touched.",
+    "forgetAllBody_one": "The only memory, whatever the list shows, goes to the Trash of this computer, where you can still take it back. The conversations' notes are not touched.",
+    "forgetAllBody_other": "All {{count}} memories go to the Trash of this computer, not only the ones the list shows. You can still take them back from there. The conversations' notes are not touched.",
     "left_one": "{{count}} memory could not go to the Trash and is still here.",
     "left_other": "{{count}} memories could not go to the Trash and are still here."
   },
@@ -37,7 +38,11 @@
     "saveFirst": "Save or cancel this change first.",
     "changed": "This memory was changed elsewhere while you were editing it. Nothing was saved. Here is the version now in the file:",
     "takeTheirs": "Take this version",
-    "keepMine": "Save mine instead"
+    "keepMine": "Save mine instead",
+    "restored": "This change is not saved yet.",
+    "readOnly": "This file cannot be edited here: the app could not write it back exactly as it is (its encoding, its line endings or its size). Open it with the program it comes from.",
+    "titleTooLong": "The title is limited to {{count}} characters.",
+    "detailTooLong": "The content is limited to {{size}} KB."
   },
   "window": {
     "here": "This conversation",
@@ -52,8 +57,8 @@
     "generalOff": "Memory is off in the Settings.",
     "notes": "Conversation notes",
     "noNotes": "no notes yet",
-    "notesCount_one": "{{count}} note, in its folder",
-    "notesCount_other": "{{count}} notes, in its folder",
+    "notesCount_one": "{{count}} note",
+    "notesCount_other": "{{count}} notes",
     "see": "See"
   },
   "errors": {

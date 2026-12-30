@@ -43,10 +43,15 @@ function elementKind(el, tag) {
   return "element";
 }
 
+/** Whether `el` is in a part whose words reach no log (`data-private`). */
+export function isPrivate(el) {
+  return isElement(el) && typeof el.closest === "function" && el.closest("[data-private]") !== null;
+}
+
 /**
  * Describe the nearest actionable element at or above `el`.
  * Label precedence: aria-label > title > trimmed textContent (≤60 chars) >
- * `tag#id`. Never throws — falls back to an "unknown" descriptor instead.
+ * `tag#id`; in a private part, its test id or its tag alone. Never throws — falls back to an "unknown" descriptor instead.
  * @param {Element|EventTarget|null} el - The raw event target.
  * @returns {{label: string, tag: string, kind: string}}
  */
@@ -66,6 +71,10 @@ export function describeTarget(el) {
       return { label: "unknown", tag: "unknown", kind: "unknown" };
     }
     const tag = (target.tagName || "unknown").toLowerCase();
+    if (isPrivate(target)) {
+      const label = target.getAttribute("data-testid") || tag;
+      return { label, tag, kind: elementKind(target, tag) };
+    }
     const ariaLabel = (target.getAttribute("aria-label") || "").trim();
     const title = (target.getAttribute("title") || "").trim();
     const text = (target.textContent || "").replace(/\s+/g, " ").trim();

@@ -145,7 +145,10 @@
     "allowAlways": "Permitir siempre",
     "allowConversation": "En esta conversación",
     "allowOnce": "Permitir una vez",
-    "failed": "No se pudo enviar tu respuesta. Inténtalo de nuevo."
+    "failed": "No se pudo enviar tu respuesta. Inténtalo de nuevo.",
+    "wholeText_one": "Mostrar todo el texto ({{count}} carácter)",
+    "wholeText_other": "Mostrar todo el texto ({{count}} caracteres)",
+    "foldText": "Plegar"
   },
   "line": {
     "allowedByYou": "Permitida por ti",

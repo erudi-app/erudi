@@ -1102,22 +1102,22 @@ const openWorkdir = createWorkdirOpener({
 });
 ipcMain.handle("workdir:open", (_event, conversationId) => openWorkdir(conversationId));
 
-// "Open the folder" of the Settings' Memory card (#578).
+// "Open the folder" of the memories (#578): the global one, or a conversation's.
 const openMemoryFolder = createMemoryFolderOpener({
-  makeFolder: async () => {
-    const answer = await fetch(`http://127.0.0.1:${resolvedPort}/erudi/memory/folder`, {
+  makeFolder: async (query) => {
+    const answer = await fetch(`http://127.0.0.1:${resolvedPort}/erudi/memory/folder${query}`, {
       method: "POST",
       headers: backendRequestHeaders,
     });
     if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
     return answer.json();
   },
-  erudiHome: dataLocations.erudiHome,
-  lstat: fs.lstatSync,
+  dataLocations,
+  stat: fs.statSync,
   shell,
   logWarn,
 });
-ipcMain.handle("memory:openFolder", () => openMemoryFolder());
+ipcMain.handle("memory:openFolder", (_event, conversationId) => openMemoryFolder(conversationId));
 
 // Renderer log bridge: the renderer forwards its logger calls here (fire-and-
 // forget ipcRenderer.send, see preload.js logAPI) so they persist in the same

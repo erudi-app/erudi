@@ -85,9 +85,10 @@ contextBridge.exposeInMainWorld("workdirAPI", {
   open: (conversationId) => ipcRenderer.invoke("workdir:open", conversationId),
 });
 
-// The global memory's folder (#578) in the OS file manager; whether it opened.
+// The memories' folder (#578) in the OS file manager, the global one or a
+// conversation's notes; whether it opened.
 contextBridge.exposeInMainWorld("memoryAPI", {
-  openFolder: () => ipcRenderer.invoke("memory:openFolder"),
+  openFolder: (conversationId) => ipcRenderer.invoke("memory:openFolder", conversationId),
 });
 
 // Renderer log bridge: fire-and-forget forwarding of renderer logger entries

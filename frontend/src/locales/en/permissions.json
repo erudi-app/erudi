@@ -145,7 +145,10 @@
     "allowAlways": "Always allow",
     "allowConversation": "In this conversation",
     "allowOnce": "Allow once",
-    "failed": "Your answer could not be sent. Try again."
+    "failed": "Your answer could not be sent. Try again.",
+    "wholeText_one": "Show the whole text ({{count}} character)",
+    "wholeText_other": "Show the whole text ({{count}} characters)",
+    "foldText": "Fold"
   },
   "line": {
     "allowedByYou": "Allowed by you",

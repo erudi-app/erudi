@@ -6,7 +6,7 @@
     },
     "auto": {
       "label": "自动",
-      "description": "设为“询问”的操作，只有在 Erudi 确认其只涉及助手在本对话中创建的文件或你指名的文件时，才不询问直接执行；否则 Erudi 会询问你。只有 shell 命令会被测量：其他工具会在“询问”询问的所有地方询问你。"
+      "description": "设为“询问”的操作，只有在 Erudi 确认其只涉及智能体在本对话中创建的文件或你指名的文件时，才不询问直接执行；否则 Erudi 会询问你。只有 shell 命令会被测量：其他工具会在“询问”询问的所有地方询问你。"
     },
     "never_ask": {
       "label": "从不询问",
@@ -36,7 +36,7 @@
     "memory": {
       "conversation": {
         "label": "对话笔记",
-        "hint": "助手只为此对话记下或忘记的内容"
+        "hint": "智能体只为此对话记下或忘记的内容"
       },
       "global": {
         "label": "全局记忆",
@@ -125,9 +125,9 @@
       "forgets_note": "忘记此对话的笔记“{{title}}”；它会移到废纸篓。",
       "forgets_note_many_one": "忘记此对话的 {{count}} 条笔记；它会移到废纸篓。",
       "forgets_note_many_other": "忘记此对话的 {{count}} 条笔记；它们会移到废纸篓。",
-      "remembers": "记住“{{title}}”：在您忘记它之前，助手会在所有对话中读取它。",
-      "remembers_many_one": "记住 {{count}} 项内容：在您忘记它之前，助手会在所有对话中读取它。",
-      "remembers_many_other": "记住 {{count}} 项内容：在您忘记它们之前，助手会在所有对话中读取它们。",
+      "remembers": "记住“{{title}}”：在你忘记它之前，智能体会在所有对话中读取它。",
+      "remembers_many_one": "记住 {{count}} 项内容：在你忘记它之前，智能体会在所有对话中读取它。",
+      "remembers_many_other": "记住 {{count}} 项内容：在你忘记它们之前，智能体会在所有对话中读取它们。",
       "notes": "记下“{{title}}”，仅用于此对话。",
       "notes_many_one": "记下 {{count}} 项内容，仅用于此对话。",
       "notes_many_other": "记下 {{count}} 项内容，仅用于此对话。",
@@ -145,7 +145,10 @@
     "allowAlways": "始终允许",
     "allowConversation": "在此对话中",
     "allowOnce": "允许一次",
-    "failed": "无法发送你的答复，请重试。"
+    "failed": "无法发送你的答复，请重试。",
+    "wholeText_one": "显示全文（{{count}} 个字符）",
+    "wholeText_other": "显示全文（{{count}} 个字符）",
+    "foldText": "收起"
   },
   "line": {
     "allowedByYou": "已由你允许",
@@ -169,8 +172,8 @@
     "refused_by_rule": "已被规则拒绝"
   },
   "settings": {
-    "title": "助手权限",
-    "description": "助手无需询问你即可做的事，适用于它的所有工具。对话可以在其设置中为自己更改这些规则。",
+    "title": "智能体权限",
+    "description": "智能体无需询问你即可做的事，适用于它的所有工具。对话可以在其设置中为自己更改这些规则。",
     "modeLabel": "权限模式",
     "rulesLabel": "各工具的规则",
     "loadFailed": "无法读取权限。",

@@ -70,6 +70,26 @@ describe("APIClient request tracing", () => {
     expect(start.body).toMatch(/… \[\+\d+\]$/);
   });
 
+  it("logs no word of a memory: neither its id, its text nor a search", async () => {
+    await apiClient.put("/memory/Private%20name?conversation_id=7", { title: "Private title" });
+    await apiClient.get("/memory/?search=Private");
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 409,
+      statusText: "no",
+      json: async () => ({ error: { detail: { reason: "in_use" } } }),
+    });
+    await expect(apiClient.delete("/memory/Private%20name")).rejects.toThrow();
+
+    const logged = JSON.stringify(sendSpy.mock.calls);
+    expect(logged).toContain("/memory/<id>");
+    expect(logged).toContain("409");
+    expect(logged).not.toContain("Private");
+    // The request itself is whole.
+    expect(fetchMock.mock.calls[0][0]).toContain("/memory/Private%20name?conversation_id=7");
+    expect(fetchMock.mock.calls[0][1].body).toContain("Private title");
+  });
+
   it("logs a failure entry with rid, error, and duration on HTTP errors", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,

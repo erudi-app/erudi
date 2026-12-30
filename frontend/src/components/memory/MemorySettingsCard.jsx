@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { FolderOpen, History, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -11,13 +11,21 @@ import MemoryList from "./MemoryList";
 /**
  * The Settings page's Memory card (#578): the general switch
  * (`agent_memory_enabled`), the global memory's list with its search, "Open
- * the folder" and "Forget everything", confirmed. Off, the memories stay and
+ * the folder" and "Forget everything", confirmed: every memory, whatever the
+ * search shows, and never over an edit not saved. Off, the memories stay and
  * can still be read, corrected and forgotten here.
  */
 export default function MemorySettingsCard({ settings, loading, updateSettings }) {
   const { t } = useTranslation();
   const [refreshKey, setRefreshKey] = useState(0);
-  const [total, setTotal] = useState(0);
+  const [everything, setEverything] = useState(0);
+  // How many times "Forget everything" waited for the edit under way.
+  const [blocked, setBlocked] = useState(0);
+  const dirtyRef = useRef(false);
+  const hearDirty = useCallback((dirty) => {
+    dirtyRef.current = dirty;
+    if (!dirty) setBlocked(0);
+  }, []);
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState(null);
 
@@ -29,7 +37,11 @@ export default function MemorySettingsCard({ settings, loading, updateSettings }
     }
   };
   const openFolder = async () => {
-    setNotice((await window.memoryAPI?.openFolder()) ? null : t("memory:card.folderFailed"));
+    setNotice((await window.memoryAPI?.openFolder(null)) ? null : t("memory:card.folderFailed"));
+  };
+  const askForgetAll = () => {
+    if (dirtyRef.current) setBlocked((count) => count + 1);
+    else setConfirming(true);
   };
   const forgetAll = async () => {
     setConfirming(false);
@@ -68,7 +80,9 @@ export default function MemorySettingsCard({ settings, loading, updateSettings }
           <MemoryList
             searchable
             refreshKey={refreshKey}
-            onTotal={setTotal}
+            blocked={blocked}
+            onDirty={hearDirty}
+            onEverything={setEverything}
             actions={
               <span className="flex items-center gap-4 text-[13px]">
                 <button
@@ -83,8 +97,8 @@ export default function MemorySettingsCard({ settings, loading, updateSettings }
                 <button
                   type="button"
                   data-testid="memory-forget-all"
-                  disabled={total === 0}
-                  onClick={() => setConfirming(true)}
+                  disabled={everything === 0}
+                  onClick={askForgetAll}
                   className="flex items-center gap-1.5 text-red-300/90 hover:text-red-200 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <Trash2 className="h-4 w-4" aria-hidden />
@@ -105,7 +119,7 @@ export default function MemorySettingsCard({ settings, loading, updateSettings }
         isOpen={confirming}
         danger
         title={t("memory:card.forgetAllTitle")}
-        message={t("memory:card.forgetAllBody")}
+        message={t("memory:card.forgetAllBody", { count: everything })}
         confirmLabel={t("memory:card.forgetAll")}
         onConfirm={forgetAll}
         onClose={() => setConfirming(false)}

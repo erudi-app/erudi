@@ -46,7 +46,7 @@ describe("the launch's session token", () => {
     );
     // The Memory card's "Open the folder" asks it to make the folder.
     expect(source).toMatch(
-      /\/erudi\/memory\/folder`,\s*\{\s*method: "POST",\s*headers: backendRequestHeaders,?\s*\}/
+      /\/erudi\/memory\/folder\$\{query\}`,\s*\{\s*method: "POST",\s*headers: backendRequestHeaders,?\s*\}/
     );
     // No other request to the backend from main.
     expect(source.match(/\bfetch\(/g)).toHaveLength(4);

@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next";
 import apiClient from "../../services/api/client";
 import { formatRelativeDay } from "../../i18n/format";
 import useDebouncedValue from "../../shared/hooks/useDebouncedValue";
-import { memoriesPath } from "../../utils/memories";
+import { draftOf } from "../../utils/memoryDrafts";
+import { memoriesPath } from "../../utils/memoryPaths";
 import MemoryEditor from "./MemoryEditor";
 
 const SEARCH_DELAY_MS = 250;
@@ -17,11 +18,14 @@ const SEARCH_DELAY_MS = 250;
  * read again when the window comes back, unless an edit is under way.
  *
  * An edit not saved is never dropped by another gesture: opening another
- * memory, a page or a search waits for Save or Cancel, and says so.
+ * memory, a page or a search waits for Save or Cancel, and says so. One left
+ * open when the page or the window went away is open again when it is back,
+ * above the list when its row is on another page.
  * `onDirty(dirty)` lets the window that holds the list wait too, with its own
  * `blocked` count: each change of it says the same thing. `actions` stand at
  * the end of the last line. `refreshKey` changes when something outside the
- * list changed the files; `onTotal(total)` hears how many there are.
+ * list changed the files; `onEverything(count)` hears how many memories the
+ * folder holds, whatever the search. Its words reach no log (`data-private`).
  */
 export default function MemoryList({
   conversationId = null,
@@ -29,7 +33,7 @@ export default function MemoryList({
   refreshKey = 0,
   blocked = 0,
   onDirty,
-  onTotal,
+  onEverything,
   actions = null,
 }) {
   const { t } = useTranslation();
@@ -38,7 +42,7 @@ export default function MemoryList({
   const [page, setPage] = useState(1);
   const [typed, setTyped] = useState("");
   const search = useDebouncedValue(typed.trim(), SEARCH_DELAY_MS);
-  const [openId, setOpenId] = useState(null);
+  const [openId, setOpenId] = useState(() => draftOf(conversationId)?.id ?? null);
   const [waiting, setWaiting] = useState(false);
   const dirtyRef = useRef(false);
   const requestRef = useRef(0);
@@ -50,14 +54,14 @@ export default function MemoryList({
         if (request !== requestRef.current) return;
         setState(body);
         setFailed(false);
-        onTotal?.(body.total);
+        onEverything?.(body.everything);
       },
       () => {
         // The API client recorded the failure; the list says it.
         if (request === requestRef.current) setFailed(true);
       }
     );
-  }, [conversationId, page, search, onTotal]);
+  }, [conversationId, page, search, onEverything]);
 
   useEffect(() => {
     load();
@@ -97,8 +101,22 @@ export default function MemoryList({
     load();
   };
 
+  const editor = openId !== null && (
+    <MemoryEditor
+      key={openId}
+      id={openId}
+      conversationId={conversationId}
+      notice={waiting || blocked > 0 ? t("memory:editor.saveFirst") : null}
+      onDirty={hearDirty}
+      onSaved={close}
+      onForgotten={close}
+      onCancel={() => setOpenId(null)}
+    />
+  );
+  const elsewhere = !items.some((memory) => memory.id === openId);
+
   return (
-    <div className="flex flex-col gap-3" data-testid="memory-list">
+    <div className="flex flex-col gap-3" data-testid="memory-list" data-private="">
       {searchable && (
         <div className="relative">
           <Search
@@ -140,6 +158,9 @@ export default function MemoryList({
           )}
         </p>
       )}
+      {state && elsewhere && editor && (
+        <div className="overflow-hidden rounded-xl border border-[var(--line)]">{editor}</div>
+      )}
       {items.length > 0 && (
         <ul className="overflow-hidden rounded-xl border border-[var(--line)]">
           {items.map((memory) => (
@@ -162,17 +183,7 @@ export default function MemoryList({
                   <Pencil className="h-3.5 w-3.5" aria-label={t("memory:list.edit")} />
                 </span>
               </button>
-              {openId === memory.id && (
-                <MemoryEditor
-                  id={memory.id}
-                  conversationId={conversationId}
-                  notice={waiting || blocked > 0 ? t("memory:editor.saveFirst") : null}
-                  onDirty={hearDirty}
-                  onSaved={close}
-                  onForgotten={close}
-                  onCancel={() => setOpenId(null)}
-                />
-              )}
+              {openId === memory.id && editor}
             </li>
           ))}
         </ul>
@@ -225,6 +236,6 @@ MemoryList.propTypes = {
   refreshKey: PropTypes.number,
   blocked: PropTypes.number,
   onDirty: PropTypes.func,
-  onTotal: PropTypes.func,
+  onEverything: PropTypes.func,
   actions: PropTypes.node,
 };

@@ -1,28 +1,9 @@
 import i18n from "../i18n";
 
-// The memories' routes (`/memory`, backend/src/domains/memory): without a
-// conversation the global memory, with one its notes.
-
-const scope = (conversationId) =>
-  conversationId === null ? {} : { conversation_id: String(conversationId) };
-const query = (params) => {
-  const text = new URLSearchParams(params).toString();
-  return text ? `?${text}` : "";
-};
-
-/** A page of the list. */
-export function memoriesPath({ conversationId = null, page = 1, search = "" } = {}) {
-  return `/memory/${query({
-    ...scope(conversationId),
-    ...(page > 1 ? { page: String(page) } : {}),
-    ...(search ? { search } : {}),
-  })}`;
-}
-
-/** One memory. Its id is a file's name: any character. */
-export function memoryPath(id, conversationId = null) {
-  return `/memory/${encodeURIComponent(id)}${query(scope(conversationId))}`;
-}
+// What backend/src/memory/files.py accepts: a title of 200 characters, and a
+// file of 256 KB, counted here with room for the title and the line endings.
+export const MAX_TITLE_CHARS = 200;
+export const MAX_DETAIL_KB = 250;
 
 const REASONS = ["not_editable", "no_trash", "in_use"];
 
@@ -31,4 +12,19 @@ export function memoryErrorText(error) {
   if (error?.status === 404) return i18n.t("memory:errors.gone");
   const reason = error?.detail?.reason;
   return i18n.t(`memory:errors.${REASONS.includes(reason) ? reason : "failed"}`);
+}
+
+/**
+ * Why an edit cannot be saved, or null. What the user did not change is never
+ * too long: it stays in the file as it is.
+ */
+export function editProblem({ title, detail }, read) {
+  if (title !== read.title && [...title.trim()].length > MAX_TITLE_CHARS) {
+    return i18n.t("memory:editor.titleTooLong", { count: MAX_TITLE_CHARS });
+  }
+  const size = new TextEncoder().encode(detail).length;
+  if (detail !== read.detail && size > MAX_DETAIL_KB * 1024) {
+    return i18n.t("memory:editor.detailTooLong", { size: MAX_DETAIL_KB });
+  }
+  return null;
 }

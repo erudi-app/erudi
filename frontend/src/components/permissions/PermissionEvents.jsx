@@ -30,6 +30,7 @@ export function ApprovalLine({ request, decision }) {
   return (
     <div
       data-testid="approval-line"
+      data-private=""
       data-approval-id={request.approval_id}
       data-decision={tone}
       data-by={decision?.by ?? ""}

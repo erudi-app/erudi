@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import HelpTip from "../HelpTip";
 import ToggleSwitch from "../ToggleSwitch";
 import apiClient from "../../services/api/client";
-import { memoriesPath } from "../../utils/memories";
+import { memoriesPath } from "../../utils/memoryPaths";
 
 /**
  * The Memory section of the conversation settings window (#578): whether the

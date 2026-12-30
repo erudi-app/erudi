@@ -145,7 +145,10 @@
     "allowAlways": "Toujours autoriser",
     "allowConversation": "Dans cette conversation",
     "allowOnce": "Autoriser une fois",
-    "failed": "Votre réponse n'a pas pu être envoyée. Réessayez."
+    "failed": "Votre réponse n'a pas pu être envoyée. Réessayez.",
+    "wholeText_one": "Afficher tout le texte ({{count}} caractère)",
+    "wholeText_other": "Afficher tout le texte ({{count}} caractères)",
+    "foldText": "Replier"
   },
   "line": {
     "allowedByYou": "Autorisée par vous",

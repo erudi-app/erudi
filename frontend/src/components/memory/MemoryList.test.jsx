@@ -6,6 +6,7 @@ import "../../i18n";
 import MemorySettingsCard from "./MemorySettingsCard";
 import MemoryWindow from "./MemoryWindow";
 import ConversationMemory from "./ConversationMemory";
+import { keepDraft } from "../../utils/memoryDrafts";
 
 // The memories as the backend holds them (`/memory`): pages of five, an edit
 // refused when the file is not the version it started from.
@@ -31,6 +32,7 @@ const fill = (scope, count) => {
     title: `Memory ${i}`,
     detail: `detail ${i}`,
     revision: `r${i}`,
+    editable: true,
     updated_at: "2026-12-27T10:00:00Z",
   }));
 };
@@ -54,6 +56,7 @@ beforeEach(() => {
     return {
       items: found.slice((page - 1) * 5, page * 5),
       total: found.length,
+      everything: all.length,
       page,
       page_size: 5,
     };
@@ -78,6 +81,8 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   delete window.memoryAPI;
+  keepDraft(null, null);
+  keepDraft(7, null);
 });
 
 const rows = () => screen.queryAllByTestId("memory-row");
@@ -191,7 +196,7 @@ describe("the Memory card", () => {
     showCard();
     await waitFor(() => expect(rows()).toHaveLength(3));
     fireEvent.click(screen.getByTestId("memory-forget-all"));
-    expect(screen.getByText(/goes to the Trash/)).toBeTruthy();
+    expect(screen.getByText(/All 3 memories go to the Trash/)).toBeTruthy();
     expect(api.delete).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("memory-forget-all-dialog-confirm"));
     await screen.findByTestId("memory-empty");
@@ -207,6 +212,110 @@ describe("the Memory card", () => {
     expect(updateSettings).toHaveBeenCalledWith({ agent_memory_enabled: false });
     fireEvent.click(await screen.findByTestId("memory-open-folder"));
     await screen.findByText("The folder could not be opened.");
+  });
+
+  it("forgets everything whatever the search, and says how many", async () => {
+    fill("global", 9);
+    showCard();
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    type("memory-search", "Memory 3");
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(screen.getByTestId("memory-forget-all"));
+    expect(screen.getByText(/All 9 memories .* not only the ones the list shows/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("memory-forget-all-dialog-cancel"));
+    type("memory-search", "nothing like it");
+    await screen.findByTestId("memory-empty");
+    expect(screen.getByTestId("memory-forget-all").disabled).toBe(false);
+  });
+
+  it("does not forget everything over an unsaved edit", async () => {
+    fill("global", 2);
+    showCard();
+    await openRow("Memory 0");
+    type("memory-title", "Half typed");
+    fireEvent.click(screen.getByTestId("memory-forget-all"));
+    expect(screen.queryByTestId("memory-forget-all-dialog-confirm")).toBeNull();
+    expect(screen.getByTestId("memory-title").value).toBe("Half typed");
+    expect(screen.getByText("Save or cancel this change first.")).toBeTruthy();
+  });
+
+  it("finds an unsaved edit again after leaving the page, wherever its row is", async () => {
+    fill("global", 7);
+    showCard();
+    fireEvent.click(await screen.findByTestId("memory-next"));
+    await openRow("Memory 6");
+    type("memory-detail", "half typed");
+    cleanup();
+
+    showCard();
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(screen.getByTestId("memory-detail").value).toBe("half typed");
+    expect(screen.getByText("This change is not saved yet.")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("memory-save"));
+    await waitFor(() => expect(files.global[6].detail).toBe("half typed"));
+    cleanup();
+    showCard();
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(screen.queryByTestId("memory-editor")).toBeNull();
+  });
+
+  it("only shows a file the app could not write back as it is", async () => {
+    fill("global", 1);
+    Object.assign(files.global[0], { editable: false, detail: "caf\ufffd" });
+    window.memoryAPI = { openFolder: vi.fn().mockResolvedValue(true) };
+    showCard();
+    fireEvent.click(await screen.findByText("Memory 0"));
+    await screen.findByText(/cannot be edited here/);
+    expect(screen.getByText("caf\ufffd")).toBeTruthy();
+    expect(screen.queryByTestId("memory-save")).toBeNull();
+    expect(screen.queryByTestId("memory-title")).toBeNull();
+    fireEvent.click(screen.getByTestId("memory-read-only-folder"));
+    expect(window.memoryAPI.openFolder).toHaveBeenCalledWith(null);
+  });
+
+  it("says a title or a content is too long before it is sent", async () => {
+    fill("global", 1);
+    showCard();
+    await openRow("Memory 0");
+    type("memory-title", "👪".repeat(200));
+    expect(screen.getByTestId("memory-save").disabled).toBe(false);
+    type("memory-title", "t".repeat(201));
+    expect(screen.getByText("The title is limited to 200 characters.")).toBeTruthy();
+    expect(screen.getByTestId("memory-save").disabled).toBe(true);
+    type("memory-title", "Short");
+    type("memory-detail", "é".repeat(140 * 1024));
+    expect(screen.getByText("The content is limited to 250 KB.")).toBeTruthy();
+    expect(screen.getByTestId("memory-save").disabled).toBe(true);
+    expect(api.put).not.toHaveBeenCalled();
+  });
+
+  it("lets a long title the user wrote stay when only the content changes", async () => {
+    fill("global", 1);
+    files.global[0].title = "long ".repeat(60).trim();
+    showCard();
+    await openRow(files.global[0].title);
+    type("memory-detail", "changed");
+    expect(screen.getByTestId("memory-save").disabled).toBe(false);
+  });
+
+  it("takes a memory already gone for forgotten", async () => {
+    fill("global", 2);
+    showCard();
+    await openRow("Memory 0");
+    files.global.shift();
+    api.delete.mockRejectedValueOnce(refusal(404));
+    fireEvent.click(screen.getByTestId("memory-forget"));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(screen.queryByTestId("memory-editor")).toBeNull();
+  });
+
+  it("is a private part for the interaction log", async () => {
+    fill("global", 1);
+    showCard();
+    await openRow("Memory 0");
+    for (const id of ["memory-row", "memory-title", "memory-detail", "memory-search"]) {
+      expect(screen.getByTestId(id).closest("[data-private]"), id).toBeTruthy();
+    }
   });
 });
 
@@ -267,7 +376,7 @@ describe("the Memory section of a conversation's settings", () => {
     const onChange = vi.fn();
     const onSeeNotes = vi.fn();
     show({ onChange, onSeeNotes });
-    await screen.findByText("4 notes, in its folder");
+    await screen.findByText("4 notes");
     fireEvent.click(screen.getByTestId("conversation-memory-see"));
     expect(onSeeNotes).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("switch"));

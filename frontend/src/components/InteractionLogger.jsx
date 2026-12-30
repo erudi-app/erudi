@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { createLogger } from "../utils/logger";
-import { buildInteractionEntry, truncateValue } from "../utils/interactionLogger";
+import { isPrivate, buildInteractionEntry, truncateValue } from "../utils/interactionLogger";
 
 const uiLog = createLogger("UI");
 
@@ -52,7 +52,11 @@ export default function InteractionLogger() {
     // Text inputs log once, on blur, with the final value — never per keystroke.
     const onFocusOut = safe((e) => {
       if (!isTextEntry(e.target)) return;
-      emit("focusout", e.target, { value: truncateValue(e.target.value ?? "", VALUE_MAX_CHARS) });
+      emit(
+        "focusout",
+        e.target,
+        isPrivate(e.target) ? {} : { value: truncateValue(e.target.value ?? "", VALUE_MAX_CHARS) }
+      );
     });
 
     // Committed values only: selects, sliders, checkboxes/radios, file pickers.

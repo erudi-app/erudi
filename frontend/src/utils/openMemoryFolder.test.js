@@ -4,13 +4,13 @@ import { createMemoryFolderOpener } from "./openMemoryFolder";
 
 const HOME = path.resolve("/home/me/.erudi");
 const MEMORY = path.join(HOME, "memory");
-const folder = { isDirectory: () => true, isSymbolicLink: () => false };
+const WORKDIR = path.join(HOME, "conversations", "1b4e28ba-2fa1-41d2-883f-0016d3cca427");
 
 const opener = (overrides = {}) => {
   const deps = {
     makeFolder: async () => ({ path: MEMORY }),
-    erudiHome: HOME,
-    lstat: () => folder,
+    dataLocations: { erudiHome: HOME, platform: process.platform },
+    stat: () => ({ isDirectory: () => true }),
     shell: { openPath: vi.fn(async () => "") },
     logWarn: vi.fn(),
     ...overrides,
@@ -25,13 +25,22 @@ describe("the memory's folder", () => {
     expect(deps.shell.openPath).toHaveBeenCalledWith(MEMORY);
   });
 
+  it("is a conversation's own when the window names one", async () => {
+    const makeFolder = vi.fn(async () => ({ path: path.join(WORKDIR, "notes") }));
+    const { deps, open } = opener({ makeFolder });
+    expect(await open("7")).toBe(true);
+    expect(makeFolder).toHaveBeenCalledWith("?conversation_id=7");
+    expect(deps.shell.openPath).toHaveBeenCalledWith(path.join(WORKDIR, "notes"));
+  });
+
   it.each([
     ["another folder", { makeFolder: async () => ({ path: "/etc" }) }],
     [
       "a folder inside it",
       { makeFolder: async () => ({ path: path.join(MEMORY, "..", "skills") }) },
     ],
-    ["a link", { lstat: () => ({ isDirectory: () => false, isSymbolicLink: () => true }) }],
+    ["a conversation's work folder", { makeFolder: async () => ({ path: WORKDIR }) }],
+    ["a file", { stat: () => ({ isDirectory: () => false }) }],
     [
       "no answer",
       {
