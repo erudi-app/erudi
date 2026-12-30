@@ -26,6 +26,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sendFromComposer, startConversation } from "./helpers/conversation";
+import { localeText, windowLanguage } from "./helpers/locales";
 import { pollUntil } from "./helpers/poll";
 import { provisionKnowledgeBaseAssistant, provisionModel } from "./helpers/provision";
 import { expect, test } from "./fixtures";
@@ -162,8 +163,9 @@ test("a delete waits on a card saying it goes to the Trash; refused, the file st
 
   await expect(card(appPage)).toBeVisible({ timeout: 30_000 });
   await expect(appPage.getByTestId("approval-card-call")).toHaveText("rm out/a.txt");
+  const lang = await windowLanguage(appPage);
   await expect(appPage.getByTestId("approval-card-explanation")).toHaveText(
-    "Deletes out/a.txt, which will go to the Trash."
+    localeText(lang, "permissions:explain.shell.deleted_file", { name: "out/a.txt" })
   );
   const pending = (await conversationOf(api, conversationId)).pending_approval;
   expect(pending.calls.map((c) => [c.tool, c.tool_key, c.kind])).toEqual([
@@ -189,8 +191,12 @@ test("what a card allows is applied: a new file once creation asks (CH-S3)", asy
   await sendFromComposer(appPage, question);
 
   await expect(card(appPage)).toBeVisible({ timeout: 30_000 });
+  const lang = await windowLanguage(appPage);
   await expect(appPage.getByTestId("approval-card-explanation")).toHaveText(
-    "Creates out/b.txt in this conversation's folder."
+    localeText(lang, "permissions:explain.shell.created_file", {
+      name: "out/b.txt",
+      where: localeText(lang, "permissions:explain.shell.where.conversation"),
+    })
   );
   expect(fs.existsSync(path.join(folder, "out", "b.txt"))).toBe(false);
 

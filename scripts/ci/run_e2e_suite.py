@@ -17,7 +17,9 @@ passed and its app closed, the app starts again on the same root
 (`ERUDI_E2E_LAUNCH` of `ERUDI_E2E_LAUNCHES`); its budget is per launch.
 
 `run` checks the manifest against the files first and launches nothing when
-they disagree. Every group runs, whatever the outcome of the previous ones;
+they disagree. `--group` (repeatable) runs the named groups alone, in the
+manifest's order; a name the manifest does not hold launches nothing. Every
+group runs, whatever the outcome of the previous ones;
 each writes its own section of the job summary as it goes, and the run ends
 with one line for all of them and `<root>/e2e-result.json` (each group's
 launcher result). Exit 0 when every group passed, 1 otherwise.
@@ -51,7 +53,7 @@ uploads (`--artifact`; `e2e-failure-<OS>`, the full-app smoke's, by default).
 
 Usage:
     python scripts/ci/run_e2e_suite.py run <app-executable> --root <dir> [--xvfb] [--gate]
-        [--groups F] [--e2e-dir D] [--summary-file F] [launcher options]
+        [--group NAME]... [--groups F] [--e2e-dir D] [--summary-file F] [launcher options]
         [-- <command> ...]
     python scripts/ci/run_e2e_suite.py annotate --root <dir> --os <name> [--gate]
         [--artifact NAME]
@@ -439,6 +441,19 @@ def run(args, launcher_options, command) -> int:
         print(text, flush=True)
         _append(args.summary_file, text)
         return 1
+    not_run = []
+    if args.group:
+        unknown = [name for name in args.group if name not in groups]
+        if unknown:
+            text = (
+                f"### End-to-end suite: no group {', '.join(unknown)}\n\n"
+                f"groups.json holds {', '.join(groups)}.\n"
+            )
+            print(text, flush=True)
+            _append(args.summary_file, text)
+            return 1
+        not_run = [name for name in groups if name not in args.group]
+        groups = {name: group for name, group in groups.items() if name in args.group}
     root = pathlib.Path(args.root)
     root.mkdir(parents=True, exist_ok=True)
     outcomes = []
@@ -476,8 +491,14 @@ def run(args, launcher_options, command) -> int:
         outcomes.append(outcome)
     (root / RESULT_FILE).write_text(json.dumps({"groups": outcomes}, indent=2), encoding="utf-8")
     failed = [o["name"] for o in outcomes if o["exit"] != 0]
+    partial = ""
+    if not_run:
+        partial = (
+            f" (partial: {len(outcomes)} of {len(outcomes) + len(not_run)};"
+            f" not run: {', '.join(not_run)})"
+        )
     line = f"\n### End-to-end suite: {len(outcomes)} groups, " + (
-        f"failed: {', '.join(failed)}\n" if failed else "all passed\n"
+        f"failed: {', '.join(failed)}{partial}\n" if failed else f"all passed{partial}\n"
     )
     print(line, flush=True)
     _append(args.summary_file, line)
@@ -524,6 +545,7 @@ def main(argv=None) -> int:
     run_parser.add_argument("--root", required=True, help="parent of the groups' data roots")
     run_parser.add_argument("--xvfb", action="store_true")
     run_parser.add_argument("--gate", action="store_true", help="a gating run (not advisory)")
+    run_parser.add_argument("--group", action="append", help="run this group alone (repeatable)")
     run_parser.add_argument("--groups", default=str(GROUPS_FILE))
     run_parser.add_argument("--e2e-dir", default=str(E2E_DIR))
     run_parser.add_argument("--command-cwd", default=str(FRONTEND))
@@ -548,4 +570,9 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    launch.interrupt_on_signals()
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        launch.log("interrupted")
+        sys.exit(130)

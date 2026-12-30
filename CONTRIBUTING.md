@@ -440,6 +440,20 @@ cd ../tools/eval-harness
 pytest tests -q
 ```
 
+**The packaged app on a Mac.** Before a pull request that changes the app is
+queued, the maintainer runs the end-to-end suite on a Mac, on the commit to be
+queued, and notes the result, with its commit, in the same comment:
+
+```bash
+bash scripts/dev/mac_e2e.sh            # every group; name groups to run fewer while working
+```
+
+It builds the test app and runs the suite on the MLX engine with the inference
+mock, the run the release's macOS job does on the tag
+([frontend/e2e/README.md](frontend/e2e/README.md), "Running it locally"). A change
+to documentation only, or to CI only, is exempt. No pull request runs it on
+macOS in CI, so this is the check that sees a macOS failure before the release.
+
 **Frontend** (`.github/workflows/frontend-ci.yml`, Node 22 — Babel 8 and Vitest 5 together need `^22.18.0 || ^24.11.0 || >=26.0.0`):
 
 ```bash
