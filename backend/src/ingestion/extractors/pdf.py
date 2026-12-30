@@ -15,6 +15,7 @@ from pathlib import Path
 from src.core.logging import logger
 from src.ingestion.cleaning import clean_extracted_text
 from src.core.exceptions import UnreadableDocumentException
+from src.ingestion.bounds import TextBudget
 from src.ingestion.types import ExtractedDocument, ExtractedPage
 
 
@@ -66,10 +67,12 @@ class PdfExtractor:
 
     def extract(self, path: Path) -> ExtractedDocument:
         reader = PdfPages(path)
-        pages = [
-            ExtractedPage(page_number=number, text=reader.text(number))
-            for number in range(1, reader.count + 1)
-        ]
+        budget = TextBudget()
+        pages = []
+        for number in range(1, reader.count + 1):
+            text = reader.text(number)
+            budget.take(len(text))
+            pages.append(ExtractedPage(page_number=number, text=text))
 
         total_chars = sum(len(p.text) for p in pages)
         logger.debug(f"PDF extracted: {path.name} ({len(pages)} pages, {total_chars} chars)")

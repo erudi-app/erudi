@@ -741,6 +741,11 @@ class UnreadableDocumentException(AppBaseException):
         )
 
 
+class DocumentTooLargeException(UnreadableDocumentException):
+    """A document whose reading would take too much memory
+    (``src.ingestion.bounds``); ``reason`` says which bound it passes."""
+
+
 class ConversationNotFoundException(AppBaseException):
     """Exception raised when a conversation cannot be found.
 
