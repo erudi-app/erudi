@@ -93,6 +93,7 @@ Warning:
 from __future__ import annotations
 
 import functools
+import json
 import math
 import multiprocessing as mp
 import os
@@ -102,6 +103,7 @@ import secrets
 import subprocess
 import time
 from datetime import datetime
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
 
@@ -123,8 +125,6 @@ from src.core.exceptions import (
 
 def _read_snapshot_config(model_dir: Path) -> dict:
     """A snapshot's ``config.json``, parsed."""
-    import json
-
     config = json.loads((model_dir / "config.json").read_text(encoding="utf-8"))
     if not isinstance(config, dict):
         raise ValueError("config.json is not an object")
@@ -307,6 +307,35 @@ class MLX_Engine(BaseChatServerEngine):
         from src.engines import integrity
 
         integrity.validate_hf_snapshot(llm_local_path)
+
+    @classmethod
+    def assert_complete_artifact(cls, local_path: Union[str, Path]) -> None:
+        """The snapshot gate, plus every shard and an architecture the
+        installed mlx-vlm ships. mlx-vlm loads ``mlx_vlm.models.<model_type>``
+        after its own renames (``utils.get_model_and_args``); the module is
+        looked up, never imported."""
+        from src.engines import integrity
+
+        integrity.validate_hf_snapshot(local_path)
+        integrity.check_every_shard(local_path)
+        try:
+            facts = json.loads((Path(local_path) / "config.json").read_text(encoding="utf-8"))
+            model_type = str(facts["model_type"]).lower()
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise EngineException(
+                message=integrity.incomplete_message("config.json names no architecture"),
+                trace=f"{local_path}: {exc!r}",
+            )
+        from mlx_vlm.utils import MODEL_REMAPPING
+
+        module = MODEL_REMAPPING.get(model_type, model_type)
+        if not re.fullmatch(r"\w+", module) or find_spec(f"mlx_vlm.models.{module}") is None:
+            raise EngineException(
+                message=integrity.incomplete_message(
+                    f"its architecture {model_type} is not one this version of Erudi runs"
+                ),
+                trace=str(local_path),
+            )
 
     @classmethod
     def _load_capability_tokenizer(cls, llm_local_path: Union[str, Path]):

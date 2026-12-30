@@ -25,16 +25,18 @@ Example:
 
 import os
 import shutil
+import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
+from sqlalchemy import or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from src.database.core import SessionLocal
 from src.entities.Llm import Llm
-from src.entities.DownloadJob import DownloadJobModel
+from src.entities.DownloadJob import UPDATE_MOVED, UPDATE_PENDING, DownloadJobModel
 from src.entities.ModelDefaults import ModelDefaults
 from src.core.logging import logger
 from src.core import config
@@ -398,6 +400,35 @@ class Download_Job_Repository:
             .first()
         )
 
+    def has_unfinished(self) -> bool:
+        """Whether a download is pending or running, whatever its last
+        progress write (the start of the app ends the ones it finds)."""
+        return self.db.query(
+            self.db.query(DownloadJobModel)
+            .filter(DownloadJobModel.status.in_(["running", "pending"]))
+            .exists()
+        ).scalar()
+
+    def update_under_way(self, llm_id: int) -> Optional[DownloadJobModel]:
+        """The update that still needs the model ``llm_id``, as the one it
+        replaces or as the one it installs: its download runs, its move is
+        about to, or its deletion of the old model waits. An update that gave
+        up (``update_error_code``) needs neither."""
+        return (
+            self.db.query(DownloadJobModel)
+            .filter(
+                DownloadJobModel.update_of_llm_id.is_not(None),
+                or_(
+                    DownloadJobModel.update_of_llm_id == llm_id,
+                    DownloadJobModel.local_model_id == llm_id,
+                ),
+                DownloadJobModel.update_state.in_([UPDATE_PENDING, UPDATE_MOVED]),
+                DownloadJobModel.update_error_code.is_(None),
+                DownloadJobModel.status.in_(["pending", "running", "completed"]),
+            )
+            .first()
+        )
+
     def create(
         self,
         remote_model_id: str,
@@ -406,6 +437,8 @@ class Download_Job_Repository:
         temp_local_model_link: str,
         final_local_model_link: str,
         status: str = "pending",
+        update_of_llm_id: Optional[int] = None,
+        update_keep_old: bool = False,
     ) -> DownloadJobModel:
         """Create a new download job record.
 
@@ -416,6 +449,8 @@ class Download_Job_Repository:
             temp_local_model_link: Temp directory path.
             final_local_model_link: Final directory path.
             status: Initial job status (default "pending").
+            update_of_llm_id: The installed model this download updates.
+            update_keep_old: Keep that model once the update succeeded.
 
         Returns:
             DownloadJobModel: Created job entity (not yet committed, use flush()).
@@ -430,6 +465,9 @@ class Download_Job_Repository:
             status=status,
             total_bytes=0.0,
             progress=0.0,
+            update_of_llm_id=update_of_llm_id,
+            update_keep_old=update_keep_old,
+            update_state=UPDATE_PENDING if update_of_llm_id is not None else None,
         )
         self.db.add(job)
         self.db.flush()
@@ -551,6 +589,45 @@ def detect_supports_vision(local_path: Optional[str]) -> Optional[bool]:
     except Exception:
         logger.warning(f"vision detection failed for {local_path}")
         return None
+
+
+# How long the capabilities of an installed model may take to read. A tokenizer
+# loads in seconds; past this the read is stuck (#291, #313), and what waits
+# for it goes on without.
+CAPABILITY_READ_TIMEOUT_S = 120.0
+
+
+def read_capabilities(local_path: Optional[str]) -> Dict[str, Optional[bool]]:
+    """The three capabilities of the model on disk, each None when it could
+    not be read. Blocking, at most ``CAPABILITY_READ_TIMEOUT_S``: a read that
+    is stuck is left behind on its daemon thread, which holds nothing."""
+    read: Dict[str, Any] = {}
+
+    def probe() -> None:
+        try:
+            read["supports_tools"] = detect_supports_tools(local_path)
+            # Verified wire capability (#298): does the engine's server
+            # actually parse this model's tool calls? Gates agentic KB.
+            read["supports_tools_wire"] = detect_wire_tools(local_path)
+            read["supports_vision"] = detect_supports_vision(local_path)
+        except Exception as e:
+            read["failure"] = e
+
+    thread = threading.Thread(target=probe, name="capability-read", daemon=True)
+    thread.start()
+    thread.join(CAPABILITY_READ_TIMEOUT_S)
+    if thread.is_alive():
+        logger.warning(
+            f"Reading the capabilities of {local_path} took more than "
+            f"{CAPABILITY_READ_TIMEOUT_S:g} s; going on without what it had not read"
+        )
+    found = dict(read)
+    if "failure" in found:
+        raise found["failure"]
+    return {
+        name: found.get(name)
+        for name in ("supports_tools", "supports_tools_wire", "supports_vision")
+    }
 
 
 def update_db_with_progress(job_tracker, job_id: int, model_id: int) -> None:

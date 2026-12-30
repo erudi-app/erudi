@@ -56,6 +56,7 @@ Endpoints:
     - GET|PUT /{llm_id}/conversation_defaults → Values saved for the model (#609)
     - GET /search?name=<query> → Search LLMs by name
     - POST /{llm_id}/download → Start model download
+    - GET|POST /{llm_id}/update → Preview, then start, the update to a newer release
     - DELETE /{llm_id} → Delete local model files
     - PUT /{llm_id} → Update LLM metadata
     - GET /download_jobs → List all download jobs
@@ -101,9 +102,9 @@ import asyncio
 import os
 import shutil
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, List, NamedTuple, Optional
 
-from fastapi import BackgroundTasks, Depends, APIRouter, Response, status as http_status
+from fastapi import BackgroundTasks, Depends, APIRouter, Request, Response, status as http_status
 from sqlalchemy.orm import Session
 from src.database.core import get_db, SessionLocal
 
@@ -117,6 +118,8 @@ from src.domains.llms.schemas import (
     DownloadJobResponse,
     HFSearchResult,
     HFDownloadRequest,
+    ModelUpdatePreview,
+    ModelUpdateRequest,
     DependentsResponse,
     RebindRequest,
     LoadedModelResponse,
@@ -126,6 +129,15 @@ from src.domains.llms.schemas import (
     ConversationDefaultsUpdate,
 )
 from src.domains.llms.conversation_defaults import read_conversation_defaults
+from src.domains.llms.deletion import delete_model, unload_if_resident
+from src.domains.llms.model_update import (
+    confirmed_target,
+    preview_update,
+    refuse_while_updating,
+    resume_failed_move,
+    updates_to_resume,
+)
+from src.domains.llms.update_runner import finish_update
 from src.domains.llms.updates import catalog_facts_for_link, update_states
 from src.domains.llms.download_errors import (
     HOSTILE_DOWNLOAD_CODES,
@@ -147,6 +159,7 @@ from src.domains.llms.repository import (
     Llm_Repository,
     Download_Job_Repository,
     Model_Defaults_Repository,
+    read_capabilities,
 )
 from src.domains.knowledge_base.repository import COPIED_FIELDS
 from src.utils.hf_model_metadata import (
@@ -162,7 +175,6 @@ from src.core import config
 from src.engines.base_engine import (
     GenerationHolder,
     HOLDER_MAINTENANCE,
-    HOLDER_UNLOAD,
     ModelRef,
     pending_load_serves,
 )
@@ -312,12 +324,6 @@ def _run_download(
     else removed and the job recorded as interrupted by the shutdown). It is
     never recorded as ``cancelled``: only the cancel endpoint removes the
     model's placeholder row, so a cancel recorded here would leave it behind."""
-    from src.domains.llms.repository import (
-        detect_supports_tools,
-        detect_supports_vision,
-        detect_wire_tools,
-    )
-
     session = SessionLocal()
     try:
         # The tracker first, then the claim: a cancel either finds the row
@@ -409,11 +415,9 @@ def _run_download(
             # treats conservatively) instead of stranding a finished download.
             if llm_obj:
                 try:
-                    llm_obj.supports_tools = detect_supports_tools(llm_obj.link)
-                    # Verified wire capability (#298): does the engine's server
-                    # actually parse this model's tool calls? Gates agentic KB.
-                    llm_obj.supports_tools_wire = detect_wire_tools(llm_obj.link)
-                    llm_obj.supports_vision = detect_supports_vision(llm_obj.link)
+                    # Bounded: a stuck read leaves them unset too.
+                    for name, value in read_capabilities(llm_obj.link).items():
+                        setattr(llm_obj, name, value)
                     session.commit()
                 except Exception as e:
                     session.rollback()
@@ -548,6 +552,14 @@ def _capture_hints_for_download(model_link: str, final_save_dir) -> Optional[dic
     return hints
 
 
+class ModelUpdate(NamedTuple):
+    """The installed model a download updates (``_start_download``)."""
+
+    llm_id: int
+    keep_old: bool
+    checkpointer: Any
+
+
 def _start_download(
     *,
     remote_model_id: str,
@@ -566,6 +578,7 @@ def _start_download(
     generation_hints: Optional[dict] = None,
     artifact_size_bytes: Optional[int] = None,
     catalog_facts: Optional[dict] = None,
+    updates: Optional[ModelUpdate] = None,
 ) -> DownloadJobModel:
     """Create the local=2 placeholder + DownloadJob and enqueue the download.
 
@@ -579,6 +592,10 @@ def _start_download(
     repository the card stands for, a curated row's base) it joins the
     installed row back to both cards of the Models page (#348), since its
     ``link`` becomes the local folder.
+
+    ``updates`` makes the download the update of an installed model (#560):
+    the job says so from its first commit, and once the download has ended
+    ``finish_update`` moves that model's conversations and assistants.
     """
     source_line = f"Source Repo: {remote_link}"
     local_llm = llm_repo.create(
@@ -617,13 +634,49 @@ def _start_download(
         temp_local_model_link=str(temp_path),
         final_local_model_link=str(final_path),
         status="pending",
+        update_of_llm_id=updates.llm_id if updates else None,
+        update_keep_old=updates.keep_old if updates else False,
     )
     db.commit()
     logger.info(f"Created download job {job.id} for model {local_llm.name}")
     background_tasks.add_task(
         _run_download_task, remote_link, local_llm.id, temp_path, final_path, job.id
     )
+    if updates:
+        # Starlette runs the tasks in order: this one starts once the
+        # download has ended, whatever way it ended.
+        background_tasks.add_task(finish_update, job.id, updates.checkpointer)
     return job
+
+
+def _start_catalog_download(
+    remote_llm: Llm,
+    llm_repo: Llm_Repository,
+    job_repo: Download_Job_Repository,
+    db: Session,
+    background_tasks: BackgroundTasks,
+    updates: Optional[ModelUpdate] = None,
+) -> DownloadJobModel:
+    """``_start_download`` of a catalog row."""
+    return _start_download(
+        remote_model_id=str(remote_llm.id),
+        remote_link=remote_llm.link,
+        name=remote_llm.name,
+        type=remote_llm.type,
+        description=remote_llm.description,
+        model_metadata=remote_llm.model_metadata,
+        quantized=remote_llm.quantized,
+        param_size=remote_llm.param_size,
+        category=getattr(remote_llm, "category", "general"),
+        llm_repo=llm_repo,
+        job_repo=job_repo,
+        db=db,
+        background_tasks=background_tasks,
+        generation_hints=getattr(remote_llm, "generation_hints", None),
+        artifact_size_bytes=remote_llm.artifact_size_bytes,
+        catalog_facts=remote_llm.catalog_facts or None,
+        updates=updates,
+    )
 
 
 # ============ Dependents Helper ============
@@ -691,7 +744,7 @@ async def get_local_llms(
     """
     # Read-only operation, no commit needed
     llms = llm_repo.get_all_local()
-    updates = update_states(db, llms)
+    updates = {**update_states(db, llms), **updates_to_resume(db)}
     return [
         LocalLLMResponse.model_validate(llm).model_copy(
             update={"update": UpdateStatusResponse.model_validate(updates[llm.id])}
@@ -762,7 +815,8 @@ async def get_loaded_llm(llm_repo: Llm_Repository = Depends(get_llm_repository))
     The child's liveness is checked (``loaded_child_for``), not just the
     engine's cached id: a child that died leaves nothing to unload. A child
     whose model row is gone (a delete unloads first, so it does not happen)
-    has nothing to name and reads as null too. A base model and its KB
+    has nothing to name and reads as null too, and so does one whose model
+    was pointed at other weights since (a re-bind). A base model and its KB
     assistant share one child (#755): the name is the model that last used
     it (one child, one name; the unload endpoint accepts the sibling id, so
     a header still showing the other name keeps a working Unload).
@@ -775,7 +829,7 @@ async def get_loaded_llm(llm_repo: Llm_Repository = Depends(get_llm_repository))
     if llm_id is None or not engine.loaded_child_for(llm_id):
         return None
     llm = llm_repo.get_by_id(llm_id)
-    if llm is None:
+    if llm is None or engine.serves_other_weights(llm.link):
         return None
     return LoadedModelResponse(llm_id=llm.id, name=llm.name)
 
@@ -1010,52 +1064,6 @@ async def update_llm(
         raise DatabaseException("Failed to update LLM", trace=str(e))
 
 
-async def _unload_if_resident(llm_id: int, weights: Optional[str] = None) -> None:
-    """Stop the inference child when the delete would leave it on dead ground.
-
-    Deleting the model in memory without this leaves its child running on a
-    path that no longer exists: the accelerator stays busy after the one
-    action that should free it, and Diagnostics keeps naming a model the user
-    just deleted, until the idle sweep (the Settings idle delay, checked every
-    30 s; never with the delay at Never) happens to notice (#521).
-
-    The child goes when it was loaded under ``llm_id``, or, when the caller is
-    about to delete the weights folder ``weights``, when it runs on a file under
-    that folder: a KB assistant is loaded under its own id from the base's
-    weights, so the id alone would miss it (#762). The base-model branch alone
-    calls this; an assistant delete keeps the files, so it goes through
-    ``_rekey_or_unload_before_assistant_delete`` instead (#755).
-
-    Takes the same lock as that sweep, so it can never land under a generation.
-    A load of this model a stopped request left running in the background
-    (#818) is stopped under it, never waited for: it would spawn a child on
-    the weights about to go. Called per delete branch rather than once up
-    front: a delete refused with 409 (dependent assistants, no opt-in) must
-    not unload anything.
-    """
-    engine = config.LLM_Engine
-    if engine is None:
-        return
-    model = ModelRef(llm_id, weights)
-
-    def resident() -> bool:
-        by_id = str(getattr(engine, "_model_id", None)) == str(llm_id)
-        return by_id or bool(weights and engine.serves_artifact_under(Path(weights)))
-
-    if not resident() and not pending_load_serves(model):
-        return
-    async with engine.generation_guard(
-        GenerationHolder(HOLDER_UNLOAD), model=model, stop_load=True
-    ):
-        # Checked again under the lock: the guard waited for whatever held it
-        # (a load of another model brings that model up and keys it), and a
-        # stopped load of this one left nothing to unload.
-        if not resident():
-            return
-        await asyncio.to_thread(engine.cleanup)
-    logger.info(f"Unloaded model {llm_id} before deleting it")
-
-
 async def _rekey_or_unload_before_assistant_delete(llm: Llm, llm_repo: Llm_Repository) -> None:
     """Make the engine safe before an assistant delete, which keeps the weights.
 
@@ -1068,7 +1076,7 @@ async def _rekey_or_unload_before_assistant_delete(llm: Llm, llm_repo: Llm_Repos
     could ever address the child again), it is unloaded like a base delete
     would. A child keyed to another model is left alone.
 
-    Takes the same lock as ``_unload_if_resident``, re-checking the keyed id
+    Takes the same lock as ``unload_if_resident``, re-checking the keyed id
     under it. A load under the assistant's id that a stopped request left
     running in the background (#818) is waited for under the lock (the lock's
     default), so the child it brings up is re-keyed like any other.
@@ -1130,7 +1138,8 @@ async def delete_llm(
 
     Raises:
         ModelNotFoundException: If LLM not found.
-        StateConflictException: 400 if currently downloading; 409 (with the
+        StateConflictException: 400 if currently downloading; 409
+            (``reason: updating``) while an update of it runs; 409 (with the
             dependents payload) if a base model has dependents and
             ``orphan_dependents`` was not set.
         DatabaseException: If deletion fails.
@@ -1145,6 +1154,10 @@ async def delete_llm(
 
         if llm.local == 2:
             raise StateConflictException("Cannot delete LLM while downloading")
+
+        # The old model's conversations are about to move, or the new one just
+        # took them: deleting either now would leave them without a model.
+        refuse_while_updating(db, llm)
 
         if llm.is_attached_to_kb:
             # KB assistant: never touch the (shared) model files. Deleting
@@ -1180,21 +1193,9 @@ async def delete_llm(
 
         # Unload before the weights go, and only now: the 409 above means the
         # delete was refused, and a refused delete must leave the engine alone.
-        await _unload_if_resident(llm.id, weights=llm.link)
+        await unload_if_resident(llm.id, weights=llm.link)
 
-        # Delete files from disk if they exist
-        if llm.link and os.path.exists(llm.link):
-            shutil.rmtree(llm.link, ignore_errors=True)
-            logger.info(f"Deleted model files: {llm.link}")
-
-            # Check and delete residual temp files (e.g., temp_36 for llm.link = data/models/36)
-            temp_path = config.LLM_DIR / f"temp_{llm.id}"
-            if os.path.exists(str(temp_path)):
-                shutil.rmtree(str(temp_path), ignore_errors=True)
-                logger.warning(f"Deleting residual temp files associated to llm: {temp_path}")
-
-        # Delete database record
-        llm_repo.delete(llm)
+        await asyncio.to_thread(delete_model, llm, llm_repo)
         db.commit()
 
         return {"message": "LLM deleted successfully"}
@@ -1256,6 +1257,8 @@ async def rebind_assistant(
                 "a standalone base model.",
                 status_code=http_status.HTTP_409_CONFLICT,
             )
+        # An update may be about to delete it.
+        refuse_while_updating(db, new_base)
         if new_base.local != 1:
             raise StateConflictException(
                 f"Target model '{new_base.name}' is not downloaded; its weights "
@@ -1330,30 +1333,87 @@ async def download_llm_route(
         if not remote_llm:
             raise ModelNotFoundException(f"LLM {llm_id}")
 
-        return _start_download(
-            remote_model_id=str(llm_id),
-            remote_link=remote_llm.link,
-            name=remote_llm.name,
-            type=remote_llm.type,
-            description=remote_llm.description,
-            model_metadata=remote_llm.model_metadata,
-            quantized=remote_llm.quantized,
-            param_size=remote_llm.param_size,
-            category=getattr(remote_llm, "category", "general"),
-            llm_repo=llm_repo,
-            job_repo=job_repo,
-            db=db,
-            background_tasks=background_tasks,
-            generation_hints=getattr(remote_llm, "generation_hints", None),
-            artifact_size_bytes=remote_llm.artifact_size_bytes,
-            catalog_facts=remote_llm.catalog_facts or None,
-        )
+        return _start_catalog_download(remote_llm, llm_repo, job_repo, db, background_tasks)
 
     except (ModelNotFoundException, InvalidInputException, FileSystemException):
         raise
     except Exception as e:
         db.rollback()
         raise DatabaseException("Failed to start download", trace=str(e))
+
+
+@router.get("/{llm_id}/update", response_model=ModelUpdatePreview)
+def get_model_update(
+    llm_id: int,
+    llm_repo: Llm_Repository = Depends(get_llm_repository),
+    db: Session = Depends(get_db),
+):
+    """What updating an installed model to its newer release would do (#560):
+    the release, what it downloads, what moves, whether the disk has room.
+
+    Read-only. Raises 404 for an unknown model, 409 ``no_update`` when there
+    is nothing to download.
+    """
+    llm = llm_repo.get_by_id(llm_id)
+    if not llm:
+        raise ModelNotFoundException(f"LLM {llm_id}")
+    return preview_update(db, llm)
+
+
+@router.post("/{llm_id}/update", response_model=DownloadJobResponse)
+async def start_model_update(
+    llm_id: int,
+    payload: ModelUpdateRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    llm_repo: Llm_Repository = Depends(get_llm_repository),
+    job_repo: Download_Job_Repository = Depends(get_download_job_repository),
+    db: Session = Depends(get_db),
+):
+    """Update an installed model to its newer release (#560).
+
+    Starts an ordinary download job (polled and cancelled like any other)
+    whose ``update`` field follows the rest: once the new model is installed,
+    the old one's conversations and KB assistants move to it, then the old
+    model is deleted unless ``keep_old``. Nothing of the old model changes
+    before that. An update whose move failed goes on from its installed new
+    model, on the same job, with nothing to download. The checks and the job's
+    creation run without yielding, so two starts cannot both pass.
+
+    Raises:
+        ModelNotFoundException: 404, unknown model.
+        StateConflictException: 409, ``detail.reason`` one of ``updating``,
+            ``no_update``, ``target_changed`` (with the new ``preview``),
+            ``download_running``, ``disk_full``.
+    """
+    try:
+        llm = llm_repo.get_by_id(llm_id)
+        if not llm:
+            raise ModelNotFoundException(f"LLM {llm_id}")
+        checkpointer = getattr(request.app.state, "checkpointer", None)
+        job = resume_failed_move(db, llm, payload.target_base_repo, payload.keep_old)
+        if job is not None:
+            background_tasks.add_task(finish_update, job.id, checkpointer)
+            return job
+        target = confirmed_target(db, llm, payload.target_base_repo)
+        job = _start_catalog_download(
+            target,
+            llm_repo,
+            job_repo,
+            db,
+            background_tasks,
+            ModelUpdate(llm_id, payload.keep_old, checkpointer),
+        )
+        logger.info(
+            f"Download job {job.id} updates model {llm_id} to {payload.target_base_repo} "
+            f"(keep_old={payload.keep_old})"
+        )
+        return job
+    except (ModelNotFoundException, StateConflictException, FileSystemException):
+        raise
+    except Exception as e:
+        db.rollback()
+        raise DatabaseException("Failed to start the update", trace=str(e))
 
 
 def _by_link_metadata(link: str, published_at: Optional[str]) -> str:
@@ -1522,6 +1582,9 @@ def get_download_status_by_jobId(
         elif job.status == "completed":
             llm = llm_repo.get_by_id(job.local_model_id)
             if not llm:
+                if job.update is not None:
+                    # The job still says how the update ended.
+                    return job
                 raise ModelNotFoundException(f"LLM {job.local_model_id}")
             if llm.local != 1:
                 llm_repo.update(llm, local=1)

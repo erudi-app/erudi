@@ -135,6 +135,29 @@ def test_backfill_persists_verdict_for_null_rows(test_db_session, tmp_path, monk
 
 
 @pytest.mark.integration
+def test_backfill_reads_the_template_of_a_download_the_start_completed(
+    test_db_session, tmp_path, monkeypatch
+):
+    """Such a row was never probed: without its tool capability it would stay
+    out of every tool turn, and so would the assistants an update moved to it."""
+
+    class _Tools(_WireEngine):
+        @staticmethod
+        def compute_supports_tools(local_path):
+            return True
+
+    monkeypatch.setattr("src.core.config.LLM_Engine", _Tools)
+    llm = _local_model(test_db_session, tmp_path, "rescued")
+    llm.supports_tools = None
+    test_db_session.commit()
+
+    Database_Seeder().backfill_wire_tools(test_db_session)
+    test_db_session.refresh(llm)
+
+    assert llm.supports_tools is True
+
+
+@pytest.mark.integration
 def test_backfill_leaves_unknown_verdicts_null(test_db_session, tmp_path, monkeypatch):
     # None verdict = detection unavailable -> stay NULL (retried next boot),
     # never pinned to False by a transient failure.

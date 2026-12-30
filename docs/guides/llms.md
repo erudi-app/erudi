@@ -448,7 +448,7 @@ as it is.
    exposes for the downloaded repo — the value the `.gguf` file itself declares, which is the one
    the inference server reads; elsewhere it comes from `config.json`.
 
-A probe failure leaves the model usable with unset capabilities (`null` = unknown, which every
+The probes have 120 seconds: a read that is stuck is left behind. A probe failure leaves the model usable with unset capabilities (`null` = unknown, which every
 consumer treats conservatively).
 
 ### Polling and cancelling
@@ -653,7 +653,8 @@ The rule, in order:
 The installed row is known by the `base_repo` of its own `catalog_facts`, else by its `Model ID:`
 line. Its facts are copied from the catalog row at download, by id, or by link when the fetched
 repository is a catalog row's own. Its architecture, total parameters, image input and release date
-are its own facts, else those of the catalog row of the same base repository. A model whose
+are its own facts, else those of the catalog row of the same base repository; image input neither of
+them states is read from the model's files, so an update never takes it away. A model whose
 architecture is still unknown gets it at startup (`backfill_local_catalog_facts`): the catalog row
 lends its facts, or, when the catalog no longer lists that base, the weights on disk tell it
 (`config.json` of an MLX folder, the expert count of the GGUF header the engine loads, the first
@@ -696,9 +697,115 @@ back stays offered. A model installed before the `Model ID:` line of by-link dow
 KB assistants are ordinary rows flagged with `is_attached_to_kb` and a `kb_id`. They carry a **copy**
 of their base model's `link`, so they share the weights on disk.
 
+## Updating a model
+
+An update downloads the release the [Update state](#installed-models) names, moves everything that
+used the old model to it, then deletes the old model, unless the user asked to keep it. Both models
+are on the disk meanwhile, and nothing of the old one changes until the new one is installed and
+checked. `src/domains/llms/model_update.py` holds the preview and the start, `update_steps.py` the
+database steps, `update_runner.py` their place among the turns.
+
+`GET /erudi/llms/{llm_id}/update` is the confirmation's content:
+
+```json
+{
+  "llm_id": 42,
+  "name": "Qwen3 4B",
+  "target": {
+    "llm_id": 7,
+    "name": "Qwen3.5 4B",
+    "base_repo": "Qwen/Qwen3.5-4B",
+    "release_date": "2026-03-02T00:00:00+00:00",
+    "artifact_size_bytes": 2600000000
+  },
+  "to_download": true,
+  "size_difference_bytes": 300000000,
+  "conversation_count": 7,
+  "assistant_count": 1,
+  "assistant_conversation_count": 2,
+  "disk_free_bytes": 120000000000,
+  "disk_required_bytes": 3673741824,
+  "enough_disk": true
+}
+```
+
+`disk_required_bytes` is the download plus 1 GiB, which the database and the system keep to write
+in. A size or a free space that cannot be read is `null` and refuses nothing. `to_download` is
+`false` when the new model is already installed and only the move is left (`move_failed`, below).
+
+```bash
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/42/update \
+  -H 'Content-Type: application/json' \
+  -d '{"target_base_repo": "Qwen/Qwen3.5-4B", "keep_old": false}'
+```
+
+The backend computes the target again and compares it with the one confirmed: a catalog refresh can
+change it in between. The release is named by its base repository, since a refresh can change row
+ids. A refused start is a **409** whose `error.detail.reason` is one of:
+
+| `reason` | When | Also in `detail` |
+|----------|------|------------------|
+| `updating` | An update that replaces this model, or that installed it, is under way. The preview, a delete of either model and a re-bind onto either answer it too | `downloading` (a cancel can still end it), `job_id` |
+| `no_update` | No newer release to download: none, none that fits, already installed, or a KB assistant (its base carries the update). The preview answers it too | |
+| `target_changed` | The release is no longer the one confirmed | `preview`, the new preview |
+| `download_running` | Another download is pending or running | |
+| `disk_full` | Less than `disk_required_bytes` free | `disk_free_bytes`, `disk_required_bytes` |
+
+The answer is an ordinary download job, [polled and cancelled](#polling-and-cancelling) like any
+other. Its `update` field (`null` on an ordinary download) says how far the update is:
+`{"old_llm_id": 42, "keep_old": false, "state": "pending", "error_code": null}`.
+
+| `state` | Meaning |
+|---------|---------|
+| `pending` | Nothing of the old model changed. The job reads `completed` before the move, while the new model is checked |
+| `moved` | Conversations and assistants are on the new model; the old one goes once nothing uses it |
+| `done` | Over. `old_llm_id` is `null` once the old model is deleted |
+| `not_applied` | Over. Nothing moved and the old model is as it was: the download failed or was cancelled (the job says which), or `error_code` says why |
+
+The update is over in `done` and `not_applied`, and as soon as there is an `error_code`:
+
+| `error_code` | With | Meaning |
+|--------------|------|---------|
+| `new_model_unusable` | `not_applied` | The files downloaded could not load: a missing or empty part, an unreadable header, an architecture mlx-vlm does not ship |
+| `loses_images` | `not_applied` | The old model reads images, the files downloaded do not |
+| `loses_tools` | `not_applied` | The engine parses the old model's tool calls, not the new one's |
+| `new_model_missing` | `not_applied` | The new model was removed meanwhile |
+| `move_failed` | `not_applied` | The move failed after its retries, or a capability of the old model could not be read on the new one. The old model reads `available` again: starting the update once more finishes it with nothing to download |
+| `delete_failed` | `moved` | The old model could not be deleted after the retries. The user can delete it; the next start tries again |
+
+**The checks** read files and load nothing (`assert_complete_artifact` of the engine): every weights
+file the index names and every part of a split one, present and not empty; on MLX, an architecture
+the installed mlx-vlm ships; on llama.cpp, a header Erudi's reader reads. Whether llama.cpp knows
+the architecture that header names is only told by a load.
+
+**The move** is one transaction, under the engine's generation lock:
+
+- the old model's conversations go to the new one, without counting as activity: the history keeps
+  its order. A temperature, a top-p or a length limit still at the old model's recommendation takes
+  the new model's; one the user set stays. When the old model is kept, ephemeral conversations stay
+  on it, so an open Arena panel runs the model it names;
+- its KB assistants take the new model's weights and descriptive fields, as a
+  [re-bind](#rebinding-an-orphaned-assistant) does, and keep their ids, names and conversations;
+- the values saved for the old model with `/config global` that say how the user works (effort,
+  compaction threshold, web search, instructions) are saved for the new one. The saved temperature
+  and top-p are not: they were set against the old model;
+- an approval card asked under the old model is refused, as on a model switch.
+
+**The deletion** waits for the turns, titles and compactions already open, which may still load the
+old weights, then for the generation lock; it interrupts nobody. Conversations opened on the old
+model in the meantime move first, and their turns are waited for in turn. The loaded old model is
+unloaded before its files go.
+
+**An interruption** is resolved from the job by the next start (`finish_updates_at_start`): a
+download that did not finish is dropped like any other, a complete one is checked and moved, and an
+old model whose deletion was still due is deleted. A step that fails is tried again after 1, 5 and
+30 seconds, then given up with its `error_code` and one ERROR; at the start it is tried once.
+
 ## Deleting a model with dependents
 
-`DELETE /erudi/llms/{id}` is permanent, and refuses to run while the model is downloading (400).
+`DELETE /erudi/llms/{id}` is permanent, and refuses to run while the model is downloading (400) or
+while an update still needs it (409, `detail.reason` is `updating`), as the model it replaces or as
+the one it just installed.
 
 Deleting a **KB assistant** is a direct 200: its weights belong to its base model and are left
 untouched, its `KnowledgeBase` is deleted, and cascades sweep its documents and `rag.kb_chunks`.
@@ -765,7 +872,9 @@ curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/e
 
 This re-copies the new base's `link` and its descriptive fields onto the assistant, keeping the
 assistant's own name, description and KB wiring. The target must be a local, non-assistant model
-whose weights exist on disk; anything else returns 409.
+whose weights exist on disk and that no update is about to delete; anything else returns 409.
+A child loaded for the assistant on its former weights is not reused: a loaded model is the one
+whose weights it runs.
 
 ## Route list
 
@@ -788,6 +897,8 @@ Regenerated from `backend/src/domains/llms/endpoints.py`.
 | `DELETE` | `/erudi/llms/{llm_id}?orphan_dependents=` | Delete, guarded by the dependents check |
 | `POST` | `/erudi/llms/{assistant_id}/rebind` | Re-point an orphaned KB assistant (`{"new_base_llm_id": ...}`) |
 | `POST` | `/erudi/llms/{llm_id}/download` | Download a catalog entry (no body) |
+| `GET` | `/erudi/llms/{llm_id}/update` | What updating the model would do — see [Updating a model](#updating-a-model) |
+| `POST` | `/erudi/llms/{llm_id}/update` | Start its update (`{"target_base_repo": ..., "keep_old": false}`) |
 | `POST` | `/erudi/llms/download/huggingface` | Download by repo id (`HFDownloadRequest`) |
 | `POST` | `/erudi/llms/downloads/{job_id}/cancel` | Cancel a running download |
 | `GET` | `/erudi/llms/downloads/{job_id}/status` | Poll one download job |
