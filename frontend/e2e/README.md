@@ -399,9 +399,10 @@ On macOS every budget is multiplied by a factor (`BUDGET_FACTORS` in
 `run_e2e_suite.py`, 1.5; 1 on Windows and Linux, where the budgets are
 measured): the hosted macOS runner (3 vCPU, the frozen MLX child) is slower.
 The factor is an estimate, to recalibrate from the `Suite: passed in N s`
-lines of the first tag's macOS job summary; a development Mac (Apple M-series)
-ran every group within its plain budget (`errors` 97 s, `conversations` 38 s,
-`assistants` 28 s). Every bound below uses the budgets as scaled for the OS
+lines of the first tag's macOS job summary. A development Mac (Apple M-series)
+runs every group within its scaled budget, busy with other work too: the
+slowest measured there are `conversations` 115 s, `errors` 110 s, `assistants`
+80 s and `relaunch` 106 s over its two launches. Every bound below uses the budgets as scaled for the OS
 the run is on, the step's timeout included (`step_timeout_minutes(groups,
 "macOS")` for the macOS job).
 
