@@ -16,9 +16,9 @@ name: App Build Smoke
 # a pinned published release (v1.1.2) and updates it with the new installer, the path
 # every Windows user takes to get the new version. It supersedes the backend-only
 # win smoke. Heavy, so it runs only when a PR is ready (not draft) or in the merge
-# queue — never on every draft commit. The macOS leg is advisory and stays out of
-# the merge queue (the `app-smoke-macos` job below): it runs on a ready pull
-# request and on dispatch, and the macOS packaging is gated at the release tag.
+# queue — never on every draft commit. The macOS leg is advisory and runs on
+# dispatch alone (the `app-smoke-macos` job below): the macOS packaging is gated
+# at the release tag.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -87,16 +87,20 @@ jobs:
 
       # Restore only: cache-warmer.yml writes main's entries (the prod lock is
       # in its pip entry), with the keys scripts/ci/actions_cache.py names for
-      # this runner. Nothing in this workflow saves a cache.
+      # this runner. Nothing in this workflow saves a cache. The warmer writes
+      # none for macOS: the macOS leg downloads.
       - name: Cache keys
+        if: runner.os != 'macOS'
         id: cache-keys
         run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Find the pip cache folder
+        if: runner.os != 'macOS'
         id: pip-cache
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the pip cache
+        if: runner.os != 'macOS'
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pip-cache.outputs.dir }}
@@ -104,10 +108,12 @@ jobs:
           restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
 
       - name: Find the npm cache folder
+        if: runner.os != 'macOS'
         id: npm-cache
         run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the npm cache
+        if: runner.os != 'macOS'
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.npm-cache.outputs.dir }}
@@ -193,10 +199,6 @@ jobs:
       # honours ERUDI_DISABLE_AUTOUPDATE; the release builds never set it.
       - name: Build packaged app (unsigned, no publish)
         working-directory: frontend
-        env:
-          # electron-builder skips signing on a pull request (GITHUB_BASE_REF)
-          # unless this is set. This leg holds no secret and signs ad hoc.
-          CSC_FOR_PULL_REQUEST: "true"
         run: |
           npm ci
           npm run ${{ matrix.dist_script }} -- --publish never -c.extraMetadata.erudiSmokeBuild=true ${{ matrix.eb_sign_args }}
@@ -288,8 +290,8 @@ jobs:
           retention-days: 7
 
       # The Playwright end-to-end suite (frontend/e2e) against the packaged
-      # app, on Windows and Linux only: no macOS step runs it, on a pull request
-      # or in the merge queue. It gates the Windows leg, a required check: a
+      # app, on Windows and Linux only: no macOS step of this workflow runs
+      # it. It gates the Windows leg, a required check: a
       # failed group fails the job (`--gate`). On Linux, whose leg is advisory,
       # it stays advisory (continue-on-error). run_e2e_suite.py starts one app per group of frontend/e2e/groups.json,
       # each on a fresh data root under E2E_ROOT and in the end-to-end
@@ -381,19 +383,17 @@ jobs:
         run: ./scripts/ci/check_win_update_over_release.ps1 -DistDir frontend/dist -BaseTag v1.1.2
 
 
-  # macOS runs the same steps on a ready pull request and on dispatch
-  # (advisory: not a required check), never in the merge queue: GitHub's
-  # hosted macOS runners are scarce, and a queue waiting for one holds every
-  # pull request behind it. The macOS packaging is checked at the release tag
-  # (release.yml, then the draft's QA). GitHub cannot drop one `include` entry
-  # by event, and a job-level `if` cannot read `matrix`, hence a job of its own.
-  # Its failure fails the job and never the run (`continue-on-error`): an
-  # advisory leg does not turn a run red.
+  # macOS runs the same steps on dispatch alone (advisory: not a required
+  # check), never on a pull request nor in the merge queue: GitHub's hosted
+  # macOS runners are scarce, and a job that gets none is cancelled and turns
+  # its run red, `continue-on-error` or not. The macOS packaging is checked at
+  # the release tag (release.yml, then the draft's QA). GitHub cannot drop one
+  # `include` entry by event, and a job-level `if` cannot read `matrix`, hence
+  # a job of its own. A failure of the leg fails the job and not the run
+  # (`continue-on-error`).
   app-smoke-macos:
     continue-on-error: true
-    if: >-
-      github.event_name != 'merge_group'
-      && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: github.event_name == 'workflow_dispatch'
     name: app-smoke (${{ matrix.os }}, ${{ matrix.reqs }}, ${{ matrix.spec }}, ${{ matrix.dist_script }})
     strategy:
       matrix:

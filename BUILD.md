@@ -164,8 +164,8 @@ checks a frozen backend from the outside: its PYZ table of contents (read with
 `PyInstaller.archive.readers`) must hold `_erudi_build_flags` and, for a release, no module
 of `src.seams` (for a smoke build, every module of `src/seams/`); the compiled module must be exactly what `pyi_build_flags` writes for the
 expected value (its code object is compared, never run); and `backend --build-flags` must
-print the lines above and no launcher event. The smoke gate runs it with `true` on its
-three legs (and `e2e-mac.yml` on its macOS test build), the release builds with `false` on their five (`release.yml`'s three,
+print the lines above and no launcher event. The smoke gate runs it with `true` on each of
+its legs (macOS on dispatch only; and `e2e-mac.yml` on its macOS test build), the release builds with `false` on their five (`release.yml`'s three,
 `release-cuda.yml`'s two), and the local build scripts
 (`scripts/build/build-mac-silicon.sh`, `scripts/build/build-win-cuda.ps1`) with `false`
 before they package anything.
@@ -259,9 +259,8 @@ It never re-signs: it requires `codesign --verify --deep --strict` to pass and
 the hardened runtime flag (`flags=0x10000(runtime)`) to be set, and fails
 otherwise.
 
-The macOS leg of `app-build-smoke.yml` builds with the same `-c.mac.identity=-`
-(and `CSC_FOR_PULL_REQUEST=true`, because electron-builder skips signing on a
-pull request without it) and runs the same check. `release.yml` builds the macOS
+The macOS leg of `app-build-smoke.yml` (dispatch only) builds with the same
+`-c.mac.identity=-` and runs the same check. `release.yml` builds the macOS
 app with `--publish never`, runs the check with `--release` (which also requires
 the Developer ID Application authority, the release team identifier and a valid
 stapled notarization ticket, `xcrun stapler validate`), and only then publishes
@@ -602,13 +601,15 @@ and `python` run from it. A rebuild of a tag therefore bundles the files its
 lock names, whatever was published since — including a wheel added later to a
 locked version — PyInstaller's bootloader and hooks (`pyinstaller-hooks-contrib`)
 included, and the `ubuntu-latest` smoke installs the same files as the
-`ubuntu-22.04` release legs. `app-build-smoke.yml` calls the same script on its
-three legs, so the smoke gate installs what a release installs. The smoke builds
+`ubuntu-22.04` release legs. `app-build-smoke.yml` calls the same script on each
+of its legs (macOS on dispatch only), so the smoke gate installs what a release installs. The smoke builds
 no CUDA variant, so a release tag is the first install of the two CUDA locks;
 they differ from the CPU ones by `pynvml` and `nvidia-ml-py` (plus `cmake` on
-Windows). backend-ci checks every lock on its own OS on every pull request
-(`check_backend_lock.py resolution`): the entrypoint resolves there to exactly
-the lock, and installing the lock selects its locked files.
+Windows). backend-ci checks every lock on its own OS (`check_backend_lock.py
+resolution`): the entrypoint resolves there to exactly the lock, and installing
+the lock selects its locked files. It does so for the Linux and Windows locks on
+every pull request, and for the macOS lock at a release tag or on dispatch; before
+a tag, the maintainer's local run resolves it on a Mac.
 
 The `mac-arm` leg runs on a newer macOS than the app's floor
 (`mac.minimumSystemVersion` in `electron-builder.yml`, 14.0), and pip prefers
@@ -618,7 +619,7 @@ floor, so its hashes name the floor's wheels and pip on the runner takes those.
 The script exports the floor as `MACOS_FLOOR`, and
 `scripts/ci/check_macos_floor.sh backend/dist <floor>` reads the minimum macOS
 of every Mach-O file in the frozen backend (`otool -l`) and fails the leg on any
-file above the floor. The smoke's macOS leg runs both scripts too.
+file above the floor. The smoke's macOS leg (dispatch only) runs both scripts too.
 
 python-docx opens its default parts (styles, settings, header, footer, comments)
 through `<docx/parts>/../templates/`, which a `.docx` saved without a styles part

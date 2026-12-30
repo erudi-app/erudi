@@ -367,10 +367,9 @@ def test_release_and_smoke_check_the_frozen_bundle_ships_the_docx_parts():
 def test_mac_app_signature_is_verified_in_smoke_and_before_the_release_publishes():
     # Without a certificate electron-builder signs the main executable only, which
     # `codesign --verify --deep --strict` rejects and macOS 26 refuses to launch
-    # (#690). The smoke leg has it sign every file ad hoc (`-c.mac.identity=-`,
-    # which electron-builder skips on a pull request without
-    # CSC_FOR_PULL_REQUEST) and verifies; the release builds with no publish,
-    # verifies the signed and notarized app, and only then publishes it.
+    # (#690). The smoke leg (a dispatch, never a pull request) has it sign every
+    # file ad hoc (`-c.mac.identity=-`) and verifies; the release builds with no
+    # publish, verifies the signed and notarized app, and only then publishes it.
     import yaml
 
     root = _BACKEND.parent
@@ -391,7 +390,6 @@ def test_mac_app_signature_is_verified_in_smoke_and_before_the_release_publishes
     names = [s.get("name") for s in steps]
     build = _step(steps, "Build packaged app (unsigned, no publish)")
     assert "matrix.eb_sign_args" in build["run"]
-    assert build["env"]["CSC_FOR_PULL_REQUEST"] == "true"
     check = _step(steps, "Check the macOS app signature")
     assert check["if"] == "runner.os == 'macOS'"
     assert check["run"].strip() == f"bash {script} frontend/dist/mac-arm64/Erudi.app"
