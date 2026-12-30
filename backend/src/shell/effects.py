@@ -472,11 +472,19 @@ def _with_files(path: str, nodes: dict) -> str:
     return f"{name} ({count} file{'' if count == 1 else 's'})"
 
 
+def _folders_of(path: str) -> list:
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
 def changed_line(effects: Effects, R0: dict, M1: dict) -> str:
     """What an applied command changed, for the model: the paths of the work
     folder (``/workspace``), whole, ``CHANGED_NAMES`` of each kind and
     ``CHANGED_CHARS`` in all at most, then their number; or ``none``. ``R0`` and ``M1``: the folder before and after."""
     e = effects
+    moved = {source for source, _target in e.moved}
+    # What left a folder before it was deleted was not deleted with it.
+    gone = {p: node for p, node in R0.items() if not moved & {p, *_folders_of(p)}}
     kinds = (
         ("created", [*e.created, *(q for _c, q in e.linked)], lambda p: _with_files(p, M1)),
         (
@@ -484,7 +492,7 @@ def changed_line(effects: Effects, R0: dict, M1: dict) -> str:
             [*e.modified, *(p for p, _by in e.overwritten), *e.inplace_writes],
             lambda p: _path_name(p, M1),
         ),
-        ("deleted", [*e.deleted, *e.unlinked], lambda p: _with_files(p, R0)),
+        ("deleted", [*e.deleted, *e.unlinked], lambda p: _with_files(p, gone)),
         ("moved", e.moved, lambda m: f"{_path_name(m[0], R0)} -> {_path_name(m[1], M1)}"),
         ("date or rights changed", e.metadata_only, lambda p: _path_name(p, M1)),
     )
