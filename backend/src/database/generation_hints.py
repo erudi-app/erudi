@@ -15,7 +15,9 @@ Two halves, deliberately separated:
      cue *and* a ``temperature=0.15``-style pair, never a code block.
 
   Alongside: the context window, whether the chat template knows
-  ``enable_thinking``, the stage that won (``source_stage``) and, for the card,
+  ``enable_thinking``, whether it renders a tool (``supports_tools``: what the
+  Models page says before a download; an installed model's own capability is
+  ``llms.supports_tools``, probed on its files), the stage that won (``source_stage``) and, for the card,
   the exact sentence matched (``evidence``). Never the resolved result.
 
   The **context window** has a cascade of its own, because the number that
@@ -513,6 +515,31 @@ def _chat_template_text(chat_template: Any) -> Optional[str]:
     return None
 
 
+def _template_declares_tools(chat_template: Any) -> Optional[bool]:
+    """Whether the chat template renders a tool it is given: the probe an
+    installed model goes through (``engines.tool_capability``), on the text
+    already read here. ``None`` without a template, or when it cannot be
+    rendered: unknown, which is not a no."""
+    from src.engines.gguf_chat_template import GgufChatTemplate
+    from src.engines.tool_capability import renders_with_and_without_tool
+
+    if isinstance(chat_template, str):
+        texts = [chat_template]
+    elif isinstance(chat_template, list):
+        # Named templates: transformers renders ``tool_use`` when tools are given.
+        texts = [t.get("template") for t in chat_template if isinstance(t, dict)]
+    else:
+        return None
+    verdicts = [
+        renders_with_and_without_tool(GgufChatTemplate(text))
+        for text in texts
+        if isinstance(text, str) and text
+    ]
+    if True in verdicts:
+        return True
+    return False if verdicts and None not in verdicts else None
+
+
 def _context_length_of(config: Optional[Dict[str, Any]]) -> Optional[int]:
     """The training context window declared by a ``config.json``.
 
@@ -613,6 +640,7 @@ def build_generation_hints(
     hints["supports_thinking"] = (
         ("enable_thinking" in template_text) if template_text is not None else None
     )
+    hints["supports_tools"] = _template_declares_tools(chat_template)
     hints["context_length"] = (
         context_length if context_length is not None else _context_length_of(config)
     )

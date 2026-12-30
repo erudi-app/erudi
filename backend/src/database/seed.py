@@ -754,7 +754,7 @@ class Model_Seeder:
             # None when the Size line is an estimate (never laundered into bytes).
             artifact_size_bytes=size_estimate.size_bytes,
             # Curated foundation model (discovered from a FOUNDATION_ORG) — drives the
-            # Base/Community split and "Models For You" recommendations in the UI (#86).
+            # Base/Community split: the Models page lists base rows only (#86).
             is_base=True,
             # Base discovery keeps only conversational releases (#182), so every base
             # row is chat-ready by construction.
@@ -763,7 +763,9 @@ class Model_Seeder:
             # Pre-download tool detection is intentionally NOT done here: it required
             # downloading a tokenizer per catalog model, which is not viable at catalog
             # scale (#113). supports_tools stays null and is computed post-download
-            # (where the tokenizer is already on disk).
+            # (where the tokenizer is already on disk). What the chat template
+            # the hints capture reads anyway says of tools is
+            # generation_hints["supports_tools"], for display only.
             supports_tools=None,
             # Sampling facts (#388): model_config.link is the BASE id (the
             # resolver only rewrote the quant link). Cascade base
