@@ -35,7 +35,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from src.database.core import SessionLocal
-from src.entities.Llm import Llm
+from src.entities.Llm import CLOUD, Llm, is_cloud
 from src.entities.DownloadJob import UPDATE_MOVED, UPDATE_PENDING, DownloadJobModel
 from src.entities.ModelDefaults import ModelDefaults
 from src.core.logging import logger
@@ -108,13 +108,14 @@ class Llm_Repository:
         logger.debug("Initializing Llm_Repository")
 
     def get_all(self) -> List[Llm]:
-        """Retrieve all LLMs (local and remote).
+        """Retrieve all LLMs (local and remote; a provider's are read by
+        ``src.domains.providers``).
 
         Returns:
             List[Llm]: All LLM records ordered by ID.
         """
         logger.debug("Retrieving all LLMs")
-        return self.db.query(Llm).order_by(Llm.id).all()
+        return self.db.query(Llm).filter(Llm.local != CLOUD).order_by(Llm.id).all()
 
     def get_all_local(self) -> List[Llm]:
         """Retrieve only local (downloaded) LLMs ready for inference.
@@ -156,7 +157,12 @@ class Llm_Repository:
             List[Llm]: Matching LLMs ordered by relevance.
         """
         logger.debug(f"Searching LLMs by name: {name}")
-        return self.db.query(Llm).filter(Llm.name.ilike(f"%{name}%")).order_by(Llm.id).all()
+        return (
+            self.db.query(Llm)
+            .filter(Llm.name.ilike(f"%{name}%"), Llm.local != CLOUD)
+            .order_by(Llm.id)
+            .all()
+        )
 
     def create(
         self,
@@ -589,6 +595,14 @@ def detect_supports_vision(local_path: Optional[str]) -> Optional[bool]:
     except Exception:
         logger.warning(f"vision detection failed for {local_path}")
         return None
+
+
+def sees_images(llm: Llm) -> Optional[bool]:
+    """Whether ``llm`` reads images: a cloud model unless its provider said no
+    (``CloudModel.sees_images``), a local one by its files."""
+    if is_cloud(llm):
+        return (llm.generation_hints or {}).get("images") is not False
+    return detect_supports_vision(llm.link)
 
 
 def detect_reads_one_image(local_path: Optional[str]) -> bool:

@@ -96,7 +96,7 @@ from src.domains.conversations.repository import (
     MessageRepository,
 )
 from src.domains.llms.conversation_defaults import SOURCE_SAVED, read_conversation_defaults
-from src.domains.llms.repository import detect_reads_one_image, detect_supports_vision
+from src.domains.llms.repository import detect_reads_one_image, sees_images
 from src.domains.conversations.regenerate import (
     HISTORY_UNCLEAR,
     NOTHING_TO_REGENERATE,
@@ -122,7 +122,7 @@ from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.turns import TurnStopped, conversation_turns
 from src.engines.base_engine import wait_shielded
 from src.entities.Conversation import Conversation
-from src.entities.Llm import Llm
+from src.entities.Llm import Llm, is_cloud
 from src.entities.Message import Message
 from src.core.exceptions import (
     CompactionSeparatorException,
@@ -144,7 +144,7 @@ from src.utils.image_files import read_image_data_url
 from src.utils.model_images import build_user_message
 from src.utils.kb_utils import KbExcerpt, retrieve_kb_excerpts
 from src.utils.pasted_images import PastedImage, pasted_images_in, remove_pasted_images
-from src.utils.prompt_utils import get_prompting_strategy
+from src.utils.prompt_utils import get_prompting_strategy, prompting_size
 
 
 # Serialized-trace cap (#90): persisted traces are bounded so a runaway
@@ -1971,8 +1971,7 @@ class ConversationService:
         if not llm.is_attached_to_kb:
             return []
 
-        param_size = llm.param_size if llm.param_size is not None else 2
-        strategy = get_prompting_strategy(param_size)
+        strategy = get_prompting_strategy(prompting_size(llm))
         if not strategy.get("use_kb_context", False):
             return []
 
@@ -2700,7 +2699,7 @@ class ConversationService:
             # A Refuse rule on the knowledge base also stops its systematic
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
-            supports_vision = await run_in_threadpool(detect_supports_vision, llm.link)
+            supports_vision = await run_in_threadpool(sees_images, llm)
             # A resumed turn keeps its shell: the command its card waited on is
             # answered, by the rule if every one now refuses.
             if resume is not None or not await run_in_threadpool(
@@ -3669,7 +3668,7 @@ class ConversationService:
         # section. ``resumed``: without a look at the folder the user chose.
         shell = None
         if not await run_in_threadpool(self._shell_refused, conversation_id):
-            vision = await run_in_threadpool(detect_supports_vision, llm.link)
+            vision = await run_in_threadpool(sees_images, llm)
             shell = await run_in_threadpool(
                 functools.partial(
                     self._shell_turn_of, conversation, llm, resumed=True, vision=vision is True
@@ -3700,12 +3699,15 @@ class ConversationService:
 
     def _shell_turn_of(self, conversation, llm, *, vision: bool, resumed: bool = False):
         """The conversation's shell with the memory it may use, for the model
-        ``llm``, which sees images or not (``vision``)."""
+        ``llm``, which sees images or not (``vision``). A cloud model has the
+        global memory only if the user said so in Settings (#901)."""
         settings = User_Settings_Repository(self.db).get()
         return _shell_turn_for(
             conversation,
             resumed=resumed,
             memory_enabled=settings is None or bool(settings.agent_memory_enabled),
+            global_memory=not is_cloud(llm)
+            or (settings is not None and bool(settings.cloud_memory_enabled)),
             vision=vision,
             one_image=vision and detect_reads_one_image(llm.link),
         )
@@ -3821,6 +3823,7 @@ def _shell_turn_for(
     *,
     resumed: bool = False,
     memory_enabled: bool = True,
+    global_memory: bool = True,
     vision: bool = False,
     one_image: bool = False,
 ):
@@ -3834,7 +3837,8 @@ def _shell_turn_for(
     ``resumed`` asks the disk nothing.
 
     It carries the memory the conversation may use (``memory_access``;
-    ``memory_enabled`` is the general switch), shows what is attached to it
+    ``memory_enabled`` is the general switch, ``global_memory`` whether its
+    model may use the global one), shows what is attached to it
     read-only (``src.shell.documents``; ``vision``: the model sees images;
     ``one_image``: only one per request), and never shows the notes nor the attachments in its own work folder."""
     from functools import partial
@@ -3844,7 +3848,7 @@ def _shell_turn_for(
     from src.shell.session import ChosenSpace
     from src.shell.tool import ShellTurn
 
-    access = memory_access(conversation, enabled=memory_enabled)
+    access = memory_access(conversation, enabled=memory_enabled, shared=global_memory)
     memory = Shelf(access) if access is not None else None
     documents = Documents(
         attachments_folder(conversation.workdir_id), vision=vision, one_image=one_image

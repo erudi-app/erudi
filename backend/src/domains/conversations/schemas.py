@@ -52,7 +52,7 @@ Pydantic schemas for conversation-related data validation.
 """
 from pydantic import AfterValidator, BaseModel, Field, model_validator, validator
 from datetime import datetime
-from typing import Annotated, Dict, List, Optional
+from typing import Annotated, Dict, List, Literal, Optional
 
 from src.domains.permissions.schemas import PendingApproval, PermissionMode
 from src.domains.user_settings.schemas import CompactionThreshold, ReasoningEffort
@@ -365,6 +365,14 @@ class ConversationUpdate(ConversationBase):
     global_memory_enabled: Optional[bool] = None
 
 
+class ProviderInfo(BaseModel):
+    """The cloud provider a conversation goes to (#901): its name, and what its
+    address reaches (this computer, its network, or the internet)."""
+
+    name: str
+    reach: Literal["computer", "network", "internet"]
+
+
 class ConversationResponse(ConversationBase):
     """Schema for conversation responses with full metadata.
 
@@ -384,6 +392,8 @@ class ConversationResponse(ConversationBase):
         approval_pending: Whether an approval card waits in it (the history's
             indicator).
         folder: The folder it works in, or None for a free conversation.
+        provider: The provider its messages go to, None for a model of this
+            computer.
     """
 
     id: int
@@ -406,6 +416,7 @@ class ConversationResponse(ConversationBase):
     global_memory_enabled: bool = True
     approval_pending: bool = False
     folder: Optional[FolderInfo] = None
+    provider: Optional[ProviderInfo] = None
 
     class Config:
         from_attributes = True

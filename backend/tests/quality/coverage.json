@@ -73,6 +73,13 @@
       "activated_by": ["PR-15"],
       "scenarios": ["CH-K1", "CH-K2", "CH-K3", "CH-K4", "CH-K5", "CH-K6"]
     },
+    "cloud_models": {
+      "description": "Models of a cloud provider the user adds, over an OpenAI- or Anthropic-compatible API: its key stays in the system's credential store, its models join the picker, and a conversation on one takes nothing of this computer's engine and says that it leaves the computer.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-18"],
+      "scenarios": ["CH-V1", "CH-V2", "CH-V3", "CH-V4", "CH-V5", "CH-V6"]
+    },
     "model_update": {
       "description": "An installed model updates to its newer release in one step: the new one is downloaded and checked, the conversations and the assistants move to it, and the old one is deleted unless the user keeps it.",
       "release": "1.6.0",

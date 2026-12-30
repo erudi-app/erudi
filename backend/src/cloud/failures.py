@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, Optional
 
-from src.agents.overflow import parse_context_overflow
+from src.agents.overflow import CLOUD_CONTEXT_OVERFLOW, parse_context_overflow
 from src.core.error_detail import clean_detail
 from src.core.exceptions import CloudCallException
 
@@ -25,7 +25,7 @@ OVERLOADED = "cloud_overloaded"
 UNREACHABLE = "cloud_unreachable"
 MODEL_GONE = "cloud_model_gone"
 IMAGES_REFUSED = "cloud_images_refused"
-CONTEXT_OVERFLOW = "cloud_context_overflow"
+CONTEXT_OVERFLOW = CLOUD_CONTEXT_OVERFLOW
 REFUSED = "cloud_request_refused"
 
 # The failures the next message can expect not to meet again.

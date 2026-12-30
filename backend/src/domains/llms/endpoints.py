@@ -109,7 +109,7 @@ from sqlalchemy.orm import Session
 from src.database.core import get_db, SessionLocal
 
 from src.entities.DownloadJob import DownloadJobModel
-from src.entities.Llm import Llm
+from src.entities.Llm import Llm, is_cloud
 from src.domains.llms.schemas import (
     LLMCreate,
     LLMResponse,
@@ -943,7 +943,7 @@ def put_conversation_defaults(
     llm = llm_repo.get_by_id(llm_id)
     if not llm:
         raise ModelNotFoundException(f"LLM {llm_id}")
-    if llm.local != 1:
+    if llm.local != 1 and not is_cloud(llm):
         # A catalog entry or a download placeholder never backs a
         # conversation, and a download creates a new row anyway.
         raise StateConflictException(
@@ -980,7 +980,7 @@ async def get_llm_by_id(llm_id: int, llm_repo: Llm_Repository = Depends(get_llm_
     """
     # Read-only operation, no commit needed
     llm = llm_repo.get_by_id(llm_id)
-    if not llm:
+    if not llm or is_cloud(llm):
         raise ModelNotFoundException(f"LLM {llm_id}")
     return llm
 
@@ -1050,7 +1050,7 @@ async def update_llm(
     """
     try:
         llm = llm_repo.get_by_id(llm_id)
-        if not llm:
+        if not llm or is_cloud(llm):
             raise ModelNotFoundException(f"LLM {llm_id}")
 
         # Update fields from request
@@ -1149,7 +1149,7 @@ async def delete_llm(
     """
     try:
         llm = llm_repo.get_by_id(llm_id)
-        if not llm:
+        if not llm or is_cloud(llm):
             raise ModelNotFoundException(f"LLM {llm_id}")
 
         if llm.local == 2:
@@ -1330,7 +1330,7 @@ async def download_llm_route(
     try:
         # Get remote LLM metadata
         remote_llm = llm_repo.get_by_id(llm_id)
-        if not remote_llm:
+        if not remote_llm or is_cloud(remote_llm):
             raise ModelNotFoundException(f"LLM {llm_id}")
 
         return _start_catalog_download(remote_llm, llm_repo, job_repo, db, background_tasks)

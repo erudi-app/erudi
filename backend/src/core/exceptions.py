@@ -34,6 +34,9 @@ Exception Hierarchy:
     ├── LoadedModelChangedException (409, LOADED_MODEL_CHANGED)
     ├── CompactionFailedException (503, COMPACTION_FAILED)
     ├── CompactionSeparatorException (500, COMPACTION_SEPARATOR_NOT_SAVED)
+    ├── ProviderNotFoundException (404, PROVIDER_NOT_FOUND)
+    ├── ProviderRefusedException (422 | 409, PROVIDER_REFUSED)
+    ├── CloudCallException (502, PROVIDER_ERROR)
     ├── SecretStoreUnavailableException (409, SECRET_STORE_UNAVAILABLE)
     ├── SecretStoreException (409, SECRET_STORE_LOCKED | 500, SECRET_STORE_ERROR)
     └── SessionTokenRefusedException (401, SESSION_TOKEN_REQUIRED |
@@ -473,6 +476,31 @@ class RunawayToolCallException(AppBaseException):
         super().__init__(message)
         self.reason = reason
         self.dropped = dropped
+
+
+class ProviderNotFoundException(AppBaseException):
+    """No such cloud provider, or no such model of it (404, #901)."""
+
+    def __init__(self, provider_id: int):
+        super().__init__(
+            message=f"Provider {provider_id} not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="PROVIDER_NOT_FOUND",
+        )
+
+
+class ProviderRefusedException(AppBaseException):
+    """What the user typed for a cloud provider cannot be kept (#901).
+    ``detail.reason`` says which rule: those of ``src.cloud.address`` and
+    ``src.domains.providers.services``. The value itself is never quoted."""
+
+    def __init__(self, reason: str, status_code: int = status.HTTP_422_UNPROCESSABLE_CONTENT):
+        super().__init__(
+            message=f"This provider cannot be saved ({reason}).",
+            status_code=status_code,
+            erudi_code="PROVIDER_REFUSED",
+            detail={"reason": reason},
+        )
 
 
 class CloudCallException(AppBaseException):

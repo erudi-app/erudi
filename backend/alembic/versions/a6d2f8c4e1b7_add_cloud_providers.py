@@ -39,9 +39,7 @@ def upgrade() -> None:
     op.create_foreign_key(
         "llms_provider_id_fkey", "llms", "providers", ["provider_id"], ["id"], ondelete="CASCADE"
     )
-    op.create_unique_constraint(
-        "uq_llms_provider_model", "llms", ["provider_id", "provider_model"]
-    )
+    op.create_unique_constraint("uq_llms_provider_model", "llms", ["provider_id", "provider_model"])
     op.create_check_constraint(
         "ck_llms_cloud",
         "llms",
