@@ -82,7 +82,10 @@ def _mv(moved, agents=(), held=None, files=None):
         (_m(inplace_writes=["a"]), {FILES_OVERWRITE}),
         (_m(deleted=["a"], trashed=["a"]), {FILES_DELETE}),
         (_m(unlinked=["a"], trashed=["a"]), {FILES_DELETE}),
-        (ShellEffects(unknown=True), {FILES_MOVE, FILES_OVERWRITE, FILES_DELETE}),
+        (
+            ShellEffects(unknown=True),
+            {FILES_CREATE, FILES_MOVE, FILES_OVERWRITE, FILES_DELETE},
+        ),
         (ShellEffects(safe=FILES_CREATE), {FILES_CREATE}),
     ],
 )

@@ -21,8 +21,8 @@ The shell's calls are decided from what they DO, measured on the mirror
   created in this conversation or one the user named (``named_paths``).
 
 In the fallback mode (no mirror is possible: ``src.shell.fallback``) the
-effects are unknown before the command runs: the call falls under move,
-overwrite and delete, and the card says Erudi cannot foresee them.
+effects are unknown before the command runs: the call falls under create,
+move, overwrite and delete, and the card says Erudi cannot foresee them.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ def keys_of(effects: ShellEffects) -> dict:
     """The rule keys a command falls under, each with the paths its effects
     touch under it (empty for ``files.read``)."""
     if effects.unknown:
-        return {FILES_MOVE: [], FILES_OVERWRITE: [], FILES_DELETE: []}
+        return {FILES_CREATE: [], FILES_MOVE: [], FILES_OVERWRITE: [], FILES_DELETE: []}
     if effects.safe is not None:
         return {effects.safe: []}
     e = effects.measured or Effects()

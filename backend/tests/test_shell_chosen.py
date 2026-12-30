@@ -402,6 +402,15 @@ async def test_the_fallback_leaves_no_mark_in_the_users_folder(
     assert not [n for n in os.listdir(folder) if n.startswith(".erudi")]
 
 
+async def test_a_refuse_on_create_holds_in_the_fallback(folder, home, play, monkeypatch):
+    """What the command does is not known there: it may create a file."""
+    _force(monkeypatch, cow.MODE_FALLBACK)
+    others = {f"files.{key}": "allow" for key in ("move", "overwrite", "delete")}
+    shell = Chosen(folder, home, _Store(rules={"files.create": "refuse", **others}))
+    await play(shell, "echo n > new.txt")
+    assert not (folder / "new.txt").exists()
+
+
 @pytest.mark.parametrize("mode", [*MODES, cow.MODE_FALLBACK])
 async def test_erudis_own_folders_are_out_of_reach_in_the_home_folder(
     folder,

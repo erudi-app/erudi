@@ -248,8 +248,8 @@ outside quotes (bash expands them after the check: `find . {-delete,-print}` or 
 `-delete` matched by `-dele?e` would become an option), no function or alias definition, no
 variable assignment, no command substitution, and a `cd` only to a literal relative path.
 **Every write follows the rules**: anything else, a new file or folder included, falls under
-`files.move`, `files.overwrite` and `files.delete` together, and the card says Erudi cannot foresee its
-effects. Once a command outside the proof ran in the answer (it may have defined a function
+`files.create`, `files.move`, `files.overwrite` and `files.delete` together, so a **Refuse** on any
+of them refuses it, and the card says Erudi cannot foresee its effects. Once a command outside the proof ran in the answer (it may have defined a function
 or an alias, or set `CDPATH`), and while an alias or `CDPATH` is set, no command is proven
 any more: every one follows the rules until the answer ends or pauses on a card. Where the
 shell stands is bashkit's own state (`shell_state().cwd`), never what a `pwd` prints. A command that names a

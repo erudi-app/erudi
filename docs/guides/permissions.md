@@ -31,7 +31,8 @@ The shell's five keys are decided from what a command **does**, measured on a co
 work folder before anything is applied, never from its text ([The agent's shell](shell.md)),
 except in the fallback mode (a folder on a volume that allows no copy, such as a USB or
 network drive, or one with too many files, [How large a folder](shell.md#a-folder-of-yours)), where only a command proven by its text to only read escapes the rules and
-every other one falls under `files.move`, `files.overwrite` and `files.delete` together. Otherwise a
+every other one falls under `files.create`, `files.move`, `files.overwrite` and `files.delete`
+together (a **Refuse** on any of them refuses it). Otherwise a
 command falls under every key its effects touch, and the strictest of their rules
 decides. With the defaults, a card shows only when something of yours would be moved or
 renamed, or something would be deleted or replaced. **A move** is one of yours unless the
