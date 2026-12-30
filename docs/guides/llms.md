@@ -68,19 +68,20 @@ For each publisher, `Model_Seeder.discover_instruct_models` lists the repositori
 pipelines (`text-generation`, `image-text-to-text`, `any-to-any`), the most downloaded then the
 newest, with one quota for text (14 of the most downloaded) and one for vision (8). One more
 listing, of all the publisher's repositories, finds the releases those miss, with quotas of their
-own (16 for text and 12 for vision of the most downloaded): those that state no pipeline (Mistral
-states none on its open releases; their `config.json` then says whether they take images, and
-without a readable one it stays unknown), and those the Hub does not label as chat models. All of
-them go through the same rules:
+own (16 for text and 16 for vision of the most downloaded, more than one publisher fills, so that
+its next release has room): those that state no pipeline (Mistral states none on its open releases;
+their `config.json` then says whether they take images, and without a readable one it stays
+unknown), and those the Hub does not label as chat models. All of them go through the same rules:
 
 - **A chat release only**: the Hub's `conversational` tag, or a name that says so (`-Instruct`,
   `-it`, `-chat`). A release with neither (DeepSeek V3.2 and V4, Qwen4, Mistral Small 4) is one when
   it ships the format of a conversation: a chat template, a Python encoder in its place
   (`encoding_dsv4.py`) or a `SYSTEM_PROMPT.txt`. The listing says so, no file is read. It must also
-  generate text, be named as a chat model (no guard, no speech model, none of NVIDIA's Cosmos) and
-  not be a pretrain: named as one (`-Base`, `-pt`), or beside a chat release of the same name
-  (`Llama-3.2-1B` beside `Llama-3.2-1B-Instruct`). A template alone proves nothing there: a pretrain
-  may carry its sibling's.
+  generate text, be named as a chat model (no guard, no speech model, no prover, none of NVIDIA's
+  Cosmos), finetune no other publisher's model (`tmax-9b`, made from Qwen's) and not be a pretrain:
+  named as one (`-Base`, `-pt`), or beside a chat release of the same name (`Llama-3.2-1B` beside
+  `Llama-3.2-1B-Instruct`). A template alone proves nothing there: a pretrain may carry its
+  sibling's.
 - **Not a build of another model.** A repository declares what it was quantized, merged or adapted
   from. It stays when each declared parent is its own publisher's pretrain
   (`Ministral-3-8B-Base-2512` for `Ministral-3-8B-Instruct-2512`, which ships in FP8;

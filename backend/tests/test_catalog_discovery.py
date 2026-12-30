@@ -132,6 +132,27 @@ def _repo(
     )
 
 
+# What each name of ``expand`` puts on a listed repository.
+_EXPANDED = {
+    "safetensors": "safetensors",
+    "cardData": "card_data",
+    "tags": "tags",
+    "pipeline_tag": "pipeline_tag",
+    "gated": "gated",
+    "downloads": "downloads",
+    "createdAt": "created_at",
+    "config": "config",
+    "siblings": "siblings",
+}
+
+
+def _served(m, expand):
+    """The repository as the Hub returns it: what was not asked for is None."""
+    asked = {_EXPANDED[name] for name in expand}
+    fields = {f: getattr(m, f, None) if f in asked else None for f in _EXPANDED.values()}
+    return SimpleNamespace(id=m.id, **fields)
+
+
 class _Hub:
     """The listings of a publisher, as the Hub filters, sorts and cuts them."""
 
@@ -146,7 +167,8 @@ class _Hub:
             for m in self.repos
             if m.id.startswith(f"{author}/") and pipeline_tag in (None, m.pipeline_tag)
         ]
-        return sorted(found, key=lambda m: getattr(m, sort), reverse=True)[:limit]
+        found = sorted(found, key=lambda m: getattr(m, sort), reverse=True)[:limit]
+        return [_served(m, expand) for m in found]
 
 
 @pytest.fixture
@@ -236,7 +258,7 @@ def test_the_missed_releases_have_more_places_than_the_listed_ones(configs_read)
     ]
     found, _hub = _discover(repos, "org", fresh_top_n=0)
     places = Counter((c.pipeline_tag, link.endswith("-Instruct")) for link, c in found.items())
-    assert places == {(TEXT, True): 14, (IMAGE, True): 8, (TEXT, False): 16, (IMAGE, False): 12}
+    assert places == {(TEXT, True): 14, (IMAGE, True): 8, (TEXT, False): 16, (IMAGE, False): 16}
 
 
 def test_the_newest_untagged_releases_pass_beside_the_downloaded_ones(configs_read):
@@ -245,6 +267,60 @@ def test_the_newest_untagged_releases_pass_beside_the_downloaded_ones(configs_re
     rare = _repo("org/Newer-Instruct", None, 40_000, created=2027)
     found, _hub = _discover([*old, new, rare], "org", missed_top_n=2, fresh_top_n=1)
     assert list(found) == [old[0].id, old[1].id, new.id]
+
+
+def test_a_repository_without_a_creation_date_is_taken_as_the_oldest(configs_read):
+    old = [_repo(f"org/Old-{i}-Instruct", None, 900_000 - i) for i in range(2)]
+    undated = _repo("org/Undated-Instruct", None, 800_000)
+    undated.created_at = None
+    new = _repo("org/New-Instruct", None, 60_000, created=2026)
+    found, _hub = _discover([*old, undated, new], "org", missed_top_n=1, fresh_top_n=1)
+    assert list(found) == [old[0].id, new.id]
+
+
+def test_the_one_listing_reaches_past_the_pages_of_the_others(configs_read):
+    popular = [_repo(f"org/Tool-{i}-GGUF", None, 900_000 - i) for i in range(100)]
+    release = _repo("org/Release-8B-Instruct", None, 5000)
+    assert list(_discover([*popular, release], "org")[0]) == [release.id]
+
+
+def test_an_unlabelled_repository_of_another_task_stays_out(configs_read):
+    facts = {"tags": (), "template": True, "architecture": "LlamaForCausalLM"}
+    repos = [_repo("org/Model-8B", "text-to-speech", 9000, **facts)]
+    assert _discover(repos, "org")[0] == {}
+
+
+@pytest.mark.parametrize(
+    "name, relations, kept",
+    [
+        ("Model-9B", "finetune:org/Model-9B-SFT", True),
+        ("Model-9B", "finetune:other/Model-9B", False),
+        ("Model-9B", "finetune:org/Model-9B-SFT finetune:other/Model-9B", False),
+        ("Model-Prover-7B", "", False),
+        ("Improver-7B", "", True),
+    ],
+)
+def test_an_unlabelled_release_is_neither_another_s_finetune_nor_a_prover(
+    configs_read, name, relations, kept
+):
+    facts = {"tags": (), "template": True, "architecture": "LlamaForCausalLM"}
+    found, _hub = _discover([_repo(f"org/{name}", TEXT, 9000, relations, **facts)], "org")
+    assert bool(found) is kept
+
+
+def test_a_labelled_release_may_be_a_finetune_of_another_publisher_s_model(configs_read):
+    repo = _repo("org/Model-Prover-7B-Instruct", TEXT, 9000, "finetune:other/Model-7B")
+    assert list(_discover([repo], "org")[0]) == [repo.id]
+
+
+@pytest.mark.parametrize("token", ["DFlash", "DFlash2", "DSpine", "DSpine2", "EAGLE"])
+def test_a_draft_model_is_no_release(configs_read, token):
+    repos = [
+        _repo(f"org/Model-8B-Instruct-{token}", TEXT, 9000),
+        # NVIDIA's Eagle2 is a vision model, not a draft.
+        _repo("org/Eagle2.5-8B", IMAGE, 9000),
+    ]
+    assert list(_discover(repos, "org")[0]) == ["org/Eagle2.5-8B"]
 
 
 @pytest.mark.parametrize("pipeline", [TEXT, None])

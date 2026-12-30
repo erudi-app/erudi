@@ -54,7 +54,7 @@ import os
 import re
 import shutil
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional
 from dataclasses import dataclass
@@ -98,10 +98,10 @@ from src.database.catalog_classify import (
     categorize,
     is_conversational,
     is_derivative,
-    is_instruct,
     is_nonchat_task,
     generates_text,
     param_size_billions,
+    relation_targets,
     ships_chat_format,
     without_chat_markers,
 )
@@ -214,9 +214,10 @@ class Model_Config:
 FRESH_TOP_N: int = 5
 FRESH_MIN_DOWNLOADS: int = 50_000
 # Places of the downloads pass over the releases the pipeline listings miss: more than the
-# listed passes have, because one publisher alone, Mistral, states no pipeline at all.
+# listed passes have, because one publisher alone, Mistral, states no pipeline at all. It fills
+# 15 text and 12 vision of them (2026-12-30), so a new release of its has room.
 MISSED_TOP_N: int = 16
-MISSED_VISION_TOP_N: int = 12
+MISSED_VISION_TOP_N: int = 16
 # Depth of the one listing of all an org's repositories: one page of the Hub API, past the
 # 2,000-download floor of every foundation org (NVIDIA, the largest, has 336 repositories
 # above it).
@@ -294,6 +295,12 @@ class Model_Seeder:
             "fp8",
             "nvfp4",
             "dspark",
+            "dflash",
+            "dflash2",
+            "dspine",
+            "dspine2",
+            # Not "eagle2": NVIDIA's vision models carry it.
+            "eagle",
         }
     )
     # Non-chat task filtering by name (is_nonchat_task, catalog_classify) comes on
@@ -423,7 +430,8 @@ class Model_Seeder:
             or self._is_unlabelled_chat(m, pretrains)
         ]
         take(missed, min_downloads, {False: missed_top_n, True: missed_vision_top_n}, None)
-        missed.sort(key=lambda m: m.created_at, reverse=True)
+        oldest = datetime.min.replace(tzinfo=timezone.utc)
+        missed.sort(key=lambda m: m.created_at or oldest, reverse=True)
         take(missed, fresh_min_downloads, {False: fresh_top_n, True: fresh_top_n}, None)
         return list(rows.values())
 
@@ -446,16 +454,22 @@ class Model_Seeder:
         """Whether a release neither the Hub nor its name calls a chat model is one
         (DeepSeek V3.2, Mistral Small 4). Nothing may say it is a pretrain: its name, or a
         chat sibling (``pretrains``: the org's normalized names, less a chat marker). It is
-        named as a chat model, generates text, and ships the format of a conversation."""
+        named as a chat model and no prover, finetunes no other publisher's model, generates
+        text, and ships the format of a conversation."""
         if getattr(m, "pipeline_tag", None) not in self.CHAT_PIPELINES or not self._is_release(m):
             return False
         name, model_config = m.id.split("/")[-1], getattr(m, "config", None)
         if is_conversational(getattr(m, "tags", None), name):
             return False
+        org = m.id.partition("/")[0].lower()
+        finetuned = relation_targets(getattr(m, "tags", None)).get("finetune", [])
+        if any(parent.partition("/")[0].lower() != org for parent in finetuned):
+            return False
+        if "prover" in re.split(r"[-_.]", name.lower()):
+            return False
         files = [f.rfilename for f in getattr(m, "siblings", None) or []]
         return (
-            is_instruct(name)
-            and base_key(m.id) not in pretrains
+            base_key(m.id) not in pretrains
             and names_a_chat_model(m.id)
             and generates_text(model_config)
             and ships_chat_format(model_config, files)
