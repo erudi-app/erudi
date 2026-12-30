@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import DiffersMark from "../DiffersMark";
 import SegmentedControl from "../SegmentedControl";
 import apiClient from "../../services/api/client";
 import { PERMISSION_MODES, toolLabel } from "../../utils/permissions";
@@ -217,7 +218,15 @@ export default function ConversationPermissions({
       {states && (
         <div className="flex flex-col gap-4">
           <div>
-            <div className={labelClass}>{t("permissions:conversation.modeLabel")}</div>
+            <div className={`${labelClass} flex items-center gap-2`}>
+              {t("permissions:conversation.modeLabel")}
+              {modes.size > 1 && (
+                <>
+                  <DiffersMark value={undefined} />
+                  <span className="sr-only">{t("arena:everyPanel.differ")}</span>
+                </>
+              )}
+            </div>
             <SegmentedControl
               label={t("permissions:conversation.modeLabel")}
               options={modeOptions}

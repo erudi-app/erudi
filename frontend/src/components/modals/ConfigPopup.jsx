@@ -3,6 +3,8 @@ import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import ModalShell from "./ModalShell";
 import HelpTip from "../HelpTip";
+import DiffersMark, { NO_VALUE } from "../DiffersMark";
+import RangeSlider from "../RangeSlider";
 import ToggleSwitch from "../ToggleSwitch";
 import EffortSlider from "../EffortSlider";
 import ModelPicker from "../ModelPicker";
@@ -19,21 +21,11 @@ import { hasNoPublisherRecommendation } from "../../utils/samplingDefaults";
 // Creativity / diversity read-outs: two decimals in the active locale.
 const TWO_DECIMALS = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 
-// What a read-out shows while its value is not known yet, or while the panels
-// of the Arena have different ones.
-export const NO_VALUE = "\u2013";
 const hasValue = (value) => value !== null && value !== undefined;
 
 const WEB_SEARCH_REASON_KEYS = {
   incapable: "chat:config.webSearch.unavailable",
   unverified: "chat:config.webSearch.unverified",
-};
-
-const fillTo = (value, max) => {
-  const pct = Math.round(((value ?? 0) / max) * 100);
-  return {
-    background: `linear-gradient(to right, #25C08A 0%, #1EAB78 ${pct}%, rgba(255,255,255,0.06) ${pct}%, rgba(255,255,255,0.06) 100%)`,
-  };
 };
 
 /** A field row: its label, the `?` beside it, and the control. */
@@ -64,18 +56,6 @@ Field.propTypes = {
   children: PropTypes.node,
 };
 
-/** The dash beside a control that cannot show that the panels' values differ. */
-export function DiffersMark({ value }) {
-  if (value !== undefined) return null;
-  return (
-    <span className="text-[11px] font-semibold text-emerald-200/90 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-400/25">
-      {NO_VALUE}
-    </span>
-  );
-}
-
-DiffersMark.propTypes = { value: PropTypes.any };
-
 /** The failed-save line every settings popup shows. */
 export function SaveFailedNotice({ shown }) {
   const { t } = useTranslation();
@@ -105,10 +85,11 @@ SaveFailedNotice.propTypes = { shown: PropTypes.bool };
  * values. In a conversation (never on the new-conversation draft,
  * `conversations` null), its Permissions section: the conversation's mode and
  * own rules (`ConversationPermissions`, with `onModePicked`;
- * `onPermissionsSettled` when a mode change refused a waiting card); on the draft, the new conversation's mode
- * alone (`DraftPermissionMode`, carried by the creation). At the bottom, "Save as defaults for <model>" (#704) hands over to
- * `onSaveAsDefaults`, which opens the same popup as /config global: the same
- * save and the same confirmation. The instructions being edited are saved
+ * `onPermissionsSettled` when a mode change refused a waiting card); on the
+ * draft, the new conversation's mode alone (`DraftPermissionMode`, carried by
+ * the creation). At the bottom, "Save as defaults for <model>" (#704) hands
+ * over to `onSaveAsDefaults`, which opens the same popup as /config global: the
+ * same save and the same confirmation. The instructions being edited are saved
  * first, so the defaults carry what is on screen.
  */
 export default function ConfigPopup({
@@ -139,6 +120,7 @@ export default function ConfigPopup({
 
   // The instructions are edited locally and saved on Save.
   const [instructions, setInstructions] = useState(values.custom_prompt ?? "");
+  const [instructionsEdited, setInstructionsEdited] = useState(false);
   // Re-read whenever the saved value changes or the popup opens or closes:
   // adjusted while rendering, so no render shows the stale text.
   const savedInstructions = values.custom_prompt ?? "";
@@ -149,6 +131,7 @@ export default function ConfigPopup({
   if (seenInstructions.saved !== savedInstructions || seenInstructions.isOpen !== isOpen) {
     setSeenInstructions({ saved: savedInstructions, isOpen });
     setInstructions(savedInstructions);
+    setInstructionsEdited(false);
   }
 
   const webSearchReason = settings.webSearchReason ?? webSearchUnavailabilityReason(model);
@@ -157,17 +140,24 @@ export default function ConfigPopup({
     : t("chat:config.webSearch.help");
 
   const setEffort = (level) => setField("reasoning_effort", level);
-  const setTemperature = (e) => setField("temperature", parseFloat(e.target.value));
-  const setTopP = (e) => setField("top_p", parseFloat(e.target.value));
+  const setTemperature = (value) => setField("temperature", value);
+  const setTopP = (value) => setField("top_p", value);
   const setWebSearch = (next) => setField("web_search_enabled", next);
   const setThreshold = (e) => setField("compaction_threshold", Number(e.target.value));
   // The instructions are saved on Save, when the editor loses the focus, and
   // when the popup closes with an edit in it: never lost on close. Whether
   // they changed is decided against the live value at call time, so a blur
   // of the exiting editor after a close never saves the same text twice.
+  // Instructions the panels do not share are all cleared by Save alone, once
+  // the editor was used: leaving it empty is not asking for it.
+  const instructionsDiffer = values.custom_prompt === undefined;
   const saveInstructions = () => {
     const saved = settings.getValues().custom_prompt;
     if (saved !== null && instructions !== (saved ?? "")) setField("custom_prompt", instructions);
+  };
+  const saveOrClearInstructions = () => {
+    if (instructionsDiffer && instructions === "") setField("custom_prompt", "");
+    else saveInstructions();
   };
   const close = () => {
     saveInstructions();
@@ -215,7 +205,7 @@ export default function ConfigPopup({
               <ModelPicker
                 variant="field"
                 testId="conversation-settings-model-picker"
-                modelName={model?.name ?? (everyPanel ? NO_VALUE : "")}
+                modelName={model?.name ?? (everyPanel ? t("arena:everyPanel.modelsDiffer") : "")}
                 attention={modelAttention}
                 models={models}
                 currentId={values.llm_id}
@@ -259,19 +249,13 @@ export default function ConfigPopup({
               </span>
             }
           >
-            <input
+            <RangeSlider
               id={ids.temperature}
-              type="range"
-              min="0"
-              max="2"
-              step="0.01"
-              aria-label={creativityLabel}
-              value={values.temperature ?? 0}
-              disabled={values.temperature === null}
+              label={creativityLabel}
+              value={values.temperature}
+              max={2}
+              step={0.01}
               onChange={setTemperature}
-              onClick={values.temperature === undefined ? setTemperature : undefined}
-              className="erudi-range w-full rounded-full cursor-pointer disabled:opacity-50"
-              style={fillTo(values.temperature, 2)}
             />
           </Field>
 
@@ -285,19 +269,13 @@ export default function ConfigPopup({
               </span>
             }
           >
-            <input
+            <RangeSlider
               id={ids.topP}
-              type="range"
-              min="0"
-              max="1"
-              step="0.01"
-              aria-label={diversityLabel}
-              value={values.top_p ?? 0}
-              disabled={values.top_p === null}
+              label={diversityLabel}
+              value={values.top_p}
+              max={1}
+              step={0.01}
               onChange={setTopP}
-              onClick={values.top_p === undefined ? setTopP : undefined}
-              className="erudi-range w-full rounded-full cursor-pointer disabled:opacity-50"
-              style={fillTo(values.top_p, 1)}
             />
           </Field>
           {hasNoPublisherRecommendation(model) && (
@@ -316,13 +294,20 @@ export default function ConfigPopup({
                 <DiffersMark value={values.web_search_enabled} />
                 <ToggleSwitch
                   checked={values.web_search_enabled === true}
+                  differs={values.web_search_enabled === undefined}
                   onChange={setWebSearch}
                   label={webSearchLabel}
                   disabled={webSearchReason !== null || values.web_search_enabled === null}
                 />
               </span>
             }
-          />
+          >
+            {settings.webSearchPartial && (
+              <p className="text-[11px] leading-snug text-gray-400/80">
+                {t("arena:everyPanel.webSearchPartial")}
+              </p>
+            )}
+          </Field>
 
           <Field
             label={thresholdLabel}
@@ -339,7 +324,9 @@ export default function ConfigPopup({
               >
                 {!hasValue(values.compaction_threshold) && (
                   <option value="" disabled hidden>
-                    {NO_VALUE}
+                    {values.compaction_threshold === undefined
+                      ? t("arena:everyPanel.differ")
+                      : NO_VALUE}
                   </option>
                 )}
                 {COMPACTION_THRESHOLDS.map((threshold) => (
@@ -361,10 +348,13 @@ export default function ConfigPopup({
               aria-label={instructionsLabel}
               value={instructions}
               disabled={values.custom_prompt === null}
-              onChange={(e) => setInstructions(e.target.value)}
+              onChange={(e) => {
+                setInstructions(e.target.value);
+                setInstructionsEdited(true);
+              }}
               onBlur={saveInstructions}
               placeholder={t(
-                values.custom_prompt === undefined
+                instructionsDiffer
                   ? "arena:everyPanel.instructionsDiffer"
                   : "chat:config.instructions.placeholder"
               )}
@@ -379,8 +369,12 @@ export default function ConfigPopup({
             <div className="mt-2 flex justify-end">
               <button
                 type="button"
-                onClick={saveInstructions}
-                disabled={values.custom_prompt === null || instructions === savedInstructions}
+                onClick={saveOrClearInstructions}
+                disabled={
+                  values.custom_prompt === null ||
+                  (instructions === savedInstructions &&
+                    !(instructionsDiffer && instructionsEdited))
+                }
                 className="rounded-full px-4 py-1.5 text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 text-[#0f2f25] border border-white/20 shadow transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {t("chat:config.instructions.save")}
@@ -436,6 +430,7 @@ ConfigPopup.propTypes = {
     isDraft: PropTypes.bool,
     everyPanel: PropTypes.bool,
     webSearchReason: PropTypes.string,
+    webSearchPartial: PropTypes.bool,
     draftPermissionMode: PropTypes.string,
     setDraftPermissionMode: PropTypes.func,
   }).isRequired,

@@ -9,7 +9,7 @@ import { webSearchUnavailabilityReason } from "../../utils/modelCapabilities";
  * (`sides`, `{settings, model}` each). A value the panels do not share is
  * undefined, one not read yet null; `setField` saves on every panel. Web search
  * is asked only of the panels whose model can run it: `webSearchReason` is why
- * none can, or null.
+ * none can, or null, and `webSearchPartial` whether only some can.
  */
 export default function useEveryPanelSettings(sides) {
   return useMemo(() => {
@@ -37,6 +37,7 @@ export default function useEveryPanelSettings(sides) {
         sides.length > 0 && searchers.length === 0
           ? webSearchUnavailabilityReason(sides[0].model)
           : null,
+      webSearchPartial: searchers.length > 0 && searchers.length < sides.length,
       getValues: () => values,
       setField: (field, value) =>
         concerned(field).forEach((side) => side.settings.setField(field, value)),

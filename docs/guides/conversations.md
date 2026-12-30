@@ -1604,24 +1604,24 @@ now." and the button names that model. The next message of a conversation then s
 reloading it…" until the model answers (see [Model residency](#model-residency)).
 
 Left of the message box, a green **+** (`frontend/src/components/PlusMenu.jsx`,
-`data-testid="plus-menu-button"`) opens a menu above the composer, or below it on the
-home page (`plus-menu`, `data-placement` `above` or `below`): **Add photos and
-files** (`plus-menu-attach`; **Add files** on a model without vision) opens the composer's file
-picker, with the same accepted types and caps as before, greyed while the composer is blocked or
-both caps are reached; its tooltip says files and a folder can also be dropped on the message box,
-and a photo pasted there; then, after a line, **Compact the conversation** (`plus-menu-compact`),
-**Context used** (`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its
-slash form as a hint and run exactly as typing it does, without touching the text being written.
-The menu lists those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and
-`plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the home page
-it holds the attach item alone, in the Arena Compact and Context run for every panel, while this conversation answers Compact and Context
+`data-testid="plus-menu-button"`) opens a menu above the composer, or below it on the home page
+(`plus-menu`, `data-placement` `above` or `below`): **Add photos and files** (`plus-menu-attach`;
+**Add files** on a model without vision) opens the composer's file picker, with the same accepted
+types and caps as before, greyed while the composer is blocked or both caps are reached; its
+tooltip says files and a folder can also be dropped on the message box, and a photo pasted there;
+then, after a line, **Compact the conversation** (`plus-menu-compact`), **Context used**
+(`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its slash form as
+a hint and run exactly as typing it does, without touching the text being written. The menu lists
+those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and `plusMenuCommands` in
+`frontend/src/utils/slashCommands.js`): on the home page it holds the attach item alone, in the
+Arena Compact and Context run for every panel, while this conversation answers Compact and Context
 leave it, as they leave the drop-up, and on an ephemeral conversation Export is left out. Enter,
-Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and Space
-run, Escape closes it and gives the focus back to the **+** (an Escape the menu takes never stops
-an answer), Tab closes it and goes on to the message box, Shift+Tab back to the **+**, and a press
-outside closes it. With every item greyed the focus stays on the **+**, where Escape and Tab close
-it the same way. It is greyed with the composer, except on a conversation
-without a usable model (above). Dropping or pasting files on the composer works as before.
+Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and
+Space run, Escape closes it and gives the focus back to the **+** (an Escape the menu takes never
+stops an answer), Tab closes it and goes on to the message box, Shift+Tab back to the **+**, and a
+press outside closes it. With every item greyed the focus stays on the **+**, where Escape and Tab
+close it the same way. It is greyed with the composer, except on a conversation without a usable
+model (above). Dropping or pasting files on the composer works as before.
 
 The same commands are typed in the composer. Slash names are a typing shortcut: they appear in the
 composer's drop-up and as the hints of the "+" menu, drawn from the registry, and nowhere else in
@@ -1815,20 +1815,23 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   whose model is no longer installed moves to the model at its place in the list; one whose
   conversation no longer exists says so and locks the composer until a new comparison.
 - **What a panel starts from.** A panel's conversation is created like any other: every value the
-  user did not set is left to the backend (the value saved for the model with `/config global`, else
-  the global setting). The store keeps, for each panel, only what the user set on it, permission mode
-  included (`rememberSetting`), and creates its next conversation with that. Picking another model
-  drops the creativity and diversity that were set, and the values the new model has its own for
-  (`rememberModel`); a change that could not be saved is not kept either. The rules set "In this
-  conversation" end with it.
+  user did not set is left to the backend (the value saved for the model with `/config global`,
+  else the global setting). The store keeps, for each panel, only what the user set on it,
+  permission mode included (`rememberSetting`), and creates its next conversation with that.
+  Picking another model drops the creativity and diversity set before it (`forgetSamplingFor`), and
+  the values the new model has its own for (`rememberModel`); a change that could not be saved is
+  not kept either. The rules set "In this conversation" end with it.
 - **The composer's commands** run for every panel (`COMMAND_SCOPES.ARENA`). `/config`, `/effort`,
-  `/model` and `/permissions` open the same windows once: a change is saved in every panel, and a
-  value the panels do not share shows a dash (`useEveryPanelSettings.js`); `/permissions` sets one
-  mode for all and lists each panel's own rules under its model. `/compact` asks once and
-  summarizes one panel after the other, the engine doing one at a time. `/context` draws each
+  `/model` and `/permissions` open the same windows once: only a control that is really moved
+  saves, in every panel (web search only in those whose model can use tools, which the window
+  says); a value the panels do not share looks and reads as different (`useEveryPanelSettings.js`),
+  and instructions they do not share are cleared by Save alone; `/permissions` sets one mode for
+  all and lists each panel's own rules under its number and model. `/compact` asks once and
+  summarizes one panel after the other, the engine doing one at a time: every panel is locked until
+  the last one is done, and one found answering is skipped and says so. `/context` draws each
   panel's usage in its own thread. Two are not there and say why when typed: `/export`, because a
-  comparison is not kept, and `/config global`, because the panels may hold different values for the
-  same model (each panel's window has its Save as defaults).
+  comparison is not kept, and `/config global`, because the panels may hold different values for
+  the same model (each panel's window has its Save as defaults).
 - **The layout.** The panels stand side by side, four on two rows, and none is narrower than
   20 rem: where the window has no room for that, the next panel goes below, and the page scrolls to
   it as it does for four panels.
@@ -1862,11 +1865,12 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   Arena is opened.
 - **How long they last.** Leaving the page keeps the comparison, running or not. The **New
   comparison** button (once a prompt was sent) deletes the conversations and starts over on the
-  same models with what the user set on each panel; removing a panel deletes its conversation. A window that closes or
-  reloads deletes them all (`pagehide`), and what it cannot delete goes at the
-  [quit or the next start](#ephemeral-conversations), work folders included. A backend that restarts
-  under the window (the inference-engine switch, a crash) deletes them too: the panels start over,
-  a line above the composer says so, and the prompts no panel had started come back into it.
+  same models with what the user set on each panel; removing a panel deletes its conversation. A
+  window that closes or reloads deletes them all (`pagehide`), and what it cannot delete goes at
+  the [quit or the next start](#ephemeral-conversations), work folders included. A backend that
+  restarts under the window (the inference-engine switch, a crash) deletes them too: the panels
+  start over, a line above the composer says so, and the prompts no panel had started come back
+  into it.
 
 ## The sidebar and its Recents
 

@@ -23,11 +23,13 @@ import {
   clearEditNotice,
   clearRegenerateNotice,
   engineVersion,
+  getSnapshot,
   subscribe as subscribeTurns,
 } from "./turnStore";
 
 const log = createLogger("conversationCommands");
 
+const COMPACT_COMMAND = { name: "compact", arg: null };
 // A /compact the backend has not answered after this long is given up (the
 // summary is bounded server-side; a model load that hangs is not).
 const COMPACT_CEILING_MS = 10 * 60 * 1000;
@@ -286,6 +288,12 @@ export default function useConversationCommands(
   // it is done.
   const compactConversation = async () => {
     const conversationId = id;
+    // Its answer started since the confirmation was asked: said, not tried.
+    if (getSnapshot(conversationId).live) {
+      finishCompacting(conversationId);
+      sayWaitForAnswer(COMPACT_COMMAND);
+      return;
+    }
     if (!startCompacting(conversationId)) return;
     startedHereRef.current.add(conversationId);
     const here = () => idRef.current === conversationId;

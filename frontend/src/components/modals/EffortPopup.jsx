@@ -3,7 +3,8 @@ import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import ModalShell from "./ModalShell";
 import EffortSlider from "../EffortSlider";
-import { DiffersMark, Field, SaveFailedNotice } from "./ConfigPopup";
+import DiffersMark from "../DiffersMark";
+import { Field, SaveFailedNotice } from "./ConfigPopup";
 
 /** /effort (#609): the reasoning effort slider alone, saved as it changes. */
 export default function EffortPopup({ isOpen, onClose, settings }) {

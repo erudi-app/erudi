@@ -17,6 +17,7 @@ import QuestionInput from "../components/QuestionInput";
 import QueueNotice from "../components/QueueNotice";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import apiClient from "../services/api/client";
+import { finishCompacting, holdForCompacting } from "../shared/compactingConversations";
 import { ARENA_DRAFT_KEY } from "../shared/composerDrafts";
 import { useBackendReadyCount } from "../shared/hooks/useBackendReadyCount";
 import useEveryPanelSettings from "../shared/hooks/useEveryPanelSettings";
@@ -167,6 +168,8 @@ export default function ArenaPage() {
     setSeenFailure(engineFailure);
     if (engineFailure) setOpenCommand(null);
   }
+  // The panels the window is about are gone (a restart started them over).
+  if (openCommand && sides.length < panels.length) setOpenCommand(null);
   const everyPanel = useEveryPanelSettings(sides);
   // +1 at each turn end, any conversation: the loaded model may have changed.
   const turnsEnded = useSyncExternalStore(subscribeTurns, engineVersion);
@@ -190,11 +193,16 @@ export default function ArenaPage() {
       .filter((side) => side.settings.values.llm_id !== model.id)
       .forEach((side) => side.pickModel(model));
   // One after the other: the engine summarizes for one conversation at a time
-  // and refuses a second. A panel removed meanwhile has nothing left to do.
+  // and refuses a second. Every panel is locked from the start, as a
+  // conversation being summarized is. A panel removed meanwhile has nothing
+  // left to do.
   const compactEveryPanel = async () => {
+    holdForCompacting(sides.map((side) => side.conversationId));
     for (const side of sides) {
       if (getArenaSnapshot().panels.some((p) => p.conversationId === side.conversationId)) {
         await side.compact();
+      } else {
+        finishCompacting(side.conversationId);
       }
     }
   };
@@ -351,9 +359,9 @@ export default function ArenaPage() {
         modelLocked={running}
         unloadRefreshKey={`${turnsEnded}:${running}:${everyPanel.values.llm_id}`}
         onCompact={compactEveryPanel}
-        conversations={sides.map((side) => ({
+        conversations={sides.map((side, index) => ({
           id: side.conversationId,
-          label: side.model?.name,
+          label: t("arena:panel.label", { position: index + 1, model: side.model?.name ?? "" }),
         }))}
         onPermissionsSettled={(id) => sideOfConversation(id)?.permissionsSettled()}
         onModePicked={rememberMode}

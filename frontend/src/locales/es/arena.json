@@ -48,7 +48,10 @@
     "compact": "En todos los paneles, los mensajes anteriores se sustituyen, para el modelo, por un resumen: el mismo que escribe por su cuenta cuando la conversación llena su contexto. El último intercambio se conserva palabra por palabra y todo sigue en pantalla. El modelo deja de ver los detalles que el resumen omite.",
     "permissions": "Permisos de todos los paneles",
     "rules": "Reglas fijadas en cada panel",
-    "noRules": "Ninguna regla propia de este panel."
+    "noRules": "Ninguna regla propia de este panel.",
+    "differ": "Valores distintos",
+    "modelsDiffer": "Modelos distintos",
+    "webSearchPartial": "Se aplica solo a los paneles cuyo modelo puede usar herramientas."
   },
   "cleared": "El motor se reinició: la comparación anterior se eliminó."
 }

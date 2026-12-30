@@ -4,6 +4,9 @@
 // window forgets them (the backend's own guard still refuses a second run).
 
 const running = new Set();
+// Those whose /compact waits for another one to end (the panels of the Arena are
+// summarized one after the other): locked already.
+const waiting = new Set();
 const listeners = new Set();
 let version = 0;
 
@@ -12,9 +15,17 @@ const notify = (conversationId) => {
   listeners.forEach((listener) => listener(conversationId));
 };
 
-/** Whether a /compact runs for `conversationId`. */
+/** Whether a /compact runs, or waits its turn, for `conversationId`. */
 export function isCompacting(conversationId) {
-  return running.has(String(conversationId));
+  return running.has(String(conversationId)) || waiting.has(String(conversationId));
+}
+
+/** Marks a /compact as waiting its turn for each of `conversationIds`. */
+export function holdForCompacting(conversationIds) {
+  conversationIds.map(String).forEach((key) => {
+    waiting.add(key);
+    notify(key);
+  });
 }
 
 /**
@@ -24,15 +35,17 @@ export function isCompacting(conversationId) {
 export function startCompacting(conversationId) {
   const key = String(conversationId);
   if (running.has(key)) return false;
+  waiting.delete(key);
   running.add(key);
   notify(key);
   return true;
 }
 
-/** Marks the /compact of `conversationId` as ended. */
+/** Marks the /compact of `conversationId` as ended, or as not running after all. */
 export function finishCompacting(conversationId) {
   const key = String(conversationId);
-  if (running.delete(key)) notify(key);
+  const held = waiting.delete(key);
+  if (running.delete(key) || held) notify(key);
 }
 
 /**
@@ -49,7 +62,7 @@ export function subscribeCompacting(listener) {
  * run unfinished must not lock its conversation for the next one).
  */
 export function resetCompacting() {
-  [...running].forEach(finishCompacting);
+  [...running, ...waiting].forEach(finishCompacting);
 }
 
 /** Changes whenever a run starts or ends (useSyncExternalStore's snapshot). */

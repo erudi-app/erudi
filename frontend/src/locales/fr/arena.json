@@ -48,7 +48,10 @@
     "compact": "Dans tous les panneaux, les messages précédents sont remplacés, pour le modèle, par un résumé : le même que celui qu'il écrit de lui-même quand la conversation remplit son contexte. Le dernier échange est conservé mot pour mot et tout reste à l'écran. Le modèle ne voit plus les détails que le résumé omet.",
     "permissions": "Autorisations de tous les panneaux",
     "rules": "Règles posées dans chaque panneau",
-    "noRules": "Aucune règle propre à ce panneau."
+    "noRules": "Aucune règle propre à ce panneau.",
+    "differ": "Valeurs différentes",
+    "modelsDiffer": "Modèles différents",
+    "webSearchPartial": "S'applique seulement aux panneaux dont le modèle peut utiliser des outils."
   },
   "cleared": "Le moteur a redémarré : la comparaison précédente a été supprimée."
 }

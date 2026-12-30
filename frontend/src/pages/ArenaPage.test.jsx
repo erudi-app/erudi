@@ -28,11 +28,13 @@ import { MemoryRouter } from "react-router-dom";
 import ArenaPage from "./ArenaPage.jsx";
 import {
   getArenaSnapshot,
+  initArena,
   reopenArenaAfterRestart,
   resetArenaStore,
   sendArena,
 } from "../shared/turns/arenaStore";
-import { getSnapshot, resetTurnStore } from "../shared/turns/turnStore";
+import { isCompacting, resetCompacting } from "../shared/compactingConversations";
+import { getSnapshot, resetTurnStore, send } from "../shared/turns/turnStore";
 import { resetComposerDrafts } from "../shared/composerDrafts";
 import { makeConversationBackend } from "../test/conversationBackend";
 
@@ -95,6 +97,15 @@ const openSettings = async (index) => {
   fireEvent.click(inPanel(index).getByTestId("conversation-settings-button"));
   await settle();
 };
+// The bodies the next comparison creates its conversations with.
+const newComparison = async () => {
+  backend.calls.length = 0;
+  fireEvent.click(screen.getByTestId("arena-new-comparison"));
+  await settle();
+  return backend.calls
+    .filter((call) => call.method === "POST" && call.path === "/conversations/")
+    .map((call) => call.body);
+};
 const pickModel = async (scope, name) => {
   fireEvent.click(scope.getByRole("button", { name: /alpha|beta|gamma/, expanded: false }));
   fireEvent.click(screen.getByRole("option", { name: new RegExp(name) }));
@@ -102,6 +113,7 @@ const pickModel = async (scope, name) => {
 };
 
 beforeEach(() => {
+  resetCompacting();
   resetTurnStore();
   resetArenaStore();
   resetComposerDrafts();
@@ -294,10 +306,11 @@ describe("the composer's commands", () => {
     await openArena();
     await run("/effort");
     const slider = dialog().getByRole("slider", { name: "Reasoning effort" });
-    expect(slider.getAttribute("aria-valuetext")).toBe(null);
+    expect(slider.getAttribute("aria-valuetext")).toBe("Different values");
+    expect(slider.className).toContain("erudi-range-differs");
     expect(dialog().getByText("\u2013")).toBeTruthy();
-    // A click where the handle stands picks that level.
-    fireEvent.click(slider);
+    // The slider rests between two levels: the lowest one is a move too.
+    fireEvent.change(slider, { target: { value: "0" } });
     await settle();
     expect([0, 1].map((i) => conversationOf(i).settings.reasoning_effort)).toEqual([
       "none",
@@ -311,7 +324,9 @@ describe("the composer's commands", () => {
     await run("/config");
     expect(dialog().getByText("Settings for every panel")).toBeTruthy();
     // The panels run different models; the instructions are shared.
-    expect(dialog().getByTestId("conversation-settings-model-picker").textContent).toBe("\u2013");
+    expect(dialog().getByTestId("conversation-settings-model-picker").textContent).toBe(
+      "Different models"
+    );
     fireEvent.change(dialog().getByRole("textbox", { name: "Custom instructions" }), {
       target: { value: "Be brief." },
     });
@@ -343,6 +358,169 @@ describe("the composer's commands", () => {
     expect(conversationOf(1).settings.custom_prompt).toBe("Be brief.");
   });
 
+  // The panels hold different values of everything, and their page is new.
+  const DIFFERENT = {
+    temperature: 1.1,
+    top_p: 0.4,
+    reasoning_effort: "high",
+    compaction_threshold: 60,
+    web_search_enabled: true,
+    custom_prompt: "Be brief.",
+  };
+  const differ = async () => {
+    await openArena();
+    Object.assign(conversationOf(1).settings, DIFFERENT);
+    cleanup();
+    await openArena();
+    backend.calls.length = 0;
+  };
+  const writes = () => backend.calls.filter((call) => /PATCH|PUT/.test(call.method));
+  const pause = (ms) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+
+  it("writes nothing until a control is really moved", async () => {
+    await differ();
+    for (const command of ["/config", "/effort", "/permissions"]) {
+      await run(command);
+      const window = screen.getByRole("dialog");
+      // A browser hands a label's click on to its control.
+      window.querySelectorAll("label").forEach((label) => label.click());
+      window.querySelectorAll("input, select, textarea, button").forEach((control) => {
+        fireEvent.focus(control);
+        fireEvent.blur(control);
+      });
+      window.querySelectorAll("input[type=range]").forEach((slider) => {
+        fireEvent.pointerDown(slider);
+        fireEvent.pointerUp(slider);
+        fireEvent.click(slider);
+      });
+      await closeDialog();
+    }
+    await pause(400);
+    expect(writes()).toEqual([]);
+  });
+
+  it("moves creativity and diversity in every panel, down to 0", async () => {
+    await differ();
+    await run("/config");
+    for (const name of ["Creativity", "Diversity"]) {
+      const slider = dialog().getByRole("slider", { name });
+      expect(slider.getAttribute("aria-valuetext")).toBe("Different values");
+      fireEvent.change(slider, { target: { value: "0" } });
+    }
+    await pause(400);
+    for (const i of [0, 1]) {
+      expect(conversationOf(i).settings).toMatchObject({ temperature: 0, top_p: 0 });
+    }
+  });
+
+  it("shows a switch and a menu the panels do not share as mixed", async () => {
+    await differ();
+    await run("/config");
+    const search = dialog().getByRole("checkbox", { name: "Web search" });
+    expect(search.getAttribute("aria-checked")).toBe("mixed");
+    const threshold = dialog().getByRole("combobox", { name: "Compaction threshold" });
+    expect(threshold.selectedOptions[0].textContent).toBe("Different values");
+    fireEvent.click(search);
+    await settle();
+    expect(dialog().getByRole("switch", { name: "Web search" }).getAttribute("aria-checked")).toBe(
+      "true"
+    );
+  });
+
+  it("clears instructions the panels do not share with Save alone", async () => {
+    await differ();
+    await run("/config");
+    const editor = dialog().getByRole("textbox", { name: "Custom instructions" });
+    const save = dialog().getByRole("button", { name: "Save instructions" });
+    expect(save.disabled).toBe(true);
+    fireEvent.change(editor, { target: { value: "x" } });
+    fireEvent.change(editor, { target: { value: "" } });
+    fireEvent.blur(editor);
+    await settle();
+    expect(writes()).toEqual([]);
+    fireEvent.click(save);
+    await settle();
+    expect([0, 1].map((i) => conversationOf(i).settings.custom_prompt)).toEqual(["", ""]);
+    expect(writes()).toHaveLength(2);
+  });
+
+  it("tells two panels on one model apart in the rules", async () => {
+    await openArena([MODELS[0]]);
+    await run("/permissions");
+    expect(dialog().getByText("Panel 1: alpha")).toBeTruthy();
+    expect(dialog().getByText("Panel 2: alpha")).toBeTruthy();
+  });
+
+  it("closes its window when a restart starts the panels over", async () => {
+    await openArena();
+    await run("/permissions");
+    backend.restart();
+    act(() => reopenArenaAfterRestart());
+    await settle();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBe(null));
+    expect(backend.calls.some((call) => call.path.includes("//"))).toBe(false);
+  });
+
+  it("closes its window under the dialog of an engine failure", async () => {
+    await openArena();
+    await ask("first");
+    await run("/effort");
+    await turn((t) => {
+      t.start();
+      t.event({
+        t: "error",
+        text: "[ERROR_MESSAGE_SYSTEM] x",
+        code: "CUDA_DRIVER_TOO_OLD",
+        raw: "r",
+      });
+      t.done(t.store("[ERROR_MESSAGE_SYSTEM] x"));
+    });
+    await waitFor(() => expect(screen.getAllByRole("dialog")).toHaveLength(1));
+    expect(screen.queryByRole("slider")).toBe(null);
+  });
+
+  it("reads a panel again when the mode picked for all refused its card", async () => {
+    await openArena();
+    await ask("search");
+    await turn((t) => t.pause("ap-1", CALL));
+    await turn((t) => t.finish("beta"));
+    const { put } = backend;
+    const waiting = conversationOf(0);
+    backend.put = async (path, body) => {
+      const answer = await put(path, body);
+      if (!path.includes(waiting.id)) return answer;
+      waiting.pending = null;
+      return { ...answer, settled: true };
+    };
+    await run("/permissions");
+    fireEvent.click(dialog().getByTestId("conversation-permission-mode-auto"));
+    await settle();
+    expect(getSnapshot(waiting.id).pendingApproval).toBe(null);
+  });
+
+  it("says when a panel could not save a change, which that panel alone forgets", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    const { patch } = backend;
+    const failing = panels()[1].dataset.conversationId;
+    backend.patch = async (path, body) => {
+      if (path.includes(failing)) throw Object.assign(new Error("HTTP 500"), { status: 500 });
+      return patch(path, body);
+    };
+    await run("/effort");
+    fireEvent.change(dialog().getByRole("slider"), { target: { value: "4" } });
+    await settle();
+    expect(dialog().getByRole("alert").textContent).toBe("Your change could not be saved.");
+    await closeDialog();
+    backend.patch = patch;
+    expect((await newComparison()).map((body) => body.reasoning_effort)).toEqual([
+      "xhigh",
+      undefined,
+    ]);
+  });
+
   it("asks web search only of the panels whose model can run it", async () => {
     await openArena([MODELS[0], { ...MODELS[1], supports_tools: false }]);
     await run("/config");
@@ -350,6 +528,7 @@ describe("the composer's commands", () => {
     fireEvent.click(toggle);
     await settle();
     expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(dialog().getByText(/only to the panels whose model can use tools/)).toBeTruthy();
     expect([0, 1].map((i) => conversationOf(i).settings.web_search_enabled)).toEqual([true, false]);
   });
 
@@ -366,8 +545,8 @@ describe("the composer's commands", () => {
     conversationOf(1).permissions.rules = [{ tool_key: "web_search", decision: "allow" }];
     await run("/permissions");
     const window = dialog();
-    expect(window.getByText("alpha")).toBeTruthy();
-    expect(window.getByText("beta")).toBeTruthy();
+    expect(window.getByText("Panel 1: alpha")).toBeTruthy();
+    expect(window.getByText("Panel 2: beta")).toBeTruthy();
     expect(window.getAllByTestId("conversation-permission-rule")).toHaveLength(1);
   });
 
@@ -393,6 +572,69 @@ describe("the composer's commands", () => {
       panels().map((panel) => `/conversations/${panel.dataset.conversationId}/compact`)
     );
     expect(screen.queryByText(/The model is busy/)).toBe(null);
+    expect(composer().disabled).toBe(false);
+  });
+
+  // Two answered panels whose first compaction waits for `go()`.
+  const holdFirstCompaction = async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    const { fetch } = backend;
+    const asked = [];
+    let go;
+    const held = new Promise((resolve) => {
+      go = resolve;
+    });
+    backend.fetch = async (url, options) => {
+      if (String(url).endsWith("/compact")) {
+        asked.push(String(url).match(/conversations\/(\d+)/)[1]);
+        if (asked.length === 1) await held;
+      }
+      return fetch(url, options);
+    };
+    await run("/compact");
+    fireEvent.click(dialog().getByRole("button", { name: "Summarize" }));
+    await settle();
+    const goOn = async () => {
+      await act(async () => go());
+      await settle();
+    };
+    return { asked, go: goOn };
+  };
+
+  it("locks every panel until the last one is summarized", async () => {
+    const { asked, go } = await holdFirstCompaction();
+    const waiting = panels()[1].dataset.conversationId;
+    expect(inPanel(1).queryByTestId("message-regenerate")).toBe(null);
+    expect(inPanel(1).queryByTestId("message-edit")).toBe(null);
+    expect(inPanel(1).getByTestId("conversation-settings-button").disabled).toBe(true);
+    expect(composer().disabled).toBe(true);
+    await go();
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toBe(waiting);
+    expect(inPanel(1).getByTestId("message-regenerate")).toBeTruthy();
+    expect(composer().disabled).toBe(false);
+  });
+
+  it("skips a panel found answering, and says so in it", async () => {
+    const { asked, go } = await holdFirstCompaction();
+    const busy = panels()[1].dataset.conversationId;
+    await act(async () => send(busy, { question: "meanwhile" }));
+    await settle();
+    await go();
+    expect(asked).toHaveLength(1);
+    expect(inPanel(1).getByText("Wait for the answer to end to use /compact.")).toBeTruthy();
+    expect(isCompacting(busy)).toBe(false);
+  });
+
+  it("summarizes nothing more once a new comparison replaced the panels", async () => {
+    const { asked, go } = await holdFirstCompaction();
+    fireEvent.click(screen.getByTestId("arena-new-comparison"));
+    await settle();
+    await go();
+    expect(asked).toHaveLength(1);
     expect(composer().disabled).toBe(false);
   });
 
@@ -430,6 +672,61 @@ describe("a comparison", () => {
       { llm_id: 1, ephemeral: true, reasoning_effort: "xhigh", permission_mode: "auto" },
       { llm_id: 2, ephemeral: true },
     ]);
+  });
+
+  it("keeps the mode picked for every panel", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    await run("/permissions");
+    fireEvent.click(dialog().getByTestId("conversation-permission-mode-auto"));
+    await settle();
+    await closeDialog();
+    expect((await newComparison()).map((body) => body.permission_mode)).toEqual(["auto", "auto"]);
+  });
+
+  it("keeps a creativity set while the model change is on its way", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    const { patch } = backend;
+    let go;
+    backend.patch = async (path, body) => {
+      if ("llm_id" in body) {
+        await new Promise((resolve) => {
+          go = resolve;
+        });
+      }
+      return patch(path, body);
+    };
+    await pickModel(inPanel(0), "gamma");
+    await openSettings(0);
+    fireEvent.change(dialog().getByRole("slider", { name: "Creativity" }), {
+      target: { value: "1.5" },
+    });
+    await act(async () => go());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 400)));
+    await closeDialog();
+    expect((await newComparison())[0]).toMatchObject({ llm_id: 3, temperature: 1.5 });
+  });
+
+  it("drops the creativity set for a deleted model, and keeps the rest", async () => {
+    await openArena();
+    await openSettings(0);
+    fireEvent.change(dialog().getByRole("slider", { name: "Creativity" }), {
+      target: { value: "1.5" },
+    });
+    fireEvent.click(dialog().getByRole("switch", { name: "Web search" }));
+    await closeDialog();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    // Deleted since the panel opened, which still names it.
+    act(() => initArena([MODELS[1], MODELS[2]]));
+    const [body] = await newComparison();
+    expect(body).toEqual({ llm_id: 2, ephemeral: true, web_search_enabled: true });
   });
 
   it("does not keep a setting that could not be saved", async () => {

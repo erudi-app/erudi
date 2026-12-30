@@ -48,7 +48,10 @@
     "compact": "In every panel, the earlier messages are replaced, for the model, by a summary: the same one it writes on its own when the conversation fills its context. The latest exchange is kept word for word and everything stays on screen. Details the summary leaves out are no longer seen by the model.",
     "permissions": "Permissions of every panel",
     "rules": "Rules set in each panel",
-    "noRules": "No rule of this panel's own."
+    "noRules": "No rule of this panel's own.",
+    "differ": "Different values",
+    "modelsDiffer": "Different models",
+    "webSearchPartial": "Applies only to the panels whose model can use tools."
   },
   "cleared": "The engine restarted: the previous comparison was deleted."
 }
