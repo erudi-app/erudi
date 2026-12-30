@@ -278,8 +278,9 @@ def apply_created_changes(current: dict, add: dict, remove, moves) -> dict:
 # that looks like a file name (a dot and an extension) or a path (a slash).
 _QUOTED = re.compile(r"[`\"“”«»]([^`\"“”«»\n]{1,200})[`\"“”«»]")
 _WORD = re.compile(r"[^\s`\"“”«»'(),;:!?\[\]{}<>]+")
-# The image markers the stored questions carry (``[image_path:...]``).
-_IMAGE_MARKER = re.compile(r"\[image_path:[^\]]*\]")
+# The markers the stored questions carry for what is attached
+# (``[image_path:...]``, ``[file_path:...]``): no words of the user's.
+_MARKER = re.compile(r"\[(?:image|file)_path:[^\]]*\]")
 _FILE_LIKE = re.compile(r"(?:/|\.[A-Za-z0-9]{1,10}$)")
 
 
@@ -300,7 +301,7 @@ def named_paths(texts: Iterable[str]) -> frozenset:
     for text in texts:
         if not isinstance(text, str):
             continue
-        text = _IMAGE_MARKER.sub(" ", text)
+        text = _MARKER.sub(" ", text)
         for span in _QUOTED.findall(text):
             if span.strip():
                 found.add(_normalized(span))

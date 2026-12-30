@@ -430,6 +430,7 @@ def test_auto_has_nothing_to_judge_a_read_or_an_unknown_command_by():
         ("clean /workspace/build/ and ./out/x.log.", {"build", "out/x.log"}),
         ('move "Mes documents" aside', {"Mes documents"}),
         ("open [image_path:/Users/me/pasted/p.png] and a.txt", {"a.txt"}),
+        ("sum up [file_path:/Users/me/Annual report.txt]", set()),
         ("tidy the archives folder", set()),
         ("never ../escape.txt", set()),
     ],
