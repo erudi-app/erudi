@@ -1288,14 +1288,17 @@ async function clearInterfaceStorage() {
   await session.defaultSession.clearCache();
 }
 
-function clearResultDetail({ complete, leftInPlace }) {
+function clearResultDetail({ complete, leftInPlace, secretsLeft }) {
   const parts = [];
+  if (secretsLeft) parts.push(t("dialogs.dataCleared.secretsLeft"));
   if (leftInPlace.length > 0) {
     parts.push(t("dialogs.dataCleared.leftInPlace", { folders: leftInPlace.join("\n") }));
   }
   parts.push(complete ? t("dialogs.dataCleared.detail") : t("dialogs.dataCleared.detailPending"));
   return parts.join("\n\n");
 }
+
+const SECRETS_DELETE_TIMEOUT_MS = 30_000;
 
 const clearAllDataFlow = createClearAllDataFlow({
   context: { isPackaged: app.isPackaged, instanceRoot: dataLocations.instanceRoot },
@@ -1322,6 +1325,17 @@ const clearAllDataFlow = createClearAllDataFlow({
   // the teardown already done here.
   markQuitting: () => {
     shuttingDown = true;
+  },
+  // The keys the user gave Erudi: the backend deletes them while it runs. The
+  // system may ask the user to unlock its store, hence the long wait.
+  deleteSecrets: async () => {
+    if (!resolvedPort) throw new Error("no backend to ask");
+    const answer = await fetch(`http://127.0.0.1:${resolvedPort}/erudi/secrets/`, {
+      method: "DELETE",
+      headers: backendRequestHeaders,
+      signal: AbortSignal.timeout(SECRETS_DELETE_TIMEOUT_MS),
+    });
+    if (!answer.ok) throw new Error(`the backend answered ${answer.status}`);
   },
   // The same graceful stop a quit runs: the embedded Postgres and the backend
   // close their files; killBackend is the hard fallback (#216).
