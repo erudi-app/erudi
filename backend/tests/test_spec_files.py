@@ -134,6 +134,12 @@ def test_all_specs_pin_lazy_langchain_stacks():
         '"langchain_core.tools"',
         '"langchain_openai"',
         '"langchain_text_splitters"',
+        '"langchain_mcp_adapters.tools"',
+        '"mcp.client.auth"',
+        '"mcp.client.session"',
+        '"mcp.client.streamable_http"',
+        '"jsonschema"',
+        'copy_metadata("mcp")',
         '"src.agents.middleware"',
         '"src.agents.kb_mode"',
         '"src.agents.tools"',
@@ -485,6 +491,7 @@ def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex
     hooks.collect_all = lambda *a, **k: ([], [], [])
     hooks.collect_data_files = lambda *a, **k: []
     hooks.collect_submodules = lambda *a, **k: []
+    hooks.copy_metadata = lambda *a, **k: []
     for module_name, module in (
         ("PyInstaller", types.ModuleType("PyInstaller")),
         ("PyInstaller.utils", types.ModuleType("PyInstaller.utils")),

@@ -83,6 +83,16 @@ ddgs==9.15.0
 # pywin32-ctypes on Windows, all pure Python.
 keyring==25.7.0
 
+# ===== MCP client =====
+# The adapters turn the tools of an MCP server into LangChain tools; they cap
+# mcp below 2, whose 2.x needs pydantic>=2.12. src/mcp_client imports both at
+# the first server, never at boot.
+langchain-mcp-adapters==0.3.2
+mcp==1.30.0
+# Native, reached through mcp (jsonschema, referencing): held to a release
+# published weeks before it was pinned, like Pillow and cryptography.
+rpds-py==2026.9.1
+
 # ===== Shell tool =====
 # Sandboxed bash interpreter the shell tool runs its commands in: a PyO3 abi3
 # native wheel with no dependencies.
