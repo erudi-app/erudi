@@ -68,7 +68,8 @@
     "generic": "Usa la herramienta «{{tool}}» con los argumentos de arriba.",
     "shell": {
       "where": {
-        "conversation": "en la carpeta de esta conversación"
+        "conversation": "en la carpeta de esta conversación",
+        "folder": "en la carpeta {{folder}}"
       },
       "deleted_file": "Elimina {{name}}, que irá a la Papelera.",
       "deleted_folder_one": "Elimina la carpeta {{name}} y {{count}} archivo que contiene, que irán a la Papelera.",
@@ -99,7 +100,7 @@
       "metadata_one": "Cambia la fecha o los permisos de {{count}} archivo {{where}}.",
       "metadata_other": "Cambia la fecha o los permisos de {{count}} archivos {{where}}.",
       "read": "Lee archivos {{where}} sin modificarlos.",
-      "unknown": "Ejecuta un comando cuyos efectos Erudi no puede prever: podría modificar o eliminar archivos {{where}}.",
+      "unknown": "Ejecuta un comando cuyos efectos Erudi no puede prever: podría modificar o eliminar archivos {{where}}, que no irían a la Papelera.",
       "changes": "Modifica archivos {{where}}."
     }
   },

@@ -123,6 +123,15 @@ describe("a shell command's card sentences", () => {
     expect(callText(call)).toBe("rm a.txt && echo v2 > b.md");
   });
 
+  it("names the folder the user chose, in every language", async () => {
+    for (const language of LANGUAGES) {
+      await i18n.changeLanguage(language);
+      const call = card("deleted_files", { count: 3 });
+      call.explanation.params = { where: "folder", folder: "Rapport Q4 & fils" };
+      expect(explanationText(call), language).toContain("Rapport Q4 & fils");
+    }
+  });
+
   it("falls back to a plain sentence when no template is known", () => {
     const call = {
       kind: "command",

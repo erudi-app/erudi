@@ -30,6 +30,7 @@ const HITS = [
     name: "Garantie du lave-linge",
     last_message_time: day(1),
     excerpt: "La garantie légale dure deux ans…",
+    folder: { path: "/Users/u/Maison", name: "Maison" },
   },
   { id: 5, name: "New Conversation", last_message_time: day(3), excerpt: null },
 ];

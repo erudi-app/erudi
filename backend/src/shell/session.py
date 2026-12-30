@@ -99,8 +99,9 @@ probe_mode = cow.probe_mode
 
 # Past this many entries a chosen folder is not copied: what a copy costs
 # (listing, linking or cloning, comparing) is what each writing command waits
-# for (docs/guides/shell.md, "How large a folder").
-MIRROR_LIMITS = {MODE_CLONE: 50_000, MODE_HARDLINKS: 20_000}
+# for: about 2 s at the limit on ext4, 7 s on NTFS, whose links cost ten times
+# more (docs/guides/shell.md, "How large a folder").
+MIRROR_LIMITS = {MODE_CLONE: 50_000, MODE_HARDLINKS: 20_000 if os.name == "nt" else 50_000}
 
 
 def mirror_limit(mode: str) -> int:
@@ -553,6 +554,7 @@ class ShellSession:
             return await asyncio.shield(future)
         except asyncio.CancelledError:
             bash.cancel()
+            bash = None  # this frame outlives the stop, in its traceback
             self._detach(future)
             raise
 

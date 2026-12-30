@@ -68,7 +68,8 @@
     "generic": "使用工具“{{tool}}”及上方的参数。",
     "shell": {
       "where": {
-        "conversation": "此对话的文件夹中"
+        "conversation": "此对话的文件夹中",
+        "folder": "文件夹“{{folder}}”中"
       },
       "deleted_file": "删除 {{name}}，它将移到废纸篓。",
       "deleted_folder_one": "删除文件夹 {{name}} 及其中的 {{count}} 个文件，它们将移到废纸篓。",
@@ -99,7 +100,7 @@
       "metadata_one": "更改{{where}} {{count}} 个文件的日期或权限。",
       "metadata_other": "更改{{where}} {{count}} 个文件的日期或权限。",
       "read": "读取{{where}}的文件，不做修改。",
-      "unknown": "运行一个 Erudi 无法预知其效果的命令：它可能会修改或删除{{where}}的文件。",
+      "unknown": "运行一个 Erudi 无法预知其效果的命令：它可能会修改或删除{{where}}的文件，这些文件不会移到废纸篓。",
       "changes": "更改{{where}}的文件。"
     }
   },

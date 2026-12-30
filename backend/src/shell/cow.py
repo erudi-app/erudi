@@ -374,7 +374,7 @@ def online_only(st) -> bool:
     """Whether the entry's content is not on this computer: opening it would
     download it. Read from its status alone, which downloads nothing."""
     if os.name == "nt":
-        return bool(getattr(st, "st_file_attributes", 0) & _RECALL)
+        return bool((getattr(st, "st_file_attributes", 0) or 0) & _RECALL)
     return bool(getattr(st, "st_flags", 0) & _SF_DATALESS) and sys.platform == "darwin"
 
 
@@ -383,7 +383,7 @@ def _is_junction(st) -> bool:
     volume), by its reparse tag's name-surrogate bit: following it could
     leave the folder, or never end. A symbolic link is one too, but is known
     as such (``S_ISLNK``); a OneDrive folder is not."""
-    tag = getattr(st, "st_reparse_tag", 0)
+    tag = getattr(st, "st_reparse_tag", 0) or 0
     return bool(tag & 0x20000000) and not stat.S_ISLNK(st.st_mode)
 
 

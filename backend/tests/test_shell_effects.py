@@ -327,14 +327,14 @@ def test_the_sentence_keys_are_the_ones_the_interface_carries():
     import json
     from pathlib import Path
 
-    from src.shell.effects import WHERE_CONVERSATION
+    from src.shell.effects import WHERE_CONVERSATION, WHERE_FOLDER
 
     table = json.loads(
         (Path(__file__).parent / "fixtures" / "shell_sentences.json").read_text(encoding="utf-8")
     )
     assert list(SENTENCE_KEYS) == table["keys"]
     assert COUNTED_KEYS == set(table["counted"])
-    assert table["where"] == [WHERE_CONVERSATION]
+    assert table["where"] == [WHERE_CONVERSATION, WHERE_FOLDER]
 
 
 # ------------------------------------------------------------ the fallback and Erudi's names

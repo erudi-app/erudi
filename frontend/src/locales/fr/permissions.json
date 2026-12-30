@@ -68,7 +68,8 @@
     "generic": "Utilise l'outil « {{tool}} » avec les arguments ci-dessus.",
     "shell": {
       "where": {
-        "conversation": "dans le dossier de cette conversation"
+        "conversation": "dans le dossier de cette conversation",
+        "folder": "dans le dossier {{folder}}"
       },
       "deleted_file": "Supprime {{name}}, qui ira dans la Corbeille.",
       "deleted_folder_one": "Supprime le dossier {{name}} et {{count}} fichier qu'il contient, qui iront dans la Corbeille.",
@@ -99,7 +100,7 @@
       "metadata_one": "Change la date ou les droits de {{count}} fichier {{where}}.",
       "metadata_other": "Change la date ou les droits de {{count}} fichiers {{where}}.",
       "read": "Lit des fichiers {{where}} sans les modifier.",
-      "unknown": "Exécute une commande dont Erudi ne peut pas prévoir les effets : elle pourrait modifier ou supprimer des fichiers {{where}}.",
+      "unknown": "Exécute une commande dont Erudi ne peut pas prévoir les effets : elle pourrait modifier ou supprimer des fichiers {{where}}, qui n'iraient pas dans la Corbeille.",
       "changes": "Modifie des fichiers {{where}}."
     }
   },
