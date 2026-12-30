@@ -10,7 +10,7 @@ fallback. That surfaced intermediate artifacts (``-assistant`` distillates,
 ``-qat-unquantized``), quant-of-quant derivatives, and mislabeled sizes as base
 foundation models (#122). These helpers add the missing signals:
 
-  - ``base_model:`` relation tags → authoritative derivative detection
+  - ``base_model:`` relation tags → derivative detection
   - ``pipeline_tag`` + name → capability CATEGORY (general/code/reasoning/…)
   - ``safetensors.total`` (with a slug sanity-check) → real parameter count
 """
@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 from typing import Dict, List, Optional
+
+from src.engines.model_resolver import base_key
 
 # ============ Capability categories ============
 # Stable string keys persisted on Llm.category and grouped by the frontend.
@@ -97,15 +99,31 @@ def relation_targets(tags: Optional[List[str]]) -> Dict[str, List[str]]:
     return out
 
 
-def is_derivative(tags: Optional[List[str]]) -> bool:
-    """True if the card declares this repo a quant / merge / adapter of something.
+def is_derivative(repo_id: str, tags: Optional[List[str]]) -> bool:
+    """True if the card declares ``repo_id`` a quant / merge / adapter of another model.
 
-    Such repos are NOT foundation/base models — they are produced FROM another
-    model. (``finetune`` is intentionally excluded: an instruct release is itself a
-    finetune of its pretrain, so it would wrongly disqualify real base chat models.)
+    A publisher that ships its own release compressed (FP8, MXFP4) declares it a quant of
+    what it was trained from: such a release is no derivative when every parent it declares
+    is its own source (``_is_own_source``). A quant, a cut or a rebuild of a chat release,
+    and anything made from another publisher's model, is one. (``finetune`` is no sign: an
+    instruct release is itself a finetune of its pretrain.)
     """
-    rel = relation_targets(tags)
-    return any(k in rel for k in ("quantized", "merge", "adapter"))
+    relations = relation_targets(tags)
+    parents = [p for kind in ("quantized", "merge", "adapter") for p in relations.get(kind, [])]
+    return not all(_is_own_source(repo_id, parent) for parent in parents)
+
+
+def _is_own_source(repo_id: str, parent: str) -> bool:
+    """Whether ``parent`` is what the publisher of ``repo_id`` made this release from, and
+    no chat release of its own: the same model, whose name may only add a format
+    (``Ergo-bf16``), or a pretrain, named as one (``-Base``) or as the release without its
+    chat marker (``SmolLM2-1.7B``)."""
+    if repo_id.partition("/")[0].lower() != parent.partition("/")[0].lower():
+        return False
+    own, source = base_key(repo_id), base_key(parent)
+    if own == source or not is_instruct(source):
+        return True
+    return [t for t in own.split("-") if t not in INSTRUCT_MARKERS] == source.split("-")
 
 
 def is_instruct(name: str) -> bool:

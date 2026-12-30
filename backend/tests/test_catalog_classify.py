@@ -42,17 +42,17 @@ class TestRelationTags:
 
 class TestIsDerivative:
     def test_quantized_merge_adapter_are_derivatives(self):
-        assert is_derivative(["base_model:quantized:x/y"]) is True
-        assert is_derivative(["base_model:merge:x/y"]) is True
-        assert is_derivative(["base_model:adapter:x/y"]) is True
+        assert is_derivative("a/b", ["base_model:quantized:x/y"]) is True
+        assert is_derivative("a/b", ["base_model:merge:x/y"]) is True
+        assert is_derivative("a/b", ["base_model:adapter:x/y"]) is True
 
     def test_finetune_is_not_a_derivative(self):
         # Instruct releases tag themselves finetune of their pretrain — must stay base.
-        assert is_derivative(["base_model:finetune:Qwen/Qwen2.5-7B"]) is False
+        assert is_derivative("a/b", ["base_model:finetune:Qwen/Qwen2.5-7B"]) is False
 
     def test_no_tags(self):
-        assert is_derivative([]) is False
-        assert is_derivative(None) is False
+        assert is_derivative("a/b", []) is False
+        assert is_derivative("a/b", None) is False
 
 
 class TestIsInstruct:

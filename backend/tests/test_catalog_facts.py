@@ -88,6 +88,24 @@ CASES = [
     ("mistralai/Mistral-7B-Instruct-v0.2", 16, A, "mistralai/Mistral-7B-Instruct-v0.3"),
     # Ministral is another line than Mistral: the last Mistral 7B is up to date.
     ("mistralai/Mistral-7B-Instruct-v0.3", 16, U, None),
+    # Ministral 3 follows the first Ministral, whose name states a date and no version.
+    ("mistralai/Ministral-8B-Instruct-2410", 16, A, "mistralai/Ministral-3-8B-Instruct-2512"),
+    (
+        "mistralai/Mistral-Small-Instruct-2409",
+        32,
+        A,
+        "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+    ),
+    (
+        "mistralai/Mistral-Small-24B-Instruct-2501",
+        32,
+        A,
+        "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+    ),
+    # Mistral Small 4 is a mixture of experts.
+    ("mistralai/Mistral-Small-3.2-24B-Instruct-2506", 512, N, None),
+    ("mistralai/Mistral-Nemo-Instruct-2407", 16, U, None),
+    ("mistralai/Devstral-Small-2-24B-Instruct-2512", 32, U, None),
 ]
 
 

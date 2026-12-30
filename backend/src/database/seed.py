@@ -88,7 +88,8 @@ from src.domains.hardware.repository import Hardware_Repository
 from src.domains.llms.repository import dir_size_bytes, remove_tree_reporting
 from src.domains.llms.updates import backfill_local_catalog_facts
 from src.domains.hardware.services import Hardware_Service
-from src.engines.model_resolver import resolve_quant, base_key
+from src.engines.model_resolver import resolve_quant, base_key, without_format
+from src.engines.vision_capability import config_declares_vision
 from src.database.catalog_classify import (
     categorize,
     is_conversational,
@@ -196,6 +197,10 @@ class Model_Config:
 # pass with its own small quota and a higher downloads floor to filter noise.
 FRESH_TOP_N: int = 5
 FRESH_MIN_DOWNLOADS: int = 50_000
+# Depth of the one listing that finds an org's repositories without a pipeline tag:
+# one page of the Hub API, past the 2,000-download floor of every foundation org (NVIDIA,
+# the largest, has 336 repositories above it).
+UNTAGGED_LISTING: int = 500
 
 
 # ============ Model Seeding Service ============
@@ -297,22 +302,28 @@ class Model_Seeder:
           (``fresh_min_downloads``). Fresh candidates ADD to the downloads-ranked
           set — they never displace it.
 
-        Both passes share the same rejection rules — quant/merge/adapter derivatives
-        (``base_model`` relation tags), intermediate artifacts, raw pretrains — and
-        dedup by normalized slug. Anything without an engine-format quant
-        self-corrects later (the resolver returns None).
-        """
-        out: List[Model_Config] = []
-        seen: set = set()
+        Then the same two passes over the repositories that state no pipeline (Mistral
+        states none on its open releases), with quotas of their own, so they displace
+        nothing. The Hub has no filter for them: ONE listing, deep enough to reach the
+        downloads floor, serves both passes, and the ``config.json`` of each release kept
+        says whether it is text or vision (the build reads that file anyway).
 
-        def fetch(pipeline: str, sort: str) -> list:
+        Every pass shares the same rejection rules — quant/merge/adapter derivatives
+        (``base_model`` relation tags), intermediate artifacts, raw pretrains — and one
+        dedup by normalized slug: of two repositories of one model, the row is the one
+        whose name states no format, whatever the downloads. Anything without an
+        engine-format quant self-corrects later (the resolver returns None).
+        """
+        rows: Dict[str, Model_Config] = {}
+
+        def fetch(pipeline: Optional[str], sort: str, limit: int = 80) -> list:
+            asked = {"pipeline_tag": pipeline} if pipeline else {}
             try:
                 return list(
                     self.hf_api.list_models(
                         author=org,
-                        pipeline_tag=pipeline,
                         sort=sort,
-                        limit=80,
+                        limit=limit,
                         expand=[
                             "safetensors",
                             "cardData",
@@ -320,67 +331,91 @@ class Model_Seeder:
                             "pipeline_tag",
                             "gated",
                             "downloads",
+                            "createdAt",
                         ],
+                        **asked,
                     )
                 )
             except Exception as e:
                 logger.warning(f"Org discovery failed for {org}/{pipeline} (sort={sort}): {e}")
                 return []
 
-        def accept(m, floor: int) -> Optional[Model_Config]:
-            """One candidate through every rejection rule; None means rejected.
-            Shared by both passes so the freshness door can't bypass a filter."""
-            if (getattr(m, "downloads", 0) or 0) < floor:
-                return None
-            name = m.id.split("/")[-1]
-            pipeline_tag = getattr(m, "pipeline_tag", None)
-            tags = list(getattr(m, "tags", None) or [])
-            if set(re.split(r"[-_.]", name.lower())) & self.ARTIFACT_TOKENS:
-                return None
-            if is_nonchat_task(name):
-                return None
-            if is_derivative(tags):
-                return None
-            # #182: the Base catalog is chat-only. Keep only conversational
-            # (instruct/chat) releases; raw pretrains (Llama-3.2-1B,
-            # Mistral-7B-v0.1) are dropped and reachable only via HF search.
-            if not is_conversational(tags, name):
-                return None
-            key = base_key(m.id)
-            if key in seen:
-                return None
-            seen.add(key)
-            return Model_Config(
-                name,
-                m.id,
-                model_type,
-                safetensors_total=_safetensors_total(m),
-                category=categorize(name, tags, pipeline_tag),
-                pipeline_tag=pipeline_tag,
-            )
+        def take(repos: list, floor: int, room: Dict[bool, int], pipeline: Optional[str]) -> None:
+            """Every repo through the rejection rules, then into ``rows`` while ``room``
+            (places left, by "is vision") has a place. Shared by all passes so no door
+            bypasses a filter."""
+            for m in repos:
+                if not self._is_chat_release(m):
+                    continue
+                key = base_key(m.id)
+                held = rows.get(key)
+                if held is not None:
+                    if without_format(held.link) != held.link and without_format(m.id) == m.id:
+                        rows[key] = self._model_config(m, model_type, pipeline)
+                    continue
+                if (getattr(m, "downloads", 0) or 0) < floor or not any(room.values()):
+                    continue
+                found = self._model_config(m, model_type, pipeline)
+                vision = found.pipeline_tag in self.VISION_PIPELINES
+                if room[vision]:
+                    room[vision] -= 1
+                    rows[key] = found
 
-        for pipelines, cap in ((self.TEXT_PIPELINES, top_n), (self.VISION_PIPELINES, vision_top_n)):
-            added = 0
-            fresh_added = 0
-            for pipeline in pipelines:
-                if added < cap:
-                    for m in fetch(pipeline, "downloads"):
-                        if added >= cap:
-                            break
-                        if (mc := accept(m, min_downloads)) is not None:
-                            out.append(mc)
-                            added += 1
-                # Freshness pass (#305): newest repos first (`created_at` on the
-                # installed huggingface_hub maps to the raw API's `createdAt`,
-                # descending). Own quota, higher floor, same filters and dedup.
-                if fresh_added < fresh_top_n:
-                    for m in fetch(pipeline, "created_at"):
-                        if fresh_added >= fresh_top_n:
-                            break
-                        if (mc := accept(m, fresh_min_downloads)) is not None:
-                            out.append(mc)
-                            fresh_added += 1
-        return out
+        room = {False: top_n, True: vision_top_n}
+        fresh_room = {False: fresh_top_n, True: fresh_top_n}
+        for pipeline in (*self.TEXT_PIPELINES, *self.VISION_PIPELINES):
+            vision = pipeline in self.VISION_PIPELINES
+            if room[vision]:
+                repos = fetch(pipeline, "downloads")
+                take(repos, min_downloads, room, pipeline)
+            # Freshness pass (#305): newest repos first (`created_at` on the
+            # installed huggingface_hub maps to the raw API's `createdAt`,
+            # descending). Own quota, higher floor, same filters and dedup.
+            if fresh_room[vision]:
+                repos = fetch(pipeline, "created_at")
+                take(repos, fresh_min_downloads, fresh_room, pipeline)
+
+        untagged = [
+            m
+            for m in fetch(None, "downloads", UNTAGGED_LISTING)
+            if getattr(m, "pipeline_tag", None) is None
+        ]
+        take(untagged, min_downloads, {False: top_n, True: vision_top_n}, None)
+        newest = sorted(untagged, key=lambda m: m.created_at, reverse=True)
+        take(newest, fresh_min_downloads, {False: fresh_top_n, True: fresh_top_n}, None)
+        return list(rows.values())
+
+    def _is_chat_release(self, m) -> bool:
+        """Whether a listed repository is a chat release of its publisher."""
+        name = m.id.split("/")[-1]
+        tags = list(getattr(m, "tags", None) or [])
+        if set(re.split(r"[-_.]", name.lower())) & self.ARTIFACT_TOKENS:
+            return False
+        if is_nonchat_task(name) or is_derivative(m.id, tags):
+            return False
+        # #182: the Base catalog is chat-only. Keep only conversational
+        # (instruct/chat) releases; raw pretrains (Llama-3.2-1B,
+        # Mistral-7B-v0.1) are dropped and reachable only via HF search.
+        return is_conversational(tags, name)
+
+    def _model_config(self, m, model_type: str, pipeline: Optional[str]) -> Model_Config:
+        """The candidate of a listed repository. ``pipeline`` is the listing's; without one,
+        the repository's ``config.json`` tells text from vision, and an unreadable one
+        leaves it unknown."""
+        if pipeline is None:
+            model_config = capture_model_config(m.id, self.hf_api)
+            if model_config is not None:
+                vision = config_declares_vision(model_config)
+                pipeline = (self.VISION_PIPELINES if vision else self.TEXT_PIPELINES)[0]
+        name = m.id.split("/")[-1]
+        return Model_Config(
+            name,
+            m.id,
+            model_type,
+            safetensors_total=_safetensors_total(m),
+            category=categorize(name, list(getattr(m, "tags", None) or []), pipeline),
+            pipeline_tag=pipeline,
+        )
 
     # Suffix tokens that mark a chat-tuned release (vs its raw pretrain sibling).
     _INSTRUCT_SUFFIX: frozenset = frozenset({"it", "instruct", "chat"})
