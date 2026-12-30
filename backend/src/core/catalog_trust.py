@@ -29,7 +29,7 @@ import re
 import time
 import zlib
 from dataclasses import dataclass, fields
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List
 
 from cryptography.exceptions import InvalidSignature
@@ -53,6 +53,7 @@ CONTEXT = b"erudi-catalog-manifest-v1\n"
 MAX_MANIFEST_BYTES = 4096
 MAX_PAYLOAD_BYTES = 5 * 1024 * 1024
 MAX_CATALOG_BYTES = 64 * 1024 * 1024  # the payload, decompressed
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MAX_SEQUENCE = 253402300799  # the last second of the year 9999
 # How far ahead of the reader's clock a catalog may be: a computer whose clock is late by a
 # day or two still refreshes.
@@ -83,7 +84,8 @@ def payload_name(sequence: int) -> str:
 
 
 def generated_at(sequence: int) -> str:
-    return datetime.fromtimestamp(sequence, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Counted from the epoch: fromtimestamp raises past the year 3001 on Windows.
+    return (_EPOCH + timedelta(seconds=sequence)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def signed_manifest(manifest: bytes, signature: bytes) -> bytes:
