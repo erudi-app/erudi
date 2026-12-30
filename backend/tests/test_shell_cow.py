@@ -773,3 +773,75 @@ def test_a_symlink_made_on_a_reused_inode_is_new_content():
     plan = cow.diff({"l": old}, {"l": old}, {"l": new})
     assert plan.effects.modified == ["l"]
     assert plan.new_paths == {"l"}
+
+
+# ------------------------------------------------------------ inode reuse
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "script, deleted, created",
+    [
+        ('rmdir "empty dir" && mkdir other', ["empty dir"], ["other"]),
+        ("rm -r deep && mkdir p q r s", ["deep"], ["p", "q", "r", "s"]),
+        ("rm -r dirB && mkdir out", ["dirB"], ["out"]),
+    ],
+)
+async def test_a_folder_made_after_a_deleted_one_is_never_that_one_moved(
+    mode, tmp_path, script, deleted, created
+):
+    # ext4 gives a new folder the inode of the one just deleted, and nothing
+    # holds a mirror folder's inode: told apart by inode alone, the user's
+    # folder reads as renamed, its deletion never asks, and its files go to
+    # the Trash one by one instead of with their folder.
+    run = Run(tmp_path, mode)
+    plan = await run.measure(script)
+    assert (plan.effects.deleted, plan.effects.created, plan.effects.moved) == (
+        deleted,
+        created,
+        [],
+    )
+    assert plan.effects.needs_approval
+    run.apply()
+    assert run.verify() == []
+    assert [Path(p).name for p, _ino in run.trash.items] == deleted
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_folder_moved_or_changed_inside_is_still_the_same_folder(mode, tmp_path):
+    run = Run(tmp_path, mode)
+    plan = await run.measure('mv deep "empty dir"/ && mv dirB d2 && echo x > d2/n && chmod 700 d2')
+    assert sorted(plan.effects.moved) == [("deep", "empty dir/deep"), ("dirB", "d2")]
+    assert plan.effects.deleted == [] and plan.effects.created == ["d2/n"]
+
+
+def test_a_folder_on_a_reused_inode_without_the_mark_is_new_content():
+    # The same, without a file system that reuses inodes.
+    keep = cow.Node("d", 5, 0, 0, 1, marked=True)
+    mine = cow.Node("d", 77, 0, 0, 1, marked=True)
+    made = cow.Node("d", 77, 0, 0, 1)
+    before = {"keep": keep, "mine": mine}
+    plan = cow.diff(before, before, {"keep": keep, "new": made})
+    assert (plan.effects.deleted, plan.effects.created, plan.effects.moved) == (
+        ["mine"],
+        ["new"],
+        [],
+    )
+    assert plan.new_paths == {"new"}
+    # Where a volume keeps no marks, the inode alone tells, as before.
+    bare = {p: cow.replace(n, marked=False) for p, n in before.items()}
+    plan = cow.diff(bare, bare, {"keep": bare["keep"], "new": made})
+    assert plan.effects.moved == [("mine", "new")]
+
+
+@pytest.mark.skipif(not hasattr(os, "setxattr"), reason="only Linux reuses the inodes of folders")
+async def test_the_mirror_s_folders_are_marked_and_never_the_user_s(tmp_path):
+    run = Run(tmp_path, "hardlinks")
+    await run.measure("mkdir made && cp -r dirA copied && mv dirB moved")
+    folders = {p for p, n in run.M0.items() if n.kind == "d"}
+    assert folders and all(run.M0[p].marked for p in folders)
+    assert run.M1["moved"].marked and run.M1["dirA"].marked
+    assert not run.M1["made"].marked and not run.M1["copied"].marked
+    run.apply()
+    for folder, _dirs, _files in os.walk(run.real):
+        assert os.listxattr(folder) == []

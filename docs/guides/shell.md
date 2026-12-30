@@ -56,7 +56,9 @@ A command never acts on the work folder directly (`backend/src/shell/cow.py`):
    by identity (a file is its inode, a folder or a symbolic link the mirror's object for
    it; read with `lstat` on every system, never from a directory listing, which carries no
    inode on Windows), never by path: each original is kept, moved (a rename, a folder carrying its
-   contents) or destroyed; anything else is new. A swap, a chain of renames, a case-only or
+   contents) or destroyed; anything else is new. On Linux, where a new folder may get the
+   inode of one just deleted, the mirror's own folders carry an extended attribute
+   (`user.erudi.mirror`), which a folder the command makes lacks. A swap, a chain of renames, a case-only or
    a Unicode-normalisation rename are moves, never a delete and a create.
 4. **The permissions decide** from those effects ([Permissions](permissions.md)): created
    files, moves and renames fall under `files.create`, replaced content under

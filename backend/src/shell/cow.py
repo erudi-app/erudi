@@ -58,6 +58,7 @@ from __future__ import annotations
 import bisect
 import ctypes
 import ctypes.util
+import errno
 import json
 import os
 import re
@@ -66,7 +67,7 @@ import stat
 import sys
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
@@ -309,6 +310,43 @@ class Node:
     nlink: int
     target: str | None = None
     mode: int = 0
+    marked: bool = False  # a mirror folder ``_mark_folder`` marked
+
+
+# A mirror's folders have inodes of their own, which nothing holds: once the
+# command deletes one, Linux file systems (ext4 at once) give its inode to the
+# next folder made, which then reads as the first one renamed. An extended
+# attribute tells them apart: every folder of a new mirror carries it, through
+# renames, and one the command makes does not. Linux only: APFS never uses an
+# inode again, and NTFS counts the uses in the number itself. (A symlink needs
+# no mark: ``diff`` compares its target, all a symlink holds. A file of the
+# mirror is the real one, whose inode the folder holds.)
+_FOLDER_MARK = "user.erudi.mirror"
+
+
+def _mark_folder(path: str) -> bool:
+    """Mark a folder of a new mirror; False where the volume keeps no such
+    attribute (the inode alone tells then: at worst the deletion of a folder
+    that held no file reads as a rename)."""
+    if not hasattr(os, "setxattr"):
+        return False
+    try:
+        os.setxattr(path, _FOLDER_MARK, b"1", follow_symlinks=False)
+    except OSError:
+        return False
+    return True
+
+
+def _is_marked(path: str) -> bool:
+    """Whether a mirror folder still carries the mark. One that cannot be
+    read counts as marked: the inode decides, as without marks."""
+    if not hasattr(os, "getxattr"):
+        return False
+    try:
+        os.getxattr(path, _FOLDER_MARK, follow_symlinks=False)
+    except OSError as exc:
+        return exc.errno != errno.ENODATA
+    return True
 
 
 def _node(st, path: str) -> Node | None:
@@ -329,7 +367,8 @@ def _node(st, path: str) -> Node | None:
 def scan(root: Path | str, *, skip_reserved: bool = True) -> dict[str, Node]:
     """Relative path ('/'-joined, names exactly as stored) -> Node. Skips the
     names Erudi reserves at the root, unless ``skip_reserved`` is False (a
-    mirror after the command, where such a name is the command's)."""
+    mirror after the command, where such a name is the command's, and whose
+    folders' marks are read)."""
     out: dict[str, Node] = {}
     if not os.path.isdir(root):
         return out
@@ -345,6 +384,8 @@ def scan(root: Path | str, *, skip_reserved: bool = True) -> dict[str, Node]:
                 n = _node(os.lstat(e.path), e.path)
                 if n is None:
                     continue
+                if n.kind == "d" and not skip_reserved:
+                    n = replace(n, marked=_is_marked(e.path))
                 r = f"{rel}/{e.name}" if rel else e.name
                 out[r] = n
                 if n.kind == "d":
@@ -400,7 +441,7 @@ def build_mirror_hardlinks(real: Path, mirror: Path) -> tuple[dict[str, Node], d
                     M0[r] = n
                 elif n.kind == "d":
                     os.mkdir(dst)
-                    M0[r] = _node(os.lstat(dst), dst)
+                    M0[r] = replace(_node(os.lstat(dst), dst), marked=_mark_folder(dst))
                     stack.append((r, e.path, dst))
                 else:
                     os.symlink(n.target, dst)
@@ -668,6 +709,8 @@ def diff(
                 k = ("n" + n.kind, q)  # new dir / symlink
             elif n.kind == "l" and M0[names0[k][0]].target != n.target:
                 k = ("nl", q)  # inode reused by another symlink (ext4): new
+            elif n.kind == "d" and M0[names0[k][0]].marked and not n.marked:
+                k = ("nd", q)  # inode reused by a folder the command made: new
         key1[q] = k
         names1[k].append(q)
 
