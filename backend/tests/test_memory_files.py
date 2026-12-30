@@ -4,6 +4,7 @@ title. What a user's editor may leave there, and what an id may ask for."""
 import os
 import sys
 import threading
+import time
 
 import pytest
 
@@ -308,3 +309,13 @@ def test_search_reads_titles_and_details_whatever_the_case_and_accents(folder):
 
     assert {e.id for e in files.entries(folder, search="Français")} == {"a", "b"}
     assert files.entries(folder, search="zzz") == []
+
+
+def test_a_file_of_blank_lines_is_read_at_once(tmp_path):
+    """Cutting a file is linear in its size: a turn reads these files."""
+    text = "title\n\nx" + "\n" * 200_000 + "y\n"
+    (tmp_path / "long.md").write_bytes(text.encode())
+    started = time.perf_counter()
+    memory = files.read(tmp_path, "long")
+    assert time.perf_counter() - started < 5
+    assert memory.editable and memory.detail == "x" + "\n" * 200_000 + "y"

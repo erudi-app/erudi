@@ -149,12 +149,16 @@ class _Parts:
         return whole.replace("\n", self.newline)
 
 
-_CUT = re.compile(r"(\ufeff?\s*(?:#+[ \t]+)?)([^\n]*)(\n*)(.*?)(\n*)", re.DOTALL)
+_HEAD = re.compile(r"(\ufeff?\s*(?:#+[ \t]+)?)([^\n]*)(\n*)")
 
 
 def _parts(text: str) -> _Parts:
     newline = "\r\n" if "\r\n" in text else "\n"
-    return _Parts(*_CUT.fullmatch(text.replace("\r\n", "\n")).groups(), newline)
+    text = text.replace("\r\n", "\n")
+    head = _HEAD.match(text)
+    rest = text[head.end() :]
+    detail = rest.rstrip("\n")
+    return _Parts(*head.groups(), detail, rest[len(detail) :], newline)
 
 
 def _shown(data: bytes) -> str:
