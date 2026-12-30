@@ -165,6 +165,14 @@ def _safetensors_total(model_info) -> Optional[int]:
     return int(total) if total else None
 
 
+def catalog_model_name(base_id: str) -> str:
+    """The displayed name of a catalog row: its model's, never ending with a format
+    (``Nemotron-3-Nano-4B-BF16`` reads "Nemotron 3 Nano 4B"). The catalog holds one row per
+    model, so the name stays unique; a by-link download keeps the format in its own, which
+    tells two quants of one model apart in the model pickers."""
+    return humanize_model_name(without_format(base_id))
+
+
 # ============ Configuration Data Classes ============
 
 
@@ -601,7 +609,7 @@ class Model_Seeder:
 
         # Use embedded metadata and param_size from JSON
         return Llm(
-            name=humanize_model_name(model_data["link"]),
+            name=catalog_model_name(model_data["link"]),
             local=0,
             link=actual_link,
             type=model_data["type"],
@@ -654,7 +662,7 @@ class Model_Seeder:
         metadata = format_model_info_metadata(model_info, size_estimate, True)
 
         return Llm(
-            name=humanize_model_name(model_config.link),
+            name=catalog_model_name(model_config.link),
             local=0,
             link=quant_link,
             type=model_config.model_type,
@@ -707,7 +715,7 @@ class Model_Seeder:
         )
 
         return Llm(
-            name=humanize_model_name(model_config.link),
+            name=catalog_model_name(model_config.link),
             local=0,
             link=quant_link,
             type=model_config.model_type,
