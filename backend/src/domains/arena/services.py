@@ -40,7 +40,13 @@ from src.utils.model_images import build_user_message
 from src.agents.kb_mode import plan_turn
 from src.agents.reasoning_effort import plan_reasoning_effort
 from src.agents.answer_notices import attachment_notice_answers, images_ignored_answer
-from src.agents.runner import AgentRunner, ERROR_SENTINEL, GenParams
+from src.agents.runner import (
+    ANSWER_RETRACTED_EVENT,
+    AgentRunner,
+    ERROR_SENTINEL,
+    GenParams,
+    without_retracted,
+)
 from src.database.generation_hints import resolve_sampling_defaults
 from src.domains.arena.repository import ArenaRepository
 from src.domains.llms.conversation_defaults import read_conversation_defaults
@@ -265,6 +271,12 @@ class ArenaService:
             )
         ) as events:
             async for event in events:
+                if event["t"] == ANSWER_RETRACTED_EVENT:
+                    # Narration before a tool call (#297) leaves the panel's
+                    # answer; a panel shows no reasoning.
+                    response = without_retracted(response, event["text"])
+                    yield _line(event)
+                    continue
                 if event["t"] != "answer":
                     continue
                 response += event["text"]

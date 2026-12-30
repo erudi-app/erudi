@@ -9,6 +9,7 @@ so the fake chat model is injected by patching ``build_chat_model``.
 """
 
 import json
+import logging
 
 import pytest
 
@@ -318,6 +319,40 @@ class TestArenaService:
         streamed = _arena_text(result)
         assert "Relevant KB context" in streamed
         assert ERROR_SENTINEL not in streamed
+
+    async def test_query_llm_stream_forwards_the_retraction_of_narration(
+        self, test_db_session, mock_llm_with_kb, monkeypatch, caplog
+    ):
+        """#297: the arena shares the capture loop, so a panel's narration
+        streams live then is retracted: the event reaches the panel, and the
+        logged response is the final answer alone."""
+        llm, _kb = mock_llm_with_kb
+        llm.supports_tools = True
+        test_db_session.commit()
+        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
+        monkeypatch.setattr(config, "KB_AGENTIC_MODE", True)
+        tool_call = AIMessage(
+            content="Maybe nothing.",
+            tool_calls=[{"name": "search_knowledge_base", "args": {"query": "x"}, "id": "k1"}],
+        )
+        msgs = iter([tool_call, AIMessage(content="From the notes.")])
+        monkeypatch.setattr(
+            agent_runner, "build_chat_model", lambda llm, **kw: ToolableFakeChatModel(messages=msgs)
+        )
+        service = ArenaService(test_db_session)
+        payload = ArenaQueryPayload(question="What is in the KB?", temperature=0.5)
+
+        with patch("src.agents.tools.retrieve_kb_excerpts") as mock_kb:
+            mock_kb.return_value = [KbExcerpt(source_file="notes.md", text="Relevant KB context")]
+            with caplog.at_level(logging.INFO, logger="erudi"):
+                result = [t async for t in service.query_llm_stream(llm.id, payload)]
+
+        events = [json.loads(line) for line in "".join(result).splitlines() if line.strip()]
+        assert {"t": "answer_retracted", "text": "Maybe nothing."} in events
+        completed = [
+            r.getMessage() for r in caplog.records if "Arena query completed" in r.getMessage()
+        ]
+        assert completed and "response_chars=15" in completed[0]
 
     async def test_query_llm_stream_custom_params(self, test_db_session, mock_llm, monkeypatch):
         # Per-request generation params and the custom prompt reach the model.

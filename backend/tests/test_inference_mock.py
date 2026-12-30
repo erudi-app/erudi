@@ -697,6 +697,19 @@ class TestArity:
         hop = [q_tool, _call(), _tool(), _user(G)]
         assert mock.plan_request(_chat(hop, [_CALCULATOR])).hold == "A2"
 
+    def test_narrate_writes_text_before_the_call_of_its_tool_hop(self, mock):
+        q = _user("[MOCK:tool=calculator][MOCK:narrate]")
+        plan = mock.plan_request(_chat([q], [_CALCULATOR]))
+        assert plan.kind == "tool_call"
+        assert "".join(plan.content) == "".join(mock.NARRATE_CHUNKS)
+        # The text hop after the call answers as usual, without narration.
+        after = mock.plan_request(_chat([q, _call(), _tool()], [_CALCULATOR]))
+        assert after.kind == "text" and after.content[0] == "tok1"
+
+    def test_narrate_needs_a_tool_hop(self, mock):
+        plan = mock.plan_request(_chat([_user("[MOCK:narrate]")]))
+        assert (plan.kind, plan.status) == ("error", 400)
+
     def test_a_tool_not_offered_is_refused(self, mock):
         plan = mock.plan_request(_chat([_user("[MOCK:tool=web_search]")], [_CALCULATOR]))
         assert (plan.kind, plan.status) == ("error", 400)
@@ -1280,6 +1293,20 @@ class TestErudiClient:
                 ],
             )
         assert done.content.startswith("tok1") and not done.tool_calls
+
+    async def test_narration_streams_before_the_tool_call(self, gguf_model):
+        from src.agents.tools import calculator
+
+        with running(_llama_args(gguf_model)) as (_s, url):
+            model = _client(url).bind_tools([calculator])
+            seen: list = []
+            step = await _collect(
+                model, [HumanMessage("six times seven [MOCK:tool=calculator][MOCK:narrate]")], seen
+            )
+        assert step.content == "Mock narration before the call."
+        assert step.tool_calls[0]["args"] == {"expression": "6*7"}
+        first_call = next(i for i, c in enumerate(seen) if c.tool_call_chunks)
+        assert "".join(c.content for c in seen[:first_call]) == step.content
 
     async def test_a_model_that_cannot_stop_calling_is_cut(self, control, gguf_model):
         """The call runs once and the server is free at once: the mock serves

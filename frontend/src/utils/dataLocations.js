@@ -29,6 +29,15 @@ export const OWNERSHIP_SENTINEL = ".erudi-owned";
 // backend/tests/fixtures/runtime_paths_layout.json).
 export const PASTED_IMAGES_FOLDER = "pasted-images";
 
+// The agent's home (runtime_paths.home_dir): the conversations' work folders
+// and the shell's mirrors. An installed app keeps it in the user's home folder
+// (HOME_FOLDER_NAME); a run from source and an ERUDI_DATA_ROOT instance in
+// their data folder (DATA_HOME_FOLDER), so neither ever touches the installed
+// app's; ERUDI_HOME_DIR names it explicitly. Both names are pinned by
+// backend/tests/fixtures/runtime_paths_layout.json.
+export const HOME_FOLDER_NAME = ".erudi";
+export const DATA_HOME_FOLDER = "home";
+
 // Electron's own files that Erudi writes in the user data folder (main.js,
 // "Updated to X.Y.Z"). The rest of that folder is Chromium's profile, which
 // Clear All Data empties through the session, not by deleting files under a
@@ -74,6 +83,18 @@ export function instanceRootFrom(env, { platform, home, cwd }) {
 }
 
 /**
+ * The ERUDI_HOME_DIR folder, `~` expanded and made absolute against `cwd`, or
+ * null when unset or empty. main.js writes the result back into its
+ * environment, as it does for ERUDI_DATA_ROOT.
+ */
+export function homeDirFrom(env, { platform, home, cwd }) {
+  const raw = env.ERUDI_HOME_DIR;
+  if (!raw) return null;
+  const p = pathFor(platform);
+  return p.resolve(cwd, expandHome(raw, { platform, home }));
+}
+
+/**
  * @param {object} input
  * @param {string} input.platform `process.platform`.
  * @param {object} input.env `process.env`.
@@ -86,14 +107,16 @@ export function instanceRootFrom(env, { platform, home, cwd }) {
  * @returns {{
  *   platform: string, dataDir: string, backendLogDir: string, appLogDir: string,
  *   pastedImagesDir: string, backendHome: string, legacyPastedImagesDir: string|null,
- *   instanceRoot: string|null, electronDir: string|null,
+ *   instanceRoot: string|null, electronDir: string|null, erudiHome: string,
+ *   erudiHomeOverridden: boolean,
  * }}
  *   `dataDir` is the backend's data folder (Open data folder); `backendHome`
  *   the folder Clear All Data deletes for it (the data folder itself, or the
  *   `backend` folder above `prod/data` in an installed app); `appLogDir` the
  *   folder of main's own log, erudi-backend.log (the system's temporary
  *   folder, or the instance's log folder under ERUDI_DATA_ROOT, so that an
- *   instance shares no file with the installed app).
+ *   instance shares no file with the installed app); `erudiHome` the agent's
+ *   home, `erudiHomeOverridden` whether ERUDI_HOME_DIR named it.
  */
 export function resolveDataLocations({
   platform,
@@ -147,6 +170,15 @@ export function resolveDataLocations({
     legacyPastedImagesDir = p.join(legacyRoot, "pasted-images");
   }
 
+  const homeOverride = homeDirFrom(env, { platform, home, cwd });
+  let erudiHome = homeOverride;
+  if (!erudiHome) {
+    erudiHome =
+      isPackaged && !instanceRoot
+        ? p.join(home, HOME_FOLDER_NAME)
+        : p.join(dataDir, DATA_HOME_FOLDER);
+  }
+
   return {
     platform,
     dataDir,
@@ -157,13 +189,18 @@ export function resolveDataLocations({
     legacyPastedImagesDir,
     instanceRoot,
     electronDir: instanceRoot ? p.join(instanceRoot, "electron") : null,
+    erudiHome,
+    erudiHomeOverridden: Boolean(homeOverride),
   };
 }
 
 /**
  * Everything Clear All Data deletes, in order: the backend's folders, the
- * pasted images an earlier version left elsewhere, the Electron logs, Erudi's
- * own files in the Electron user data folder, and the app log.
+ * agent's home when it is not inside them (its own ownership file guards it:
+ * a folder ERUDI_HOME_DIR names is Erudi's only if Erudi created it), the
+ * pasted images an earlier
+ * version left elsewhere, the Electron logs, Erudi's own files in the
+ * Electron user data folder, and the app log.
  *
  * Each target names its `owner`: the folder whose OWNERSHIP_SENTINEL must be
  * present for the target to be deleted, or null when the whole path is fixed
@@ -187,6 +224,11 @@ export function listClearTargets(locations, { userData, electronLogsDir, appLogF
     { path: locations.backendHome, owner: locations.dataDir },
     { path: locations.backendLogDir, owner: locations.backendLogDir },
   ];
+  // Inside the data folder (a run from source, an ERUDI_DATA_ROOT instance),
+  // the home goes with it.
+  if (!containsOrIs(locations.backendHome, locations.erudiHome, p)) {
+    targets.push({ path: locations.erudiHome, owner: locations.erudiHome });
+  }
   if (locations.legacyPastedImagesDir) {
     targets.push({ path: locations.legacyPastedImagesDir, owner: null });
   }
@@ -258,4 +300,30 @@ export function isSafeToDelete(target, { platform, home, protectedDirs, realpath
   return ![home, ...protectedDirs]
     .filter(Boolean)
     .some((dir) => containsOrIs(canonicalTarget, canonicalPath(dir, { platform, realpath }), p));
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Whether `target` names a conversation's work folder: a folder directly in
+ * the agent's home `conversations` folder, named by a UUID
+ * (backend/src/domains/conversations/workdirs.py), and, with `lstat`, a real
+ * folder on disk (never a symlink, never a file the shell would run).
+ * "Open the folder" opens nothing else, whatever path the renderer passes.
+ */
+export function isConversationWorkdir(target, { platform, erudiHome }, { lstat = null } = {}) {
+  const p = pathFor(platform);
+  if (typeof target !== "string" || !target || !p.isAbsolute(target)) return false;
+  const resolved = p.resolve(target);
+  const shaped =
+    p.dirname(resolved) === p.join(p.resolve(erudiHome), "conversations") &&
+    UUID_PATTERN.test(p.basename(resolved));
+  if (!shaped || !lstat) return shaped;
+  try {
+    const st = lstat(resolved);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    // Not there: nothing to open.
+    return false;
+  }
 }

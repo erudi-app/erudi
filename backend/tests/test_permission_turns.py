@@ -645,7 +645,9 @@ async def test_the_permission_step_refuses_to_run_without_a_checkpointer():
     agent = create_agent(
         model,
         tools=[delete_file],
-        middleware=[_PermissionMiddleware(5, _Store(), max_hops=3)],
+        middleware=[
+            _PermissionMiddleware(5, _Store(), max_hops=3, offered=frozenset({"delete_file"}))
+        ],
     )
 
     with pytest.raises(RuntimeError, match="checkpointed"):
@@ -657,8 +659,19 @@ def test_the_recursion_limit_follows_the_nodes_of_the_agent():
     model = ToolableFakeChatModel(messages=iter([]))
     bare = create_agent(model, tools=[read_file])
     guarded = create_agent(
-        model, tools=[read_file], middleware=[_PermissionMiddleware(5, _Store(), max_hops=3)]
+        model,
+        tools=[read_file],
+        middleware=[
+            _PermissionMiddleware(5, _Store(), max_hops=3, offered=frozenset({"read_file"}))
+        ],
     )
 
     assert recursion_limit_for(bare, 10) == 2 * 11
     assert recursion_limit_for(guarded, 10) == 3 * 11
+
+
+def test_the_permission_step_is_always_told_which_tools_are_offered():
+    """N8 (round 2): no default that would count every name as offered (an
+    invented ``files.delete`` would then get a real card and rule)."""
+    with pytest.raises(TypeError):
+        _PermissionMiddleware(5, _Store(), max_hops=3)

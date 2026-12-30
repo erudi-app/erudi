@@ -354,7 +354,9 @@
     "summaryWithSteps_other": "Razonamiento — {{count}} pasos",
     "show": "Mostrar razonamiento",
     "hide": "Ocultar razonamiento",
-    "truncated": "(pasos anteriores omitidos)"
+    "truncated": "(pasos anteriores omitidos)",
+    "openFolder": "Abrir la carpeta",
+    "noFolderYet": "La carpeta de esta conversación aún no contiene archivos."
   },
   "prompt": {
     "title": "Personalizar instrucciones del sistema",

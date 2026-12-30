@@ -2,10 +2,13 @@
 
 The backend streams a turn as newline-delimited JSON objects keyed by `t`
 (`STREAM_EVENTS`: `turn`, `thinking`, `tool_call`, `tool_result`, `answer`,
-`compaction`, `memory_warning`, `memory_reload`, `error`, `done`). A `Turn` keeps the raw lines with their arrival time, so S1 can
+`answer_retracted`, `compaction`, `memory_warning`, `memory_reload`, `error`, `done`). A `Turn` keeps the raw lines with their arrival time, so S1 can
 judge the stream itself, and derives what the other checks read: the answer
 text, the reasoning text, the tool calls, the `done` events, the rows
-`fetch_messages` returned after the turn.
+`fetch_messages` returned after the turn. The answer and the reasoning are
+read as a client shows them: an `answer_retracted` event (narration before a
+tool call, #297) takes its text off the end of the answer and puts it in the
+reasoning.
 """
 
 from __future__ import annotations
@@ -26,6 +29,8 @@ STREAM_EVENTS = frozenset(
         "tool_call",
         "tool_result",
         "answer",
+        # Narration before a tool call leaving the answer for the reasoning (#297).
+        "answer_retracted",
         "compaction",
         # Messages slipped into the answer at a tool boundary (#798).
         "user_injected",
@@ -113,9 +118,37 @@ class Turn:
         return [event["t"] for _, event in self.events]
 
     @property
+    def shown_events(self) -> list[dict[str, Any]]:
+        """The events as a client shows them: each `answer_retracted` removes
+        the `answer` events whose text it carries (the end of the answer so
+        far) and stands as a `thinking` event at its place."""
+        shown: list[dict[str, Any]] = []
+        for _, event in self.events:
+            if event["t"] != "answer_retracted":
+                shown.append(event)
+                continue
+            text = str(event.get("text", ""))
+            left = text
+            index = len(shown) - 1
+            while left and index >= 0:
+                piece = shown[index]
+                if piece["t"] == "answer":
+                    piece_text = str(piece.get("text", ""))
+                    if not left.endswith(piece_text):
+                        break
+                    left = left[: len(left) - len(piece_text)]
+                    del shown[index]
+                index -= 1
+            shown.append({"t": "thinking", "text": text})
+        return shown
+
+    def _shown_of(self, kind: str) -> list[dict[str, Any]]:
+        return [event for event in self.shown_events if event["t"] == kind]
+
+    @property
     def answer(self) -> str:
-        """Every `answer` event's text: what the user sees and the row stores."""
-        return "".join(str(e.get("text", "")) for e in self.of("answer"))
+        """Every shown `answer` event's text: what the user sees and the row stores."""
+        return "".join(str(e.get("text", "")) for e in self._shown_of("answer"))
 
     def _answer_origins(self) -> list[tuple[dict[str, Any], str | None]]:
         """Each `answer` event with who wrote it: None for the model, else the origin.
@@ -131,7 +164,7 @@ class Turn:
         origins: list[tuple[dict[str, Any], str | None]] = []
         last_result: set[str] | None = None
         after_result: list[int] = []
-        for _, event in self.events:
+        for event in self.shown_events:
             kind = event["t"]
             if kind == "tool_result" and str(event.get("text", "")).strip():
                 last_result = _paragraphs(str(event["text"]))
@@ -169,7 +202,7 @@ class Turn:
 
     @property
     def thinking(self) -> str:
-        return "".join(str(e.get("text", "")) for e in self.of("thinking"))
+        return "".join(str(e.get("text", "")) for e in self._shown_of("thinking"))
 
     @property
     def tool_calls(self) -> list[dict[str, Any]]:

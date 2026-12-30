@@ -704,6 +704,7 @@ def test_the_build_action_runs_every_release_check_on_every_leg():
         "Build backend bundle",
         "Check the frozen backend ships python-docx's default parts",
         "Check the frozen backend is a release build",
+        "Probe the shell tool in the frozen backend",
         "Canary boot with the seam variables set",
     ):
         assert "if" not in steps[name], name

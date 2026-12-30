@@ -65,6 +65,10 @@ class ToolApproval(Base):
             settled the card (``stop``, ``model_change``, ``mode_change``,
             ``compaction``, ``new_message``, ``quit``, ``superseded``).
         reason: The user's reason for a refusal, or None.
+        effects: A shell command's measured effects as its card shows them
+            (``src.shell.tool``: the effects, the rule keys they fall under
+            with their paths, the keys that asked, the card's sentences),
+            or None for any other tool.
         created_at / decided_at: Server-stamped times.
     """
 
@@ -101,5 +105,6 @@ class ToolApproval(Base):
     status = Column(String(12), nullable=False)
     decided_by = Column(String(16), nullable=True)
     reason = Column(Text, nullable=True)
+    effects = Column(JSON, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
     decided_at = Column(DateTime, nullable=True)

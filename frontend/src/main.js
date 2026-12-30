@@ -61,6 +61,7 @@ const { createOverlayDot } = require("./utils/overlayDot");
 const {
   resolveDataLocations,
   listClearTargets,
+  isConversationWorkdir,
   UPDATE_NOTES_FILE,
   LAST_SEEN_VERSION_FILE,
 } = require("./utils/dataLocations");
@@ -100,6 +101,10 @@ const dataLocations = resolveDataLocations({
 // folder from the backend's own working directory.
 if (dataLocations.instanceRoot) {
   process.env.ERUDI_DATA_ROOT = dataLocations.instanceRoot;
+}
+// The same for ERUDI_HOME_DIR, the agent's home when a run names it.
+if (dataLocations.erudiHomeOverridden) {
+  process.env.ERUDI_HOME_DIR = dataLocations.erudiHome;
 }
 
 // The local API's session token (#89, utils/sessionToken.js): minted once for
@@ -1065,6 +1070,22 @@ ipcMain.handle("logs:reveal", (_event, filePath) => {
   }
 });
 
+// "Open the folder" (#541): a conversation's work folder in the OS file
+// manager. The path comes from an HTTP response, so it is opened only when it
+// is a work folder of the agent's home (utils/dataLocations.js).
+ipcMain.handle("workdir:open", async (_event, folderPath) => {
+  if (!isConversationWorkdir(folderPath, dataLocations, { lstat: fs.lstatSync })) {
+    logWarn(`Refused to open a folder outside the work folders: ${folderPath}`);
+    return { success: false };
+  }
+  const failure = await shell.openPath(folderPath);
+  if (failure) {
+    logWarn(`Could not open the work folder: ${failure}`);
+    return { success: false, error: failure };
+  }
+  return { success: true };
+});
+
 // Renderer log bridge: the renderer forwards its logger calls here (fire-and-
 // forget ipcRenderer.send, see preload.js logAPI) so they persist in the same
 // file QA already reads. Entries are validated defensively — a malformed
@@ -1195,7 +1216,7 @@ async function openDataFolder() {
 }
 
 // What Clear All Data deletes (utils/dataLocations.js): the backend's data
-// and log folders, the pasted images an earlier version kept elsewhere, the
+// and log folders, the agent's home (~/.erudi), the pasted images an earlier version kept elsewhere, the
 // Electron logs (electron-log writes nothing in a dev run without an
 // instance root, and there that folder is the installed app's), Erudi's own
 // files in the user data folder, and the app log.

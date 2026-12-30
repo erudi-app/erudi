@@ -21,6 +21,7 @@ Example:
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Optional
 from sqlalchemy import (
@@ -34,6 +35,7 @@ from sqlalchemy import (
     Text,
     Boolean,
 )
+from sqlalchemy import text
 from sqlalchemy.orm import column_property, query_expression, relationship, validates
 from src.agents.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
@@ -94,6 +96,10 @@ def check_compaction_threshold(compaction_threshold: int) -> int:
     return compaction_threshold
 
 
+def _new_workdir_id() -> str:
+    return str(uuid.uuid4())
+
+
 class Conversation(Base):
     """SQLAlchemy model for conversation sessions with generation parameter validation.
 
@@ -118,6 +124,11 @@ class Conversation(Base):
         compaction_threshold: Share of the working window, in percent, at
             which the conversation compacts (50-90 step 5, validated).
         ephemeral: Deleted when the user leaves it (#428); never listed.
+        permission_mode: The agent's permission mode here, or None (global).
+        workdir_id: The name of the conversation's work folder in the
+            agent's home (``conversations/<workdir_id>``), a UUID set at
+            creation; the folder itself is created at the first file the
+            agent writes (``src.domains.conversations.workdirs``).
         messages: Relationship to Message entities (ordered by id = insertion order).
         llm: Relationship to Llm entity (which model).
         message_count: Hybrid property returning number of messages.
@@ -172,6 +183,16 @@ class Conversation(Base):
     # one of PERMISSION_MODES, or None: the global mode (user settings)
     # applies. Set from the conversation's settings or ``/permissions``.
     permission_mode = Column(String(12), nullable=True)
+    # The conversation's work folder in the agent's home (the shell's
+    # /workspace), named by this UUID rather than by the conversation's id:
+    # ids are reused after a fresh database, a folder never is.
+    workdir_id = Column(
+        String(36),
+        nullable=False,
+        unique=True,
+        default=_new_workdir_id,
+        server_default=text("gen_random_uuid()::text"),
+    )
     # Whether an approval card waits in this conversation (a pending row of
     # ``tool_approvals``): read with the row, for the history's indicator.
     approval_pending = column_property(

@@ -78,6 +78,12 @@ contextBridge.exposeInMainWorld("diagnosticsAPI", {
   revealLog: (filePath) => ipcRenderer.invoke("logs:reveal", filePath),
 });
 
+// A conversation's work folder (#541): open it in the OS file manager. Main
+// opens only a folder of the agent's home "conversations" folder.
+contextBridge.exposeInMainWorld("workdirAPI", {
+  open: (folderPath) => ipcRenderer.invoke("workdir:open", folderPath),
+});
+
 // Renderer log bridge: fire-and-forget forwarding of renderer logger entries
 // ({ts, level, ns, msg, data}) to the main process, which persists them in the
 // same log file QA already reads (see main.js "renderer-log" handler).

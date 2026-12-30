@@ -4,6 +4,24 @@
     "vector"
   ],
   "tables": {
+    "public.agent_created_paths": {
+      "kind": "table",
+      "columns": {
+        "conversation_id": "integer not null",
+        "ino": "bigint not null",
+        "mtime_ns": "bigint not null",
+        "path": "text not null",
+        "size": "bigint not null"
+      },
+      "constraints": {
+        "agent_created_paths_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
+        "agent_created_paths_pkey": "PRIMARY KEY (conversation_id, path)"
+      },
+      "indexes": {
+        "agent_created_paths_pkey": "CREATE UNIQUE INDEX agent_created_paths_pkey ON public.agent_created_paths USING btree (conversation_id, path)"
+      },
+      "triggers": {}
+    },
     "public.alembic_version": {
       "kind": "table",
       "columns": {
@@ -128,14 +146,17 @@
         "temperature": "double precision",
         "top_p": "double precision",
         "updated_at": "timestamp without time zone not null default now()",
-        "web_search_enabled": "boolean not null default false"
+        "web_search_enabled": "boolean not null default false",
+        "workdir_id": "character varying(36) not null default (gen_random_uuid())::text"
       },
       "constraints": {
         "conversations_llm_id_fkey": "FOREIGN KEY (llm_id) REFERENCES public.llms(id) ON DELETE SET NULL",
-        "conversations_pkey": "PRIMARY KEY (id)"
+        "conversations_pkey": "PRIMARY KEY (id)",
+        "conversations_workdir_id_key": "UNIQUE (workdir_id)"
       },
       "indexes": {
         "conversations_pkey": "CREATE UNIQUE INDEX conversations_pkey ON public.conversations USING btree (id)",
+        "conversations_workdir_id_key": "CREATE UNIQUE INDEX conversations_workdir_id_key ON public.conversations USING btree (workdir_id)",
         "ix_conversations_id": "CREATE INDEX ix_conversations_id ON public.conversations USING btree (id)",
         "ix_conversations_name": "CREATE INDEX ix_conversations_name ON public.conversations USING btree (name)"
       },
@@ -405,6 +426,7 @@
         "created_at": "timestamp without time zone not null default now()",
         "decided_at": "timestamp without time zone",
         "decided_by": "character varying(16)",
+        "effects": "json",
         "id": "character varying(36) not null",
         "message_id": "character varying(128) not null",
         "position": "integer not null default 0",

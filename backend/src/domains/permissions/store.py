@@ -12,6 +12,7 @@ from fastapi.concurrency import run_in_threadpool
 
 from src.agents.permissions import (
     PermissionSettings,
+    RecordedCall,
     StepRow,
     effective_mode,
 )
@@ -64,4 +65,39 @@ class DbPermissionStore:
     async def record_step(self, conversation_id: int, message_id: str, calls: list) -> str:
         return await run_in_threadpool(
             self._run, lambda repo: repo.record_step(conversation_id, message_id, calls)
+        )
+
+    # ---------------------------------------------------------- the shell
+
+    async def call_row(self, conversation_id: int, message_id: str, tool_call_id: str):
+        """A call's row as a ``StepRow`` with its recorded effects
+        (``(row, effects)``), or None."""
+
+        def work(repo: PermissionRepository):
+            row = repo.call_row(conversation_id, message_id, tool_call_id)
+            if row is None:
+                return None
+            return (
+                StepRow(row.approval_id, row.tool_call_id, row.status, row.reason),
+                row.effects,
+            )
+
+        return await run_in_threadpool(self._run, work)
+
+    async def record_call(self, conversation_id: int, message_id: str, call: RecordedCall) -> str:
+        """Record one asked call of a step under a new approval id."""
+        return await run_in_threadpool(
+            self._run, lambda repo: repo.record_step(conversation_id, message_id, [call])
+        )
+
+    async def user_texts(self, conversation_id: int) -> list:
+        return await run_in_threadpool(self._run, lambda repo: repo.user_texts(conversation_id))
+
+    async def created_paths(self, conversation_id: int) -> dict:
+        return await run_in_threadpool(self._run, lambda repo: repo.created_paths(conversation_id))
+
+    async def update_created_paths(self, conversation_id: int, add, remove, moves) -> None:
+        await run_in_threadpool(
+            self._run,
+            lambda repo: repo.update_created_paths(conversation_id, add, remove, moves),
         )

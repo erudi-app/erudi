@@ -354,7 +354,9 @@
     "summaryWithSteps_other": "Raisonnement — {{count}} étapes",
     "show": "Afficher le raisonnement",
     "hide": "Masquer le raisonnement",
-    "truncated": "(étapes précédentes omises)"
+    "truncated": "(étapes précédentes omises)",
+    "openFolder": "Ouvrir le dossier",
+    "noFolderYet": "Le dossier de cette conversation ne contient encore aucun fichier."
   },
   "prompt": {
     "title": "Personnaliser le prompt système",

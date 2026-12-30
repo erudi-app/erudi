@@ -57,6 +57,7 @@ Note:
 """
 
 import asyncio
+import inspect
 import gc
 import os
 import time
@@ -114,6 +115,7 @@ from src.domains.conversations.endpoints import router as conversations_router
 from src.domains.conversations.approvals import close_interrupted_at_start
 from src.domains.conversations.ephemeral import purge_at_shutdown, sweep_at_start
 from src.domains.conversations.turns import interrupt_active_turns, stop_conversation_work
+from src.shell.mirrors import drain as drain_shell_mirrors
 from src.domains.hardware.endpoints import router as hardware_router
 from src.domains.knowledge_base.endpoints import router as knowledge_base_router
 from src.domains.startup.endpoints import router as startup_router
@@ -530,6 +532,14 @@ async def _start_services(app: FastAPI, _phase) -> None:
     # swap this CM (#162), so publish it on app.state and let shutdown close the
     # LIVE one rather than this now-possibly-stale local.
     app.state.checkpointer_cm = checkpointer_cm
+    # The shell's applies a crash interrupted are finished, and its mirrors
+    # left over deleted, before the work folders' orphan sweep below (#541).
+    try:
+        from src.shell.startup import recover_at_start
+
+        await asyncio.to_thread(recover_at_start)
+    except Exception as exc:
+        logger.error(f"Startup recovery of the shell's work folders failed: {exc}", exc_info=exc)
     # Ephemeral conversations left over by a crash or a force-quit, and the
     # checkpointer threads whose conversation is gone (#428), before the
     # first request. A failed sweep does not stop the start: the leftovers
@@ -654,8 +664,11 @@ async def lifespan(app: FastAPI):
            (apply_inference_backend_preference / apply_idle_unload_preference
            / emit_engine_notice)
         7. Open the LangGraph checkpointer (app.state.checkpointer), then
-           delete the ephemeral conversations a crash left over and the
-           threads whose conversation is gone (sweep_at_start), then close
+           finish the shell's applies a crash interrupted and delete its
+           leftover mirrors (recover_at_start), then
+           delete the ephemeral conversations a crash left over, the
+           threads and the work folders whose conversation is gone
+           (sweep_at_start), then close
            the approval cards left waiting at the last quit
            (close_interrupted_at_start)
         8. Start the cleanup background task (30s interval) and the memory
@@ -672,7 +685,8 @@ async def lifespan(app: FastAPI):
             load in progress stopped (bounded) → engine → the cancelled
             checkpoint prune awaited (bounded from its cancel) → ephemeral
             conversations purged
-            (bounded) → checkpointer → embedded
+            (bounded) → the KB embedder stopped, the shell's mirror
+            deletions awaited beside it (bounded) → checkpointer → embedded
             PostgreSQL cluster last; finally
             ``app.state.services_stopped`` (a ``threading.Event`` run.py
             injects) is set, so the launcher bounds the process exit from
@@ -715,6 +729,32 @@ async def lifespan(app: FastAPI):
             services_stopped.set()
 
 
+async def _shutdown_step(name: str, action) -> None:
+    """One guarded step of the shutdown: ``action()``, awaited when it
+    returns an awaitable (a coroutine, a task); a failure is logged and the
+    shutdown goes on."""
+    try:
+        result = action()
+        if inspect.isawaitable(result):
+            await result
+    except Exception as exc:
+        logger.error(f"Shutdown step {name} failed: {exc}", exc_info=exc)
+
+
+async def _stop_kb_embedder_and_drain_mirrors() -> None:
+    """The KB embedding child is not an engine: it has its own stop, in a
+    thread because the terminate joins the child (bounded, up to ~7 s). The
+    shell's mirrors still being deleted are waited for beside it (bounded,
+    ``SHELL_MIRROR_DRAIN_SECONDS``; the next start deletes what is left),
+    to the drain's end: its bound is shorter than the embedder's, so it adds
+    nothing to a clean shutdown."""
+    mirror_drain = asyncio.create_task(drain_shell_mirrors())
+    try:
+        await _shutdown_step("stop_kb_embedder", lambda: asyncio.to_thread(shutdown_embedder))
+    finally:
+        await _shutdown_step("drain_shell_mirrors", lambda: mirror_drain)
+
+
 async def _stop_services(app: FastAPI) -> None:
     """The shutdown half of :func:`lifespan`.
 
@@ -730,13 +770,7 @@ async def _stop_services(app: FastAPI) -> None:
     if services_stopping is not None:
         services_stopping.set()
 
-    async def step(name: str, action) -> None:
-        try:
-            result = action()
-            if asyncio.iscoroutine(result):
-                await result
-        except Exception as exc:
-            logger.error(f"Shutdown step {name} failed: {exc}", exc_info=exc)
+    step = _shutdown_step
 
     # The turns are interrupted, then a model load in progress is told to
     # stop (#818), as ``run.request_shutdown`` does (again here, for a
@@ -789,9 +823,7 @@ async def _stop_services(app: FastAPI) -> None:
     # The ephemeral conversations still open when the app stops (#428), while
     # the checkpointer is still open to delete their threads.
     await step("purge_ephemeral_conversations", lambda: purge_at_shutdown(app.state.checkpointer))
-    # The KB embedding child is not an engine: it has its own stop. In a
-    # thread because the terminate joins the child (bounded, up to ~7 s).
-    await step("stop_kb_embedder", lambda: asyncio.to_thread(shutdown_embedder))
+    await _stop_kb_embedder_and_drain_mirrors()
     # The e5 tokenizer's idle reaper (src/ingestion/chunking.py). In a thread
     # because it joins the reaper (bounded, 5 s).
     await step("stop_e5_tokenizer", lambda: asyncio.to_thread(shutdown_tokenizer))

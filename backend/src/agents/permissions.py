@@ -13,8 +13,16 @@ The decision (``decide``): a ``refuse`` rule refuses in every mode; an
 ``allow`` rule runs; an ``ask`` rule shows the approval card in ``ask`` mode,
 runs in ``never_ask`` mode, and in ``auto`` mode runs without a card only when
 the call's measured file effects touch nothing but files the agent created in
-this conversation or files the user named in their messages -- a tool without
-file effects (``effects=None``, every tool today) is asked as in ``ask`` mode.
+this conversation or files the user named in their messages -- a call without
+file effects to measure (``effects=None``: every tool but the shell, and a
+shell command that only reads or whose effects cannot be measured) is asked
+as in ``ask`` mode.
+
+The shell (``bash``) decides its own calls (``SELF_DECIDING_TOOLS``): its
+effects exist only once the command ran on a mirror of the work folder
+(``src.shell``), so the permission step lets the call through and the tool
+decides from the measured effects, under the four file keys, pausing on its
+own card when one asks (``src.shell.tool``).
 
 ``PERMISSION_TOOLS`` is data: a tool that joins the agent (the shell, MCP,
 memory, skills) adds its entry -- its rule key, the tool names under it, its
@@ -80,7 +88,17 @@ class PermissionTool:
     kind: str = KIND_TOOL
 
 
+# The shell's tool: decided by its own measured effects, under the file keys.
+SHELL_TOOL = "bash"
+SELF_DECIDING_TOOLS = frozenset({SHELL_TOOL})
+
 PERMISSION_TOOLS: tuple = (
+    # The shell's four keys: no tool name maps to them (the shell decides
+    # which applies from what a command does, ``src.shell.effects``).
+    PermissionTool("files.read", (), RULE_ALLOW, GROUP_FILES, kind=KIND_COMMAND),
+    PermissionTool("files.create", (), RULE_ALLOW, GROUP_FILES, kind=KIND_COMMAND),
+    PermissionTool("files.overwrite", (), RULE_ASK, GROUP_FILES, kind=KIND_COMMAND),
+    PermissionTool("files.delete", (), RULE_ASK, GROUP_FILES, kind=KIND_COMMAND),
     PermissionTool("web_search", ("web_search",), RULE_ALLOW, GROUP_SEARCH, "query"),
     PermissionTool("knowledge_base", ("search_knowledge_base",), RULE_ALLOW, GROUP_SEARCH, "query"),
     PermissionTool("calculator", ("calculator",), RULE_ALLOW, GROUP_OTHER, "expression"),
@@ -108,7 +126,8 @@ def tool_key_of(tool_name: str) -> str:
     an exact name match takes the entry's key, so a later MCP tool named like
     a built-in one inherits its rule until the reserved names of the MCP
     work separate them). Only a tool the turn offers is ever decided: a name
-    the model invented gets no key, no card and no rule (B1)."""
+    the model invented gets no key, no card and no rule (B1). The shell has
+    no single key: its calls carry the key their effects fall under."""
     entry = _BY_TOOL.get(tool_name)
     if entry is not None:
         return entry.key
@@ -116,7 +135,10 @@ def tool_key_of(tool_name: str) -> str:
 
 
 def call_kind(tool_name: str) -> str:
-    """The kind of a call of ``tool_name``: its entry's, ``tool`` without one."""
+    """The kind of a call of ``tool_name``: its entry's, ``tool`` without one;
+    the shell's calls are commands."""
+    if tool_name in SELF_DECIDING_TOOLS:
+        return KIND_COMMAND
     entry = _BY_TOOL.get(tool_name)
     return entry.kind if entry is not None else KIND_TOOL
 
@@ -230,6 +252,27 @@ class Verdict:
     by: str
 
 
+def named_covers(path: str, named) -> bool:
+    """Whether the user named ``path`` in their messages: by its path in the
+    work folder, or by a folder above it. A bare file name is a path at the
+    folder's top: ``notes.txt`` names ``notes.txt``, never
+    ``archive/notes.txt``."""
+    for name in named:
+        name = name.rstrip("/")
+        if path == name or path.startswith(name + "/"):
+            return True
+    return False
+
+
+def in_auto_scope(path: str, scope: AutoScope) -> bool:
+    """Whether Auto mode lets a call touch ``path``: a file the agent created
+    in this conversation and that is still the agent's version (exactly that
+    path: a folder it created does not cover a file of the user's moved into
+    it; the caller passes only the paths whose object is still the one the
+    agent wrote), or one the user named."""
+    return path in scope.created or named_covers(path, scope.named)
+
+
 def decide(
     rule: str,
     mode: str,
@@ -245,8 +288,10 @@ def decide(
     if mode == MODE_NEVER_ASK:
         return Verdict(VERDICT_RUN, "never_ask")
     if mode == MODE_AUTO and effects is not None:
-        allowed = (scope or AutoScope()).created | (scope or AutoScope()).named
-        if effects.paths <= allowed:
+        # An empty measurement touches no file and runs; a producer that
+        # cannot measure passes None, which asks.
+        scope = scope or AutoScope()
+        if all(in_auto_scope(path, scope) for path in effects.paths):
             return Verdict(VERDICT_RUN, "auto")
     return Verdict(VERDICT_ASK, "mode")
 
@@ -288,12 +333,23 @@ class RecordedCall:
     status: str
     decided_by: Optional[str]
     position: int = 0
+    # A shell command's measured effects (``ToolApproval.effects``).
+    effects: Optional[dict] = None
 
 
-def explanation(tool_name: str, args: Any) -> dict:
+def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) -> dict:
     """The card's sentence for a call, as a template key and its parameters
     (``permissions:explain.<key>``): the key's own template naming the
-    argument its entry says, the generic one naming the tool otherwise."""
+    argument its entry says, the generic one naming the tool otherwise. A
+    shell command's card carries the sentences its measured effects gave
+    (``effects``, as its row recorded them: ``src.shell.effects.sentences_of``):
+    ``{"key": "shell", "params": {"where": ...}, "sentences": [...]}``."""
+    if tool_name in SELF_DECIDING_TOOLS and isinstance(effects, Mapping):
+        return {
+            "key": "shell",
+            "params": {"where": effects.get("where") or ""},
+            "sentences": list(effects.get("sentences") or []),
+        }
     entry = _BY_TOOL.get(tool_name)
     if entry is not None and entry.explained_by and isinstance(args, Mapping):
         value = args.get(entry.explained_by)

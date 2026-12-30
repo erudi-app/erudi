@@ -11,6 +11,9 @@ import {
   instanceRootFrom,
   OWNERSHIP_SENTINEL,
   PASTED_IMAGES_FOLDER,
+  HOME_FOLDER_NAME,
+  DATA_HOME_FOLDER,
+  isConversationWorkdir,
 } from "./dataLocations.js";
 
 // The table the backend's runtime_paths.py is checked against too
@@ -74,12 +77,20 @@ describe("resolveDataLocations: the backend's layout", () => {
 
     expect(relative(locations.dataDir)).toBe(c.data_dir);
     expect(relative(locations.backendLogDir)).toBe(c.log_dir);
+    expect(relative(locations.erudiHome)).toBe(c.home_dir);
+  });
+
+  it("uses the home folder names the backend uses", () => {
+    expect(HOME_FOLDER_NAME).toBe(TABLE.home_folder_name);
+    expect(DATA_HOME_FOLDER).toBe(TABLE.data_home_folder);
   });
 
   it("uses the repository's backend folder in a dev run", () => {
     const locations = locate("darwin", {}, { isPackaged: false, devBackendRoot: "/src/backend" });
     expect(locations.dataDir).toBe("/src/backend/data");
     expect(locations.backendLogDir).toBe("/src/backend/logs");
+    // Never the installed app's ~/.erudi.
+    expect(locations.erudiHome).toBe("/src/backend/data/home");
   });
 
   it("names the Electron folder of an ERUDI_DATA_ROOT instance and keeps its app log there", () => {
@@ -142,6 +153,7 @@ describe("listClearTargets", () => {
     expect(targets).toEqual([
       { path: "/home/me/Library/Application Support/erudi/backend", owner: data },
       { path: "/home/me/Library/Logs/erudi", owner: "/home/me/Library/Logs/erudi" },
+      { path: "/home/me/.erudi", owner: "/home/me/.erudi" },
       { path: "/home/me/Library/Application Support/erudi/pasted-images", owner: null },
       { path: "/home/me/Library/Logs/Erudi", owner: "/home/me/Library/Logs/Erudi" },
       { path: "/home/me/Library/Application Support/Erudi/last-seen-version", owner: null },
@@ -163,6 +175,7 @@ describe("listClearTargets", () => {
     expect(targets.map((t) => t.path)).toEqual([
       "C:\\Users\\me\\AppData\\Local\\erudi\\backend",
       "C:\\Users\\me\\AppData\\Local\\erudi\\logs",
+      "C:\\Users\\me\\.erudi",
       "C:\\Users\\me\\AppData\\Local\\erudi\\pasted-images",
       "C:\\Users\\me\\AppData\\Roaming\\Erudi\\logs",
       "C:\\Users\\me\\AppData\\Roaming\\Erudi\\last-seen-version",
@@ -176,9 +189,10 @@ describe("listClearTargets", () => {
       locate("linux", {}),
       electron("/home/me/.config/Erudi", "/home/me/.config/Erudi/logs")
     );
-    expect(targets.slice(0, 4).map((t) => t.path)).toEqual([
+    expect(targets.slice(0, 5).map((t) => t.path)).toEqual([
       "/home/me/.local/share/erudi/backend",
       "/home/me/.local/state/erudi/logs",
+      "/home/me/.erudi",
       "/home/me/Library/Application Support/erudi/pasted-images",
       "/home/me/.config/Erudi/logs",
     ]);
@@ -197,6 +211,22 @@ describe("listClearTargets", () => {
       { path: "/srv/qa/electron/last-seen-version", owner: "/srv/qa/electron" },
       { path: "/srv/qa/electron/update-notes.json", owner: "/srv/qa/electron" },
       { path: "/srv/qa/logs/erudi-backend.log", owner: "/srv/qa/logs" },
+    ]);
+  });
+
+  it("ERUDI_HOME_DIR: the home it names is deleted only with its own ownership file", () => {
+    const targets = listClearTargets(
+      locate("linux", { ERUDI_DATA_ROOT: "/srv/qa", ERUDI_HOME_DIR: "/srv/agent-home" }),
+      {
+        userData: "/srv/qa/electron",
+        electronLogsDir: null,
+        appLogFiles: [],
+      }
+    );
+    expect(targets.slice(0, 3)).toEqual([
+      { path: "/srv/qa/data", owner: "/srv/qa/data" },
+      { path: "/srv/qa/logs", owner: "/srv/qa/logs" },
+      { path: "/srv/agent-home", owner: "/srv/agent-home" },
     ]);
   });
 });
@@ -284,5 +314,48 @@ describe("isSafeToDelete", () => {
       expect(isSafeToDelete(alias, realGuard)).toBe(false);
       expect(isSafeToDelete(path.join(home, "erudi"), realGuard)).toBe(true);
     });
+  });
+});
+
+describe("isConversationWorkdir: what Open the folder may open", () => {
+  const id = "0b1c2d3e-4f50-4617-8899-aabbccddeeff";
+  it("accepts a work folder of the agent's home", () => {
+    expect(
+      isConversationWorkdir(`/home/me/.erudi/conversations/${id}`, {
+        platform: "linux",
+        erudiHome: "/home/me/.erudi",
+      })
+    ).toBe(true);
+    expect(
+      isConversationWorkdir(`C:\\Users\\me\\.erudi\\conversations\\${id}`, {
+        platform: "win32",
+        erudiHome: "C:\\Users\\me\\.erudi",
+      })
+    ).toBe(true);
+  });
+
+  it("refuses anything else: another folder, a path that climbs out, a non-UUID name", () => {
+    const where = { platform: "linux", erudiHome: "/home/me/.erudi" };
+    expect(isConversationWorkdir("/home/me", where)).toBe(false);
+    expect(isConversationWorkdir(`/home/me/.erudi/conversations/${id}/../../..`, where)).toBe(
+      false
+    );
+    expect(isConversationWorkdir("/home/me/.erudi/conversations/notes", where)).toBe(false);
+    expect(isConversationWorkdir(`/home/me/.erudi/mirrors/${id}`, where)).toBe(false);
+    expect(isConversationWorkdir(`conversations/${id}`, where)).toBe(false);
+    expect(isConversationWorkdir(null, where)).toBe(false);
+  });
+
+  it("on disk, opens only a real folder: never a symlink or a file at that path", () => {
+    const where = { platform: "linux", erudiHome: "/home/me/.erudi" };
+    const target = `/home/me/.erudi/conversations/${id}`;
+    const entry = (dir, link) => () => ({ isDirectory: () => dir, isSymbolicLink: () => link });
+    expect(isConversationWorkdir(target, where, { lstat: entry(true, false) })).toBe(true);
+    expect(isConversationWorkdir(target, where, { lstat: entry(false, true) })).toBe(false);
+    expect(isConversationWorkdir(target, where, { lstat: entry(false, false) })).toBe(false);
+    const missing = () => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+    expect(isConversationWorkdir(target, where, { lstat: missing })).toBe(false);
   });
 });

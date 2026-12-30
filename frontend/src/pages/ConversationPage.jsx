@@ -1401,6 +1401,16 @@ export default function ConversationPage() {
 
   const errorNotice = (key) => ({ tone: "error", text: t(key) });
 
+  // "Open the folder" (#541): the conversation's work folder in the OS file
+  // manager, read from the backend (it exists once the agent wrote a file);
+  // resolves false when it does not exist yet.
+  const openWorkFolder = useCallback(async () => {
+    const workdir = await apiClient.get(`/conversations/${id}/workdir`);
+    if (!workdir?.exists) return false;
+    await window.workdirAPI?.open(workdir.path);
+    return true;
+  }, [id]);
+
   // /context (#608): GET the usage of the next request and draw it at the end
   // of the thread. Never loads the model. An answer for a conversation the
   // page has left, or read before a send or a re-read since, is dropped. A
@@ -1925,10 +1935,14 @@ export default function ConversationPage() {
               // thinking or tool activity, never for error turns (their persisted
               // trace holds compactions and the failure's cause only). `traceLive` is true while the strip
               // is the only content (streaming, no answer yet) -> expanded; it
-              // flips false on the first answer event -> auto-collapse.
+              // flips false on the first answer event -> auto-collapse, and true
+              // again when that text was narration the model retracted to call
+              // a tool (#297) -> the strip opens again. Blank text is no answer
+              // yet: many models write a line break before a tool call.
+              const hasAnswerText = !!msg.content.trim();
               const traceEvents = !isUser ? msg.trace : null;
               const showTrace = !isUser && !isError && hasStripEvents(traceEvents);
-              const traceLive = showTrace && !!msg.streaming && !msg.content;
+              const traceLive = showTrace && !!msg.streaming && !hasAnswerText;
               // Where a compaction took over (#614): separators above the
               // strip and the bubble, error turns included; a /compact run
               // saved on this answer (#585) below it. The last automatic one
@@ -1962,7 +1976,7 @@ export default function ConversationPage() {
               const showTypingIndicator =
                 !isUser &&
                 !!msg.streaming &&
-                !msg.content &&
+                !hasAnswerText &&
                 !showTrace &&
                 !msg.reloading &&
                 !msg.compacting;
@@ -2059,7 +2073,13 @@ export default function ConversationPage() {
                   className={`group flex flex-col mb-2 ${alignmentClass} ${msg.retracting || dimmedByTakeBack ? "opacity-60" : ""}`}
                 >
                   {compactions.length > 0 && <CompactionMarker events={compactions} />}
-                  {showTrace && <TraceStrip events={traceEvents} live={traceLive} />}
+                  {showTrace && (
+                    <TraceStrip
+                      events={traceEvents}
+                      live={traceLive}
+                      onOpenFolder={openWorkFolder}
+                    />
+                  )}
                   {/* Permission requests and the calls that ran without one,
                       in the answer at their place in its trace. */}
                   {!isUser && (

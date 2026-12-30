@@ -11,6 +11,16 @@ AND log dir -- at an explicit root instead of the default dev/prod layout.
 It exists for isolated side-by-side instances (integration tests booting a
 throwaway backend, QA runs next to a live app) that must not share the
 default embedded-Postgres cluster or append to the same log files.
+
+The **home** (``home_dir``) is the folder of what the agent works on, apart
+from the database, the models and the logs: the work folders of the
+conversations (``conversations/<workdir id>/``) and the mirrors the shell
+runs its commands on (``mirrors/``). A packaged app keeps it at ``~/.erudi``
+(``C:\\Users\\<name>\\.erudi`` on Windows); a run from source and an
+``ERUDI_DATA_ROOT`` instance keep it in their data folder (``<data>/home``),
+so a test, a QA run or a dev backend never touches the installed app's;
+``ERUDI_HOME_DIR`` names it explicitly. It is resolved at start and created
+only when something is written into it (``ensure_home_dir``).
 """
 
 from __future__ import annotations
@@ -18,7 +28,8 @@ from __future__ import annotations
 import os
 import platform
 import shutil
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
 
@@ -44,6 +55,13 @@ _SENTINEL_TEXT = (
 # backend/tests/fixtures/runtime_paths_layout.json.
 PASTED_IMAGES_FOLDER = "pasted-images"
 
+# The home's folder name in the user's home folder (a packaged app's
+# default), and its folder name inside the data folder (a run from source,
+# an ERUDI_DATA_ROOT instance). Pinned on both sides by
+# backend/tests/fixtures/runtime_paths_layout.json.
+HOME_FOLDER_NAME = ".erudi"
+DATA_HOME_FOLDER = "home"
+
 
 @dataclass(frozen=True)
 class RuntimePaths:
@@ -53,6 +71,8 @@ class RuntimePaths:
     backend_root: Path
     data_dir: Path
     log_dir: Path
+    # The agent's home (see the module docstring); not created at start.
+    home_dir: Optional[Path] = None
 
 
 _RUNTIME_PATHS: Optional[RuntimePaths] = None
@@ -127,10 +147,96 @@ def pasted_images_dir() -> Path:
     return ensure_runtime_paths_initialized().data_dir / PASTED_IMAGES_FOLDER
 
 
+def home_dir() -> Path:
+    """The agent's home, whether or not it exists yet."""
+    paths = ensure_runtime_paths_initialized()
+    return paths.home_dir or paths.data_dir / DATA_HOME_FOLDER
+
+
+def ensure_home_dir() -> Path:
+    """The agent's home, created if it does not exist yet. It is marked as
+    Erudi's (``OWNERSHIP_SENTINEL``, which Clear All Data requires) only when
+    this call creates it: a folder that was there before, at the default
+    place or where ``ERUDI_HOME_DIR`` points, is never claimed. The home is
+    built with its marker under a draft name beside it and renamed into
+    place, so it never exists unmarked; a draft a crash left (it holds the
+    marker alone) is removed by the next call."""
+    folder = home_dir()
+    if folder.is_dir():
+        return folder
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    _remove_home_drafts(folder)
+    draft = folder.parent / f"{folder.name}{_HOME_DRAFT_INFIX}{uuid.uuid4().hex[:8]}"
+    draft.mkdir()
+    try:
+        (draft / OWNERSHIP_SENTINEL).write_text(_SENTINEL_TEXT, encoding="utf-8")
+        os.rename(draft, folder)
+    except OSError:
+        _remove_home_draft(draft)
+        if folder.is_dir():  # another call made it meanwhile
+            return folder
+        raise
+    return folder
+
+
+# A home draft: ``<home name>.creating-<8 hex>`` beside the home.
+_HOME_DRAFT_INFIX = ".creating-"
+
+
+def _remove_home_draft(draft: Path) -> None:
+    """A draft holding the marker alone goes, entry by entry; anything more
+    stays in place."""
+    try:
+        if draft.is_symlink() or not draft.is_dir():
+            return
+        if {p.name for p in draft.iterdir()} <= {OWNERSHIP_SENTINEL}:
+            (draft / OWNERSHIP_SENTINEL).unlink(missing_ok=True)
+            draft.rmdir()
+    except OSError:
+        # Logging is not configured for every caller; the draft is retried
+        # at the next creation.
+        pass
+
+
+def _remove_home_drafts(folder: Path) -> None:
+    prefix = f"{folder.name}{_HOME_DRAFT_INFIX}"
+    for entry in folder.parent.iterdir():
+        suffix = entry.name[len(prefix) :]
+        if (
+            entry.name.startswith(prefix)
+            and len(suffix) == 8
+            and all(c in "0123456789abcdef" for c in suffix)
+        ):
+            _remove_home_draft(entry)
+
+
+def _home_override() -> Optional[Path]:
+    """Explicit home from ``ERUDI_HOME_DIR`` (empty/unset -> None)."""
+    raw = os.getenv("ERUDI_HOME_DIR")
+    if not raw:
+        return None
+    return Path(raw).expanduser().resolve()
+
+
+def _with_home(paths: RuntimePaths, default: Path) -> RuntimePaths:
+    override = _home_override()
+    return replace(paths, home_dir=override if override is not None else default)
+
+
 def _compute_runtime_paths(
     mode: str, backend_root: Path, packaged_data_dir: Optional[Path]
 ) -> RuntimePaths:
     """Resolve runtime paths based on mode and platform."""
+    paths = _compute_storage_paths(mode, backend_root, packaged_data_dir)
+    if paths.mode == "prod" and _data_root_override() is None:
+        return _with_home(paths, Path.home() / HOME_FOLDER_NAME)
+    return _with_home(paths, paths.data_dir / DATA_HOME_FOLDER)
+
+
+def _compute_storage_paths(
+    mode: str, backend_root: Path, packaged_data_dir: Optional[Path]
+) -> RuntimePaths:
+    """The data and log folders, by mode and platform."""
     normalized_mode = mode.lower()
     if normalized_mode not in {"dev", "prod"}:
         raise ValueError(f"Unsupported runtime mode: {mode}")

@@ -365,6 +365,17 @@ async function runPanel(running, target, paint) {
         } else if (event?.t === "answer" || event?.t === "error") {
           updateMessage(panelId, answerKey, (m) => withEvent(m, event));
           paint.now();
+        } else if (event?.t === "answer_retracted") {
+          // What the model wrote before calling a tool was narration
+          // (#297): it leaves the end of the answer (a panel shows no
+          // reasoning). A text that is not that end is left in place.
+          const text = event.text || "";
+          updateMessage(panelId, answerKey, (m) =>
+            text && m.content.endsWith(text)
+              ? { ...m, content: m.content.slice(0, m.content.length - text.length) }
+              : m
+          );
+          paint.now();
         }
       },
     });

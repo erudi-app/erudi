@@ -44,6 +44,7 @@ from src.agents.answer_notices import (
 )
 from src.agents.reasoning_effort import plan_reasoning_effort
 from src.agents.runner import (
+    ANSWER_RETRACTED_EVENT,
     AgentRunner,
     COMPACTION_EVENT,
     COMPACTION_REMOVED_FROM,
@@ -55,10 +56,11 @@ from src.agents.runner import (
     PENDING_CLEAR_SETTLED_TIMEOUT_S,
     TurnPermissions,
     not_last_turn_conflict,
+    without_retracted,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.agents.mid_turn import USER_INJECTED_EVENT
-from src.domains.conversations import approvals
+from src.domains.conversations import approvals, workdirs
 from src.domains.conversations.approvals import (
     APPROVAL_DECISION_EVENT,
     APPROVAL_PENDING_MESSAGE,
@@ -645,9 +647,11 @@ class ConversationService:
             )
         return updated
 
-    # ============ Deletion (DB + checkpointer thread + pasted images) ============
+    # ============ Deletion (rows, thread, pasted images, work folder) ============
     async def delete_conversation(self, conversation_id: int) -> None:
-        """Delete a conversation, its checkpointer thread and its pasted images.
+        """Delete a conversation, its checkpointer thread, its pasted images
+        and its work folder (to the Trash; gone for good for an ephemeral
+        conversation).
 
         Both stores must be cleared: ids can be reused after a fresh start or a
         sequence reset, so a stale checkpointer thread would otherwise leak a deleted
@@ -670,10 +674,39 @@ class ConversationService:
         logger.info(f"Deleting conversation {conversation_id}")
         async with conversation_turns.closing(conversation_id):
             images = await run_in_threadpool(self._pasted_images_of, conversation_id)
+            workdir = await run_in_threadpool(self._workdir_of, conversation_id)
             await run_in_threadpool(self._delete_conversation_db, conversation_id)
             await self._purge_thread(conversation_id)
             if images:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
+            await run_in_threadpool(self._dispose_workdir, conversation_id, *workdir)
+
+    def workdir_of(self, conversation_id: int) -> dict:
+        """The conversation's work folder: its path and whether it exists."""
+        conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
+        folder = workdirs.workdir_path(conversation.workdir_id)
+        return {"path": str(folder), "exists": folder.is_dir()}
+
+    def _workdir_of(self, conversation_id: int) -> tuple[str, bool]:
+        conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
+        return conversation.workdir_id, bool(conversation.ephemeral)
+
+    @staticmethod
+    def _dispose_workdir(conversation_id: int, workdir_id: str, ephemeral: bool) -> None:
+        """The conversation's work folder, after its rows: to the Trash, or
+        gone for good for an ephemeral one (``workdirs.dispose_workdir``). A
+        failure leaves it to the next start's sweep, with one WARNING."""
+        try:
+            outcome = workdirs.dispose_workdir(workdir_id, ephemeral=ephemeral)
+        except OSError:
+            logger.warning(
+                f"Work folder of conversation {conversation_id} could not be disposed of; "
+                f"the next start tries again",
+                exc_info=True,
+            )
+            return
+        if outcome != workdirs.DISPOSED_ABSENT:
+            logger.info(f"Work folder of conversation {conversation_id}: {outcome}")
 
     def _pasted_images_of(self, conversation_id: int) -> list[PastedImage]:
         # The images of its queued messages too: they go with it.
@@ -2280,6 +2313,9 @@ class ConversationService:
 
         question = payload.question
         images = payload.images
+        # The turn's shell, once its plan carries one; its run's mirror goes
+        # when the turn ends, however it ends.
+        shell_turn = None
         try:
             if resume is not None:
                 # No question is written: the paused turn's is adopted.
@@ -2484,6 +2520,7 @@ class ConversationService:
             # A Refuse rule on the knowledge base also stops its systematic
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
+            shell_turn = _shell_turn_for(conversation)
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -2499,6 +2536,8 @@ class ConversationService:
                 # the model's saved defaults or the global default, #609).
                 web_search_enabled=bool(conversation.web_search_enabled),
                 effort_section=effort_plan.prompt_section,
+                # #541: the shell on the conversation's work folder.
+                shell=shell_turn,
             )
             if resume is not None and not plan.tools:
                 # The conversation no longer offers a tool (its web search was
@@ -2644,6 +2683,16 @@ class ConversationService:
                         # fact about this machine at this moment, not part of
                         # the conversation. ``reason`` passes through as is.
                         yield _ndjson(event)
+                    elif event["t"] == ANSWER_RETRACTED_EVENT:
+                        # Narration the hop streamed before its tool call
+                        # (#297): it leaves the answer and joins the trace
+                        # as reasoning, at this point; the stored row and its
+                        # trace never hold the event itself.
+                        retracted = event["text"]
+                        assistant_response = without_retracted(assistant_response, retracted)
+                        model_answer = without_retracted(model_answer, retracted)
+                        trace.append({"t": "thinking", "text": retracted})
+                        yield _ndjson(event)
                     elif event["t"] == USER_INJECTED_EVENT:
                         # Wire only: the messages that slipped into this
                         # answer are rows of their own, committed before the
@@ -2698,6 +2747,8 @@ class ConversationService:
             await _persist_assistant_once()
             yield _ndjson(_done_event(user_message_id, assistant_message_id))
         finally:
+            if shell_turn is not None:
+                shell_turn.end_run()
             duration_ms = (time.perf_counter() - start_s) * 1000
             logger.info(
                 f"Query completed for conversation {conversation_id}: "
@@ -3403,6 +3454,8 @@ class ConversationService:
             web_search_enabled=bool(conversation.web_search_enabled),
             effort_section=effort_plan.prompt_section,
             context_count=True,
+            # Counted as a turn carries it (the schema only).
+            shell=True,
         )
         usage = await self.runner.acontext_usage(
             llm=llm,
@@ -3483,3 +3536,22 @@ class _ConversationCompactionStore:
             await run_in_threadpool(self._service._append_to_answer_trace, self._answer_id, event)
         except Exception as exc:
             raise CompactionSeparatorException() from exc
+
+
+def _shell_turn_for(conversation):
+    """The shell of a conversation's turn: its work folder in the agent's
+    home (created at the first write), the permissions it reads."""
+    from functools import partial
+
+    from src.launcher.runtime_paths import home_dir
+    from src.shell.tool import ShellTurn
+
+    return ShellTurn(
+        conversation.id,
+        workdirs.workdir_path(conversation.workdir_id),
+        ensure_workdir=partial(
+            workdirs.ensure_workdir, conversation.workdir_id, ephemeral=bool(conversation.ephemeral)
+        ),
+        home=home_dir(),
+        store=DbPermissionStore(),
+    )

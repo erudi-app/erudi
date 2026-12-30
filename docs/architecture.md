@@ -258,6 +258,13 @@ stored on `src.core.config.LLM_Engine`.
 
 ## Agent layer (`src/agents`)
 
+Tool calls are decided by the conversation's permissions
+([Permissions](guides/permissions.md)); the shell (`src/shell`, [The agent's
+shell](guides/shell.md)) runs each command on a mirror of the conversation's work folder
+in the agent's home and applies only its measured effects, journaled, what it destroys or
+replaces going to the Trash (except a write that keeps the file on a hard-link mirror, and the
+fallback mode, which runs on the folder itself).
+
 Conversations and Arena share one streaming primitive, `AgentRunner`
 (`backend/src/agents/runner.py`), built on LangChain's `create_agent`:
 
@@ -313,9 +320,12 @@ client that leaves never makes the re-delivered cancellation skip one. Titles ha
 LangGraph: a title cut short flags the inference child, so the next prefix-cache reset
 sends a barrier first.
 
-A turn is captured as structured events — `answer`, `thinking`, `tool_call`,
-`tool_result` — which the conversation service frames as NDJSON. Arena frames the same
-stream as NDJSON too, down to its `answer` events and the `error` event of a failed turn.
+A turn is captured as structured events — `answer`, `answer_retracted`, `thinking`,
+`tool_call`, `tool_result` — which the conversation service frames as NDJSON. Every model
+step's answer text streams live; a step that calls a tool retracts the text it streamed
+(`answer_retracted`: narration, moved to the reasoning). Arena frames the same stream as
+NDJSON too, down to its `answer` and `answer_retracted` events and the `error` event of a
+failed turn.
 
 Other modules in the layer:
 
@@ -405,10 +415,14 @@ cause: the model never started on a prompt this size, or it started and went sil
 7. **KB vector store** — `init_kb_store(...)`, after the migration because its
    cross-schema foreign keys reference the business tables.
 8. **Checkpointer** — `open_checkpointer(...)` on the same database, kept open for the
-   app lifetime and published on `app.state.checkpointer`. Then the ephemeral sweep
+   app lifetime and published on `app.state.checkpointer`. Then the shell's start
+   (`src/shell/startup.py:recover_at_start`) finishes every apply a crash interrupted in a
+   work folder of this instance and deletes the mirrors it left ([The agent's
+   shell](guides/shell.md)). Then the ephemeral sweep
    (`src/domains/conversations/ephemeral.py:sweep_at_start`) deletes every ephemeral
-   conversation a crash or a force-quit left over, and every checkpointer thread whose
-   conversation is gone (see [Ephemeral conversations](guides/conversations.md#ephemeral-conversations)).
+   conversation a crash or a force-quit left over, every checkpointer thread whose
+   conversation is gone, and every work folder of this instance whose conversation is gone
+   (see [Ephemeral conversations](guides/conversations.md#ephemeral-conversations)).
    A failed sweep is one `ERROR` and the start goes on. Then the approval cards left waiting
    at the last quit are closed as interrupted, from `tool_approvals`
    (`src/domains/conversations/approvals.py:close_interrupted_at_start`), before the first
@@ -879,10 +893,10 @@ Linux it never acts (see [the CUDA brake](dev/architecture/engines.md#the-memory
 ### Streaming
 
 Conversation turns stream as **NDJSON** (`application/x-ndjson`): one JSON event per
-line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`,
+line, typed `turn`, `answer`, `answer_retracted`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`,
 or `done`. `turn` opens the turn once its question is persisted (its row id and the
 request's `client_turn_id`); `done` closes it with the ids of the question and answer rows
-(see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer` and `error` events.
+(see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer`, `answer_retracted` and `error` events.
 Title generation keeps a plain-text stream.
 
 The renderer keeps the cost of a streamed answer flat in the length of the conversation:

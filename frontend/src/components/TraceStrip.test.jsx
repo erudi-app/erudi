@@ -130,6 +130,17 @@ describe("TraceStrip rendering", () => {
     expect(screen.queryByText(/I should add the numbers\./)).toBeNull();
   });
 
+  it("opens again when it becomes the only content again (retracted narration)", () => {
+    const { rerender } = render(<TraceStrip events={TRACE} live={true} />);
+    // Narration streams as answer: the strip folds.
+    rerender(<TraceStrip events={TRACE} live={false} />);
+    const strip = screen.getByTestId("trace-strip");
+    expect(strip.getAttribute("data-expanded")).toBe("false");
+    // The narration moved into the strip: the answer is empty again.
+    rerender(<TraceStrip events={TRACE} live={true} />);
+    expect(strip.getAttribute("data-expanded")).toBe("true");
+  });
+
   it("exposes its state to the end-to-end suite: expanded or folded, and its steps", () => {
     const { rerender } = render(<TraceStrip events={TRACE} live={true} />);
     const strip = screen.getByTestId("trace-strip");
@@ -149,5 +160,42 @@ describe("TraceStrip rendering", () => {
     // User re-expands after the auto-collapse.
     fireEvent.click(screen.getByRole("button"));
     expect(screen.getByText(/I should add the numbers\./)).toBeTruthy();
+  });
+});
+
+// ── The shell's commands (#541) ──────────────────────────────────────────────
+describe("a shell command in the trace", () => {
+  const events = [
+    { t: "tool_call", name: "bash", args: { command: "mkdir out && echo hi > out/a.txt" } },
+    { t: "tool_result", name: "bash", text: "[exit code 0]" },
+  ];
+
+  it("shows the command as it ran, whole", () => {
+    render(<TraceStrip events={events} live />);
+    const row = screen.getAllByTestId("trace-row").find((r) => r.dataset.kind === "command");
+    expect(row.textContent).toBe("mkdir out && echo hi > out/a.txt");
+  });
+
+  it("offers to open the conversation's folder, and says when it holds nothing yet", async () => {
+    let opened = 0;
+    const onOpenFolder = async () => {
+      opened += 1;
+      return false;
+    };
+    render(<TraceStrip events={events} live onOpenFolder={onOpenFolder} />);
+    fireEvent.click(screen.getByTestId("trace-open-folder"));
+    expect(await screen.findByTestId("trace-no-folder")).toBeTruthy();
+    expect(opened).toBe(1);
+  });
+
+  it("offers no folder for a trace without a shell command", () => {
+    render(
+      <TraceStrip
+        events={[{ t: "tool_call", name: "calculator", args: { expression: "1+1" } }]}
+        live
+        onOpenFolder={async () => true}
+      />
+    );
+    expect(screen.queryByTestId("trace-open-folder")).toBeNull();
   });
 });

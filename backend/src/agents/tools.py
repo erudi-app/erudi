@@ -39,6 +39,7 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 
 from src.agents.language import language_deciding_text
+from src.agents.permissions import SHELL_TOOL
 from src.agents.prompts import (
     ANSWER_LANGUAGE_LINES,
     KB_EXCERPT_HEADERS,
@@ -186,6 +187,9 @@ class TurnToolContext:
     kb_token_budget: int = 0
     web_max_results: int = WEB_SEARCH_MAX_RESULTS
     web_token_budget: int = WEB_SEARCH_DEFAULT_TOKEN_BUDGET
+    # The conversation's shell (``src.shell.tool.ShellTurn``) on turns that
+    # carry the ``bash`` tool, else None.
+    shell: Optional[object] = None
 
 
 # What an empty Knowledge Base search returns: the fact, then the order to
@@ -569,8 +573,14 @@ def kb_then_web_answer(result_text: str) -> str:
 
 # ===================== Past turns' results =====================
 
-# The tools whose results a later turn sends as their light copy.
+# The search tools, whose results lose their instruction lines on later turns.
 SEARCH_TOOLS = frozenset({"search_knowledge_base", "web_search"})
+# The tools whose results a later turn sends as their light copy.
+LIGHT_COPY_TOOLS = SEARCH_TOOLS | {SHELL_TOOL}
+# What a later turn reads of a shell command's output: its beginning and its
+# end, about 300 tokens in all.
+PAST_SHELL_HEAD_CHARS = 800
+PAST_SHELL_TAIL_CHARS = 400
 # What a later turn reads of a search call the tool node answered with an
 # error (``status="error"``: bad arguments, a raised tool): the fact alone,
 # without LangGraph's "Please fix the error and try again." order.
@@ -612,7 +622,15 @@ def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     result's own lines, so only those are cut; cutting the copy again could
     take the document's. Whoever reads a copy already made (the summarizer's
     pool) counts it as it is.
+
+    A shell command's output (``bash``) keeps its first
+    ``PAST_SHELL_HEAD_CHARS`` and its last ``PAST_SHELL_TAIL_CHARS``
+    characters, with how many were left out between them: a later turn
+    keeps what the command did and how it ended (its exit code is the last
+    line), not a long listing. An output already that short is kept whole.
     """
+    if name == SHELL_TOOL and isinstance(text, str):
+        return _past_shell_output(text)
     if name not in SEARCH_TOOLS or not isinstance(text, str):
         return text
     if status == "error":
@@ -626,3 +644,13 @@ def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     if text.endswith(_WEB_RATE_LIMITED_TEXT):
         text = text[: -len(WEB_RATE_LIMITED_ADVICE)]
     return text
+
+
+def _past_shell_output(text: str) -> str:
+    head, tail = PAST_SHELL_HEAD_CHARS, PAST_SHELL_TAIL_CHARS
+    # A copy already made is longer than the two parts only by its marker
+    # line: never cut twice.
+    if len(text) <= head + tail + 80:
+        return text
+    omitted = len(text) - head - tail
+    return f"{text[:head]}\n[... {omitted} characters omitted ...]\n{text[-tail:]}"

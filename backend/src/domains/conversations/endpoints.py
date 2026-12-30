@@ -123,6 +123,7 @@ from src.domains.conversations.schemas import (
     MessageResponse,
     MessageStarRequest,
     TurnRetractResponse,
+    WorkdirResponse,
     QueueDeleteResponse,
     QueueId,
     QueueItemCreate,
@@ -1077,6 +1078,19 @@ async def stop_approval(
     answer becomes the interrupted line; no model runs. 404 unknown
     conversation; 409 ``approval_not_pending`` when it no longer waits."""
     return await service.stop_approval(conversation_id, approval_id)
+
+
+@router.get("/{conversation_id}/workdir", response_model=WorkdirResponse)
+async def get_workdir(
+    conversation_id: int,
+    service: ConversationService = Depends(get_conversation_service),
+):
+    """The conversation's work folder in the agent's home (the shell's
+    ``/workspace``, #541): its path, and whether it exists yet (it is created
+    at the agent's first write). For "Open the folder"; the Electron side
+    opens only a path inside the home's ``conversations`` folder. 404 unknown
+    conversation."""
+    return await run_in_threadpool(service.workdir_of, conversation_id)
 
 
 @router.get("/{conversation_id}/context", response_model=ContextUsageResponse)

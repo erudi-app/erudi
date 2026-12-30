@@ -180,6 +180,19 @@ jobs:
           if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
           python scripts/ci/check_build_flags.py "$exe" --expect-smoke true
 
+      # The shell tool's dependencies import and work in the frozen backend
+      # (backend/src/core/bashkit_probe.py): a FAIL line fails the step. The
+      # runner is thrown away, so the probe may send a file to its Trash.
+      - name: Probe the shell tool in the frozen backend
+        timeout-minutes: 5
+        env:
+          ERUDI_PROBE_TRASH: "1"
+        run: |
+          set -euo pipefail
+          exe=backend/dist/backend/backend
+          if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+          "$exe" --bashkit-probe
+
       # python-docx reads its default parts through <docx/parts>/../templates/;
       # a bundle without docx/parts/ on disk cannot open a .docx saved without
       # a styles part (TextEdit): macOS and Linux fail with ENOENT, only

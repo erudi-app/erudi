@@ -42,7 +42,8 @@ export async function askArena({
     throw new Error("Arena query failed");
   }
 
-  // NDJSON, one event per line: `answer` (text) and, for a failed turn, one
+  // NDJSON, one event per line: `answer` (text), `answer_retracted` (the end
+  // of the answer was narration before a tool call) and, for a failed turn, one
   // `error` shaped like a conversation's (its red line, and a curated turn's
   // `curated_error`). The line splitting is the shared reader's
   // (shared/turns/readNdjson.js, the same one the conversation turns use).
@@ -68,6 +69,12 @@ export async function askArena({
     }
     if (event?.t === "answer") {
       answerText += event.text || "";
+    } else if (event?.t === "answer_retracted") {
+      // Narration before a tool call (#297) leaves the end of the answer.
+      const retracted = event.text || "";
+      if (retracted && answerText.endsWith(retracted)) {
+        answerText = answerText.slice(0, answerText.length - retracted.length);
+      }
     }
     onStreamEvent?.(event);
   };

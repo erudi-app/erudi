@@ -89,7 +89,8 @@ conversation is never touched. A window reloaded on an ephemeral conversation th
 says the conversation cannot be read.
 
 The delete removes the row, its messages, its checkpointer thread and its pasted images (see
-[Delete](#delete)). It waits for the turn in flight: the renderer's abort reaches the backend as a
+[Delete](#delete)), and deletes its work folder for good ([The agent's shell](shell.md); a
+regular conversation's goes to the Trash). It waits for the turn in flight: the renderer's abort reaches the backend as a
 disconnect, possibly after the DELETE, and the turn persists its partial answer in its `finally`,
 after the generation lock is released. Each turn, title, manual compaction and take-back is
 registered as work on its conversation from its first statement to its last write
@@ -481,6 +482,7 @@ the answers that described it are what the summary keeps of it.
 |-----|---------|---------|
 | `turn` | `user_message_id`, `client_turn_id` (lowercase, or `null`); `resumed: true` on a resumed turn | The question is persisted: its row id, and the `client_turn_id` the request carried (`null` without one). The first event of every turn that wrote its question; a turn refused or failed before that has none. A turn resumed from an approval card's answer writes no question and carries the paused turn's question id. Not the model speaking: the renderer keeps its typing indicator and first-reply hint up |
 | `answer` | `text`; optional `curated_error` or `notice` | A chunk of the answer, streamed. The curated line of a turn that ended without an answer (see below) carries `curated_error`; a notice opening the answer (images ignored, an attachment unreadable or shortened, see [Attached documents](#attached-documents)) carries `notice` |
+| `answer_retracted` | `text` | On a turn that offers the model tools: the answer text the current model step streamed was narration, because the step called a tool (see [Narration before a tool call](#narration-before-a-tool-call)). `text` is exactly that text, always the end of the answer streamed so far: remove it from the answer and append it to the reasoning, at this point. Sent right before the step's `tool_call`. Never persisted: the stored answer is without it and the trace holds it as a `thinking` event |
 | `thinking` | `text` | A chunk of the model's reasoning (see below) |
 | `tool_call` | `name`, `args`; optional `permission` | The agent called a tool (`search_knowledge_base`, `web_search`, `calculator`). `permission` names a call the permissions decided without a card: `never_ask` or `auto` (its rule said Ask and the mode let it run), `refused_by_rule` (its rule said Refuse: it never ran) |
 | `approval_request` | `approval_id`, `mode`, `calls`: `[{tool_call_id, tool, tool_key, kind, args, explanation: {key, params}}]` | A step of the answer holds calls the rules ask about: the turn pauses on this card, and `done` follows. Persisted in the trace (pinned). See [Permissions of the tools](permissions.md) |
@@ -514,6 +516,21 @@ For families whose markers the server parser does not know, the runner's `ThinkS
 (`backend/src/agents/think_splitter.py`) stays as a fallback on the content channel: inline
 `<think>...</think>` that slips through still becomes `thinking` events instead of leaking into the
 answer.
+
+### Narration before a tool call
+
+On a turn that offers the model tools, the text a model step writes before it calls a tool is not
+the answer: small local models often guess first (an invented figure, at length), then call
+`search_knowledge_base`, then answer from what it returned. Every step's text streams live as
+`answer` events all the same, so an answer appears word by word on every turn. When the step's
+first tool call arrives, the runner sends one `answer_retracted` event carrying exactly the text
+that step streamed, then the `tool_call`; whatever that step writes after its call streams as
+`thinking`. The renderer moves the retracted text from the answer bubble into the reasoning strip,
+which opens again when the answer is left empty. A step that ends without a tool call is the answer
+and is never retracted. The conversation stores the answer without the retracted text and the text
+as a `thinking` event of the trace, at its place, so a reload shows what the live turn ended with;
+an Arena panel drops it from its answer. Retracted text never counts as the model's answer: a turn
+whose last step writes nothing after a tool ran still answers with the tool's result (#90).
 
 ### A model that cannot stop calling tools
 
@@ -723,7 +740,7 @@ stored. A new kind is one entry of
 `CURATED_KINDS` and `chat:curated.<kind>` in the four locales.
 
 An Arena panel shows them the same way: `POST /erudi/arena/{llm_id}/query` streams NDJSON
-(`application/x-ndjson`) limited to `answer` events and, for a failed turn, one `error` event
+(`application/x-ndjson`) limited to `answer` and `answer_retracted` events and, for a failed turn, one `error` event
 shaped like a conversation's (`curated_error` included); the panel translates a curated turn and a
 generic failure's headline, in red, below what streamed, and the notices opening the answer (their
 `answer` events carry `notice`).
@@ -757,6 +774,10 @@ for (;;) {
     switch (event.t) {
       case "answer":
         appendAnswer(event.text);
+        break;
+      case "answer_retracted":
+        // The end of the answer was narration before a tool call.
+        moveAnswerEndToThinking(event.text);
         break;
       case "thinking":
         appendThinking(event.text);
@@ -2554,7 +2575,7 @@ curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182
 
 Permanent. The app's row under Recents aborts the answer the conversation is streaming before it sends
 the DELETE, and sends no second DELETE of a conversation while the first is on its way. It removes, in order, the conversation's row, its messages and its queued messages (they cascade), its
-checkpointer thread, and its pasted images (those of its queued messages included). It first waits for a turn, a title or a manual
+checkpointer thread, its pasted images (those of its queued messages included), and last its work folder in the agent's home when the agent wrote one: to the Trash, or deleted for good for an ephemeral conversation; one that cannot be disposed of is left to the next start's sweep, with one WARNING ([The agent's shell](shell.md)). It first waits for a turn, a title or a manual
 compaction still writing to the conversation (see [Ephemeral
 conversations](#ephemeral-conversations)), so a delete sent during an answer returns once that
 answer has ended.
@@ -2952,10 +2973,10 @@ interrupted.]` (the conversation stores the same line as the answer, see
 a closed window, a quit, the app's client timeout) is marked as cut in that message's
 `additional_kwargs` (`CUT_ANSWER_KWARG`, never sent to a server), unless the model had already
 reported the end of its answer (`finish_reason` `stop` or `length`): the whole answer was then
-shown. A turn that offers the model tools holds each hop's text until the hop ends (narration
-before a tool call is told from the answer that way), and streams the answer only once its hop
-reported its end: such an answer is never marked as cut, and a Stop before it leaves the
-`[The answer was interrupted.]` line. The decision reads the
+shown. On a turn that offers the model tools, text a step retracted (narration before its tool
+call, see [Narration before a tool call](#narration-before-a-tool-call)) is not answer text: a Stop
+after the retraction and before any new answer text leaves the `[The answer was interrupted.]`
+line. The decision reads the
 **committed** checkpoint: an answer the model produced while the client was no longer reading is
 only a pending write there, and the next question would discard it. Nothing is written when the
 committed state already ends with an answer. The closing message carries no token usage (it is

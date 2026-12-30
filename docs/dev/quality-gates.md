@@ -262,7 +262,7 @@ The checks that guard what the user sees (R2, R8, S3, S7) read every answer even
 
 | ID | Verifies | Class | `not_measured` when | Threshold, parameters |
 |---|---|---|---|---|
-| S1 | every non-blank line is a JSON object with a string `t` | Σ | never: an empty stream fails | an unknown `t` passes with an alert naming it; the known ones are the run's `known_events`, by default the stream's event types: `turn`, `thinking`, `tool_call`, `tool_result`, `answer`, `compaction`, `memory_warning`, `memory_reload`, `error`, `done` |
+| S1 | every non-blank line is a JSON object with a string `t` | Σ | never: an empty stream fails | an unknown `t` passes with an alert naming it; the known ones are the run's `known_events`, by default the stream's event types: `turn`, `thinking`, `tool_call`, `tool_result`, `answer`, `answer_retracted`, `compaction`, `memory_warning`, `memory_reload`, `error`, `done` |
 | S2 | the first event is `turn`, echoing the `client_turn_id` sent | Σ | never: an empty stream fails | compared case-insensitively (the backend lowercases it) |
 | S3 | exactly one `done`, and it is the last event; it names the assistant row whenever an answer was streamed | Σ | never: an empty stream fails | — |
 | S4 | no `error` event | Σ | nothing received | a failed turn, curated or not, reaches the stream as one `error` event (`error_detail`, `curated_error`, `notice` and `truncated` live only in a stored row's trace); `memory_warning`, `memory_reload` and `compaction` are allowed |
