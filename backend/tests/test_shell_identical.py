@@ -47,6 +47,8 @@ async def test_an_identical_rewrite_asks_nothing_and_leaves_the_file(
     folder, home, play, monkeypatch, fake_trash, mode, command
 ):
     _force(monkeypatch, mode)
+    # The bytes the commands write: the fixture's text ends lines as the system does.
+    (folder / "report.txt").write_bytes(b"the user's report\n")
     before = _state(folder / "report.txt")
     tree = _tree(folder)
 
