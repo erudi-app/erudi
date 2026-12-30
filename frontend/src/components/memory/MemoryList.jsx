@@ -54,7 +54,7 @@ export default function MemoryList({
         if (request !== requestRef.current) return;
         setState(body);
         setFailed(false);
-        onEverything?.(body.everything);
+        onEverything?.(body.everything ?? 0);
       },
       () => {
         // The API client recorded the failure; the list says it.
