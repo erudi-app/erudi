@@ -492,3 +492,18 @@ async def test_a_stopped_commands_restore_spares_a_nested_folders_change(folder)
         assert mirrors.take_restore(pending)
     pending.run()
     assert done == [frozenset({"sub/notes.txt"})]
+
+
+@pytest.mark.parametrize("command", ["rm report.txt", "echo v2 > report.txt"])
+async def test_nothing_is_applied_when_the_trash_would_lose_it(
+    folder, home, play, monkeypatch, fake_trash, command
+):
+    """Even in Never ask: the Trash is what makes a delete safe there."""
+    from src.utils import trash
+
+    monkeypatch.setattr(trash, "keeps", lambda place, size: size < 5)
+    shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK))
+    _events, results = await play(shell, command, "mv report.txt sub/")
+    assert "lost for good" in results[0]
+    assert (folder / "sub" / "report.txt").read_text() == "the user's report\n"
+    assert fake_trash.items == []

@@ -82,6 +82,7 @@ from src.shell import applies, cow, folders, mirrors
 from src.shell.effects import FILES_READ, ShellEffects, destroyed_subtree, folder_file_counts
 from src.shell.fallback import RESERVED, classify
 from src.shell.reads import reads_only, reads_widely, refused_a_write
+from src.utils import trash
 
 # Bound of one command, in seconds (bashkit's own timeout: exit code 124).
 SHELL_TIMEOUT_S = 30
@@ -169,6 +170,11 @@ ONLINE_CHMOD_ERROR = (
 ONLINE_NOTE = (
     "Note: {names} only online, not on this computer: a command that also writes cannot read "
     "such a file. Reading it by its name in a command that only reads downloads it."
+)
+NO_TRASH_ERROR = (
+    "Not applied: the Trash of this disk is turned off or too small for what the command "
+    "would delete or replace, so it would be lost for good. Nothing was changed. Tell the "
+    "user: they can delete it themselves, or give the Recycle Bin more room."
 )
 CHANGING_ERROR = (
     "Not run: the folder keeps changing (another program writes in it), so the command could "
@@ -533,6 +539,10 @@ class ShellSession:
                         names=f"{names[0]}{_more(names)} {'is' if len(names) == 1 else 'are'}"
                     )
                 )
+        lost = _trashed_bytes(plan, measured.R0)
+        if lost is not None and not trash.keeps(self.workdir, lost):
+            measured.error = NO_TRASH_ERROR
+            return
         protected = cow.protected_paths(plan, measured.R0)
         if protected:
             measured.error = PROTECTED_ERROR.format(name=protected[0])
@@ -741,6 +751,15 @@ def _touches(analysis) -> bool:
         or analysis.has_interpreter_reentry
         or any(simple.name in _TOUCHING for simple in analysis.commands)
     )
+
+
+def _trashed_bytes(plan: cow.Plan, R0: dict) -> Optional[int]:
+    """How much a command sends to the Trash; None when nothing goes there."""
+    if not plan.effects.trashed:
+        return None
+    paths = sorted(R0)
+    held = {p for top in plan.effects.trashed for p in (top, *cow._descendants(paths, top))}
+    return sum(R0[p].size for p in held)
 
 
 def _chmod_online(M0: dict, M1: dict) -> Optional[str]:

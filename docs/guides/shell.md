@@ -218,6 +218,11 @@ it take from a file its owner's right to read it, since a file nobody can read w
 every later command; the right to write it can be taken, and given back. No lock
 keeps a mirror from being deleted (`backend/src/utils/delete_tree.py`).
 
+**A Trash that would keep nothing.** Windows deletes for good, without a word, what a Recycle
+Bin that is turned off or too small cannot take. Erudi reads its settings first
+(`trash.keeps`): a command that would delete or replace something there is not applied, in
+every mode, and the model reads why.
+
 **A file open in another program.** Windows keeps a file that a program such as Word has
 open from being moved, replaced or deleted. A command that leaves it alone runs as usual,
 its own mirror included. One that would touch it, or a folder that holds it, is not applied
