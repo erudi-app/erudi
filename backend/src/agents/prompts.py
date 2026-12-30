@@ -1,4 +1,4 @@
-"""System-prompt construction for the conversation/arena agent.
+"""System-prompt construction for the conversation agent.
 
 Three prompts:
 - ``build_agent_system_prompt`` — size-tier prompt for plain assistants

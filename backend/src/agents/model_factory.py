@@ -100,7 +100,7 @@ def build_chat_model(
     Every client asks the server for usage (``stream_usage=True``): the last
     chunk then carries the real prompt size, which the client stamps with its
     own estimate of the request (``Erudi_Chat_OpenAI._astream``).
-    ``record_usage=True`` (the conversation and Arena clients only) also
+    ``record_usage=True`` (the conversation clients only) also
     pushes each call's usage to the engine handle the client was built
     against (``note_call_usage``), where the MLX engine measures what a turn
     really used; the summary and title clients push nothing.

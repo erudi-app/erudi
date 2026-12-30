@@ -2,22 +2,56 @@
   "panel": {
     "delete": "Eliminar este panel",
     "deleteLast": "No se puede eliminar el último panel",
-    "modelNotFound": "[Modelo no encontrado]",
-    "error": "[Error]",
-    "attachmentAlt": "adjunto {{index}}"
+    "label": "Panel {{position}}: {{model}}"
   },
   "controls": {
     "addPanel": "Añadir panel de chat",
-    "maxPanels": "Máximo {{max}} paneles"
+    "maxPanels": "Máximo {{max}} paneles",
+    "newComparison": "Nueva comparación"
   },
   "composer": {
     "stop": "Detener — conservar las respuestas"
   },
   "queue": {
     "queuedHere": "En cola: envío en cuanto terminen estas respuestas.",
-    "queuedBehind": "En espera: una conversación está respondiendo. La tuya empieza justo después.",
-    "editHint": "Haz clic para editar",
-    "regenerate": "Regenerar la respuesta de {{model}}",
-    "cancelHint": "Haz clic para cancelar"
-  }
+    "queuedBehind": "En espera: una conversación está respondiendo. La tuya empieza justo después."
+  },
+  "commands": {
+    "config": {
+      "description": "Ajustar la configuración de todos los paneles",
+      "unavailable": "Cada panel guarda sus propios valores: abre los ajustes de un panel para convertirlos en los predeterminados de su modelo."
+    },
+    "context": {
+      "description": "Ver el contexto que ocupa cada panel"
+    },
+    "compact": {
+      "description": "Resumir los mensajes anteriores de todos los paneles"
+    },
+    "effort": {
+      "description": "Ajustar el esfuerzo de razonamiento de todos los paneles"
+    },
+    "model": {
+      "description": "Dar el mismo modelo a todos los paneles"
+    },
+    "permissions": {
+      "description": "Ajustar los permisos de todos los paneles"
+    },
+    "export": {
+      "unavailable": "Una comparación no se exporta: se elimina con sus paneles."
+    }
+  },
+  "everyPanel": {
+    "title": "Ajustes de todos los paneles",
+    "settings": "Los cambios se guardan a medida que los haces, en todos los paneles, y se aplican desde el próximo mensaje. Un guion significa que los paneles tienen valores distintos.",
+    "model": "Todos los paneles responden con el modelo que elijas, que trae sus propios valores guardados; si no, su creatividad y diversidad recomendadas.",
+    "instructionsDiffer": "Los paneles tienen instrucciones distintas. Lo que escribas aquí las sustituye todas.",
+    "compact": "En todos los paneles, los mensajes anteriores se sustituyen, para el modelo, por un resumen: el mismo que escribe por su cuenta cuando la conversación llena su contexto. El último intercambio se conserva palabra por palabra y todo sigue en pantalla. El modelo deja de ver los detalles que el resumen omite.",
+    "permissions": "Permisos de todos los paneles",
+    "rules": "Reglas fijadas en cada panel",
+    "noRules": "Ninguna regla propia de este panel.",
+    "differ": "Valores distintos",
+    "modelsDiffer": "Modelos distintos",
+    "webSearchPartial": "Se aplica solo a los paneles cuyo modelo puede usar herramientas."
+  },
+  "cleared": "El motor se reinició: la comparación anterior se eliminó."
 }

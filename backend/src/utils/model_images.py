@@ -3,7 +3,7 @@
 Every image a turn sends to a model goes through ``build_user_message``, the
 one place an image becomes model input: a conversation send (the data URL the
 renderer read from the file), a regenerate (the file read again from disk,
-``src.utils.image_files``), an Arena panel. Nothing else reduces an image.
+``src.utils.image_files``). Nothing else reduces an image.
 
 The rules, the same for every model (a fixed, known factor; no target size, no
 token cap):
@@ -37,7 +37,7 @@ reason: the model gets what it got before this module existed.
 
 ``from PIL import Image`` loads Pillow's native module (``PIL._imaging``), the
 WebP check below loads ``PIL._webp``, and this module is imported at the
-backend's start (``src.main`` -> the conversation and Arena services): a build
+backend's start (``src.main`` -> the conversation service): a build
 whose Pillow cannot load, or that lacks WebP, stops at its start, which the
 app-build smoke sees on every OS.
 
@@ -286,24 +286,16 @@ def _read_facts(data_url: str) -> ImageFacts:
     return ImageFacts(digest, width, height)
 
 
-def build_user_message(
-    question: str, images: Optional[Sequence[str]], *, downscale: bool = True
-) -> Union[str, list]:
+def build_user_message(question: str, images: Optional[Sequence[str]]) -> Union[str, list]:
     """A turn's user message: the plain question, or, when images are
     attached, multimodal content (a text part, then one ``image_url`` part per
     image, each the reduced copy of ``model_image_url``). Blocking: threadpool.
 
-    ``downscale=False`` only where the images never reach a model and are
-    kept nowhere: an Arena panel (stateless) whose model is not positively
-    vision-capable, whose runner strips them before the call. A conversation
-    always reduces: its thread keeps the message, and a later turn may run on a
-    vision model."""
+    Reduced whatever the model: the thread keeps the message, and a later turn
+    may run on a vision model."""
     if not images:
         return question
     return [
         {"type": "text", "text": question},
-        *[
-            {"type": "image_url", "image_url": {"url": model_image_url(url) if downscale else url}}
-            for url in images
-        ],
+        *[{"type": "image_url", "image_url": {"url": model_image_url(url)}} for url in images],
     ]

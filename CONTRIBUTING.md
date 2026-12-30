@@ -245,7 +245,6 @@ src/domains/
 ├── conversations/      ← chat, message history, context/memory
 ├── llms/               ← model catalog, download, management
 ├── knowledge_base/     ← multi-format ingestion, pgvector hybrid RAG
-├── arena/              ← side-by-side model comparison
 ├── hardware/           ← hardware detection and scoring
 ├── user_settings/      ← persisted user preferences
 ├── diagnostics/        ← environment summary + filtered log tail for bug reports

@@ -556,27 +556,31 @@ describe("the notice near the composer", () => {
     // the installed model), then a message is sent here.
     const MODEL = { id: 1, name: "Qwen3-4B" };
     apiClient.get.mockImplementation(async (path) => (path === "/llms/local" ? [MODEL] : []));
-    const arenaStreams = [];
-    tracedFetchMock.mockImplementation(async (url, options = {}) => {
-      if (String(url).includes("/arena/")) {
-        const stream = controlledStream(options.signal);
-        arenaStreams.push(stream);
-        return stream.response;
-      }
-      return routeFetch(url, options);
-    });
+    // The Arena's two sides are conversations of their own.
+    const sides = ["901", "902"];
+    const opening = [...sides];
+    tracedFetchMock.mockImplementation(async (url, options = {}) =>
+      String(url).endsWith("/conversations/") && options.method === "POST"
+        ? { ok: true, json: async () => ({ id: opening.shift() }) }
+        : routeFetch(url, options)
+    );
     await renderPage();
-    act(() => {
-      initArena([MODEL]);
-      sendArena({ question: "compare" });
-    });
-    await waitFor(() => expect(arenaStreams).toHaveLength(2));
+    act(() => initArena([MODEL]));
+    await waitFor(() =>
+      expect(getArenaSnapshot().panels.map((panel) => panel.conversationId)).toEqual(sides)
+    );
+    act(() => sendArena({ question: "compare" }));
+    await waitFor(() => expect(queriesOf("901")).toHaveLength(1));
 
     sendFromComposer("after the arena");
 
     expect(await screen.findByText(notice("queuedBehindArena"))).toBeTruthy();
     expect(queriesOf("7")).toHaveLength(0);
-    act(() => arenaStreams.forEach((stream) => stream.end()));
+    act(() => queriesOf("901")[0].stream.end());
+    // Sent before it, the other side answers first.
+    await waitFor(() => expect(queriesOf("902")).toHaveLength(1));
+    expect(queriesOf("7")).toHaveLength(0);
+    act(() => queriesOf("902")[0].stream.end());
     await waitFor(() => expect(queriesOf("7")).toHaveLength(1));
     expect(queriesOf("7")[0].body.question).toBe("after the arena");
     expect(getArenaSnapshot().running).toBe(false);

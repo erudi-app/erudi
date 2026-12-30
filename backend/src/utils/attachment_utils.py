@@ -1,6 +1,6 @@
 """Question attachments: local files and folders turned into model-visible text.
 
-A chat or arena question can carry local filesystem paths (#492). Erudi runs on
+A question can carry local filesystem paths (#492). Erudi runs on
 the same machine as the files, so nothing is uploaded: the renderer sends the
 paths and this module reads them.
 

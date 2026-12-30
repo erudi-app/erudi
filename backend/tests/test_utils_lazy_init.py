@@ -17,7 +17,7 @@ The re-exports are now resolved lazily via PEP 562 ``__getattr__``, so:
 The stack-drag check runs in a subprocess so it is immune to whatever the pytest
 session has already imported. NB: this guards the *package-init* boot cost only;
 ``src.ingestion.chunking`` legitimately loads at app boot through the
-conversations/arena routers and ``core.api``'s ``init_kb_store`` -- that path is
+conversations router and ``core.api``'s ``init_kb_store`` -- that path is
 out of scope here and covered by ``test_lazy_langchain_imports`` for the heavy
 ML libraries.
 """

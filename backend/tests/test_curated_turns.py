@@ -69,6 +69,7 @@ async def _turn(monkeypatch, model, *, thread_id, saver=None, tools=None):
             params=_PARAMS,
             thread_id=thread_id,
             tools=tools,
+            compaction_threshold=80,
         )
     ]
 

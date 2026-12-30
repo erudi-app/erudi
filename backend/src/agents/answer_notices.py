@@ -2,8 +2,8 @@
 
 A notice tells the user what the model did not get from the question -- an
 image it cannot see, an attached file it could not read, attached text
-shortened to fit -- instead of dropping it in silence. The conversation and
-Arena services stream each one as an ``answer`` event before the model's
+shortened to fit -- instead of dropping it in silence. The conversation
+service streams each one as an ``answer`` event before the model's
 reply. The model never sees a notice: it is added to the answer the database
 stores, not to the conversation's state.
 

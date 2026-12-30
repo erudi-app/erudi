@@ -276,6 +276,7 @@ async def _label_of(monkeypatch, thread_id):
             system_prompt="s",
             params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
             thread_id=thread_id,
+            compaction_threshold=80,
         )
     ]
     return captured["call_log_label"]
@@ -283,10 +284,6 @@ async def _label_of(monkeypatch, thread_id):
 
 async def test_a_conversation_turn_is_labelled_with_its_thread(monkeypatch):
     assert await _label_of(monkeypatch, "conv-1") == "thread_id=conv-1"
-
-
-async def test_an_arena_panel_is_labelled_with_its_model(monkeypatch):
-    assert await _label_of(monkeypatch, None) == "thread_id=arena:7"
 
 
 async def test_a_client_without_a_label_logs_nothing(monkeypatch, caplog):

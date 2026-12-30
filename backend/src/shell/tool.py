@@ -187,7 +187,8 @@ class ShellTurn:
     reads the permissions. ``begin_run`` (the runner, as it builds the
     turn's agent: a turn and each of its resumes is a run) gives it the run's
     verdicts, read when the call's ``tool_call`` event goes out, and a fresh
-    session; ``end_run`` closes it."""
+    session; ``end_run`` closes it. Before its first run it has no session, and
+    a call is refused."""
 
     def __init__(
         self,
@@ -208,15 +209,10 @@ class ShellTurn:
         self._ensure_workdir = ensure_workdir
         self._home = home
         self.session = None
-        self.begin_run({})
 
-    def begin_run(self, verdicts: dict, *, pausable: bool = False) -> None:
-        if getattr(self, "session", None) is not None:
-            self.session.close()
+    def begin_run(self, verdicts: dict) -> None:
+        self.end_run()
         self.verdicts = verdicts
-        # A turn without a checkpointer cannot show a card: what would ask
-        # is refused, as the permission step does.
-        self.pausable = pausable
         self.session = ShellSession(
             self.workdir,
             ensure_workdir=self._ensure_workdir,
@@ -230,11 +226,14 @@ class ShellTurn:
     def end_run(self) -> None:
         """Close the run's session (its mirror folder goes in the
         background). On the event loop; safe while an exit is in flight."""
-        self.session.close()
+        if self.session is not None:
+            self.session.close()
 
     # ------------------------------------------------------------ a call
 
     async def call(self, command: str, call_id: str, state: Any) -> str:
+        if self.session is None:
+            return NOT_AUTHORIZED
         if self.chosen is None:
             return await self._call(command, call_id, state)
         # The user's folder may be another conversation's too: one command at
@@ -318,10 +317,6 @@ class ShellTurn:
                     named=named_paths(await self.store.user_texts(self.conversation_id)),
                 ),
             )
-            if verdict.action == VERDICT_ASK and not self.pausable:
-                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
-                self._log(measured, "refused, the turn cannot pause")
-                return NOT_AUTHORIZED
             if verdict.action == VERDICT_ASK:
                 if message_id in self._changed_steps:
                     self._log(measured, "not run, needs its own step")

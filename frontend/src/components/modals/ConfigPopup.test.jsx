@@ -529,7 +529,7 @@ describe("ConfigGlobalPopup (/config global)", () => {
         ? { mode: null, effective_mode: "ask", rules: [], pending_approval_id: null }
         : null
     );
-    const { unmount } = render(<Harness conversationId={7} />);
+    const { unmount } = render(<Harness conversations={[{ id: 7 }]} />);
     await settle();
     const section = await screen.findByTestId("conversation-permissions");
     expect(within(section).getByText("Permissions")).toBeTruthy();

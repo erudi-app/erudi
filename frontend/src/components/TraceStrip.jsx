@@ -112,11 +112,12 @@ export default function TraceStrip({ events, live, onOpenFolder }) {
   const { t } = useTranslation();
   const { truncated, rows, steps } = useMemo(() => buildRows(events), [events]);
   const [expanded, setExpanded] = useState(live);
-  const [noFolder, setNoFolder] = useState(false);
+  // Why the folder did not open: "none" yet, "missing", or null.
+  const [noFolder, setNoFolder] = useState(null);
   const ranShell = rows.some((row) => row.command !== null && row.command !== undefined);
   const openFolder = async () => {
     const opened = await onOpenFolder();
-    setNoFolder(opened === false);
+    setNoFolder(opened === false ? "none" : opened === "missing" ? "missing" : null);
   };
   const prevLive = useRef(live);
   const thinkingRef = useRef(null);

@@ -252,7 +252,7 @@ erudi/
 ├── backend/
 │   ├── src/
 │   │   ├── core/         config, logging, exceptions, API wiring, health
-│   │   ├── domains/      conversations, llms, knowledge_base, arena, hardware,
+│   │   ├── domains/      conversations, llms, knowledge_base, hardware,
 │   │   │                 startup, user_settings
 │   │   ├── engines/      MLX / CUDA / CPU behind BaseEngine
 │   │   ├── agents/       LangChain runner, checkpointer, prompts, tools

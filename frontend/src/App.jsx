@@ -32,6 +32,7 @@ import {
 } from "./utils/backendStatus";
 import { isEngineNotice } from "./utils/engineNotice";
 import { settleQueuedMessages } from "./shared/turns/queueSettle";
+import { reopenArenaAfterRestart } from "./shared/turns/arenaStore";
 import { holdForBackendRestart, resumeAfterBackendRestart } from "./shared/turns/turnStore";
 import { createLogger } from "./utils/logger";
 import {
@@ -115,7 +116,9 @@ export default function App() {
           // A backend that serves is not stopping: its failures count again.
           resetBackendStopping();
           // A restart under this window (the engine switch) held the
-          // conversations' queue: it goes on now.
+          // conversations' queue: it goes on now. The Arena's sides went with
+          // the backend that held them: they start over first.
+          reopenArenaAfterRestart();
           resumeAfterBackendRestart();
         }
       });

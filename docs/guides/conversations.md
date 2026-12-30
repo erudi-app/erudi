@@ -216,7 +216,7 @@ sent:
   Korean characters 0.65 token each, other non-Latin letters 0.4 token each, everything else
   `chars / 4`;
 - the system prompt and the tool schemas cost the measured ratio, or their own script weight
-  when nothing is measured yet (the first turn, the Arena);
+  when nothing is measured yet (the first turn);
 - each image the request carries costs what it costs the loaded model (see [What an image
   costs](#what-an-image-costs)), whatever rule weighs the text of its message.
 
@@ -297,8 +297,7 @@ Each notice (`src/agents/answer_notices.py`) is one `answer` event carrying
 
 `files` names at most the first 20 files (`NOTICE_FILES_SHOWN`); `more` counts the others, said
 "and 3 more". The model never sees a notice: it is added to the answer the database stores, not to
-the conversation's state (the checkpointer holds the model's own answer only), and an Arena turn
-has no state. The English line is what the message content stores, what an older interface shows;
+the conversation's state (the checkpointer holds the model's own answer only). The English line is what the message content stores, what an older interface shows;
 the trace keeps `{"t": "notice", "kind", "params"}` per notice, pinned like an `error_detail`. The
 renderer rebuilds the English line from its `en` catalog, which says exactly what the backend writes
 (`backend/tests/fixtures/answer_notices.json` holds both sides to the same lines), finds it in the
@@ -349,10 +348,7 @@ an image pasted before pasted images moved into the data folder stays where it i
 #### What the model reads of an image
 
 The model never reads the image the thread shows. Every image a turn sends goes through
-`build_user_message` (`src/utils/model_images.py`), the one place an image becomes model input — a
-send, a [regenerate](#regenerate-the-answer) and an Arena panel alike — which replaces it by a copy
-(an Arena panel whose model is not vision-capable keeps its images as they came: its runner strips
-them before the call, and a panel keeps nothing):
+`build_user_message` (`src/utils/model_images.py`), the one place an image becomes model input — a send and a [regenerate](#regenerate-the-answer) alike — which replaces it by a copy:
 
 - each side divided by 2, rounded down, never under 1 pixel (a 4000 × 3000 photo is read at
   2000 × 1500, a quarter of its pixels), the same factor for every model, with no target size and
@@ -528,8 +524,8 @@ that step streamed, then the `tool_call`; whatever that step writes after its ca
 `thinking`. The renderer moves the retracted text from the answer bubble into the reasoning strip,
 which opens again when the answer is left empty. A step that ends without a tool call is the answer
 and is never retracted. The conversation stores the answer without the retracted text and the text
-as a `thinking` event of the trace, at its place, so a reload shows what the live turn ended with;
-an Arena panel drops it from its answer. Retracted text never counts as the model's answer: a turn
+as a `thinking` event of the trace, at its place, so a reload shows what the live turn ended with.
+Retracted text never counts as the model's answer: a turn
 whose last step writes nothing after a tool ran still answers with the tool's result (#90).
 
 ### A model that cannot stop calling tools
@@ -565,9 +561,7 @@ says how much the model may deliberate before answering. `medium` is the default
 starts at the level saved for its model with `/config global`, else at the global default
 (`user_settings.default_reasoning_effort`), and owns its level afterwards, so changing the global
 setting only affects the next conversation. There is no per-model recommendation: a model without a
-saved level starts at the global default whether it reasons or not. Arena panels have no conversation
-row: a panel that sends no level runs at the level saved for its model, else at the global default,
-read on every turn.
+saved level starts at the global default whether it reasons or not.
 
 In the app the level is a 5-notch slider in `/effort` and `/config`, saved through a one-field
 PATCH the moment it changes; on the home page the same slider starts at the level the
@@ -733,17 +727,10 @@ it as `{"t": "curated_error", "kind", "params", "text"}`, pinned like an `error_
 renderer shows `chat:curated.<kind>` in the interface language, with the numbers formatted for it
 (`frontend/src/utils/curatedTurns.js`), live, after a reload and after a language switch, in
 place of exactly `text` in the content: what streamed before it and what the same turn added after
-it (the red line of a later failure, the line of an interrupted stream, the Arena's
-request-failure marker) stay as they are. A message stored before curated turns carried their
+it (the red line of a later failure, the line of an interrupted stream) stay as they are. A message stored before curated turns carried their
 kind, with a kind the interface has no key for, or whose content no longer holds `text`, shows as
 stored. A new kind is one entry of
 `CURATED_KINDS` and `chat:curated.<kind>` in the four locales.
-
-An Arena panel shows them the same way: `POST /erudi/arena/{llm_id}/query` streams NDJSON
-(`application/x-ndjson`) limited to `answer` and `answer_retracted` events and, for a failed turn, one `error` event
-shaped like a conversation's (`curated_error` included); the panel translates a curated turn and a
-generic failure's headline, in red, below what streamed, and the notices opening the answer (their
-`answer` events carry `notice`).
 
 ### Parsing the stream
 
@@ -802,18 +789,10 @@ for (;;) {
 The renderer's own implementation lives in `frontend/src/shared/turns/` — the turn belongs to the
 app, not to the page that shows it. A session store (`turnStore.js`) owns the fetch, the event
 accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line splitting
-(`readNdjson.js`, shared with the Arena's reader) and the title stream, and serializes the
+(`readNdjson.js`) and the title stream, and serializes the
 conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
-backend's generation lock: one FIFO by arrival across the conversations and the Arena). The
-Arena's comparison has its own session store (`arenaStore.js`): the panels, their answers of this
-session, the comparison running and the Arena's own queue, never mixed with a conversation's. A
-comparison (every panel's request) or one panel's regenerated answer holds the slot as one job, so
-leaving the Arena keeps it running; the model list is read again before each job, and a panel whose
-model is gone takes the model at its place. A job that ends out of sight marks the sidebar's Arena
-entry until the Arena is opened: failed when every panel of it failed, ready otherwise, a newer
-job's outcome replacing an older one and a job the user stopped leaving it as it is. As in a
-conversation, a comparison failed in every panel stops the Arena's queue and puts its prompts back
-into the Arena's composer. Nothing of it is persisted (the backend keeps no Arena history).
+backend's generation lock: one FIFO by arrival across the conversations and the
+[Arena](#the-arena)'s panels, which are conversations too).
 The conversation page renders the rows it fetched plus the store's tail (the
 live bubbles, the messages queued behind them (see
 [Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)), and the
@@ -846,7 +825,7 @@ a system notification, unless the **System notifications** switch of the Setting
   (macOS, `app.setBadgeCount`), as a dot over the taskbar button (Windows, `setOverlayIcon`, the
   count in its accessible description), and on a Linux launcher that reads the LauncherEntry
   D-Bus API (best effort: Ubuntu Dock, KDE Plasma, for an AppImage integrated into the desktop).
-  It counts conversations, not answers (plus one for the Arena when a comparison ended unseen),
+  It counts conversations, not answers (plus one for the Arena when its answers ended unseen),
   follows every opening, and ignores the switch.
 - **The system notification.** It shows when an answer ends while the window is in the background,
   minimized or hidden, or while another conversation or another page of the app is shown; never
@@ -878,11 +857,12 @@ again against the real window state and owns the notifications and the badge
 (`frontend/src/utils/attentionNotifier.js`, wired in `main.js`). The two talk over
 `window.attentionAPI` ([Architecture](../architecture.md#the-app-window-electron-main-process)).
 The Arena reports through the same bridge as one more source of answers
-(`frontend/src/shared/attention/arenaAttentionSource.js`, over `arenaStore.js`): a comparison, or
-a panel's regenerated answer, that ends while the Arena is not shown in the focused window
-announces itself under the title "Arena", quoting the first panel's answer that finished ("The
-answer failed" when every panel failed), once the Arena's queue has drained; never for a
-comparison stopped or taken back. A click opens the Arena.
+(`frontend/src/shared/attention/arenaAttentionSource.js`, over `arenaStore.js`); its panels are
+never announced as conversations. When nothing is left to answer in the Arena while it is not shown
+in the focused window, it announces itself under the title "Arena", quoting the first answer of the
+latest prompt that finished ("The answer failed" when every panel failed); a panel that pauses on a
+permission card is announced at once, as a conversation is. Never for answers stopped or taken
+back. A click opens the Arena.
 
 What shows depends on the operating system as well: macOS asks for permission at the first
 notification (refused, neither the banners nor the Dock count show; the sidebar dots do), Focus or
@@ -1193,7 +1173,7 @@ once shows as queued and is mirrored (below).
 - **The notice.** A message that does not start at once gets a short line above the composer
   (`components/QueueNotice.jsx`, `role="status"`, polite, gone about four seconds after it was
   said). Its sentence says what the message waits for, read from the slot's holder
-  (`getSlotHolder()`): the Arena, another conversation (this conversation's queued messages wait
+  (`getSlotHolder()`): an Arena panel, another conversation (this conversation's queued messages wait
   behind it too), or this conversation's own answer or earlier messages. A message that waits only
   for the previous page's settle or a backend restart gets no notice.
 - **Taking a queued message back.** A click on the bubble itself (not the width of its row), or
@@ -1624,24 +1604,24 @@ now." and the button names that model. The next message of a conversation then s
 reloading it…" until the model answers (see [Model residency](#model-residency)).
 
 Left of the message box, a green **+** (`frontend/src/components/PlusMenu.jsx`,
-`data-testid="plus-menu-button"`) opens a menu above the composer, or below it on the
-home page (`plus-menu`, `data-placement` `above` or `below`): **Add photos and
-files** (`plus-menu-attach`; **Add files** on a model without vision) opens the composer's file
-picker, with the same accepted types and caps as before, greyed while the composer is blocked or
-both caps are reached; its tooltip says files and a folder can also be dropped on the message box,
-and a photo pasted there; then, after a line, **Compact the conversation** (`plus-menu-compact`),
-**Context used** (`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its
-slash form as a hint and run exactly as typing it does, without touching the text being written.
-The menu lists those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and
-`plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the home page and in
-the Arena it holds the attach item alone, while this conversation answers Compact and Context
+`data-testid="plus-menu-button"`) opens a menu above the composer, or below it on the home page
+(`plus-menu`, `data-placement` `above` or `below`): **Add photos and files** (`plus-menu-attach`;
+**Add files** on a model without vision) opens the composer's file picker, with the same accepted
+types and caps as before, greyed while the composer is blocked or both caps are reached; its
+tooltip says files and a folder can also be dropped on the message box, and a photo pasted there;
+then, after a line, **Compact the conversation** (`plus-menu-compact`), **Context used**
+(`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its slash form as
+a hint and run exactly as typing it does, without touching the text being written. The menu lists
+those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and `plusMenuCommands` in
+`frontend/src/utils/slashCommands.js`): on the home page it holds the attach item alone, in the
+Arena Compact and Context run for every panel, while this conversation answers Compact and Context
 leave it, as they leave the drop-up, and on an ephemeral conversation Export is left out. Enter,
-Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and Space
-run, Escape closes it and gives the focus back to the **+** (an Escape the menu takes never stops
-an answer), Tab closes it and goes on to the message box, Shift+Tab back to the **+**, and a press
-outside closes it. With every item greyed the focus stays on the **+**, where Escape and Tab close
-it the same way. It is greyed with the composer, except on a conversation
-without a usable model (above). Dropping or pasting files on the composer works as before.
+Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and
+Space run, Escape closes it and gives the focus back to the **+** (an Escape the menu takes never
+stops an answer), Tab closes it and goes on to the message box, Shift+Tab back to the **+**, and a
+press outside closes it. With every item greyed the focus stays on the **+**, where Escape and Tab
+close it the same way. It is greyed with the composer, except on a conversation without a usable
+model (above). Dropping or pasting files on the composer works as before.
 
 The same commands are typed in the composer. Slash names are a typing shortcut: they appear in the
 composer's drop-up and as the hints of the "+" menu, drawn from the registry, and nowhere else in
@@ -1813,11 +1793,85 @@ read they read them again first, so they never save the shipped defaults shown i
 header's model name and the window's Model section are the same picker there, and pick through
 the draft's model path.
 
-The Arena keeps its own panel header (model picker, creativity and diversity sliders, custom
-instructions). Each panel shows the values its model starts from (`GET
-/erudi/llms/{id}/conversation_defaults`, re-read when the panel's model changes; the model's
-recommended sampling when that read fails). It sends no reasoning effort, and `null` for a slider
-the user did not move, so the backend applies the model's saved or recommended value.
+## The Arena
+
+The Arena sends one prompt to several models side by side (two panels, up to four). Each panel is
+an [ephemeral conversation](#ephemeral-conversations) of its own, answered by everything this page
+describes: the same routes, services and runner, a history over several questions, compaction,
+attachments and images, [permission cards](permissions.md), the [shell](shell.md) in a work folder
+of its own, regenerate, edit and take back. There is no Arena route in the backend, and nothing
+tells one of its conversations from another ephemeral one. What the Arena is lives in the window:
+
+- **The panels.** `frontend/src/shared/turns/arenaStore.js`, a session store, creates one ephemeral
+  conversation per panel when the page is first opened, and gives it to the turn store as the
+  Arena's (`claimForArena`). A panel (`components/ArenaPanel.jsx`) draws its conversation with the
+  hooks and the components the conversation page uses (`useConversationThread`,
+  `useThreadGestures`, `useConversationCommands`, `ConversationThread.jsx`,
+  `ConversationNotices.jsx`) under the same header (`ConversationHeader.jsx`): the model's name is
+  the picker, the icon beside it opens the
+  [settings window](#session-controls-in-the-app-the-header-the-settings-window-the-menu-and-the-slash-commands)
+  of that panel's conversation, whole: effort, creativity, diversity, web search, compaction
+  threshold, instructions, permission mode and rules, Unload, Save as defaults. The model is locked
+  while its panel answers, the window stays open to changes, as on the conversation page. A panel
+  whose model is no longer installed moves to the model at its place in the list; one whose
+  conversation no longer exists says so and locks the composer until a new comparison.
+- **What a panel starts from.** A panel's conversation is created like any other: every value the
+  user did not set is left to the backend (the value saved for the model with `/config global`,
+  else the global setting). The store keeps, for each panel, only what the user set on it,
+  permission mode included (`rememberSetting`), and creates its next conversation with that.
+  Picking another model drops the creativity and diversity set before it (`forgetSamplingFor`), and
+  the values the new model has its own for (`rememberModel`); a change that could not be saved is
+  not kept either. The rules set "In this conversation" end with it.
+- **The composer's commands** run for every panel (`COMMAND_SCOPES.ARENA`). `/config`, `/effort`,
+  `/model` and `/permissions` open the same windows once: only a control that is really moved
+  saves, in every panel (web search only in those whose model can use tools, which the window
+  says); a value the panels do not share looks and reads as different (`useEveryPanelSettings.js`),
+  and instructions they do not share are cleared by Save alone; `/permissions` sets one mode for
+  all and lists each panel's own rules under its number and model. `/compact` asks once and
+  summarizes one panel after the other, the engine doing one at a time: every panel is locked until
+  the last one is done, and one found answering is skipped and says so. `/context` draws each
+  panel's usage in its own thread. Two are not there and say why when typed: `/export`, because a
+  comparison is not kept, and `/config global`, because the panels may hold different values for
+  the same model (each panel's window has its Save as defaults).
+- **The layout.** The panels stand side by side, four on two rows, and none is narrower than
+  20 rem: where the window has no room for that, the next panel goes below, and the page scrolls to
+  it as it does for four panels.
+- **A prompt goes to every panel**, each through its conversation's own turn, in the order of the
+  panels. The turns take the engine slot first come, first served, so two local models answer one
+  after the other and only one is in memory at a time. The prompt shows as queued in the panels
+  that wait. A second prompt waits its turn in every panel; a click on a queued one, or Arrow Up in
+  the empty composer, takes it out of every panel and back into the composer, once, as long as no
+  panel has started it. Several that come back together come back in the order they were sent.
+- **A panel paused on a card** holds no slot: the next panel answers. "In this conversation" on a
+  card covers that panel only; "Always allow" writes the global rule. While a card waits and
+  nothing else runs, the composer holds the next prompt, as in a conversation. The time a card
+  waits is no part of an answer's duration: the turn ends at the card and another one resumes it
+  (`duration_ms` in `backend.log` counts each).
+- **Stop** (the square, Escape) ends every panel. The panel that was writing keeps its partial
+  answer, a waiting card is refused, and a panel that had not started the running prompt keeps the
+  question with an interrupted answer, to regenerate. An edit that waited its turn and the prompts no
+  panel had started come back into the composer. **Take back my message** removes the running prompt
+  from every panel, answered or not, and hands it back followed by the edits that waited and the
+  prompts behind it. It is not offered on a prompt that slipped into another panel's answer to the
+  one before (a [queued message](#queued-messages) read at a tool step): that answer covers both, and
+  Stop is the way out. Regenerate, Edit and Delete act on
+  their panel alone.
+- **A failure** stays in its panel. When every panel failed on a prompt, the prompts behind it come
+  back into the composer; so does a prompt the backend wrote in no panel. A removed panel no longer
+  counts. An engine failure the app can act on opens its dialog once, however many panels it hit.
+- **Never a conversation in the app's eyes.** Its conversations are ephemeral, so never listed under
+  Recents, searched, counted, exported nor titled; the turn store keeps them out of the sidebar's
+  statuses, the badges and the notifications. The Arena's own entry shows their state: a panel waits
+  for an approval (amber), the answers are ready or failed out of sight (green, red), until the
+  Arena is opened.
+- **How long they last.** Leaving the page keeps the comparison, running or not. The **New
+  comparison** button (once a prompt was sent) deletes the conversations and starts over on the
+  same models with what the user set on each panel; removing a panel deletes its conversation. A
+  window that closes or reloads deletes them all (`pagehide`), and what it cannot delete goes at
+  the [quit or the next start](#ephemeral-conversations), work folders included. A backend that
+  restarts under the window (the inference-engine switch, a crash) deletes them too: the panels
+  start over, a line above the composer says so, and the prompts no panel had started come back
+  into it.
 
 ## The sidebar and its Recents
 
@@ -2059,7 +2113,7 @@ curl -X PUT -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/er
 `web_search_enabled` and `custom_prompt`, the value a new conversation on that model starts from and
 its `source`: `saved`, `settings` (the global default), `model` (the publisher's recommendation) or
 `fallback` (a constant). One resolver (`backend/src/domains/llms/conversation_defaults.py`) answers it
-for the routes, the conversation creation, the model switch and the Arena.
+for the routes, the conversation creation, and the model switch.
 
 `PUT` is partial: a field left out is unchanged, an explicit `null` clears it, and empty or
 whitespace-only `custom_prompt` clears the saved instructions (empty instructions are never saved).
@@ -2888,7 +2942,7 @@ the prompt names it
    compacts earlier, and the end of the turn carries `memory_warning` with `reason: "pressure"`;
    when the pressure comes from other apps (this conversation uses little), `reason:
    "pressure_external"`. Either takes precedence over the `bound` projection above, which is then
-   not evaluated. Only a conversation turn consumes the brake's notice; an Arena turn never does.
+   not evaluated.
 
    **Another app taking the graphics card** is not memory pressure and the brake does nothing
    about it: on Windows, when a game or another GPU app evicts the model from the card, the CUDA
@@ -2904,7 +2958,7 @@ the prompt names it
    drops the notice once `active` is false; a failed poll, or `active: null` (no reading),
    keeps it. The notice carries **Free the graphics card**: it unloads the conversation's model
    (`POST /erudi/llms/loaded/unload` with its `llm_id`, the request of the settings window's
-   Unload button), is disabled while a conversation's turn or an Arena comparison holds the renderer's engine
+   Unload button), is disabled while a turn, an Arena panel's included, holds the renderer's engine
    slot, says
    why on a `409` ("The model is
    busy; try again in a moment." or "Another model is loaded now.") and keeps the notice then,
@@ -3131,10 +3185,10 @@ and stays silent, and a channel that fails is one warning in `backend.log` per t
 
 On Apple Silicon the inference child keeps a **prefix cache**: a turn re-reads only the part of the
 prompt the previous turn did not already process. That cache belongs to **one conversation at a
-time**. Every turn claims it for its conversation (the Arena claims it for itself; titles claim
+time**. Every turn claims it for its conversation (titles claim
 nothing), and it is **reset** when another conversation claims it and when compaction rewrites the
 history — a cached prefix is then never another conversation's, and never a history that no longer
-exists. `backend.log` records each reset as `Prefix cache reset: reason=<conversation_change|arena|compaction>`.
+exists. `backend.log` records each reset as `Prefix cache reset: reason=<conversation_change|compaction>`.
 
 The cost is deliberate: **switching conversation re-reads the history** of the conversation you
 switch to on its first turn (a longer wait before the first word), and alternating between two
@@ -3171,7 +3225,7 @@ for how a KB turn routes between agentic and systematic mode.
 
 `web_search_enabled` is a per-conversation toggle, set at creation from the value saved for the
 model, else from the global default in `GET /erudi/user_settings/` (itself `false` until changed).
-Arena panels follow the global default only. The `web_search` tool is actually carried
+The `web_search` tool is actually carried
 on a turn only when the toggle is on **and** the model's tool calls are verified to parse on the
 active engine's wire (`supports_tools` and `supports_tools_wire is True`) — the same gate as agentic
 Knowledge Base turns. A systematic-KB turn stays zero-tool whatever the toggle says.
