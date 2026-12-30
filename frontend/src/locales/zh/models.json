@@ -14,7 +14,7 @@
     "labels": {
       "ideal": "理想匹配",
       "good": "轻松运行",
-      "tight": "勉强匹配",
+      "tight": "可能较慢",
       "heavy": "需要更多内存",
       "unknown": "匹配情况未知"
     },

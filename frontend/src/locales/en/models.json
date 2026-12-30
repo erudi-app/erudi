@@ -14,7 +14,7 @@
     "labels": {
       "ideal": "Ideal fit",
       "good": "Runs easily",
-      "tight": "Tight fit",
+      "tight": "May be slow",
       "heavy": "Needs more memory",
       "unknown": "Fit unknown"
     },

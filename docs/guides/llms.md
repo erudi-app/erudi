@@ -310,6 +310,9 @@ a domain and the models of the moment, by fit or by the chosen sort for a search
 A list that cannot be read says so in its place, with **Try again** (the installed models and the
 catalog are read separately, and a failure is logged); a list already on screen stays.
 
+The gauge of a card reads the same limits: **May be slow** above the window (the tight tier),
+**Needs more memory** only when the weights are over `largest_model_gb` (the heavy tier).
+
 Downloading a model of the tight or heavy tier asks a question of its own (`downloadWarning` in
 `modelsPage.js`, shown by `ConfirmationModal`). The window's top is the smaller of a memory limit and
 a speed limit, so the question depends on which one the model is over:

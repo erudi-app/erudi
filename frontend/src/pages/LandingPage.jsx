@@ -301,7 +301,14 @@ export default function LandingPage() {
   }, [completionCount]);
 
   const { recommended_param_min: min, recommended_param_max: max } = hardwareInfo ?? {};
-  const range = useMemo(() => (max ? { min, max } : null), [min, max]);
+  // Where models run: the graphics card's memory on the CUDA engine.
+  const onGraphicsCard = machineDetail?.backend_type === "cuda" && machineDetail.vram_total_gb > 0;
+  const totalGb = onGraphicsCard ? machineDetail.vram_total_gb : machineDetail?.total_memory_gb;
+  const memoryGb = totalGb ? Math.round(totalGb) : null;
+  // The heaviest weights that load here: the engine's own budget, else the
+  // whole memory, which nothing exceeds.
+  const heaviestGb = hardwareInfo?.largest_model_gb ?? memoryGb;
+  const range = useMemo(() => (max ? { min, max, heaviestGb } : null), [min, max, heaviestGb]);
 
   // Catalog and search cards for models already on disk (#348). The local row
   // and the card are separate records joined only by the Hugging Face repo id
@@ -340,15 +347,11 @@ export default function LandingPage() {
     range,
   };
 
-  // Where models run: the graphics card's memory on the CUDA engine.
-  const onGraphicsCard = machineDetail?.backend_type === "cuda" && Boolean(machine.vramGb);
-
   const handleDownload = (model) => {
     if (open) {
       const warning = downloadWarning(model, {
         range,
-        largestModelGb: hardwareInfo?.largest_model_gb ?? null,
-        memoryGb: onGraphicsCard ? machine.vramGb : machine.memoryGb,
+        memoryGb,
         graphicsCard: onGraphicsCard,
       });
       open(model, {

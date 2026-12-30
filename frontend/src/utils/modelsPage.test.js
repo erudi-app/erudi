@@ -147,7 +147,8 @@ describe("capabilityKeys", () => {
 
 describe("downloadWarning", () => {
   // The base M4 with 32 GB: 10B by its bandwidth, though a model of 20 GB loads.
-  const computer = { range: RANGE, largestModelGb: 20, memoryGb: 32, graphicsCard: false };
+  const loading = (heaviestGb) => ({ ...RANGE, heaviestGb });
+  const computer = { range: loading(20), memoryGb: 32, graphicsCard: false };
   const weighing = (gb) => model("m", { param_size: 8, artifact_size_bytes: gb * 1e9 });
   const warning = (gb, over = {}) => downloadWarning(weighing(gb), { ...computer, ...over });
 
@@ -166,14 +167,14 @@ describe("downloadWarning", () => {
   });
 
   it("is tight and too big where the memory itself is short", () => {
-    expect(warning(7.3, { largestModelGb: 5, memoryGb: 7 })).toMatchObject({
+    expect(warning(7.3, { range: loading(5), memoryGb: 7 })).toMatchObject({
       kind: "tooBig",
       memoryGb: 7,
     });
   });
 
   it("asks with the size alone while the computer is not assessed", () => {
-    const unknown = { range: null, largestModelGb: null, memoryGb: null };
+    const unknown = { range: null, memoryGb: null };
     expect(warning(400, unknown)).toEqual({ kind: "unrated", needsGb: 400 });
     // Its total memory is known all the same: enough to rule the model out.
     expect(warning(400, { ...unknown, memoryGb: 32 })).toMatchObject({

@@ -14,7 +14,7 @@
     "labels": {
       "ideal": "Compatibilité idéale",
       "good": "Tourne sans effort",
-      "tight": "Compatibilité juste",
+      "tight": "Peut être lent",
       "heavy": "Mémoire insuffisante",
       "unknown": "Compatibilité inconnue"
     },

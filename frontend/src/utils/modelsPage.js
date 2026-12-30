@@ -30,14 +30,13 @@ export function runsHere(model, range) {
  *   only the model's size is known.
  *
  * @param {object} computer
- * @param {{min: number, max: number}|null} computer.range - recommended window
- * @param {number|null} computer.largestModelGb - `largest_model_gb` of
- *   `GET /hardware/app_startup`
+ * @param {{min: number, max: number, heaviestGb: number|null}|null} computer.range -
+ *   the window `fitForModel` reads
  * @param {number|null} computer.memoryGb - the total memory models run in, the
  *   graphics card's when `graphicsCard`
  * @param {boolean} computer.graphicsCard
  */
-export function downloadWarning(model, { range, largestModelGb, memoryGb, graphicsCard = false }) {
+export function downloadWarning(model, { range, memoryGb, graphicsCard = false }) {
   const footprint = modelFootprintGb(model);
   if (!footprint) return null;
   const needsGb = footprint.gb;
@@ -51,8 +50,7 @@ export function downloadWarning(model, { range, largestModelGb, memoryGb, graphi
   const { tier } = fitForCatalogModel(model, range);
   if (tier === "unknown") return overTotal ? tooBig : { kind: "unrated", needsGb };
   if (tier === "ideal" || tier === "good") return null;
-  const loads = largestModelGb ? needsGb <= largestModelGb : !overTotal;
-  return loads ? { kind: "slow", max: range.max } : tooBig;
+  return tier === "tight" ? { kind: "slow", max: range.max } : tooBig;
 }
 
 const releaseDate = (model) => model.catalog_facts?.release_date ?? model.publishedAt ?? null;

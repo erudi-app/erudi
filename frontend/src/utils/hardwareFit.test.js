@@ -83,9 +83,23 @@ describe("fitForModel", () => {
     expect(fitForModel(8.03, range).tier).toBe("ideal"); // within the 12% grace band
   });
 
-  it("classifies clearly over as tight, far over as heavy", () => {
-    expect(fitForModel(13, range).tier).toBe("tight"); // > 8.96, <= 15.2
-    expect(fitForModel(30, range).tier).toBe("heavy");
+  it("is heavy above the ceiling only when the weights do not load here", () => {
+    // 13B is 7.8 GB at 4-bit, 30B is 18 GB.
+    const with12Gb = { ...range, heaviestGb: 12 };
+    expect(fitForModel(13, with12Gb).tier).toBe("tight");
+    expect(fitForModel(30, with12Gb).tier).toBe("heavy");
+    expect(fitForModel(30, { ...range, heaviestGb: 24 }).tier).toBe("tight");
+    expect(fitForModel(13, { ...range, heaviestGb: 6 }).tier).toBe("heavy");
+    // Nothing says what loads here: no claim about the memory.
+    expect(fitForModel(30, range).tier).toBe("tight");
+  });
+
+  it("weighs a model that is not quantized at its own size", () => {
+    const fit = fitForCatalogModel(
+      { param_size: 10, quantized: false },
+      { ...range, heaviestGb: 12 }
+    );
+    expect(fit.tier).toBe("heavy"); // 20 GB
   });
 
   it("places the tick at the ceiling and scales the fill 0..2x", () => {
@@ -101,7 +115,7 @@ describe("fitForModel", () => {
 });
 
 describe("rankByFit", () => {
-  it("orders ideal first, then larger-within-tier", () => {
+  it("orders ideal first, the largest first, then the closest above the window", () => {
     const models = [
       { name: "huge", param_size: 70 },
       { name: "ideal-small", param_size: 4 },

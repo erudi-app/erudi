@@ -14,7 +14,7 @@
     "labels": {
       "ideal": "Ajuste ideal",
       "good": "Funciona sin esfuerzo",
-      "tight": "Ajuste justo",
+      "tight": "Puede ir lento",
       "heavy": "Necesita más memoria",
       "unknown": "Ajuste desconocido"
     },

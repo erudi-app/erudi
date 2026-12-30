@@ -3,7 +3,7 @@
  *
  * The startup benchmark gives a recommended parameter window [min, max] for the
  * user's machine. Here we judge each model against it so the UI can show, per
- * card, whether it fits comfortably, fits tight, or needs more memory — and draw
+ * card, whether it fits comfortably, may be slow, or needs more memory — and draw
  * a gauge positioned against the user's budget. Pure + framework-free for tests
  * (the only side effect is reading the active translation for the labels).
  */
@@ -74,12 +74,17 @@ export function modelFootprintGb(model) {
 }
 
 /**
- * Classify a model against the recommended window.
+ * Classify a model against the recommended window. Above it, "heavy" (the
+ * memory is short) is said only when the weights do not load here; a model that
+ * loads is "tight": it may be slow.
  * @param {number} paramSize - billions of params
- * @param {{min:number, max:number}|null} range - recommended window from the benchmark
+ * @param {{min:number, max:number, heaviestGb?:number|null}|null} range - recommended
+ *   window from the benchmark, with the heaviest weights that load here (GB; nothing
+ *   when it is not known, and then no model is said to lack memory)
+ * @param {number|null} footprintGb - what the model weighs, estimated by default
  * @returns {{tier:string, fraction:number, tickFraction:number, label:string} & FIT_META[tier]}
  */
-export function fitForModel(paramSize, range) {
+export function fitForModel(paramSize, range, footprintGb = estimateFootprintGb(paramSize)) {
   const hasRange =
     range && typeof range.min === "number" && typeof range.max === "number" && range.max > 0;
 
@@ -96,14 +101,12 @@ export function fitForModel(paramSize, range) {
   // The recommended max is a soft sweet-spot ceiling, not a hard limit: a model
   // marginally above it (8.03B vs an 8B window) still fits ideally. Grace bands
   // keep the 8.0-vs-8.03 boundary from flipping mint↔amber jarringly.
-  const { min, max } = range;
+  const { min, max, heaviestGb } = range;
   let tier;
   if (paramSize <= max * 1.12) {
     tier = paramSize >= min ? "ideal" : "good";
-  } else if (paramSize <= max * 1.9) {
-    tier = "tight";
   } else {
-    tier = "heavy";
+    tier = heaviestGb && footprintGb > heaviestGb ? "heavy" : "tight";
   }
 
   // Gauge runs 0 → 2× the comfortable ceiling; the tick sits at the ceiling (0.5).
@@ -123,7 +126,7 @@ export function fitForModel(paramSize, range) {
 export function fitForCatalogModel(model, range) {
   const measured = measuredSizeGb(model);
   const paramSize = measured === null ? model?.param_size : measured / GB_PER_BILLION_PARAMS_Q4;
-  return fitForModel(paramSize, range);
+  return fitForModel(paramSize, range, modelFootprintGb(model)?.gb);
 }
 
 /**
@@ -144,7 +147,8 @@ export const isChatReady = (model) => {
 /**
  * Order models best-fit first: what fits this computer (ideal and good) leads,
  * conversational (chat) models first within each half, then ideal → good →
- * tight → heavy, then larger-within-tier first.
+ * tight → heavy, then the largest first within what fits and the smallest first
+ * above it: the closest to what runs comfortably.
  */
 const TIER_RANK = { ideal: 0, good: 1, tight: 2, heavy: 3, unknown: 4 };
 export function rankByFit(models, range) {
@@ -156,7 +160,7 @@ export function rankByFit(models, range) {
         Number(fits(b.fit)) - Number(fits(a.fit)) ||
         Number(isChatReady(b.m)) - Number(isChatReady(a.m)) ||
         TIER_RANK[a.fit.tier] - TIER_RANK[b.fit.tier] ||
-        (b.m.param_size || 0) - (a.m.param_size || 0)
+        ((b.m.param_size || 0) - (a.m.param_size || 0)) * (fits(a.fit) ? 1 : -1)
     )
     .map((x) => x.m);
 }
