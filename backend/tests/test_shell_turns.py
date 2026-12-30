@@ -39,6 +39,7 @@ from src.agents.permissions import (
     PermissionSettings,
     StepRow,
 )
+from src.agents.permission_middleware import REFUSED_BY_RULE, REFUSED_SHARED_ID
 from src.agents.runner import AgentRunner, GenParams, TurnPermissions
 from src.agents.tools import TurnToolContext
 from src.core import config
@@ -176,7 +177,7 @@ def _bash(command, call_id):
     return {"name": "bash", "args": {"command": command}, "id": call_id}
 
 
-async def _turn(runner, shell, *, resume=None, question="go"):
+async def _turn(runner, shell, *, resume=None, question="go", tools=(bash,)):
     events = []
     try:
         async for e in runner.astream_text(
@@ -186,7 +187,7 @@ async def _turn(runner, shell, *, resume=None, question="go"):
             params=_PARAMS,
             thread_id="5",
             summarize=False,
-            tools=[bash],
+            tools=list(tools),
             context=TurnToolContext(shell=shell.turn),
             permissions=TurnPermissions(5, shell.store),
             resume=resume,
@@ -723,3 +724,101 @@ async def test_a_shell_turn_serializes_its_context_without_a_warning(monkeypatch
         warnings.simplefilter("always")
         await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
     assert not [w for w in caught if "PydanticSerializationUnexpectedValue" in str(w.message)]
+
+
+# ------------------------------------------------------------ with #921's final permission step
+
+
+async def test_an_invented_tool_named_like_a_file_key_gets_the_unknown_tool_error(
+    monkeypatch, home
+):
+    # A model cannot reach the files.* rules by naming a tool after them: no
+    # row, no card, no rule; the tools node answers that the tool does not exist.
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[{"name": "files.delete", "args": {}, "id": "c1"}]),
+        AIMessage("ok"),
+    )
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store())
+
+    events = await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    assert "approval_request" not in [e["t"] for e in events]
+    assert shell.store.rows == {}
+    (result,) = await _tool_results(checkpointer)
+    assert result.status == "error" and "files.delete" in result.content
+
+
+async def test_a_refuse_rule_set_while_a_shell_card_waits_wins_at_the_resume(monkeypatch, home):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("rm notes.md", "c1")]),
+        AIMessage("Refused."),
+    )
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
+    shell = Shell(home, _Store())
+    notes = shell.user_file("notes.md")
+    card = (await _turn(runner, shell))[-1]
+
+    shell.store.rules["files.delete"] = "refuse"
+    shell.store.answer(card["approval_id"], "approved")
+    events = await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
+
+    # The rules are read again at the resume: the delete the user allowed
+    # once is refused by the rule set meanwhile, and the file stays.
+    assert notes.read_text() == "the user's"
+    (result,) = await _tool_results(checkpointer)
+    assert result.content == REFUSED_BY_RULE
+    assert "approval_request" not in [e["t"] for e in events]
+
+
+async def test_calls_sharing_an_id_with_a_shell_call_are_all_refused(monkeypatch, home):
+    # The shell may ask, and a card shows one call per id: every call under
+    # an id a shell call shares is refused, nothing runs.
+    _model(
+        monkeypatch,
+        AIMessage(
+            content="",
+            tool_calls=[_bash("rm notes.md", "dup"), _bash("echo x > new.txt", "dup")],
+        ),
+        AIMessage("Refused."),
+    )
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store())
+    notes = shell.user_file("notes.md")
+
+    events = await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    assert "approval_request" not in [e["t"] for e in events]
+    assert notes.exists() and not (shell.folder / "new.txt").exists()
+    results = await _tool_results(checkpointer)
+    assert [r.content for r in results] == [REFUSED_SHARED_ID, REFUSED_SHARED_ID]
+
+
+async def test_a_shell_call_where_the_shell_is_not_offered_never_runs(monkeypatch, home):
+    # The shell decides its own calls only where it is offered: elsewhere a
+    # call named bash is an unknown tool, with no row, no card and no command.
+    from langchain_core.tools import tool
+
+    @tool
+    def echo(text: str) -> str:
+        """Echo the text."""
+        return text
+
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("rm notes.md", "c1")]),
+        AIMessage("ok"),
+    )
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store())
+    notes = shell.user_file("notes.md")
+
+    events = await _turn(AgentRunner(checkpointer=checkpointer), shell, tools=(echo,))
+
+    assert "approval_request" not in [e["t"] for e in events]
+    assert notes.exists() and shell.store.rows == {}
+    (result,) = await _tool_results(checkpointer)
+    assert result.status == "error" and "bash" in result.content
