@@ -151,13 +151,20 @@ class HardwareAppStartupInfo(BaseModel):
     # Raw score for comparison/debugging
     raw_inference_score: float = Field(..., description="Actual hardware score without boost")
 
-    # Hardware-fit model size window (billions of params) — drives the UI's
-    # "Models For You" recommendations (#86).
+    # Hardware-fit model size window (billions of params) — drives every fit
+    # verdict of the Models page (#86).
     recommended_param_min: float = Field(
         ..., description="Smallest recommended model size (B params)"
     )
     recommended_param_max: float = Field(
         ..., description="Largest recommended model size (B params)"
+    )
+    largest_model_gb: float = Field(
+        ...,
+        description=(
+            "Heaviest model weights the computer can hold with a modest context (GB): "
+            "above the recommended window, a model under it is slow, one over it lacks memory"
+        ),
     )
 
 

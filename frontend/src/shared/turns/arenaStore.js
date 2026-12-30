@@ -19,6 +19,7 @@
 import { API_BASE_URL } from "../../config/api.js";
 import { tracedFetch } from "../../services/api/client";
 import { ARENA_DRAFT_KEY, composerContentOf, queueRestore } from "../composerDrafts";
+import { installedModel } from "../modelSuccessors";
 import { leaveConversation, markEphemeral } from "../../utils/ephemeralConversations";
 import { withoutPastedImageFiles } from "../../utils/pastedImagePaths";
 import { hasMissingWeights, offeredModels } from "../../utils/modelWeights";
@@ -181,15 +182,16 @@ const modelAt = (index) => {
   return installed.length > 0 ? installed[index % installed.length] : null;
 };
 
-// Creates the panel's conversation on its model, or on the one at its place
-// when its own is gone (whose creativity and diversity then apply). A panel
+// Creates the panel's conversation on its model, on the one an update replaced
+// it with, or on the one at its place when its own is gone (whose creativity and
+// diversity then apply). A panel
 // removed or opened again meanwhile has no use for the conversation that comes
 // back: it is deleted.
 async function openSide(panelId) {
   const { llmId: own } = findPanel(panelId);
-  const model =
-    models.find((each) => each.id === own && !hasMissingWeights(each)) ?? replacementModel(panelId);
-  if (model && own !== null && model.id !== own) {
+  const installed = installedModel(models, own);
+  const model = installed && !hasMissingWeights(installed) ? installed : replacementModel(panelId);
+  if (model && own !== null && model !== installed) {
     forget(panelId, (field) => SAMPLING_FIELDS.includes(field));
   }
   const llmId = model?.id ?? null;
@@ -336,6 +338,11 @@ export async function forgetSamplingFor(panelId, changing) {
 /**
  * The model a panel's conversation has now, with its `values`: what the user
  * had set and the new model's saved values replaced is no longer theirs.
+ *
+ * A model update that moved the conversation comes here too, and not through
+ * `forgetSamplingFor`: the user picked no other model, so the creativity and
+ * diversity they set stay theirs, as the backend leaves them on the
+ * conversation. Only a value it replaced goes.
  */
 export function rememberModel(panelId, { llm_id: llmId, ...values }) {
   const panel = findPanel(panelId);

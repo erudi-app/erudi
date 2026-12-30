@@ -162,6 +162,7 @@ def get_app_startup_info(db: Session = Depends(get_db)):
         raw_inference_score=scores["raw_inference_score"],
         recommended_param_min=scores["recommended_param_min"],
         recommended_param_max=scores["recommended_param_max"],
+        largest_model_gb=scores["largest_model_gb"],
     )
 
     _commit(db)

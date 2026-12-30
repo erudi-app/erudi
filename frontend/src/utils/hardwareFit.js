@@ -3,7 +3,7 @@
  *
  * The startup benchmark gives a recommended parameter window [min, max] for the
  * user's machine. Here we judge each model against it so the UI can show, per
- * card, whether it fits comfortably, fits tight, or needs more memory — and draw
+ * card, whether it fits comfortably, may be slow, or needs more memory — and draw
  * a gauge positioned against the user's budget. Pure + framework-free for tests
  * (the only side effect is reading the active translation for the labels).
  */
@@ -25,36 +25,6 @@ export const FIT_META = {
 const fitLabel = (tier) => (FIT_META[tier].labelKey ? i18n.t(FIT_META[tier].labelKey) : "");
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
-
-/**
- * Size buckets for the catalog filter, by billions of parameters. `labelKey` is
- * the translation key of the chip label (components resolve it with `t`).
- */
-export const SIZE_BUCKETS = [
-  { key: "any", labelKey: "models:sizeBuckets.any", test: () => true },
-  { key: "tiny", labelKey: "models:sizeBuckets.tiny", test: (p) => p > 0 && p < 2 },
-  { key: "small", labelKey: "models:sizeBuckets.small", test: (p) => p >= 2 && p <= 8 },
-  { key: "medium", labelKey: "models:sizeBuckets.medium", test: (p) => p > 8 && p <= 32 },
-  { key: "large", labelKey: "models:sizeBuckets.large", test: (p) => p > 32 },
-];
-
-/**
- * Apply the catalog filters: a size bucket and an optional "only what fits this
- * machine" toggle (drops models the benchmark says need more memory).
- */
-export function applyCatalogFilters(models, { size = "any", fitOnly = false } = {}, range) {
-  const bucket = SIZE_BUCKETS.find((b) => b.key === size) || SIZE_BUCKETS[0];
-  return models.filter((m) => {
-    const p = m.param_size || 0;
-    if (!bucket.test(p)) {
-      return false;
-    }
-    if (fitOnly && fitForCatalogModel(m, range).tier === "heavy") {
-      return false;
-    }
-    return true;
-  });
-}
 
 /**
  * GB of weights per billion parameters at 4-bit, overhead included. The same
@@ -104,12 +74,17 @@ export function modelFootprintGb(model) {
 }
 
 /**
- * Classify a model against the recommended window.
+ * Classify a model against the recommended window. Above it, "heavy" (the
+ * memory is short) is said only when the weights do not load here; a model that
+ * loads is "tight": it may be slow.
  * @param {number} paramSize - billions of params
- * @param {{min:number, max:number}|null} range - recommended window from the benchmark
+ * @param {{min:number, max:number, heaviestGb?:number|null}|null} range - recommended
+ *   window from the benchmark, with the heaviest weights that load here (GB; nothing
+ *   when it is not known, and then no model is said to lack memory)
+ * @param {number|null} footprintGb - what the model weighs, estimated by default
  * @returns {{tier:string, fraction:number, tickFraction:number, label:string} & FIT_META[tier]}
  */
-export function fitForModel(paramSize, range) {
+export function fitForModel(paramSize, range, footprintGb = estimateFootprintGb(paramSize)) {
   const hasRange =
     range && typeof range.min === "number" && typeof range.max === "number" && range.max > 0;
 
@@ -126,14 +101,12 @@ export function fitForModel(paramSize, range) {
   // The recommended max is a soft sweet-spot ceiling, not a hard limit: a model
   // marginally above it (8.03B vs an 8B window) still fits ideally. Grace bands
   // keep the 8.0-vs-8.03 boundary from flipping mint↔amber jarringly.
-  const { min, max } = range;
+  const { min, max, heaviestGb } = range;
   let tier;
   if (paramSize <= max * 1.12) {
     tier = paramSize >= min ? "ideal" : "good";
-  } else if (paramSize <= max * 1.9) {
-    tier = "tight";
   } else {
-    tier = "heavy";
+    tier = heaviestGb && footprintGb > heaviestGb ? "heavy" : "tight";
   }
 
   // Gauge runs 0 → 2× the comfortable ceiling; the tick sits at the ceiling (0.5).
@@ -153,7 +126,7 @@ export function fitForModel(paramSize, range) {
 export function fitForCatalogModel(model, range) {
   const measured = measuredSizeGb(model);
   const paramSize = measured === null ? model?.param_size : measured / GB_PER_BILLION_PARAMS_Q4;
-  return fitForModel(paramSize, range);
+  return fitForModel(paramSize, range, modelFootprintGb(model)?.gb);
 }
 
 /**
@@ -172,82 +145,23 @@ export const isChatReady = (model) => {
 };
 
 /**
- * Order models best-fit first for the "Recommended for your computer" rail and the
- * catalog lists: conversational (chat) models first — non-chat ones still appear
- * but below — then ideal → good → tight → heavy, then larger-within-tier first.
+ * Order models best-fit first: what fits this computer (ideal and good) leads,
+ * conversational (chat) models first within each half, then ideal → good →
+ * tight → heavy, then the largest first within what fits and the smallest first
+ * above it: the closest to what runs comfortably. The size is the one the tier
+ * is judged on (`modelFootprintGb`).
  */
 const TIER_RANK = { ideal: 0, good: 1, tight: 2, heavy: 3, unknown: 4 };
 export function rankByFit(models, range) {
+  const fits = ({ tier }) => tier === "ideal" || tier === "good";
   return [...models]
-    .map((m) => ({ m, fit: fitForCatalogModel(m, range) }))
-    .sort((a, b) => {
-      // Chat models lead: a newcomer's default should be something made for chat.
-      const c = Number(isChatReady(b.m)) - Number(isChatReady(a.m));
-      if (c !== 0) {
-        return c;
-      }
-      const t = TIER_RANK[a.fit.tier] - TIER_RANK[b.fit.tier];
-      return t !== 0 ? t : (b.m.param_size || 0) - (a.m.param_size || 0);
-    })
+    .map((m) => ({ m, fit: fitForCatalogModel(m, range), gb: modelFootprintGb(m)?.gb ?? 0 }))
+    .sort(
+      (a, b) =>
+        Number(fits(b.fit)) - Number(fits(a.fit)) ||
+        Number(isChatReady(b.m)) - Number(isChatReady(a.m)) ||
+        TIER_RANK[a.fit.tier] - TIER_RANK[b.fit.tier] ||
+        (b.gb - a.gb) * (fits(a.fit) ? 1 : -1)
+    )
     .map((x) => x.m);
-}
-
-// Families a newcomer recognizes — recommendations lead with these, in order.
-const FLAGSHIP_FAMILIES = [
-  "llama",
-  "qwen",
-  "gemma",
-  "mistral",
-  "phi",
-  "deepseek",
-  "granite",
-  "glm",
-];
-
-/**
- * The flagship picks for the recommendation rail: one well-known, chat-ready model
- * per family (Llama, Qwen, Gemma…), each the most capable that still runs on this
- * machine — never a raw base model (newcomers don't know base vs instruct), never
- * one that needs more memory. Falls back to fill the count from any flagship family.
- */
-export function pickFlagships(models, range, count = 3) {
-  const pool = models.filter(
-    (m) =>
-      m.runnable !== false &&
-      (m.category || "general") === "general" &&
-      // Only chat models — and now via the backend flag, so suffix-less chat models
-      // (DeepSeek-V3, GLM-4.5, gpt-oss, Qwen3-0.6B) are no longer excluded (#182).
-      isChatReady(m) &&
-      // Never recommend a model whose size we couldn't measure (#201): its fit is
-      // unknowable, so it can't earn a "runs on your computer" flagship slot.
-      typeof m.param_size === "number" &&
-      m.param_size > 0
-  );
-  const picks = [];
-  const chosen = new Set();
-
-  for (const family of FLAGSHIP_FAMILIES) {
-    const inFamily = pool.filter((m) => (m.type || "").toLowerCase() === family);
-    const best = rankByFit(inFamily, range)[0];
-    if (best && fitForCatalogModel(best, range).tier !== "heavy") {
-      picks.push(best);
-      chosen.add(best.id ?? best.link);
-    }
-    if (picks.length >= count) {
-      break;
-    }
-  }
-
-  if (picks.length < count) {
-    const filler = rankByFit(pool, range).filter(
-      (m) => !chosen.has(m.id ?? m.link) && fitForCatalogModel(m, range).tier !== "heavy"
-    );
-    for (const m of filler) {
-      if (picks.length >= count) {
-        break;
-      }
-      picks.push(m);
-    }
-  }
-  return picks.slice(0, count);
 }

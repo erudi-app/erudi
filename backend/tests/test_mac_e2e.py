@@ -5,6 +5,7 @@ real runner and launcher under it and the launcher tests' fake app; only the
 build and the app's path are replaced.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -364,7 +365,8 @@ def test_after_a_killed_run_the_next_one_waits_for_its_processes_then_cleans_up(
 
     driven.stop_leftovers()
     for using in mac.processes_using(leftover):
-        os.kill(using[0], signal.SIGKILL)  # this test's own run, by the pid just read
+        with contextlib.suppress(ProcessLookupError):  # ended since it was listed
+            os.kill(using[0], signal.SIGKILL)  # this test's own run, by the pid just read
     time.sleep(1)
     for name in ("app.pid", "command.pid"):
         (driven.dir / name).unlink()

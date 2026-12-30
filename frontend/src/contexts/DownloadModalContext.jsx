@@ -14,8 +14,11 @@ import {
   deriveDownloadPhase,
   downloadStalledMessage,
 } from "../utils/downloadStatus";
-import { downloadFailureMessage, isRefusedDownload, refusalLevel } from "../utils/downloadErrors";
-import { isNetworkFailure, requestErrorText, responseError } from "../utils/apiErrors";
+import { transferReadouts, widgetOrder } from "../utils/downloadWidget";
+import { isNetworkFailure, responseError } from "../utils/apiErrors";
+import { UPDATE_STAGE, updateErrorMessage } from "../utils/modelUpdate";
+import { cancelDownloadJob, recordFailedDownload } from "../services/downloadJobs";
+import useUpdateFollowUp from "../shared/hooks/useUpdateFollowUp";
 const log = createLogger("DownloadModalContext");
 
 // Poll cadence, and the stall guard on top of it (#315).
@@ -47,6 +50,54 @@ const AUTO_EXPAND_MS = 2000;
 const COMPLETED_DISMISS_MS = 4000;
 const CANCELLED_DISMISS_MS = 2500;
 
+// What the widget shows of a model update (an entry of `useUpdateFollowUp`).
+function updateView(t, update) {
+  const { stage, status, stalled, errorCode, oldName, newName, keepOld, moves } = update;
+  const names = { name: oldName, target: newName };
+  switch (stage) {
+    case UPDATE_STAGE.DOWNLOADING: {
+      const { progress, timeLeft, totalBytes, cancelError } = update;
+      const phase = stalled ? DOWNLOAD_STALLED : deriveDownloadPhase({ status, progress });
+      const message = stalled ? downloadStalledMessage() : cancelError;
+      return { phase, progress, timeLeft, totalBytes, message };
+    }
+    case UPDATE_STAGE.DOWNLOAD_ENDED:
+      return { phase: status, message: update.message };
+    case UPDATE_STAGE.MOVING:
+      return {
+        phase: "updating",
+        label: t(moves ? "models:update.moving" : "models:update.finishing"),
+      };
+    case UPDATE_STAGE.DELETING:
+      return {
+        phase: "updating",
+        label: t("models:update.deleting", names),
+        message: t("models:update.deletingHint"),
+      };
+    case UPDATE_STAGE.UPDATED:
+      return {
+        phase: "completed",
+        label: t("models:update.completed"),
+        message: t(keepOld ? "models:update.installedToo" : "models:update.replaced", names),
+      };
+    default:
+      return {
+        phase: "failed",
+        label: t(
+          stage === UPDATE_STAGE.NOT_DELETED
+            ? "models:update.notFinished"
+            : "models:update.notApplied"
+        ),
+        message: updateErrorMessage(errorCode, names),
+      };
+  }
+}
+
+const isUpdateDownloading = ({ stage, stalled }) => stage === UPDATE_STAGE.DOWNLOADING && !stalled;
+
+// The widget's id of a plain download; an update's is its job.
+const PLAIN_DOWNLOAD = "download";
+
 // The value outside a provider: no download, and nothing to cancel -- what the
 // engine switch reads (`useEngineSwitch`), from pages rendered without the
 // provider (tests). Nothing else: starting a download needs the provider, so
@@ -55,12 +106,17 @@ export const DownloadModalContext = createContext({
   isDownloading: false,
   isCompleting: false,
   cancelDownload: async () => {},
+  updates: [],
 });
 
 export function DownloadModalProvider({ children }) {
   const { t } = useTranslation();
   const [model, setModel] = useState(null);
+  // The model the question on screen is about: `model` keeps naming the
+  // download under way until this one is confirmed.
+  const [asked, setAsked] = useState(null);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
+  const [warning, setWarning] = useState(null);
   // `isDownloading` is the consumer-facing "a job is in flight" flag (sidebar
   // dimming, bug-report icon). The widget outlives it: it stays mounted through
   // the terminal state until dismissed, which `isWidgetVisible` tracks.
@@ -80,9 +136,15 @@ export function DownloadModalProvider({ children }) {
   // A per-download onComplete can be overwritten by another opener (the ref is a
   // singleton) or lost when the page that registered it unmounts mid-download.
   // A monotonic counter lets any mounted consumer react to "a download finished"
-  // regardless of who started it or whether it remounted since (#205).
+  // regardless of who started it or whether it remounted since (#205). The steps
+  // of a model update bump it too: each changes the installed models or what
+  // uses them.
   const [completionCount, setCompletionCount] = useState(0);
   const [lastCompletedAt, setLastCompletedAt] = useState(null);
+  // When this download stopped, and which line of the widget the user brought
+  // to the front (utils/downloadWidget.js).
+  const [stoppedAt, setStoppedAt] = useState(null);
+  const [picked, setPicked] = useState(null);
 
   const intervalRef = useRef(null);
   const expandTimerRef = useRef(null);
@@ -124,15 +186,45 @@ export function DownloadModalProvider({ children }) {
   const revealPanel = useCallback(() => {
     clearTimeout(expandTimerRef.current);
     setIsCollapsed(false);
+    setPicked(null);
   }, []);
+
+  const followUp = useUpdateFollowUp({
+    onModelsChanged: useCallback(() => setCompletionCount((c) => c + 1), []),
+    onStopped: revealPanel,
+  });
+  const {
+    start: followUpdate,
+    cancel: cancelUpdate,
+    clearEnded,
+    dismiss: dismissUpdate,
+  } = followUp;
+
+  // This download waits for the user: a failure, a stall.
+  const stopHere = useCallback(() => {
+    setStoppedAt(Date.now());
+    revealPanel();
+  }, [revealPanel]);
+
+  // Something starts: the pill, which opens by itself, over whatever had ended.
+  const showStarting = useCallback(() => {
+    clearEnded();
+    setPicked(null);
+    setIsCollapsed(true);
+    clearTimeout(expandTimerRef.current);
+    expandTimerRef.current = setTimeout(() => setIsCollapsed(false), AUTO_EXPAND_MS);
+  }, [clearEnded]);
 
   const scheduleDismiss = useCallback((delayMs) => {
     clearTimeout(dismissTimerRef.current);
     dismissTimerRef.current = setTimeout(() => setIsWidgetVisible(false), delayMs);
   }, []);
 
-  const open = useCallback((selectedModel, { onComplete, onError } = {}) => {
-    setModel(selectedModel);
+  // `warn` (ConfirmationModal's `warning`) is what to say of a model this
+  // computer may not run well.
+  const open = useCallback((selectedModel, { onComplete, onError, warning: warn } = {}) => {
+    setAsked(selectedModel);
+    setWarning(warn ?? null);
     callbacksRef.current = { onComplete, onError };
     setErrorMessage("");
     setIsConfirmOpen(true);
@@ -199,7 +291,7 @@ export function DownloadModalProvider({ children }) {
             setIsDownloading(false);
             setStatus(DOWNLOAD_STALLED);
             setErrorMessage(downloadStalledMessage());
-            revealPanel();
+            stopHere();
             callbacksRef.current.onError?.(DOWNLOAD_STALLED);
             return;
           }
@@ -222,28 +314,12 @@ export function DownloadModalProvider({ children }) {
             scheduleDismiss(CANCELLED_DISMISS_MS);
             callbacksRef.current.onError?.(DOWNLOAD_CANCELLED);
           } else {
-            // The backend logged the traceback under this job; this side
-            // records that the download the user started did not happen.
-            // The English message stays in the log; the user reads the
-            // sentence of its code, in the interface language (#780).
-            // The code is in the record's text: the bug counter reads it.
-            // A refusal of what the user asked to download is info.
-            const code = data.error_code || null;
-            if (isRefusedDownload(code)) {
-              log[refusalLevel(code)](`Download job ${id} refused (code=${code})`, {
-                error: data.error_message || null,
-              });
-            } else {
-              log.error(`Download job ${id} failed (code=${code ?? "none"})`, {
-                error: data.error_message || null,
-              });
-            }
-            const errorMsg = downloadFailureMessage(code);
+            const errorMsg = recordFailedDownload(id, data, log);
             setErrorMessage(errorMsg);
-            revealPanel();
+            stopHere();
             callbacksRef.current.onError?.({
               message: errorMsg,
-              code,
+              code: data.error_code || null,
               error_message: data.error_message || null,
             });
           }
@@ -262,7 +338,7 @@ export function DownloadModalProvider({ children }) {
         setIsDownloading(false);
         const errorMsg = t("downloads:errors.pollFailed");
         setErrorMessage(errorMsg);
-        revealPanel();
+        stopHere();
         callbacksRef.current.onError?.({
           message: errorMsg,
           code: null,
@@ -270,57 +346,30 @@ export function DownloadModalProvider({ children }) {
         });
       }
     },
-    [t, scheduleDismiss, settleCancelled, revealPanel]
+    [t, scheduleDismiss, settleCancelled, stopHere]
   );
 
-  // POST the cancel for `id`. "cancelled" when acknowledged; "ended" when the
-  // backend refuses because the job is no longer running (400 STATE_CONFLICT:
-  // already completed, failed or cancelled; 409: the files are complete and
-  // the download is being installed; 422 "Download ended - cannot be
-  // cancelled": the transfer finished between two polls); "failed" otherwise,
-  // recorded here.
-  const requestCancel = useCallback(
-    async (id) => {
-      try {
-        const response = await tracedFetch(`${API_BASE_URL}/llms/downloads/${id}/cancel`, {
-          method: "POST",
-        });
-        if (response.ok) {
-          log.log(`Download cancelled for job ${id}`);
-          return "cancelled";
-        }
-        if (response.status === 400 || response.status === 409 || response.status === 422) {
-          log.log(`Download job ${id} had already ended when the cancel arrived`);
-          return "ended";
-        }
-        // The sentence of the response's code, else of its status (#780).
-        throw await responseError(response);
-      } catch (error) {
-        log.error("Failed to cancel download:", {
-          error: String(error),
-          detail: error.detail ?? null,
-        });
-        setErrorMessage(t("downloads:errors.cancelFailed", { detail: requestErrorText(error) }));
-        return "failed";
-      }
-    },
-    [t]
-  );
+  // `cancelDownloadJob`, with the sentence of a cancel that failed on screen.
+  const requestCancel = useCallback(async (id) => {
+    const { outcome, message } = await cancelDownloadJob(id, log);
+    if (message) setErrorMessage(message);
+    return outcome;
+  }, []);
 
   const handleConfirm = useCallback(async () => {
     setIsConfirmOpen(false);
     clearTimeout(dismissTimerRef.current);
+    showStarting();
+    const model = asked;
+    setModel(model);
     setIsWidgetVisible(true);
-    setIsCollapsed(true);
     setIsDownloading(true);
     setStatus("pending");
     setProgress(0);
     setTimeLeft(null);
     setTotalBytes(0);
     setErrorMessage("");
-
-    clearTimeout(expandTimerRef.current);
-    expandTimerRef.current = setTimeout(() => setIsCollapsed(false), AUTO_EXPAND_MS);
+    setStoppedAt(null);
 
     cancelRequestedRef.current = false;
     let startSettled;
@@ -397,7 +446,7 @@ export function DownloadModalProvider({ children }) {
         });
       }
       setErrorMessage(errorMsg);
-      revealPanel();
+      stopHere();
       setIsDownloading(false);
       callbacksRef.current.onError?.({
         message: errorMsg,
@@ -408,9 +457,44 @@ export function DownloadModalProvider({ children }) {
       startRef.current = null;
       startSettled();
     }
-  }, [model, checkDownloadStatus, t, revealPanel, requestCancel]);
+  }, [asked, checkDownloadStatus, t, showStarting, stopHere, requestCancel]);
 
-  const cancelDownload = useCallback(async () => {
+  // Start the update the user confirmed from its preview
+  // (`GET /llms/{id}/update`). Rejects with `responseError`'s error when the
+  // backend refuses it: the page asks again or says why. It is started with
+  // nothing else downloading (409 `download_running`); a plain download started
+  // meanwhile is accepted by the backend and runs beside it.
+  const startUpdate = useCallback(
+    async (preview, keepOld) => {
+      const res = await tracedFetch(`${API_BASE_URL}/llms/${preview.llm_id}/update`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_base_repo: preview.target.base_repo,
+          keep_old: keepOld,
+        }),
+      });
+      if (!res.ok) throw await responseError(res);
+      const job = await res.json();
+      // Nothing of a download that ended is left to read.
+      if (activeJobRef.current === null && startRef.current === null) dismissWidget();
+      showStarting();
+      followUpdate(
+        {
+          jobId: job.id,
+          oldId: preview.llm_id,
+          oldName: preview.name,
+          newName: preview.target.name,
+          keepOld,
+          moves: preview.conversation_count + preview.assistant_conversation_count > 0,
+        },
+        job
+      );
+    },
+    [dismissWidget, showStarting, followUpdate]
+  );
+
+  const cancelPlainDownload = useCallback(async () => {
     if (!jobId) {
       // No job id yet: settle locally at once. When the start is still on the
       // wire, wait for it: it cancels the job it creates (see handleConfirm),
@@ -461,15 +545,43 @@ export function DownloadModalProvider({ children }) {
     callbacksRef.current.onError?.(DOWNLOAD_CANCELLED);
   }, [jobId, settleCancelled, requestCancel, checkDownloadStatus]);
 
-  // What the widget renders, derived from the raw job state above. Bytes and
-  // speed come from the status reply's `total_bytes` and `time_left`: the
-  // backend's ETA is remaining / rate, so rate = remaining / ETA.
-  const phase = deriveDownloadPhase({ status, progress, errorMessage });
-  const downloadedBytes = totalBytes > 0 ? (totalBytes * (progress ?? 0)) / 100 : null;
-  const speedBytesPerSec =
-    phase === "downloading" && totalBytes > 0 && timeLeft > 0
-      ? (totalBytes - downloadedBytes) / timeLeft
-      : null;
+  const { updates } = followUp;
+  const downloadingUpdates = updates.filter(isUpdateDownloading);
+
+  // Everything that downloads is cancelled: what the engine switch needs before
+  // it restarts the backend.
+  const cancelDownload = async () => {
+    const jobs = downloadingUpdates.map((update) => cancelUpdate(update.jobId));
+    if (isDownloading || jobs.length === 0) jobs.push(cancelPlainDownload());
+    await Promise.all(jobs);
+  };
+
+  // What the widget has to show (utils/downloadWidget.js).
+  const [front, ...others] = widgetOrder([
+    ...updates
+      .filter((update) => update.stage !== null && !update.hidden)
+      .map((update) => ({
+        id: update.jobId,
+        modelName: update.newName,
+        progress: 100,
+        stoppedAt: update.stoppedAt,
+        ...updateView(t, update),
+      })),
+    ...(isWidgetVisible
+      ? [
+          {
+            id: PLAIN_DOWNLOAD,
+            modelName: model?.name ?? "",
+            phase: deriveDownloadPhase({ status, progress, errorMessage }),
+            progress: progress ?? 0,
+            timeLeft,
+            totalBytes,
+            message: errorMessage,
+            stoppedAt,
+          },
+        ]
+      : []),
+  ]).sort((a, b) => Number(b.id === picked) - Number(a.id === picked));
 
   const portalRoot = typeof document === "undefined" ? null : document.getElementById("modal-root");
 
@@ -477,13 +589,16 @@ export function DownloadModalProvider({ children }) {
     <DownloadModalContext.Provider
       value={{
         open,
-        isDownloading,
-        isCompleting,
+        // Bytes on their way, a plain download's or an update's.
+        isDownloading: isDownloading || downloadingUpdates.length > 0,
+        isCompleting: isCompleting || followUp.completing,
         // The widget's Cancel, also used by the engine switch: the restart it
         // needs would otherwise kill the download mid-transfer.
         cancelDownload,
         completionCount,
         lastCompletedAt,
+        startUpdate,
+        updates,
       }}
     >
       {children}
@@ -496,25 +611,26 @@ export function DownloadModalProvider({ children }) {
                 isOpen
                 onCancel={cancelConfirm}
                 onConfirm={handleConfirm}
-                text={model?.name}
+                text={asked?.name}
+                warning={warning}
               />
             )}
             <AnimatePresence>
-              {isWidgetVisible && (
+              {front && (
                 <DownloadWidget
                   key="download-widget"
-                  modelName={model?.name ?? ""}
-                  phase={phase}
-                  progress={progress ?? 0}
-                  timeLeft={timeLeft}
-                  totalBytes={totalBytes}
-                  downloadedBytes={downloadedBytes}
-                  speedBytesPerSec={speedBytesPerSec}
-                  message={errorMessage}
+                  {...front}
+                  {...transferReadouts(front)}
+                  others={others}
+                  onShow={setPicked}
                   collapsed={isCollapsed}
                   onToggleCollapse={toggleCollapse}
-                  onCancel={cancelDownload}
-                  onDismiss={dismissWidget}
+                  onCancel={() =>
+                    front.id === PLAIN_DOWNLOAD ? cancelPlainDownload() : cancelUpdate(front.id)
+                  }
+                  onDismiss={() =>
+                    front.id === PLAIN_DOWNLOAD ? dismissWidget() : dismissUpdate(front.id)
+                  }
                 />
               )}
             </AnimatePresence>

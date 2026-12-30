@@ -1,7 +1,7 @@
 /**
  * download: models come from the Hugging Face mock (tools/inference-mock/
  * hf_mock_server.py) through the app's real download path, exactly as a user
- * gets them. The Explore search finds the fixture repositories; a download
+ * gets them. The Models page's search finds the fixture repositories; a download
  * started from a search card shows its progress while the mock holds the
  * transfer mid-file, can be cancelled there without leaving a row or a byte
  * behind, or runs to an installed model whose capabilities are the fixture's
@@ -42,9 +42,26 @@ async function activeJob(api, link) {
   );
 }
 
+/**
+ * The search card of `link`, on the page of the results that shows it: they
+ * come four a page. A link no page shows answers a locator that matches nothing.
+ */
+async function searchCard(appPage, link) {
+  const search = appPage.getByTestId("hf-search");
+  const card = search.getByTestId("hf-search-results").locator(`[data-link="${link}"]`);
+  // A single page has no pager; an end's arrow is aria-disabled.
+  const turns = async (arrow) =>
+    (await arrow.count()) > 0 && (await arrow.getAttribute("aria-disabled")) === "false";
+  const previous = search.getByTestId("pager-previous");
+  const next = search.getByTestId("pager-next");
+  while (await turns(previous)) await previous.click();
+  while ((await card.count()) === 0 && (await turns(next))) await next.click();
+  return card;
+}
+
 /** Start the download of `link` from its search card. */
 async function downloadFromSearch(appPage, link) {
-  const card = appPage.getByTestId("hf-search-results").locator(`[data-link="${link}"]`);
+  const card = await searchCard(appPage, link);
   await card.getByTestId("catalog-model-download").click();
   await appPage.getByTestId("confirmation-confirm").click();
 }
@@ -91,16 +108,12 @@ test("the Hugging Face search lists the fixture repositories of the mock", async
   const search = appPage.getByTestId("hf-search");
   await search.getByTestId("hf-search-input").fill("erudi fixture");
   await search.getByTestId("hf-search-submit").click();
-  const results = search.getByTestId("hf-search-results");
+  await expect(search.getByTestId("hf-search-results")).toBeVisible({ timeout: 30_000 });
   for (const fixture of [HF_FIXTURES.reference, HF_FIXTURES.vision, slow]) {
-    await expect(results.locator(`[data-link="${fixture.link}"]`)).toBeVisible({
-      timeout: 30_000,
-    });
+    await expect(await searchCard(appPage, fixture.link)).toBeVisible();
   }
   // Each engine searches its own format only.
-  await expect(
-    results.locator(`[data-link="${OTHER_ENGINE_FIXTURES.reference.link}"]`)
-  ).toHaveCount(0);
+  await expect(await searchCard(appPage, OTHER_ENGINE_FIXTURES.reference.link)).toHaveCount(0);
   const searches = hfRequests(readJournal(controlDir), "/api/models").filter(
     (r) => r.path === "/api/models" && r.status === 200
   );
@@ -160,10 +173,7 @@ test("a download from the search installs the model with the fixture's capabilit
   await expect(appPage.getByTestId("installed-models-list")).toContainText(row.name);
   // Its search card no longer offers a second download: it reads Installed,
   // disabled, once the installed list the page reloads names its repository.
-  const download = appPage
-    .getByTestId("hf-search-results")
-    .locator(`[data-link="${slow.link}"]`)
-    .getByTestId("catalog-model-download");
+  const download = (await searchCard(appPage, slow.link)).getByTestId("catalog-model-download");
   const installed = localeText(await windowLanguage(appPage), "models:explore.installed");
   await expect(download).toHaveText(installed, { timeout: 15_000 });
   await expect(download).toBeDisabled();

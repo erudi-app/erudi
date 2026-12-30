@@ -130,10 +130,12 @@ function describeBody(body) {
  * when the headers arrive, before the body is consumed.
  *
  * @param {string} url - Absolute request URL (call sites build it from API_BASE_URL)
- * @param {Object} [options] - Standard fetch options, passed through untouched
+ * @param {Object} [options] - Standard fetch options, passed through untouched, plus
+ *   `silentFailure`, as in `APIClient.request`: a poll that asks again by itself
+ *   logs its unanswered requests at info
  * @returns {Promise<Response>} The raw fetch Response
  */
-export async function tracedFetch(url, options = {}) {
+export async function tracedFetch(url, { silentFailure = false, ...options } = {}) {
   const rid = nextRequestId();
   const method = options.method || "GET";
   const startedAt = Date.now();
@@ -171,7 +173,7 @@ export async function tracedFetch(url, options = {}) {
     // a comparison) got what it asked for, and a request the stopping backend
     // did not answer is the quit the user asked for: an INFO, not a failure.
     const expected = error?.name === "AbortError" || (unanswered && markIfBackendStopping(error));
-    const write = expected ? log.info : log.error;
+    const write = expected || silentFailure ? log.info : log.error;
     write("api.failure", {
       rid,
       method: options.method || "GET",

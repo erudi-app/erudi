@@ -6,7 +6,7 @@ global memory (``conversations.global_memory_enabled``), both on for every
 existing row as for a new one. The memories themselves are files.
 
 Revision ID: c8e1f5b3a9d2
-Revises: b6e2d9a4c8f3
+Revises: c8a4e1f6b2d7
 Create Date: 2026-12-30
 """
 
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 
 revision: str = "c8e1f5b3a9d2"
-down_revision: Union[str, Sequence[str], None] = "b6e2d9a4c8f3"
+down_revision: Union[str, Sequence[str], None] = "c8a4e1f6b2d7"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

@@ -19,12 +19,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from huggingface_hub import ModelInfo
 
 from src.core import config
 from src.core.exceptions import InvalidInputException
-from src.database import seed as seed_mod
-from src.database.seed import Model_Seeder, Search_Config
 from src.domains.llms import services as llm_services
 from src.domains.llms.services import (
     _select_download_files,
@@ -32,7 +29,6 @@ from src.domains.llms.services import (
     is_byte_split_gguf,
     pick_best_gguf,
 )
-from src.engines.cpu_engine import CPU_Engine
 from src.utils.hf_model_metadata import _chosen_artifact_bytes
 
 pytestmark = pytest.mark.unit
@@ -228,70 +224,3 @@ class TestDownloadRefusesByteSplits:
 
         assert fs.requested == []
         assert not any((tmp_path / "temp_1").iterdir())
-
-
-def _hit(model_id: str) -> ModelInfo:
-    return ModelInfo(
-        id=model_id,
-        pipeline_tag="text-generation",
-        tags=["gguf", "text-generation", "conversational"],
-        downloads=123456,
-        likes=789,
-        gated=False,
-    )
-
-
-class TestDerivedCatalogSkipsByteSplitRepos:
-    def _seeder(self, monkeypatch, hits, listings):
-        monkeypatch.setattr(seed_mod.config, "LLM_Engine", CPU_Engine)
-        listed = []
-
-        def model_info(repo_id, **kwargs):
-            listed.append(repo_id)
-            listing = listings[repo_id]
-            if isinstance(listing, Exception):
-                raise listing
-            return SimpleNamespace(siblings=[SimpleNamespace(rfilename=f) for f in listing])
-
-        api = SimpleNamespace(list_models=lambda **kw: list(hits), model_info=model_info)
-        return Model_Seeder(db=None, hf_api=api), listed
-
-    def _build(self, seeder):
-        return seeder.build_derived_models(
-            [Search_Config(search_term="", model_type="community", default_param_size=7.0)]
-        )
-
-    def test_byte_split_only_repo_is_skipped_and_its_twin_still_gets_in(self, monkeypatch):
-        seeder, _listed = self._seeder(
-            monkeypatch,
-            [
-                _hit("stevescot1979/DeepSeek-V3.2-MXFP4-GGUF"),
-                _hit("unsloth/DeepSeek-V3.2-GGUF"),
-                _hit("bartowski/Qwen3-8B-GGUF"),
-            ],
-            {
-                "stevescot1979/DeepSeek-V3.2-MXFP4-GGUF": DEEPSEEK_V32_BYTE_SPLIT_FILES,
-                "unsloth/DeepSeek-V3.2-GGUF": [
-                    f"Q4_K_M/DeepSeek-V3.2-Q4_K_M-0000{n}-of-00009.gguf" for n in range(1, 10)
-                ],
-                "bartowski/Qwen3-8B-GGUF": ["Qwen3-8B-Q4_K_M.gguf"],
-            },
-        )
-
-        rows = self._build(seeder)
-
-        # Skipped BEFORE the normalized-key dedup, so the loadable twin of the
-        # same model is not shadowed by a row that was never built.
-        assert [r.link for r in rows] == ["unsloth/DeepSeek-V3.2-GGUF", "bartowski/Qwen3-8B-GGUF"]
-
-    def test_repo_whose_listing_fails_is_skipped(self, monkeypatch):
-        seeder, _listed = self._seeder(
-            monkeypatch,
-            [_hit("bartowski/Broken-8B-GGUF"), _hit("bartowski/Qwen3-8B-GGUF")],
-            {
-                "bartowski/Broken-8B-GGUF": RuntimeError("hub down"),
-                "bartowski/Qwen3-8B-GGUF": ["Qwen3-8B-Q4_K_M.gguf"],
-            },
-        )
-
-        assert [r.link for r in self._build(seeder)] == ["bartowski/Qwen3-8B-GGUF"]

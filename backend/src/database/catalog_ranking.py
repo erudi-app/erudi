@@ -3,7 +3,7 @@
 Built with the catalog, at build time only (``python -m src.database.catalog_snapshot``):
 
 1. ``benchmark_reader`` reads the official card (README tables and ``model-index``) of
-   every general base row of the 15 retained families. ``.eval_results`` files are
+   every general row of the 15 retained families. ``.eval_results`` files are
    read as a cross-check, reported, never ranked.
 2. A model with evidence enough (``is_eligible``: 3 capabilities, or 5 benchmarks)
    plays every other one (``league``). A match is one round per capability both
@@ -333,7 +333,7 @@ def _read_one(
 
 
 def ranked_scope(facts: Optional[Mapping[str, Any]]) -> bool:
-    """Whether a base row's card is read for the ranking: a general model of one of the
+    """Whether a row's card is read for the ranking: a general model of one of the
     retained families (a coder, a guard or a vision-only model is not ranked)."""
     return bool(facts) and bool(facts.get("family")) and facts.get("kind") == KIND_GENERAL
 
@@ -513,7 +513,7 @@ def guard(
     previous: Iterable[Mapping[str, Any]], current: Iterable[Mapping[str, Any]]
 ) -> GuardVerdict:
     """Whether the ranking of ``current`` may replace that of ``previous`` (both: the
-    ``catalog_facts`` of base rows).
+    ``catalog_facts`` of its rows).
 
     Blocks when a card whose sha256 and publisher context did not change gives a different
     value, or loses one (``card-values``). Over the models ranked before that are still in the

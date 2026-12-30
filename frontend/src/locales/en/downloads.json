@@ -23,7 +23,8 @@
       "hoursMinutes": "{{hours}}h {{minutes}}m",
       "minutesSeconds": "{{minutes}}m {{seconds}}s",
       "seconds": "{{seconds}}s"
-    }
+    },
+    "more": "+{{count}}"
   },
   "errors": {
     "failedUnexpectedly": "Download failed unexpectedly",

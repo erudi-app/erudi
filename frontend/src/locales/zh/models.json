@@ -14,38 +14,30 @@
     "labels": {
       "ideal": "理想匹配",
       "good": "轻松运行",
-      "tight": "勉强匹配",
+      "tight": "可能较慢",
       "heavy": "需要更多内存",
       "unknown": "匹配情况未知"
     },
     "footprint": "~{{size}}"
   },
-  "sizeBuckets": {
-    "any": "任意大小",
-    "tiny": "2B 以下",
-    "small": "2–8B",
-    "medium": "8–32B",
-    "large": "32B+"
+  "capabilities": {
+    "text": "文本",
+    "images": "图片",
+    "tools": "工具",
+    "reasoning": "推理"
   },
-  "filters": {
-    "sizeLabel": "大小",
-    "fitsMyMachine": "适合我的电脑"
+  "pager": {
+    "previous": "上一页",
+    "next": "下一页",
+    "position": "{{page}} / {{count}}"
   },
   "card": {
-    "addTitle": "添加新模型",
-    "addSubtitle": "浏览可用模型",
     "testedBadge": "已由 Erudi 团队测试——聊天和知识库均已验证",
-    "unavailable": "您的硬件不支持",
-    "weightsMissingBadge": "权重缺失",
     "deleteModel": "删除模型",
     "weightsMissing": "模型权重缺失",
     "usesWeightsOf": "使用 {{name}} 的权重",
     "itsBaseModel": "其基础模型",
     "size": "大小：{{size}}",
-    "downloads": "下载量：{{value}}",
-    "likes": "点赞：{{value}}",
-    "author": "作者：{{author}}",
-    "library": "库：{{library}}",
     "parameters": "参数量：{{parameters}}",
     "lastUpdate": "最近更新：{{date}}",
     "published": "发布于 {{date}}",
@@ -53,20 +45,19 @@
     "chatBlocked": "模型权重缺失 - 重新绑定后即可聊天",
     "rebindTitle": "重新绑定到另一个已安装的模型",
     "rebind": "重新绑定",
-    "noRebindTarget": "没有可用的已安装基础模型"
+    "noRebindTarget": "没有可用的已安装基础模型",
+    "actionOn": "{{action}}：{{name}}"
   },
   "explore": {
     "buildingCatalogInline": "正在构建目录…",
-    "seeAll": "查看全部",
     "notSupported": "您的硬件不支持",
     "sizeUnknown": "大小未知",
     "visionBadge": "支持图片输入（视觉）",
     "gated": "受限访问",
     "details": "详情",
     "installed": "已安装",
-    "alreadyInstalled": "已安装——请查看上方的“已安装”部分",
-    "noBaseModelsFor": "未找到与“{{query}}”匹配的基础模型",
-    "noBaseModels": "没有可用的基础模型"
+    "alreadyInstalled": "已安装——请查看上方的“您的模型”",
+    "runsComfortably": "可在您的电脑上流畅运行"
   },
   "library": {
     "title": "模型库",
@@ -111,18 +102,21 @@
   },
   "search": {
     "title": "搜索 Hugging Face",
-    "description": "超越精选列表。我们会搜索所有能在您的引擎上运行的模型，并按其与您电脑的匹配程度排序。",
+    "description": "搜索 Hugging Face 上发布的任何模型；结果按您的电脑能运行的程度排序。",
     "placeholder": "试试“qwen coder”、“a tiny model”、“vision”…",
     "searching": "搜索中…",
-    "tryLabel": "试试",
+    "byDomain": "按领域",
     "searchingFor": "正在 hugging face 上搜索“{{query}}”…",
     "resultsFor_one": "“{{term}}”的 {{count}} 条结果",
-    "resultsFor_other": "“{{term}}”的 {{count}} 条结果",
-    "show": "展开",
-    "collapse": "收起",
+    "resultsFor_other": "“{{term}}”的 {{count}} 条结果，能在您的电脑上运行的排在前面",
+    "domainModels_one": "“{{domain}}”中的 {{count}} 个模型",
+    "domainModels_other": "“{{domain}}”中的 {{count}} 个模型，能在您的电脑上运行的排在前面",
+    "clear": "清除搜索",
+    "closeDomain": "关闭此领域",
     "noMatch": "没有可运行的模型与“{{term}}”匹配。请尝试更宽泛的词，或使用“qwen”、“llama”等系列名称。",
     "offline": "当前没有网络连接。",
     "unreachable": "搜索无法连接到 Hugging Face。请检查您的网络连接后重试。",
+    "sortLabel": "对结果排序",
     "sort": {
       "fit": "最佳匹配",
       "downloads": "下载最多",
@@ -131,13 +125,80 @@
       "largest": "最大"
     }
   },
-  "catalogSearch": {
-    "label": "搜索目录",
-    "placeholder": "筛选目录 — 名称、系列、能力…",
-    "resultsFor_one": "目录中与“{{term}}”匹配的 {{count}} 个模型",
-    "resultsFor_other": "目录中与“{{term}}”匹配的 {{count}} 个模型",
-    "noMatch": "目录中没有与“{{term}}”匹配的模型。请尝试更短的词，或使用“qwen”、“llama”等系列名称。",
-    "searchHuggingFaceInstead": "改为在 Hugging Face 上搜索“{{term}}”"
+  "update": {
+    "available": "有更新的版本：<model>{{name}}</model>",
+    "availableDate": "有更新的版本：<model>{{name}}</model>（{{date}}）",
+    "availableSize": "有更新的版本：<model>{{name}}</model>（{{size}}）",
+    "availableDateSize": "有更新的版本：<model>{{name}}</model>（{{date}}，{{size}}）",
+    "upToDate": "已是最新",
+    "noFit": "没有适合这台电脑的更新版本",
+    "action": "更新",
+    "waitForDownload": "正在下载另一个模型。请等待其完成，或取消下载。",
+    "progress": "正在更新… {{percent}}",
+    "starting": "正在更新…",
+    "moving": "正在转移您的对话…",
+    "finishing": "正在完成更新…",
+    "deleting": "正在删除 {{name}}…",
+    "deletingHint": "使用该模型的回答会先完成。您可以继续使用 Erudi。",
+    "completed": "更新完成",
+    "replaced": "{{target}} 已取代 {{name}}。",
+    "installedToo": "{{target}} 已安装。{{name}} 仍在您的模型中。",
+    "notApplied": "更新未应用",
+    "notFinished": "更新未完成"
+  },
+  "updateDialog": {
+    "title": "更新 <model>{{name}}</model>？",
+    "dated": "{{name}}（{{date}}）",
+    "replaces": "{{target}} 将取代 {{name}}。",
+    "replacesSize": "{{target}} 将取代 {{name}}：需下载 {{size}}。",
+    "joins": "{{target}} 是 {{name}} 的较新版本。",
+    "joinsSize": "{{target}} 是 {{name}} 的较新版本：需下载 {{size}}。",
+    "alreadyInstalled": "{{target}} 已安装：无需下载。上次更新在完成前中止，这次将把它完成。",
+    "conversations_one": "您与 {{name}} 的对话将转到 {{target}}。",
+    "conversations_other": "您与 {{name}} 的 {{count}} 个对话将转到 {{target}}。",
+    "assistants_one": "使用 {{name}} 的知识库助手将改用 {{target}}。",
+    "assistants_other": "使用 {{name}} 的 {{count}} 个知识库助手将改用 {{target}}。",
+    "deleted": "更新成功后，{{name}} 将被删除。",
+    "deletedMore": "更新成功后，{{name}} 将被删除：新模型比旧模型多占用 {{size}}。",
+    "deletedLess": "更新成功后，{{name}} 将被删除：新模型比旧模型少占用 {{size}}。",
+    "deletedSame": "更新成功后，{{name}} 将被删除：新模型与旧模型占用的空间大致相同。",
+    "kept": "{{name}} 将与 {{target}} 一起保留在您的模型中。",
+    "keepOld": "同时保留 {{name}}",
+    "noRoom": "磁盘空间不足：更新结束前两个模型会同时存在，因此需要 {{required}} 可用空间，而目前只剩 {{free}}。请释放空间，然后重新更新。",
+    "changed": "可用的新版本已发生变化。以下是现在更新将执行的操作。",
+    "start": "更新"
+  },
+  "updateRefused": {
+    "downloading": "{{name}} 正处于一次更新中。请等待其完成，或先取消其下载。",
+    "finishing": "涉及 {{name}} 的更新即将完成。请稍后再试。",
+    "noUpdate": "{{name}} 已没有可用的更新。您的模型列表已刷新。",
+    "downloadRunning": "正在下载另一个模型。请等待其完成或取消下载，然后再更新 {{name}}。",
+    "failed": "无法更新 {{name}}：{{detail}}"
+  },
+  "updateEnded": {
+    "unusable": "{{target}} 无法运行：其文件不完整，或 Erudi 尚不支持。{{name}} 及其对话没有变化。删除 {{target}} 可释放空间，之后您可以再次尝试更新。",
+    "losesImages": "{{target}} 不能读取图片，而 {{name}} 可以。{{name}} 及其对话没有变化。{{target}} 已在您的模型中：可用于新对话，也可以删除。",
+    "losesTools": "{{target}} 不能使用工具，而 {{name}} 可以。{{name}} 及其对话没有变化。{{target}} 已在您的模型中：可用于新对话，也可以删除。",
+    "newModelMissing": "{{target}} 在更新结束前已被删除，因此保留了 {{name}}。请再次更新 {{name}} 以下载 {{target}}。",
+    "moveFailed": "无法将您的对话转到 {{target}}。{{name}} 及其对话没有变化。请再次更新 {{name}}：无需再下载任何内容。",
+    "deleteFailed": "您的对话和助手现在使用 {{target}}，但 {{name}} 未能删除。请从您的模型中删除它，或重新启动 Erudi，它会再次尝试。"
+  },
+  "tooBig": {
+    "title": "<model>{{name}}</model> 对您的电脑来说太大",
+    "memory": "此模型大约需要 <value>{{needed}}</value> 内存，而您的电脑有 <value>{{available}}</value>。运行它可能会使您的电脑严重变慢，甚至导致 Erudi 或其他应用崩溃。",
+    "graphicsMemory": "此模型大约需要 <value>{{needed}}</value> 显存，而您的显卡有 <value>{{available}}</value>。运行它可能会使您的电脑严重变慢，甚至导致 Erudi 或其他应用崩溃。",
+    "memoryUnknown": "此模型大约需要 <value>{{needed}}</value> 内存，超出您的电脑能轻松提供的范围。运行它可能会使您的电脑严重变慢，甚至导致 Erudi 或其他应用崩溃。",
+    "alternative": "您仍然可以下载它。对于这台电脑，我们更推荐 <model>{{name}}</model>。",
+    "noAlternative": "您仍然可以下载它。",
+    "confirm": "仍然下载"
+  },
+  "slow": {
+    "title": "<model>{{name}}</model> 在这台电脑上可能会较慢",
+    "body": "它超出了可在此流畅运行的大小（最高约 {{max}}B）。回答可能较慢，在此期间其他应用也可能变慢。"
+  },
+  "unrated": {
+    "title": "<model>{{name}}</model> 对这台电脑来说是否太大？",
+    "body": "Erudi 未能评估这台电脑。此模型大约需要 <value>{{needed}}</value> 内存：如果内存不足，运行它可能会使电脑严重变慢，甚至导致 Erudi 或其他应用崩溃。"
   },
   "info": {
     "noDescription": "暂无描述",

@@ -232,6 +232,41 @@ class TestRebind:
         resp = client.post(f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": 987654})
         assert resp.status_code == 404
 
+    def test_a_rebound_assistant_is_no_longer_answered_by_the_old_weights(
+        self, client, test_db_session, tmp_path, monkeypatch
+    ):
+        """The loaded child is keyed to the assistant and runs its old base."""
+        from src.engines.cpu_engine import CPU_Engine
+
+        old, new = tmp_path / "1", tmp_path / "2"
+        for folder in (old, new):
+            folder.mkdir()
+            (folder / "m.gguf").write_bytes(b"GGUF" + b"0" * 64)
+        assistant = _add_llm(
+            test_db_session, name="Asst", local=1, link=str(old), is_attached_to_kb=True
+        )
+        base = _add_llm(test_db_session, name="Base", local=1, link=str(new))
+        test_db_session.commit()
+        monkeypatch.setattr(config, "LLM_Engine", CPU_Engine)
+        monkeypatch.setattr(CPU_Engine, "_proc_is_alive", classmethod(lambda cls, proc: True))
+        monkeypatch.setattr(CPU_Engine, "_terminate_process", classmethod(lambda cls, proc: None))
+        monkeypatch.setattr(
+            CPU_Engine,
+            "_start_server",
+            classmethod(lambda cls, **kw: {"model_path": kw["model_path"], "base_url": "x"}),
+        )
+        child = {"proc": object(), "model_path": old / "m.gguf", "alias": "erudi-1"}
+        for name, value in (("_model", child), ("_tokenizer", {}), ("_model_id", assistant.id)):
+            monkeypatch.setattr(CPU_Engine, name, value)
+        assert client.get("/erudi/llms/loaded").json()["llm_id"] == assistant.id
+
+        resp = client.post(f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": base.id})
+
+        assert resp.status_code == 200
+        assert client.get("/erudi/llms/loaded").json() is None
+        model, _ = CPU_Engine.get_model_and_tokenizer(assistant.id, resp.json()["link"])
+        assert model["model_path"].parent == new
+
     # The two targets below point at weights that exist, so the weights
     # guard cannot answer in place of the guard each case is about.
 

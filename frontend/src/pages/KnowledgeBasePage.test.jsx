@@ -109,6 +109,7 @@ vi.mock("../components/modals/EmbeddingModelGateModal", () => ({
 
 import KnowledgeBasePage from "./KnowledgeBasePage";
 import i18n from "../i18n";
+import { rememberSuccessor } from "../shared/modelSuccessors";
 
 let hwResponder;
 let modelsResponder;
@@ -664,6 +665,17 @@ describe("KnowledgeBasePage hardware readout", () => {
 });
 
 describe("KnowledgeBasePage model list and URL preselection", () => {
+  it("moves the pick to the model an update replaced it with", async () => {
+    modelsResponder = async () => [{ id: 5, name: "Qwen3 4B" }];
+    render(<KnowledgeBasePage />);
+    await waitFor(() => expect(screen.getByTestId("lib-count").textContent).toBe("1"));
+    fireEvent.click(screen.getByText("PICK_MODEL"));
+    rememberSuccessor({ id: 5, name: "Qwen3 4B" }, 71);
+    modelsResponder = async () => [{ id: 71, name: "Qwen3.5 4B" }];
+    fireEvent.click(screen.getByText("REFRESH_MODELS"));
+    await waitFor(() => expect(screen.getByTestId("lib-selected").textContent).toBe("71"));
+  });
+
   it("preselects the model named in the URL, case-insensitively, but leaves a base model's name empty (#510)", async () => {
     // #510: pre-filling a base model's own name here is what let a name
     // typed afterwards but never confirmed silently submit as that base

@@ -12,6 +12,18 @@
 
 ::: src.domains.llms.schemas
 
+## Updating a model
+
+::: src.domains.llms.model_update
+
+::: src.domains.llms.update_steps
+
+::: src.domains.llms.update_runner
+
+## Deleting a model
+
+::: src.domains.llms.deletion
+
 ## Conversation defaults per model
 
 ::: src.domains.llms.conversation_defaults

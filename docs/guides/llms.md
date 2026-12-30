@@ -57,25 +57,26 @@ fetches, or an estimate when Hugging Face does not answer. A row whose download 
 measured an adapter, a draft or a patch, never the model: the snapshot build leaves it out and lists
 it in one INFO line.
 
-### Base models vs community models
+### What the catalog holds
 
-`LLMResponse.is_base` marks a curated foundation model (`true`) versus a derived or community quant
-(`false`). The UI splits the catalog on that flag alone — there is no hand-maintained list of base
-model names.
+The catalog holds the publishers' models the discovery finds in the Hub listings of the
+foundation publishers (`Database_Seeder.FOUNDATION_ORGS`): there is no hand-maintained list of
+model names. A community quant or fine-tune is not in it; the
+[Hugging Face search](#searching) finds it.
 
 ### Catalog facts
 
-Each curated base row carries `catalog_facts`, a JSON object built with the catalog
+Each catalog row carries `catalog_facts`, a JSON object built with the catalog
 (`backend/src/database/catalog_facts.py`, called by the snapshot build) and served as is on
-`LLMResponse.catalog_facts`. A community row carries none (`null`).
+`LLMResponse.catalog_facts`.
 
 | Key | Source | Meaning |
 |-----|--------|---------|
 | `base_repo` | the base repository id | What the other facts describe |
 | `family` | the org and a name check | One of the 15 retained families (`Qwen`, `DeepSeek`, `GLM`, `Kimi`, `MiniMax`, `Mistral`, `Gemma`, `Llama`, `Amazon Ergo`, `Meta Muse`, `NVIDIA Nemotron`, `IBM Granite`, `gpt-oss`, `Tencent Hy`, `Xiaomi MiMo`), or `null` |
 | `line` | the name | What one version counter counts: `deepseek-v` and `deepseek-r`, `mistral` and `ministral`, `gemma` and `medgemma` are separate lines, and so is a language variant (`gemma-jpn` for `gemma-2-2b-jpn-it`) |
-| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `task` (`chart2csv`), `medical`, `function`, `agent` (embodied models included), `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion` |
-| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read: a version is never guessed, so `gpt-oss-20b`, the first `medgemma-4b-it`, `Hunyuan-7B-Instruct`, `Kimi-VL-A3B-Instruct` or `Nemotron-Labs-Cascade-3-30B-A3B` carry none (about 16 % of the retained-family base rows) and read `none` |
+| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `task` (`chart2csv`), `medical`, `function`, `agent` (embodied models included), `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion`, `lab` (a research lab's side release: `Nemotron-Labs-*`) |
+| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read: a version is never guessed, so `gpt-oss-20b`, the first `medgemma-4b-it`, `Hunyuan-7B-Instruct`, `Kimi-VL-A3B-Instruct` or `Nemotron-Labs-Cascade-3-30B-A3B` carry none (about 16 % of the retained-family rows) and read `none` |
 | `size_b` | the name | The size the name states, in billions (`E4B` reads 4, `30B-A3B` reads 30) |
 | `params_total_b` | `safetensors.total` of the base | **Total** parameters in billions, never the active count a mixture-of-experts name states (`Llama-4-Scout-17B-16E` holds about 108.6) |
 | `moe` | `config.json` (the quant's when the base is gated) | `true` for a mixture of experts (an expert count above 1), `false` for dense; without a readable config, `true` only when the name states experts (`-A3B`, `-16E`, `8x7B`), else `null` |
@@ -174,9 +175,9 @@ and a build that fails publishes nothing. Each reason has a code:
 | `ranked-lost` | More than 10 % or more than 3 of those models lose their rank, newly ranked models hiding none of them. A model whose row is there but is no longer read as one to rank counts |
 | `ranked-gone` | More than 20 % of the ranked models left the catalog |
 | `family-<name>` | A family keeps no ranked model while the card of one that lost its rank did not change |
-| `base-rows`, `community-rows` | These rows fall below 85 % of what they were |
-| `publisher-<type>` | A publisher that had five base rows or more keeps less than 40 % of them |
-| `base-size`, `base-date`, `base-hints`, `base-sampling`, `base-lineup`, and the same for `community-` | The share of the rows that carry a download size, a publication date or facts read from the repository falls below 95 % of what it was; sampling settings or a lineup, below 80 % |
+| `rows` | The rows fall below 85 % of what they were |
+| `publisher-<type>` | A publisher that had five rows or more keeps less than 40 % of them |
+| `size`, `date`, `hints`, `sampling`, `lineup` | The share of the rows that carry a download size, a publication date or facts read from the repository falls below 95 % of what it was; sampling settings or a lineup, below 80 % |
 | `repeated-links` | Two rows have the same link |
 | `unreadable-reference` | The snapshot on disk cannot be read. A snapshot without any ranking has none to compare, only its rows |
 
@@ -219,6 +220,16 @@ python -m src.database.catalog_snapshot --format gguf --ranking-only
 The cards are read without a token, even when one is configured, so every machine reads the same. A
 gated repository's README is still served (its weights are not).
 
+### Tools and reasoning before a download
+
+`generation_hints.supports_thinking` and `generation_hints.supports_tools` say what the model's chat
+template does, read when the catalog is built from the template the sampling capture already fetches
+(the base repository's, else the quant's; no request of its own). Tools are probed the way an installed
+model is: the template is rendered with and without a tool, and a difference is a yes. `null` means no
+template could be read or rendered, which the page shows as nothing at all. They serve the
+recommendation's line on the Models page only; a turn relies on `supports_tools` and
+`supports_tools_wire`, probed on the files after the download.
+
 ### Publication date
 
 `LLMResponse.published_at` (and `published_at` on each Hugging Face search hit) is an ISO-8601
@@ -228,11 +239,7 @@ the row's stored `model_metadata`, so there is no column and no network call at 
 card shows when the **publisher** released the model, never a quant's upload date, and the date is
 the creation of the base repository on Hugging Face, which can precede the public release.
 
-- A curated base row holds its base repo's creation date.
-- A derived or community row resolves its base through the `base_model:*` card tag
-  (`resolve_base_repo`) when the catalog is built (snapshot generation), with one `model_info` call,
-  and stores the base's date. A base that cannot be read leaves no date; a repo with no
-  `base_model:` tag is its own publisher.
+- A catalog row holds its base repo's creation date.
 - A Hugging Face search hit carries a date only when it is itself a base (no `base_model:` tag);
   a quant hit carries `null`, since resolving its base would cost a Hub call per hit.
 - A by-link download sends the hit's `published_at` in `HFDownloadRequest`, and the placeholder row
@@ -262,15 +269,62 @@ curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/har
   "global_inference_label": "Excellent",
   "raw_inference_score": 72.0,
   "recommended_param_min": 3.5,
-  "recommended_param_max": 7.0
+  "recommended_param_max": 7.0,
+  "largest_model_gb": 9.3
 }
 ```
 
 `recommended_param_range` (`backend/src/domains/hardware/services.py`) derives the window from real
 usable memory at 4-bit, capped by a memory-bandwidth comfort floor. The frontend scores each model
-against that window (ideal / good / tight / heavy), leads with instruction-tuned models
-(`conversational`), and builds the "recommended for your computer" rail from one flagship per
-well-known family. See [Hardware Detection](hardware.md) for the rest of the hardware surface.
+against that window (ideal / good / tight / heavy, `fitForCatalogModel` in
+`frontend/src/utils/hardwareFit.js`). A model **runs on this computer** when it is ideal or good
+and the engine can load it. See [Hardware Detection](hardware.md) for the rest of the hardware
+surface.
+
+### The Models page
+
+From top to bottom (`frontend/src/pages/LandingPage.jsx`, the selection and the orders in
+`frontend/src/utils/modelsPage.js`), a section with nothing to show being absent:
+
+1. **The computer**: its memory and its recommended window.
+2. **Your models**: one row per installed model, with its facts, its [update state](#installed-models)
+   and its actions; about six rows, then the list scrolls.
+3. **The recommendations**: the first three of the catalog's [ranking](#benchmark-ranking) among the
+   models that run on this computer and are not installed. A model outside the ranking is never
+   recommended.
+4. **The search** over Hugging Face, the only one of the page, with the catalog's domains (`category`,
+   catalog rows) as chips under the box. Its results, or the models of the domain clicked, show
+   under the box in place of the models of the moment until they are closed.
+5. **The models of the moment**: the publishers' main lineup (`catalog_facts.family` set, `kind`
+   `general`, no preview) released within the twelve months before the catalog's newest such release,
+   without the recommendations. The window follows the catalog's dates, not today's, so a computer
+   that stays offline keeps its section.
+
+Every list of cards comes four a page and puts what runs on this computer first: newest to oldest for
+a domain and the models of the moment, by fit or by the chosen sort for a search (by fit: the largest
+first among what runs comfortably, the smallest first above it).
+
+A list that cannot be read says so in its place, with **Try again** (the installed models and the
+catalog are read separately, and a failure is logged); a list already on screen stays.
+
+The gauge of a card reads the same limits: **May be slow** above the window (the tight tier),
+**Needs more memory** only when the weights are over `largest_model_gb` (the heavy tier).
+
+Downloading a model of the tight or heavy tier asks a question of its own (`downloadWarning` in
+`modelsPage.js`, shown by `ConfirmationModal`). The window's top is the smaller of a memory limit and
+a speed limit, so the question depends on which one the model is over:
+
+- **too big**: its weights are over `largest_model_gb`. The dialog states the memory it needs (its
+  download size, else the estimate) against the computer's, or the graphics card's on the CUDA engine,
+  and what may happen. A model that is under the total all the same gets no total: the system and the
+  context take the difference.
+- **slow**: it loads, above the size that runs comfortably. The dialog says that alone.
+- **not assessed**: the hardware evaluation has not answered, or failed. The dialog states the size the
+  model needs, for every model whose size is known.
+
+Each names the first recommendation when there is one, and the plain question is left to the models
+that run here. **Cancel** is the highlighted button and has the focus; **Download anyway**
+downloads.
 
 ## Downloading a model
 
@@ -394,7 +448,7 @@ as it is.
    exposes for the downloaded repo — the value the `.gguf` file itself declares, which is the one
    the inference server reads; elsewhere it comes from `config.json`.
 
-A probe failure leaves the model usable with unset capabilities (`null` = unknown, which every
+The probes have 120 seconds: a read that is stuck is left behind. A probe failure leaves the model usable with unset capabilities (`null` = unknown, which every
 consumer treats conservatively).
 
 ### Polling and cancelling
@@ -457,8 +511,7 @@ renderer's records of it: the codes that are the environment's doing (`offline`,
 (`not_runnable`, `no_engine_artifact`, `raw_gguf_chunks`, `incomplete_split`,
 `unsafe_file_name`, `REFUSED_DOWNLOAD_CODES`, mirrored in `frontend/src/utils/downloadErrors.js`)
 fails its job the same way, and every record of it is INFO without a traceback (`Download job N
-refused (code=not_runnable) for LLM ...`, and the renderer's `Download job N refused` and
-`Download refused for <model>`), like a 4xx the client asked for. `unsafe_file_name`
+refused (code=not_runnable) for LLM ...`, and the renderer's `Download job N refused`), like a 4xx the client asked for. `unsafe_file_name`
 (`HOSTILE_DOWNLOAD_CODES`) is the exception: a hostile-input signal, its records are WARNING,
 which Diagnostics shows and the bug counter does not count.
 
@@ -557,18 +610,17 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
     "base_repo": "Qwen/Qwen3.5-4B",
     "release_date": "2026-02-24T10:12:03+00:00",
     "artifact_size_bytes": 3383086320,
-    "params_b": 4.0,
-    "installed_llm_id": null
+    "params_b": 4.0
   }
 }
 ```
 
 | `state` | When |
 |---------|------|
-| `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes; `installed_llm_id` an installed row of that base, if any) |
+| `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes) |
 | `up_to_date` | The catalog lists the model's line, and no newer release of its family, line and kind |
 | `no_fit` | Newer releases exist, but none of the same architecture, with the installed model's image input and of a close size, fits this computer |
-| `none` | A line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
+| `none` | The newer release is already installed with its weights, a line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
 
 The rule, in order:
 
@@ -601,7 +653,8 @@ The rule, in order:
 The installed row is known by the `base_repo` of its own `catalog_facts`, else by its `Model ID:`
 line. Its facts are copied from the catalog row at download, by id, or by link when the fetched
 repository is a catalog row's own. Its architecture, total parameters, image input and release date
-are its own facts, else those of the catalog row of the same base repository. A model whose
+are its own facts, else those of the catalog row of the same base repository; image input neither of
+them states is read from the model's files, so an update never takes it away. A model whose
 architecture is still unknown gets it at startup (`backfill_local_catalog_facts`): the catalog row
 lends its facts, or, when the catalog no longer lists that base, the weights on disk tell it
 (`config.json` of an MLX folder, the expert count of the GGUF header the engine loads, the first
@@ -627,7 +680,7 @@ offers no second download) when it shares a Hugging Face repository with an inst
 case-insensitively). Each side answers to several repositories:
 
 - an installed row: its `Model ID:` line (a catalog download copies its catalog row's: the base
-  repository for a curated base row, the repository itself for a community row; a by-link download
+  repository; a by-link download
   writes the repository it fetched) and its `Source Repo:` line (the repository its weights came
   from);
 - a catalog card: its `Model ID:` line and its `link` (the quant a download fetches);
@@ -644,9 +697,137 @@ back stays offered. A model installed before the `Model ID:` line of by-link dow
 KB assistants are ordinary rows flagged with `is_attached_to_kb` and a `kb_id`. They carry a **copy**
 of their base model's `link`, so they share the weights on disk.
 
+## Updating a model
+
+An update downloads the release the [Update state](#installed-models) names, moves everything that
+used the old model to it, then deletes the old model, unless the user asked to keep it. Both models
+are on the disk meanwhile, and nothing of the old one changes until the new one is installed and
+checked. `src/domains/llms/model_update.py` holds the preview and the start, `update_steps.py` the
+database steps, `update_runner.py` their place among the turns.
+
+`GET /erudi/llms/{llm_id}/update` is the confirmation's content:
+
+```json
+{
+  "llm_id": 42,
+  "name": "Qwen3 4B",
+  "target": {
+    "llm_id": 7,
+    "name": "Qwen3.5 4B",
+    "base_repo": "Qwen/Qwen3.5-4B",
+    "release_date": "2026-03-02T00:00:00+00:00",
+    "artifact_size_bytes": 2600000000
+  },
+  "to_download": true,
+  "size_difference_bytes": 300000000,
+  "conversation_count": 7,
+  "assistant_count": 1,
+  "assistant_conversation_count": 2,
+  "disk_free_bytes": 120000000000,
+  "disk_required_bytes": 3673741824,
+  "enough_disk": true
+}
+```
+
+`disk_required_bytes` is the download plus 1 GiB, which the database and the system keep to write
+in. A size or a free space that cannot be read is `null` and refuses nothing. `to_download` is
+`false` when the new model is already installed and only the move is left (`move_failed`, below).
+
+```bash
+curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/42/update \
+  -H 'Content-Type: application/json' \
+  -d '{"target_base_repo": "Qwen/Qwen3.5-4B", "keep_old": false}'
+```
+
+The backend computes the target again and compares it with the one confirmed: a catalog refresh can
+change it in between. The release is named by its base repository, since a refresh can change row
+ids. A refused start is a **409** whose `error.detail.reason` is one of:
+
+| `reason` | When | Also in `detail` |
+|----------|------|------------------|
+| `updating` | An update that replaces this model, or that installed it, is under way. The preview, a delete of either model and a re-bind onto either answer it too | `downloading` (a cancel can still end it), `job_id` |
+| `no_update` | No newer release to download: none, none that fits, already installed, or a KB assistant (its base carries the update). The preview answers it too | |
+| `target_changed` | The release is no longer the one confirmed | `preview`, the new preview |
+| `download_running` | Another download is pending or running | |
+| `disk_full` | Less than `disk_required_bytes` free | `disk_free_bytes`, `disk_required_bytes` |
+
+The answer is an ordinary download job, [polled and cancelled](#polling-and-cancelling) like any
+other. Its `update` field (`null` on an ordinary download) says how far the update is:
+`{"old_llm_id": 42, "keep_old": false, "state": "pending", "error_code": null}`.
+
+| `state` | Meaning |
+|---------|---------|
+| `pending` | Nothing of the old model changed. The job reads `completed` before the move, while the new model is checked |
+| `moved` | Conversations and assistants are on the new model; the old one goes once nothing uses it |
+| `done` | Over. `old_llm_id` is `null` once the old model is deleted |
+| `not_applied` | Over. Nothing moved and the old model is as it was: the download failed or was cancelled (the job says which), or `error_code` says why |
+
+The update is over in `done` and `not_applied`, and as soon as there is an `error_code`:
+
+| `error_code` | With | Meaning |
+|--------------|------|---------|
+| `new_model_unusable` | `not_applied` | The files downloaded could not load: a missing or empty part, an unreadable header, an architecture mlx-vlm does not ship |
+| `loses_images` | `not_applied` | The old model reads images, the files downloaded do not |
+| `loses_tools` | `not_applied` | The engine parses the old model's tool calls, not the new one's |
+| `new_model_missing` | `not_applied` | The new model was removed meanwhile |
+| `move_failed` | `not_applied` | The move failed after its retries, or a capability of the old model could not be read on the new one. The old model reads `available` again: starting the update once more finishes it with nothing to download |
+| `delete_failed` | `moved` | The old model could not be deleted after the retries. The user can delete it; the next start tries again |
+
+**In the window**, the **Update** button of the installed model's row reads the preview and asks
+(`UpdateModelModal`); what the preview does not know is left out of its sentences. A `target_changed`
+or a `disk_full` at the start asks again with the new facts, any other refusal is said and the list
+read again. `useUpdateFollowUp` then polls the job from the download to the end of the update, and the
+row and the download widget say the step, with a Cancel during the download. Only the backend's answers
+move it on: a poll without an answer is tried again (after 2 s, then up to 15 s apart), and a cancel
+that could not be sent says so and changes nothing. The updates under way are kept in the window's
+storage, so a reload, or the next launch, takes them up and says how they ended.
+
+An update does not start while a model downloads (`download_running`), but `POST /llms/{id}/download`
+accepts a download while an update runs: both go on. The one widget shows, in this order
+(`widgetOrder` in `utils/downloadWidget.js`): what stopped and waits for the user, the latest first;
+what downloads, the first started first; the last steps of an update; what ended as asked. Each other
+one has a line in the panel, which a click brings to the front.
+
+Each step bumps `completionCount` of the download context: every page that lists the models
+reads them again, and every conversation on screen its model and its settings
+(`useConversationThread`, for the conversation page and each Arena panel alike). A panel goes on in the
+same conversation; what the user set on it stays, except a value the backend replaced, since they
+picked no other model. A page that held the old model (the home page's pick, the Knowledge Base form)
+moves to the new one (`modelSuccessors.js`).
+
+**The checks** read files and load nothing (`assert_complete_artifact` of the engine): every weights
+file the index names and every part of a split one, present and not empty; on MLX, an architecture
+the installed mlx-vlm ships; on llama.cpp, a header Erudi's reader reads. Whether llama.cpp knows
+the architecture that header names is only told by a load.
+
+**The move** is one transaction, under the engine's generation lock:
+
+- the old model's conversations go to the new one, without counting as activity: the history keeps
+  its order. A temperature, a top-p or a length limit still at the old model's recommendation takes
+  the new model's; one the user set stays. When the old model is kept, ephemeral conversations stay
+  on it, so an open Arena panel runs the model it names;
+- its KB assistants take the new model's weights and descriptive fields, as a
+  [re-bind](#rebinding-an-orphaned-assistant) does, and keep their ids, names and conversations;
+- the values saved for the old model with `/config global` that say how the user works (effort,
+  compaction threshold, web search, instructions) are saved for the new one. The saved temperature
+  and top-p are not: they were set against the old model;
+- an approval card asked under the old model is refused, as on a model switch.
+
+**The deletion** waits for the turns, titles and compactions already open, which may still load the
+old weights, then for the generation lock; it interrupts nobody. Conversations opened on the old
+model in the meantime move first, and their turns are waited for in turn. The loaded old model is
+unloaded before its files go.
+
+**An interruption** is resolved from the job by the next start (`finish_updates_at_start`): a
+download that did not finish is dropped like any other, a complete one is checked and moved, and an
+old model whose deletion was still due is deleted. A step that fails is tried again after 1, 5 and
+30 seconds, then given up with its `error_code` and one ERROR; at the start it is tried once.
+
 ## Deleting a model with dependents
 
-`DELETE /erudi/llms/{id}` is permanent, and refuses to run while the model is downloading (400).
+`DELETE /erudi/llms/{id}` is permanent, and refuses to run while the model is downloading (400) or
+while an update still needs it (409, `detail.reason` is `updating`), as the model it replaces or as
+the one it just installed.
 
 Deleting a **KB assistant** is a direct 200: its weights belong to its base model and are left
 untouched, its `KnowledgeBase` is deleted, and cascades sweep its documents and `rag.kb_chunks`.
@@ -713,7 +894,9 @@ curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/e
 
 This re-copies the new base's `link` and its descriptive fields onto the assistant, keeping the
 assistant's own name, description and KB wiring. The target must be a local, non-assistant model
-whose weights exist on disk; anything else returns 409.
+whose weights exist on disk and that no update is about to delete; anything else returns 409.
+A child loaded for the assistant on its former weights is not reused: a loaded model is the one
+whose weights it runs.
 
 ## Route list
 
@@ -736,6 +919,8 @@ Regenerated from `backend/src/domains/llms/endpoints.py`.
 | `DELETE` | `/erudi/llms/{llm_id}?orphan_dependents=` | Delete, guarded by the dependents check |
 | `POST` | `/erudi/llms/{assistant_id}/rebind` | Re-point an orphaned KB assistant (`{"new_base_llm_id": ...}`) |
 | `POST` | `/erudi/llms/{llm_id}/download` | Download a catalog entry (no body) |
+| `GET` | `/erudi/llms/{llm_id}/update` | What updating the model would do — see [Updating a model](#updating-a-model) |
+| `POST` | `/erudi/llms/{llm_id}/update` | Start its update (`{"target_base_repo": ..., "keep_old": false}`) |
 | `POST` | `/erudi/llms/download/huggingface` | Download by repo id (`HFDownloadRequest`) |
 | `POST` | `/erudi/llms/downloads/{job_id}/cancel` | Cancel a running download |
 | `GET` | `/erudi/llms/downloads/{job_id}/status` | Poll one download job |
