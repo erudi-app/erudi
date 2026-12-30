@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from src.shell import cow
+from src.shell.effects import FILES_DELETE, FILES_OVERWRITE, ShellEffects, keys_of
 
 NFC = unicodedata.normalize("NFC", "café-nfc.txt")
 NFD = unicodedata.normalize("NFD", "café-nfd.txt")
@@ -118,7 +119,9 @@ class Mirrored:
         self.R0, self.M0 = cow.build_mirror(self.real, self.mirror, clone=False)
 
     async def run(self, script: str, **kw):
-        return await _bash(self.mirror, self.mirror, **kw).execute(script)
+        # bashkit may mount from the whole root, as production allows the
+        # whole home.
+        return await _bash(self.mirror, self.root, **kw).execute(script)
 
     def effects(self) -> cow.Effects:
         M1 = cow.scan(self.mirror, skip_reserved=False)
@@ -182,7 +185,7 @@ async def test_the_timeout_ends_a_sleep_while_cancel_waits_for_the_next_command(
     result = await m.run("sleep 5", timeout_seconds=1)
     assert result.exit_code == 124 and time.perf_counter() - started < 3
 
-    bash = _bash(m.mirror, m.mirror, timeout_seconds=10)
+    bash = _bash(m.mirror, m.root, timeout_seconds=10)
     future = asyncio.ensure_future(bash.execute("sleep 2; echo late > late.txt"))
     await asyncio.sleep(0.3)
     bash.cancel()
@@ -401,7 +404,9 @@ async def test_every_lost_content_is_measured_as_needing_approval(tmp_path, scri
     m = Mirrored(tmp_path)
     await m.run(script)
     if m.lost_contents():
-        assert m.effects().needs_approval, m.effects().summary()
+        # What the default rules ask about: the overwrite or delete keys.
+        keys = keys_of(ShellEffects(measured=m.effects()))
+        assert {FILES_OVERWRITE, FILES_DELETE} & set(keys), m.effects().summary()
 
 
 @pytest.mark.parametrize("script", BENIGN)
@@ -410,7 +415,8 @@ async def test_a_harmless_command_needs_no_approval(tmp_path, script):
     await m.run(script)
     effects = m.effects()
     assert not m.lost_contents()
-    assert not effects.needs_approval, effects.summary()
+    keys = keys_of(ShellEffects(measured=effects))
+    assert not {FILES_OVERWRITE, FILES_DELETE} & set(keys), effects.summary()
 
 
 async def test_the_corpus_does_destroy_content(tmp_path):

@@ -307,15 +307,23 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /**
  * Whether `target` names a conversation's work folder: a folder directly in
  * the agent's home `conversations` folder, named by a UUID
- * (backend/src/domains/conversations/workdirs.py). "Open the folder" opens
- * nothing else, whatever path the renderer passes.
+ * (backend/src/domains/conversations/workdirs.py), and, with `lstat`, a real
+ * folder on disk (never a symlink, never a file the shell would run).
+ * "Open the folder" opens nothing else, whatever path the renderer passes.
  */
-export function isConversationWorkdir(target, { platform, erudiHome }) {
+export function isConversationWorkdir(target, { platform, erudiHome }, { lstat = null } = {}) {
   const p = pathFor(platform);
   if (typeof target !== "string" || !target || !p.isAbsolute(target)) return false;
   const resolved = p.resolve(target);
-  return (
+  const shaped =
     p.dirname(resolved) === p.join(p.resolve(erudiHome), "conversations") &&
-    UUID_PATTERN.test(p.basename(resolved))
-  );
+    UUID_PATTERN.test(p.basename(resolved));
+  if (!shaped || !lstat) return shaped;
+  try {
+    const st = lstat(resolved);
+    return st.isDirectory() && !st.isSymbolicLink();
+  } catch {
+    // Not there: nothing to open.
+    return false;
+  }
 }

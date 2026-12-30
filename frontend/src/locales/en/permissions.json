@@ -85,6 +85,8 @@
       "modified_file": "Overwrites the content of {{name}}; the previous version will go to the Trash.",
       "modified_many_one": "Modifies {{count}} file {{where}}; its previous version will go to the Trash.",
       "modified_many_other": "Modifies {{count}} files {{where}}; their previous versions will go to the Trash.",
+      "modified_in_place_one": "Has already changed the content of {{count}} file {{where}} in place; its previous version cannot be recovered.",
+      "modified_in_place_other": "Has already changed the content of {{count}} files {{where}} in place; their previous versions cannot be recovered.",
       "created_file": "Creates {{name}} {{where}}.",
       "created_many_one": "Creates {{count}} file or folder {{where}}.",
       "created_many_other": "Creates {{count}} files or folders {{where}}.",

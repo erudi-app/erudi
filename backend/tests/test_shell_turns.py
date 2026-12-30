@@ -706,3 +706,20 @@ async def test_auto_asks_once_the_user_replaced_what_the_agent_wrote(monkeypatch
 
     assert events[-1]["t"] == "approval_request"
     assert report.read_text() == "the user's edit"
+
+
+async def test_a_shell_turn_serializes_its_context_without_a_warning(monkeypatch, home):
+    # The reviewer's nit: an untyped ToolRuntime made pydantic warn on every
+    # shell turn (and fail under -W error).
+    import warnings
+
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("echo hi > a.txt", "c1")]),
+        AIMessage("ok"),
+    )
+    shell = Shell(home, _Store())
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+    assert not [w for w in caught if "PydanticSerializationUnexpectedValue" in str(w.message)]

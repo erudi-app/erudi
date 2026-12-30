@@ -101,11 +101,9 @@ SENTENCE_CASES = [
         [("overwritten_many", {"count": 2})],
     ),
     (_m(modified=["notes.md"]), [FILES_OVERWRITE], [("modified_file", {"name": "notes.md"})]),
-    (
-        _m(modified=["a", "b"], inplace_writes=["c"]),
-        [FILES_OVERWRITE],
-        [("modified_many", {"count": 3})],
-    ),
+    (_m(modified=["a", "b"]), [FILES_OVERWRITE], [("modified_many", {"count": 2})]),
+    # A write that reached the file in place: said apart, honestly.
+    (_m(inplace_writes=["c"]), [FILES_OVERWRITE], [("modified_in_place", {"count": 1})]),
     (_m(created=["n"]), [FILES_CREATE], [("created_file", {"name": "n"})]),
     (_m(created=["n", "m"]), [FILES_CREATE], [("created_many", {"count": 2})]),
     (_m(moved=[("a", "b")]), [FILES_CREATE], [("moved_one", {"name": "a", "to": "b"})]),

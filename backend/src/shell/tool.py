@@ -64,6 +64,7 @@ from src.agents.permissions import (
     effective_rule,
     explanation,
 )
+from src.agents.tools import TurnToolContext
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
@@ -403,7 +404,7 @@ def _trash(path: str) -> None:
 
 
 @tool(SHELL_TOOL, description=BASH_DESCRIPTION)
-async def bash(command: str, runtime: ToolRuntime) -> str:
+async def bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
     """See ``BASH_DESCRIPTION`` (what the model reads)."""
     shell: Optional[ShellTurn] = getattr(runtime.context, "shell", None)
     if shell is None:

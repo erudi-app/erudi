@@ -85,6 +85,8 @@
       "modified_file": "覆盖 {{name}} 的内容；原版本将移到废纸篓。",
       "modified_many_one": "修改{{where}}的 {{count}} 个文件；其原版本将移到废纸篓。",
       "modified_many_other": "修改{{where}}的 {{count}} 个文件；它们的原版本将移到废纸篓。",
+      "modified_in_place_one": "已就地更改{{where}}的 {{count}} 个文件的内容；其原版本无法恢复。",
+      "modified_in_place_other": "已就地更改{{where}}的 {{count}} 个文件的内容；它们的原版本无法恢复。",
       "created_file": "在{{where}}创建 {{name}}。",
       "created_many_one": "在{{where}}创建 {{count}} 个文件或文件夹。",
       "created_many_other": "在{{where}}创建 {{count}} 个文件或文件夹。",

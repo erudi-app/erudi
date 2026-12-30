@@ -345,4 +345,17 @@ describe("isConversationWorkdir: what Open the folder may open", () => {
     expect(isConversationWorkdir(`conversations/${id}`, where)).toBe(false);
     expect(isConversationWorkdir(null, where)).toBe(false);
   });
+
+  it("on disk, opens only a real folder: never a symlink or a file at that path", () => {
+    const where = { platform: "linux", erudiHome: "/home/me/.erudi" };
+    const target = `/home/me/.erudi/conversations/${id}`;
+    const entry = (dir, link) => () => ({ isDirectory: () => dir, isSymbolicLink: () => link });
+    expect(isConversationWorkdir(target, where, { lstat: entry(true, false) })).toBe(true);
+    expect(isConversationWorkdir(target, where, { lstat: entry(false, true) })).toBe(false);
+    expect(isConversationWorkdir(target, where, { lstat: entry(false, false) })).toBe(false);
+    const missing = () => {
+      throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    };
+    expect(isConversationWorkdir(target, where, { lstat: missing })).toBe(false);
+  });
 });

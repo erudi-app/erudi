@@ -1074,7 +1074,7 @@ ipcMain.handle("logs:reveal", (_event, filePath) => {
 // manager. The path comes from an HTTP response, so it is opened only when it
 // is a work folder of the agent's home (utils/dataLocations.js).
 ipcMain.handle("workdir:open", async (_event, folderPath) => {
-  if (!isConversationWorkdir(folderPath, dataLocations)) {
+  if (!isConversationWorkdir(folderPath, dataLocations, { lstat: fs.lstatSync })) {
     logWarn(`Refused to open a folder outside the work folders: ${folderPath}`);
     return { success: false };
   }

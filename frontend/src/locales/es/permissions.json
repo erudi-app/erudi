@@ -85,6 +85,8 @@
       "modified_file": "Sobrescribe el contenido de {{name}}; la versión anterior irá a la Papelera.",
       "modified_many_one": "Modifica {{count}} archivo {{where}}; su versión anterior irá a la Papelera.",
       "modified_many_other": "Modifica {{count}} archivos {{where}}; sus versiones anteriores irán a la Papelera.",
+      "modified_in_place_one": "Ya ha cambiado en el sitio el contenido de {{count}} archivo {{where}}; su versión anterior no se puede recuperar.",
+      "modified_in_place_other": "Ya ha cambiado en el sitio el contenido de {{count}} archivos {{where}}; sus versiones anteriores no se pueden recuperar.",
       "created_file": "Crea {{name}} {{where}}.",
       "created_many_one": "Crea {{count}} archivo o carpeta {{where}}.",
       "created_many_other": "Crea {{count}} archivos o carpetas {{where}}.",

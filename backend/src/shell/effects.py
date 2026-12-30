@@ -275,9 +275,12 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
                 out.append({"key": "overwritten", "params": {"name": path, "by": by}})
             else:
                 out.append({"key": "overwritten_many", "params": {"count": len(e.overwritten)}})
-        modified = sorted({*e.modified, *e.inplace_writes})
-        if modified:
-            out.append(_one_or_many(modified, "modified_file", "modified_many"))
+        if e.modified:
+            out.append(_one_or_many(sorted(e.modified), "modified_file", "modified_many"))
+        if e.inplace_writes:
+            # A hard-link mirror shares the file: such a write reached it
+            # before any decision, and its previous content is gone.
+            out.append({"key": "modified_in_place", "params": {"count": len(e.inplace_writes)}})
     if FILES_CREATE in asking:
         if e.created:
             out.append(_one_or_many(e.created, "created_file", "created_many"))
@@ -308,6 +311,7 @@ SENTENCE_KEYS = (
     "overwritten_many",
     "modified_file",
     "modified_many",
+    "modified_in_place",
     "created_file",
     "created_many",
     "created_unknown",
@@ -327,6 +331,7 @@ COUNTED_KEYS = frozenset(
         "unlinked",
         "overwritten_many",
         "modified_many",
+        "modified_in_place",
         "created_many",
         "moved_many",
         "linked",

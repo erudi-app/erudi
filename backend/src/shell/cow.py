@@ -691,8 +691,9 @@ def diff(
     eff.moved = sorted((p, q) for p, q, _ in moves)
     eff.linked = sorted((c, q) for c, q, _ in links)
     replaced = set(eff.modified) | {p for p, _b in eff.overwritten}
+    linked_names = {x for _c, x, _k in links}
     for q, k in key1.items():
-        if k[0].startswith("n") and q not in {x for _c, x, _k in links} and q not in replaced:
+        if k[0].startswith("n") and q not in linked_names and q not in replaced:
             par = _parent(q)
             if not par or not key1[par][0].startswith("n"):
                 eff.created.append(q)
