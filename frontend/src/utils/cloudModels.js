@@ -22,7 +22,9 @@ async function fetchCloudModels() {
     const providers = await apiClient.get("/providers/picker");
     if (!Array.isArray(providers)) return [];
     providers.forEach(({ id, reachable }) => noteReachable(id, reachable));
-    return providers.flatMap((provider) => (provider.models ?? []).map((model) => rowOf(provider, model)));
+    return providers.flatMap((provider) =>
+      (provider.models ?? []).map((model) => rowOf(provider, model))
+    );
   } catch (error) {
     // The models of this computer are still offered.
     log.error("Failed to fetch the cloud models", error);

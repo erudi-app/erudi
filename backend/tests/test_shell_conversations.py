@@ -48,7 +48,7 @@ def shell_plan(monkeypatch):
         )
 
     monkeypatch.setattr(conversation_services, "plan_turn", plan)
-    monkeypatch.setattr(conversation_services, "detect_supports_vision", lambda link: False)
+    monkeypatch.setattr(conversation_services, "sees_images", lambda llm: False)
 
 
 def _model(monkeypatch, replies):

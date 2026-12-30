@@ -116,6 +116,12 @@ def test_what_is_refused_is_not_quoted(client, base_url, key, why):
     assert "secret" not in answer.text and "spaces" not in answer.text
 
 
+def test_a_body_with_nothing_but_a_key_is_not_quoted_back(client):
+    for route in ("", "test"):
+        answer = client.post(f"/erudi/providers/{route}", json={"key": KEY})
+        assert answer.status_code == 422 and KEY not in answer.text
+
+
 def test_the_key_does_not_follow_the_address_elsewhere(client, provider, memory_keyring):
     added = add(client, provider.openai_url).json()
     url = f"/erudi/providers/{added['id']}"

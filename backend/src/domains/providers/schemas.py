@@ -1,7 +1,8 @@
 """What the routes of the cloud providers (#901) take and answer.
 
-A key only ever comes in. Its fields carry no constraint: a request pydantic
-refuses is answered with the value it refused.
+A key only ever comes in. Its fields carry no constraint and no field beside one
+is required: a request pydantic refuses is answered with the value it refused,
+which for a missing field is the whole body.
 """
 
 from typing import List, Literal, Optional
@@ -15,9 +16,9 @@ MAX_CONTEXT = 100_000_000
 
 
 class ProviderCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=80)
-    protocol: Protocol
-    base_url: str = Field(..., description="Where the provider answers, version included")
+    name: str = Field("", max_length=80, description="The address stands for an empty one")
+    protocol: Protocol = "openai"
+    base_url: str = Field("", description="Where the provider answers, version included")
     key: Optional[str] = Field(None, description="Its API key; none for a server without keys")
 
 
@@ -31,8 +32,8 @@ class ProviderUpdate(BaseModel):
 
 
 class ProviderTest(BaseModel):
-    protocol: Protocol
-    base_url: str
+    protocol: Protocol = "openai"
+    base_url: str = ""
     key: Optional[str] = None
     provider_id: Optional[int] = Field(
         None, description="Try with the key this provider has, when none is given"

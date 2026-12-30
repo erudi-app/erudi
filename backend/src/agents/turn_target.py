@@ -24,6 +24,7 @@ from src.cloud.failures import IMAGES_REFUSED
 from src.cloud.model import CloudModel
 from src.core import config
 from src.core.exceptions import CloudCallException
+from src.core.logging import logger
 from src.database.generation_hints import SamplingDefaults
 from src.engines.base_engine import (
     GenerationHolder,
@@ -171,8 +172,13 @@ class Cloud_Target:
             facts["context_length"] = limit
         if failure.kind == IMAGES_REFUSED:
             facts["images"] = False
-        if facts:
+        if not facts:
+            return
+        try:
             await run_in_threadpool(remember_facts, self.cloud.llm_id, facts)
+        except Exception:
+            # The turn still has its failure to say; the next one asks again.
+            logger.warning("What a provider said of a model was not kept", exc_info=True)
 
 
 def turn_target(llm: Any) -> "Local_Target | Cloud_Target":

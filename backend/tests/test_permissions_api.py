@@ -154,7 +154,7 @@ async def _pause_through_the_service(client, test_db_session, cid, monkeypatch):
         )
 
     monkeypatch.setattr(conversation_services, "plan_turn", plan)
-    monkeypatch.setattr(conversation_services, "detect_supports_vision", lambda link: False)
+    monkeypatch.setattr(conversation_services, "sees_images", lambda llm: False)
     model = ToolableFakeChatModel(
         messages=iter(
             [

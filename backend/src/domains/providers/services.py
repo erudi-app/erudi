@@ -121,7 +121,7 @@ class Provider_Service:
         listed: List[ListedModel],
     ) -> Provider:
         provider = self.repo.add(
-            name=payload.name.strip() or base_url,
+            name=(payload.name.strip() or base_url)[:80],
             protocol=payload.protocol,
             base_url=base_url,
             key_ref=key_ref,

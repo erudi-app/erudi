@@ -500,7 +500,7 @@ class TestConversationTurnThreadsTheFlag:
         captured = {}
         monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy(captured))
         monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision",
+            "src.domains.conversations.services.sees_images",
             lambda link: False,
         )
         monkeypatch.setattr(service.runner, "astream_text", _stub_stream)
@@ -525,9 +525,7 @@ class TestConversationTurnThreadsTheReasoningEffort:
         plan_kwargs: dict = {}
         stream_kwargs: dict = {}
         monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy(plan_kwargs))
-        monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision", lambda link: False
-        )
+        monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: False)
         monkeypatch.setattr(service.runner, "astream_text", _stream_spy(stream_kwargs))
 
         async for _ in service.query_and_respond_stream(

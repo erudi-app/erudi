@@ -563,9 +563,7 @@ class TestConversationService:
         pass-through path, not the #212 strip/notice."""
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
         monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("A red square."))
-        monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision", lambda _link: True
-        )
+        monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: True)
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(
             llm_id=mock_llm.id, temperature=0.7, top_p=0.9, max_tokens=1024
@@ -639,9 +637,7 @@ class TestConversationService:
         """Images + a positively vision-capable model: no notice."""
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
         monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("A red square."))
-        monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision", lambda _link: True
-        )
+        monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: True)
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(
             llm_id=mock_llm.id, temperature=0.7, top_p=0.9, max_tokens=1024

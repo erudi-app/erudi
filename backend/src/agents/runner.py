@@ -4104,7 +4104,11 @@ class AgentRunner:
                         await self._repair_alternation(agent, run_config, slipped)
                         # Text streamed before the timeout stays ahead of the
                         # curated turn.
-                        yield _record(_stream_timeout_answer(exc))
+                        yield _record(
+                            curated_answer("cloud_overloaded", provider=target.cloud.provider_name)
+                            if isinstance(engine, Cloud_Seat)
+                            else _stream_timeout_answer(exc)
+                        )
                     except Exception as exc:
                         # What a refusal says of a cloud model is kept for the
                         # next message (its window, that it reads no image).
