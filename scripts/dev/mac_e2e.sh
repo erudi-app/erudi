@@ -153,8 +153,11 @@ step() { # <name> <command...>: the command's output to <name>.log, timed.
   fi
   timings+=("$name $((SECONDS - began))s")
 }
+waited=0 # seconds spent in the hook, left out of the build's time
 wait_hook() {
+  local began=$SECONDS
   if [ -n "${ERUDI_MAC_E2E_WAIT_HOOK:-}" ]; then "$ERUDI_MAC_E2E_WAIT_HOOK"; fi
+  waited=$((waited + SECONDS - began))
 }
 
 # ── The sources, copied ──────────────────────────────────────────────────────
@@ -250,7 +253,7 @@ package() {
 step package package
 rm -rf "$work/pyi"
 step signature bash scripts/ci/check_mac_app_signature.sh frontend/dist/mac-arm64/Erudi.app
-build_seconds=$((SECONDS - started))
+build_seconds=$((SECONDS - started - waited))
 
 # ── The suite ────────────────────────────────────────────────────────────────
 wait_hook
@@ -320,7 +323,7 @@ PY
 {
   echo
   echo "Commit: $commit"
-  echo "Build: ${build_seconds}s; steps: ${timings[*]}"
+  echo "Build: ${build_seconds}s, waited ${waited}s; steps: ${timings[*]}"
   echo "Result: $([ "$suite_status" = 0 ] && echo PASS || echo FAIL)"
   echo "Logs: $logs"
 } | tee -a "$logs/table.txt"
