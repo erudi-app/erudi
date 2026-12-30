@@ -39,7 +39,14 @@ from src.database.benchmark_reader import (
     read_card,
     resolve_benchmark,
 )
-from src.database.benchmark_vocab import ALIAS, CAP_OF, CAPABILITIES, KIND_OF, VOCAB
+from src.database.benchmark_vocab import (
+    ALIAS,
+    CAP_OF,
+    CAPABILITIES,
+    KIND_OF,
+    NEEDS_TOOLS,
+    VOCAB,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -482,7 +489,8 @@ def test_with_tools_and_heavy_rows_are_never_ranked():
     assert hle == {None: 23.9, "tools": 44.9, "heavy": 51.0}
     values = best_values(res)
     assert values["HLE"] == 23.9 and values["AIME 2025"] == 94.5
-    assert "BrowseComp" not in values  # published with tools only
+    # BrowseComp has no reading without tools: "w/ tools" is its plain one
+    assert values["BrowseComp"] == 60.2 and values["BrowseComp-ZH"] == 62.3
 
 
 def test_a_note_under_the_table_makes_a_plain_column_a_with_tools_one():
@@ -493,6 +501,59 @@ def test_a_note_under_the_table_makes_a_plain_column_a_with_tools_one():
         (88.1, "tools")
     ]
     assert best_values(res) == {"IFEval": 87.6, "BFCL v3": 69.6}
+
+
+def test_a_note_about_tools_changes_nothing_on_a_benchmark_that_needs_them():
+    """Qwen3.6-27B documents its SWE-bench scaffold ("bash + file-edit tools"): a card that says
+    nothing runs the same benchmark, so the scores compare."""
+    res = read("Qwen/Qwen3.6-27B")
+    assert any("with tools, a note names" in n and "swebenchverified" in n for n in res.notes)
+    values = best_values(res)
+    assert values["SWE-bench Verified"] == 77.2
+    assert values["SWE-bench Pro"] == 53.5
+    assert values["SWE-bench Multilingual"] == 71.3
+
+
+def test_the_benchmarks_that_need_tools_are_never_those_answered_from_memory():
+    assert NEEDS_TOOLS <= set(VOCAB)
+    assert {CAP_OF[b] for b in NEEDS_TOOLS} == {"code", "tools"}
+    assert not NEEDS_TOOLS & {"GDPval", "SciCode", "LiveCodeBench v6"}
+
+
+@pytest.mark.parametrize(
+    "label, value_kept",
+    [
+        ("BrowseComp (w/ tools)", True),
+        ("BrowseComp with search", True),
+        ("SWE-bench Verified (w/ tools)", True),
+        ("Terminal-Bench 2.0 (Terminus-2)", True),
+        ("BrowseComp (w/o tools)", False),
+        ("BrowseComp (Agent Swarm)", False),
+        ("BrowseComp (w/ ctx manage)", False),
+        ("SWE-bench Verified (Multiple Attempts)", False),
+        ("SWE-bench Verified (best of 8)", False),
+        ("SWE-bench Verified (pass@8)", False),
+        ("Terminal-Bench 2.0 (Best self-reported)", False),
+        ("Tau2-Bench (heavy)", False),
+        ("HLE (w/ tools)", False),
+        ("AIME 2025 (w/ python)", False),
+    ],
+)
+def test_a_tools_label_is_plain_only_on_a_benchmark_that_needs_tools(label, value_kept):
+    values = values_of(f"| {label} | 60 | 50 |\n| IFEval | 80 | 70 |\n")
+    assert (len(values) == 2) is value_kept, values
+
+
+def test_a_with_tools_column_ranks_only_the_benchmarks_that_need_tools():
+    rows = "| BrowseComp | - | 60 |\n| HLE | 20 | 45 |\n| GPQA Diamond | - | 88 |\n"
+    assert values_of(rows, "Qwen3.5-9B | Qwen3.5-9B (w/ tools)") == {"BrowseComp": 60.0, "HLE": 20.0}
+
+
+def test_several_attempts_are_never_the_single_one():
+    """Kimi K2 gives SWE-bench Verified agentless, agentic in one attempt (65.8), and agentic
+    with many attempts (71.6)."""
+    values = best_values(read("moonshotai/Kimi-K2-Instruct"))
+    assert values["SWE-bench Verified"] == 65.8
 
 
 NOTED = "| Benchmark | Qwen3.5-9B |\n|---|---|\n| HLE | 50.0 |\n| MMLU-Pro | 80.0 |\n"

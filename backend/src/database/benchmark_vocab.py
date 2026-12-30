@@ -19,7 +19,7 @@ is a hole, never a value.
 
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Dict, FrozenSet, List, Tuple
 
 # The seven capabilities, in the order a duel plays its rounds.
 REASONING = "reasoning"
@@ -132,6 +132,32 @@ VOCAB: Dict[str, Tuple[str, List[str], str]] = {
     # Read, never ranked
     "OmniDocBench 1.5": ("", ["omnidocbench1.5"], "lower"),
 }
+
+# Benchmarks that cannot be run without tools or an environment: every item hands the model
+# functions to call (BFCL), a repository and its tests (SWE-bench), a terminal, simulated
+# services or real MCP servers, or a web to browse. A label or a note saying tools were
+# provided describes the benchmark, not an advantage, so such a reading is their plain one.
+# Everywhere else (HLE, SimpleQA, GPQA, AIME...) tools change what is measured. GDPval is
+# left out: its tasks can be answered with or without a harness, and cards rarely say which.
+NEEDS_TOOLS: FrozenSet[str] = frozenset(
+    {
+        "SWE-bench Verified",
+        "SWE-bench Pro",
+        "SWE-bench Multilingual",
+        "Terminal-Bench 2.0",
+        "Terminal-Bench 2.1",
+        "BFCL v3",
+        "BFCL v4",
+        "Tau2-Bench",
+        "Tau3-Bench",
+        "VITA-Bench",
+        "DeepPlanning",
+        "BrowseComp",
+        "BrowseComp-ZH",
+        "MCP-Atlas",
+        "Toolathlon",
+    }
+)
 
 # Hugging Face ``.eval_results`` dataset ids -> canonical name (``task_id`` refines).
 DATASET_IDS: Dict[str, str] = {

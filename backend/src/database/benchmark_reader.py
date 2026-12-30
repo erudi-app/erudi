@@ -35,7 +35,7 @@ from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from typing import Iterable
 
-from src.database.benchmark_vocab import ALIAS, DATASET_IDS, KIND_OF
+from src.database.benchmark_vocab import ALIAS, DATASET_IDS, KIND_OF, NEEDS_TOOLS
 
 # =========================================================================== cleaning
 
@@ -679,11 +679,17 @@ def model_like(cell: str) -> bool:
 _MODE_OK = re.compile(
     r"^(no[-\s]?tools?|w/?o[-\s]?tools?|without tools|avg|average|average over \d+|mean|avg@\d+|mean@\d+|pass@1|"
     r"prompt|prompt[-\s,]*strict|strict|acc|accuracy|em|score|%|overall|text|text[-\s]?only|ibm|official|reported|"
-    r"\d+[-\s]?runs?|\d+[-\s]?seeds?|cot|\d+[-\s]?shot,? ?cot|v\d+(\.\d+)?)$"
+    # terminus is Terminal-Bench's own agent; Aug 24 - May 25 is LiveCodeBench v6 itself
+    r"agentic(?: coding)?|single attempt(?: acc)?|terminus(?:[-\s]?2)?|aug 24 ?- ?may 25|\d+[-\s]?runs?|\d+[-\s]?seeds?|cot|\d+[-\s]?shot,? ?cot|v\d+(\.\d+)?)$"
 )
 _MODE_TOOLS = re.compile(
     r"(?<!o)(with|w/)\s*(tools?|search|python|code|browsing|internet|ci\b)|tool[-\s]?use|\btir\b|"
     r"\bpython\b|\bsearch\b"
+)
+# Several runs or agents behind one score: never ranked, whatever the benchmark.
+_AGGREGATED = re.compile(
+    r"\bheavy\b|swarm|multi-?agent|best[- ]of|\bbest\b.*\breported\b|multiple attempts|parallel|"
+    r"majority|\b(?:maj|pass)@(?!1\b)\d+"
 )
 _SHOTS = re.compile(r"(\d+)[-\s]?shot")
 _VISION = re.compile(
@@ -783,18 +789,18 @@ def _resolve_one(name: str) -> BenchName:
     base = name
     for group in re.findall(r"\(([^)]*)\)", name):
         g = group.strip().lower()
-        if _MODE_TOOLS.search(g):
-            out.mode = "tools"
-        elif g == "heavy":  # Kimi's "heavy" setting: many samples aggregated, never ranked
-            out.mode = out.mode or "heavy"
+        if _AGGREGATED.search(g):
+            out.mode = "heavy"
+        elif _MODE_TOOLS.search(g):
+            out.mode = out.mode or "tools"
         g2 = _SHOTS.sub("", g).strip(" ,;")
-        if not g2 or _MODE_OK.match(g2) or _MODE_TOOLS.search(g) or g == "heavy":
+        if not g2 or _MODE_OK.match(g2) or _MODE_TOOLS.search(g) or _AGGREGATED.search(g):
             # a version in parentheses stays part of the name ("BFCL (v4)")
             base = base.replace(
                 f"({group})", " " + (g2 if re.fullmatch(r"v\d+(\.\d+)?", g2) else "") + " "
             )
     if re.search(r"(?<![a-z])(with|w/)\s*(tools?|search|python|ci)\b", low):
-        out.mode = "tools"
+        out.mode = out.mode or "tools"
     base = re.sub(
         r"(?i)\b(no tools|w/o tools|without tools|with tools|w/ tools|with search|w/ search|with python|"
         r"w/ python|w/ cot|with cot|pass@1|avg@\d+|mean@\d+|\d+[-\s]?shot|cot)\b",
@@ -811,6 +817,11 @@ def _resolve_one(name: str) -> BenchName:
                 break
     if hit:
         out.canonical, out.assumed = hit
+        if out.canonical in NEEDS_TOOLS:
+            if out.mode == "tools":
+                out.mode = None  # its plain reading
+            elif re.search(r"\b(?:no|without|w/o)[-\s]?tools?\b", low):
+                out.mode = "without-tools"  # another measure, never ranked
         out.strict = out.canonical == "IFEval" and is_prompt_strict(low)
     return out
 
@@ -821,8 +832,11 @@ def resolve_benchmark(raw: str) -> BenchName:
     whole = _resolve_one(flat(raw))
     if whole.canonical or "\u2028" not in raw:
         return whole
-    for part in reversed(raw.split("\u2028")):
-        r = _resolve_one(part.strip())
+    parts = [p.strip() for p in raw.split("\u2028")]
+    # "BrowseComp<br>(w/ctx manage)": a part in parentheses qualifies the name beside it
+    qualifiers = " ".join(p for p in parts if p.startswith("("))
+    for part in reversed([p for p in parts if not p.startswith("(")]):
+        r = _resolve_one(f"{part} {qualifiers}".strip())
         if r.canonical:
             r.raw = flat(raw)
             return r
@@ -1017,6 +1031,22 @@ def _grid(t: Table) -> tuple[list[str], list[list[str]]]:
     return head, rows[h:]
 
 
+_COLUMN_TOOLS = re.compile(
+    r"\s*[(\[]?\s*(?P<how>with|w/|without|w/o|no)\s*(?:tools?|search|python)\s*[)\]]?\s*$", re.I
+)
+
+
+def _tool_columns(head: list[str]) -> tuple[list[str], set[int]]:
+    """The headers without a trailing "(w/ tools)" or "(no tools)", and which said "with"."""
+    out, with_tools = [], set()
+    for j, header in enumerate(head):
+        m = _COLUMN_TOOLS.search(header)
+        out.append(header[: m.start()] if m and m.start() else header)
+        if m and m.start() and m.group("how").lower() in ("with", "w/"):
+            with_tools.add(j)
+    return out, with_tools
+
+
 def orient(t: Table) -> tuple[list[str], list[list[str]], bool]:
     """(column headers, body) with models across the top and benchmarks down a name column."""
     head, body = _grid(t)
@@ -1082,6 +1112,7 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
     if excluded:
         res.notes.append(f"table {t.index}: skipped, {excluded}")
         return
+    head, tool_cols = _tool_columns(head)
     model_cols = [j for j in range(len(head)) if j != nc]
     foreign = False
     for j in model_cols:
@@ -1106,11 +1137,12 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
             cols.append((j, mode))
     # Two columns for one mode = two checkpoints of the model ("-0813" and "(Preview)"): keep the one
     # whose date is the subject's; if that does not settle it, the table is ambiguous and read as a hole.
-    by_mode: dict[str | None, list[int]] = {}
+    # A column with tools and one without are two modes, not two checkpoints.
+    by_mode: dict[tuple[str | None, bool], list[int]] = {}
     for j, mode in cols:
-        by_mode.setdefault(mode, []).append(j)
+        by_mode.setdefault((mode, j in tool_cols), []).append(j)
     kept: list[tuple[int, str | None]] = []
-    for mode, js in by_mode.items():
+    for (mode, _with_tools), js in by_mode.items():
         if len(js) > 1 and subject.date:
             js = [j for j in js if ident(head[j]).date == subject.date] or js
         if len(js) > 1:
@@ -1174,12 +1206,14 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
             continue  # "# Params", "Size (B Parameters)": a spec row inside a results table
         if qual_cols:
             qual = " ".join(row[j] for j in qual_cols if row[j].strip())
+            qual = " ".join(re.sub(r"[()]", " ", qual).split())
             if qual:
                 bn = resolve_benchmark(f"{row[nc]} ({qual})")
                 bn.raw = flat(row[nc])
         if bn.canonical is not None:
             row_keys = row_keys | {label_key(k) for k, v in ALIAS.items() if v[0] == bn.canonical}
-        noted = with_tools is None or bool(with_tools & row_keys)
+        needs_tools = bn.canonical in NEEDS_TOOLS
+        noted = not needs_tools and (with_tools is None or bool(with_tools & row_keys))
         is_pct = bn.canonical is not None and KIND_OF[bn.canonical] == "pct"
         for j, mode in cols:
             cell = parse_cell(row[j])
@@ -1203,11 +1237,10 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
                     v,
                     flat(bn.raw),
                     flat(head[j]),
-                    "tools"
-                    if noted
-                    else bn.mode
-                    if bn.mode in ("tools", "heavy")
-                    else (mode or (section_mode if not subject.variant else None)),
+                    bn.mode
+                    or ("tools" if noted or (j in tool_cols and not needs_tools) else None)
+                    or mode
+                    or (section_mode if not subject.variant else None),
                     bn.assumed,
                     "table",
                     t.index,
