@@ -144,6 +144,15 @@ class McpRepository:
             if not view.enabled:
                 self._choose(conversation_id, server_id, None, True)
 
+    def choose_all(self, conversation_id: int, changes: Iterable) -> None:
+        """The switches a new conversation starts with, as its draft set them; one
+        about a server or a tool that is not there any more is dropped."""
+        known = {(row.server_id, row.id) for row in self.db.query(McpTool)}
+        known |= {(row.id, None) for row in self.servers()}
+        for change in changes:
+            if (change.server_id, change.tool_id) in known:
+                self._choose(conversation_id, change.server_id, change.tool_id, change.enabled)
+
     def _choose(self, conversation_id, server_id, tool_id, enabled) -> None:
         row = (
             self.db.query(ConversationMcpChoice)

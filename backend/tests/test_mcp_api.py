@@ -405,6 +405,30 @@ class TestSwitches:
         client.delete(f"/erudi/conversations/{one}")
         assert hub.applied[-1] == "sync"
 
+    def test_a_conversation_starts_with_the_switches_of_its_draft(
+        self, client, server, repo, mock_llm, monkeypatch, hub
+    ):
+        from src.domains.conversations import endpoints
+
+        monkeypatch.setattr(endpoints, "mcp_hub", hub)
+        client.patch(f"{SERVERS}/{server['id']}", json={"enabled": False})
+        write = tools_of(client)["write"]["id"]
+        choices = [
+            {"server_id": server["id"], "tool_id": write, "enabled": True},
+            {"server_id": server["id"], "enabled": True},
+            {"server_id": 10**6, "enabled": True},
+            {"server_id": server["id"], "tool_id": 10**6, "enabled": True},
+        ]
+        body = {"llm_id": mock_llm.id, "mcp_choices": choices}
+        created = client.post("/erudi/conversations/", json=body)
+        assert created.status_code == 201
+        path = f"/erudi/mcp/conversations/{created.json()['id']}"
+        (seen,) = client.get(path).json()["servers"]
+        assert seen["enabled"] is True
+        assert [t["enabled"] for t in seen["tools"]] == [True, True]
+        assert repo.wanted() == {server["id"]}
+        assert hub.applied[-1] == "sync"
+
     def test_an_unknown_conversation(self, client, server):
         path = "/erudi/mcp/conversations/999999"
         assert client.get(path).status_code == 404

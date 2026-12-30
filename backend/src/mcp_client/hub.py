@@ -43,6 +43,7 @@ class Hub:
         self._store = store
         self._connections: dict[int, Connection] = {}
         self._changing = asyncio.Lock()
+        self._started = False
         self._stopped = False
         self._syncing: Optional[asyncio.Task] = None
 
@@ -51,6 +52,7 @@ class Hub:
         from src.mcp_client.stdio import end_orphans
 
         await asyncio.to_thread(end_orphans)
+        self._started = True
         for server_id in sorted(await self._store.wanted()):
             await self.apply(server_id)
 
@@ -85,13 +87,17 @@ class Hub:
             connection.start()
 
     def sync_soon(self) -> None:
-        """Stop, in the background, the servers nobody wants any more."""
-        if self._connections:
+        """Start and stop, in the background, what the conversations changed: a
+        new one that turned a server on for itself, a deleted one that had."""
+        if self._started:
             self._syncing = asyncio.create_task(self._sync())
 
     async def _sync(self) -> None:
-        for server_id in set(self._connections) - await self._store.wanted():
-            await self.apply(server_id)
+        try:
+            for server_id in set(self._connections) ^ await self._store.wanted():
+                await self.apply(server_id)
+        except Exception:
+            logger.exception("The MCP servers could not be brought in line")
 
     def status(self, server_id: int) -> Status:
         connection = self._connections.get(server_id)

@@ -197,6 +197,16 @@ class TestWanted:
         await hub.apply(1)
         await reach(hub, "ready")
 
+    async def test_what_the_conversations_changed_is_followed_in_the_background(self, started):
+        hub, store = await started(local(server_id=1), local(server_id=2))
+        await reach(hub, "ready", 1)
+        store.on = {2}
+        hub.sync_soon()
+        await reach(hub, "off", 1)
+        store.on = {1, 2}
+        hub.sync_soon()
+        await reach(hub, "ready", 1)
+
     async def test_one_server_down_does_not_hold_the_others(self, started):
         hub, _store = await started(
             remote("http://127.0.0.1:9/mcp", server_id=1), local(server_id=2)

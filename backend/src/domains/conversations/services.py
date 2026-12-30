@@ -21,7 +21,7 @@ import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, Optional, Sequence
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -89,6 +89,7 @@ from src.agents.permissions import (
     shell_refused,
 )
 from src.domains.mcp.repository import McpRepository
+from src.domains.mcp.schemas import ConversationMcpUpdate
 from src.domains.mcp.store import hub as mcp_hub
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.store import DbPermissionStore
@@ -332,14 +333,15 @@ def _is_compaction(event: dict) -> bool:
 def _is_pinned(event: dict) -> bool:
     """What an error turn keeps of its trace and what a cap never drops: its
     compactions, the cleaned cause of its failure, the kind of its curated
-    line and of its notices (what the interface translates them from), and
-    its approval cards with their decisions."""
+    line and of its notices (what the interface translates them from), its
+    approval cards with their decisions, and the MCP servers it went without."""
     return _is_compaction(event) or event.get("t") in (
         ERROR_DETAIL_EVENT,
         CURATED_ERROR_EVENT,
         NOTICE_EVENT,
         APPROVAL_REQUEST_EVENT,
         APPROVAL_DECISION_EVENT,
+        MCP_UNAVAILABLE_EVENT,
     )
 
 
@@ -578,6 +580,7 @@ class ConversationService:
         permission_mode: Optional[str] = None,
         global_memory_enabled: bool = True,
         folder_path: Optional[str] = None,
+        mcp_choices: Sequence[ConversationMcpUpdate] = (),
     ) -> Conversation:
         """Create a new conversation with the given LLM and generation params.
 
@@ -593,6 +596,8 @@ class ConversationService:
         ``permission_mode`` is the mode the draft's settings window set
         (#902); None: the conversation follows the global mode.
         ``global_memory_enabled`` is its switch of the same window (#578).
+        ``mcp_choices`` are the switches of the MCP servers the same window
+        changed (#543); one about a server deleted meanwhile is dropped.
         ``folder_path`` is the folder it works in (#541), resolved and
         checked here whatever the interface did, and never changed.
 
@@ -630,6 +635,9 @@ class ConversationService:
         if permission_mode is not None:
             conversation.permission_mode = permission_mode
         conversation.global_memory_enabled = global_memory_enabled
+        if mcp_choices:
+            self.db.flush()
+            McpRepository(self.db).choose_all(conversation.id, mcp_choices)
         return conversation
 
     @staticmethod

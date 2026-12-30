@@ -54,6 +54,7 @@ from pydantic import AfterValidator, BaseModel, Field, model_validator, validato
 from datetime import datetime
 from typing import Annotated, Dict, List, Optional
 
+from src.domains.mcp.schemas import ConversationMcpUpdate
 from src.domains.permissions.schemas import PendingApproval, PermissionMode
 from src.domains.user_settings.schemas import CompactionThreshold, ReasoningEffort
 from src.entities.Conversation import TEMPERATURE_MAX, TEMPERATURE_MIN, TOP_P_MAX, TOP_P_MIN
@@ -294,6 +295,8 @@ class ConversationCreate(ConversationBase):
     # The permission mode the draft's settings window set (#902); None: the
     # conversation follows the global mode.
     permission_mode: Optional[PermissionMode] = None
+    # The MCP switches the same window changed (#543).
+    mcp_choices: List[ConversationMcpUpdate] = Field(default_factory=list, max_length=512)
     global_memory_enabled: bool = Field(
         default=True,
         description="Whether the agent reads and writes the global memory here (#578).",
