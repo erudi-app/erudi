@@ -624,6 +624,46 @@ class EmbeddingModelMissingException(AppBaseException):
         )
 
 
+class EmbeddingModelConflictException(AppBaseException):
+    """The embedding model cannot be deleted now (409).
+
+    The code says why: ``EMBEDDING_MODEL_INDEXING`` (documents are being
+    indexed), ``EMBEDDING_MODEL_DOWNLOADING`` (the model is being
+    downloaded) or ``EMBEDDING_MODEL_BUNDLED`` (it ships with the app).
+    """
+
+    MESSAGES = {
+        "EMBEDDING_MODEL_INDEXING": (
+            "The embedding model cannot be deleted while documents are being indexed."
+        ),
+        "EMBEDDING_MODEL_DOWNLOADING": (
+            "The embedding model cannot be deleted while it is being downloaded."
+        ),
+        "EMBEDDING_MODEL_BUNDLED": (
+            "The embedding model ships with Erudi on this platform and cannot be deleted."
+        ),
+    }
+
+    def __init__(self, code: str):
+        super().__init__(
+            message=self.MESSAGES[code],
+            status_code=status.HTTP_409_CONFLICT,
+            erudi_code=code,
+        )
+
+
+class EmbeddingModelDeleteFailedException(AppBaseException):
+    """Some files of the embedding model could not be deleted."""
+
+    def __init__(self, trace: Optional[str] = None):
+        super().__init__(
+            message="Not every file of the embedding model could be deleted.",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            erudi_code="EMBEDDING_MODEL_DELETE_FAILED",
+            trace=trace,
+        )
+
+
 # The per-file outcomes that are the user's files, not the app: a scan or an
 # image without a text layer, a file with no text, a file that is not what its
 # extension says. Shared with the job status route, which names each file

@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import re
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -85,7 +84,7 @@ def resolve_layout(
             resources,
             data_root=HOME / "Library" / "Application Support" / "erudi" / "backend" / "prod",
             backend_log_dir=HOME / "Library" / "Logs" / "erudi",
-            capture_logs=_capture_logs(Path(env.get("TMPDIR") or tempfile.gettempdir())),
+            capture_logs=_capture_logs(HOME / "Library" / "Logs" / "erudi"),
             electron_log_dir=HOME / "Library" / "Logs" / "Erudi",
         )
     if os_name == "windows":
@@ -101,7 +100,7 @@ def resolve_layout(
             app / "resources",
             data_root=local / "erudi" / "backend" / "prod",
             backend_log_dir=local / "erudi" / "logs",
-            capture_logs=_capture_logs(Path(env.get("TEMP") or tempfile.gettempdir())),
+            capture_logs=_capture_logs(local / "erudi" / "logs"),
             electron_log_dir=roaming / "Erudi" / "logs",
         )
     # linux
@@ -118,13 +117,13 @@ def resolve_layout(
         resources,
         data_root=data_home / "erudi" / "backend" / "prod",
         backend_log_dir=state_home / "erudi" / "logs",
-        capture_logs=_capture_logs(Path("/tmp")),
+        capture_logs=_capture_logs(state_home / "erudi" / "logs"),
         electron_log_dir=HOME / ".config" / "Erudi" / "logs",
     )
 
 
-def _capture_logs(tmp: Path) -> list[Path]:
-    return [tmp / "erudi-backend.log", tmp / "erudi-backend.old.log"]
+def _capture_logs(log_dir: Path) -> list[Path]:
+    return [log_dir / "erudi-backend.log", log_dir / "erudi-backend.old.log"]
 
 
 def _generic_dir(app: Path) -> tuple[Path | None, Path | None]:

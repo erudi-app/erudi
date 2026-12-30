@@ -29,6 +29,23 @@ export const OWNERSHIP_SENTINEL = ".erudi-owned";
 // backend/tests/fixtures/runtime_paths_layout.json).
 export const PASTED_IMAGES_FOLDER = "pasted-images";
 
+// Main's own log, in the backend's log folder (both pinned by
+// backend/tests/fixtures/runtime_paths_layout.json).
+const APP_LOG_FILE = "erudi-backend.log";
+const OLD_APP_LOG_FILE = "erudi-backend.old.log";
+
+/**
+ * The three files of the app log `logFile`: the log, its one rotated copy and
+ * the version file (utils/appLogVersion.js), side by side.
+ */
+export function appLogSet(logFile, p = path) {
+  return {
+    log: logFile,
+    old: p.join(p.dirname(logFile), OLD_APP_LOG_FILE),
+    version: `${logFile}.version`,
+  };
+}
+
 // The agent's home (runtime_paths.home_dir): the conversations' work folders
 // and the shell's mirrors. An installed app keeps it in the user's home folder
 // (HOME_FOLDER_NAME); a run from source and an ERUDI_DATA_ROOT instance in
@@ -105,18 +122,17 @@ export function homeDirFrom(env, { platform, home, cwd }) {
  * @param {string|null} input.devBackendRoot The repository's `backend/`
  *   folder, used by a dev run (the backend runs from source there).
  * @returns {{
- *   platform: string, dataDir: string, backendLogDir: string, appLogDir: string,
+ *   platform: string, dataDir: string, backendLogDir: string, appLogFile: string,
  *   pastedImagesDir: string, backendHome: string, legacyPastedImagesDir: string|null,
- *   instanceRoot: string|null, electronDir: string|null, erudiHome: string,
+ *   legacyAppLogFiles: string[], instanceRoot: string|null, electronDir: string|null, erudiHome: string,
  *   erudiHomeOverridden: boolean,
  * }}
  *   `dataDir` is the backend's data folder (Open data folder); `backendHome`
  *   the folder Clear All Data deletes for it (the data folder itself, or the
- *   `backend` folder above `prod/data` in an installed app); `appLogDir` the
- *   folder of main's own log, erudi-backend.log (the system's temporary
- *   folder, or the instance's log folder under ERUDI_DATA_ROOT, so that an
- *   instance shares no file with the installed app); `erudiHome` the agent's
- *   home, `erudiHomeOverridden` whether ERUDI_HOME_DIR named it.
+ *   `backend` folder above `prod/data` in an installed app); `appLogFile`
+ *   main's own log, in `backendLogDir`; `legacyAppLogFiles` what released
+ *   versions of the installed app wrote in the temporary folder; `erudiHome` the agent's home,
+ *   `erudiHomeOverridden` whether ERUDI_HOME_DIR named it.
  */
 export function resolveDataLocations({
   platform,
@@ -183,7 +199,10 @@ export function resolveDataLocations({
     platform,
     dataDir,
     backendLogDir,
-    appLogDir: instanceRoot ? backendLogDir : tmpdir,
+    appLogFile: p.join(backendLogDir, APP_LOG_FILE),
+    // An ERUDI_DATA_ROOT instance and a run from source never wrote there.
+    legacyAppLogFiles:
+      isPackaged && !instanceRoot ? Object.values(appLogSet(p.join(tmpdir, APP_LOG_FILE), p)) : [],
     pastedImagesDir: p.join(dataDir, PASTED_IMAGES_FOLDER),
     backendHome,
     legacyPastedImagesDir,
@@ -200,12 +219,14 @@ export function resolveDataLocations({
  * a folder ERUDI_HOME_DIR names is Erudi's only if Erudi created it), the
  * pasted images an earlier
  * version left elsewhere, the Electron logs, Erudi's own files in the
- * Electron user data folder, and the app log.
+ * Electron user data folder, and the app log an earlier version left in the
+ * temporary folder. The app log in use comes first, file by file: a file held
+ * in its folder must not keep it.
  *
  * Each target names its `owner`: the folder whose OWNERSHIP_SENTINEL must be
  * present for the target to be deleted, or null when the whole path is fixed
  * by Erudi with no part a user chose (an `erudi` folder in the platform's
- * app-data location, a file named erudi-backend.log in the temporary folder).
+ * app-data location, a file named after the app log in the temporary folder).
  * Under ERUDI_DATA_ROOT every target has an owner.
  *
  * @param {ReturnType<typeof resolveDataLocations>} locations
@@ -214,13 +235,18 @@ export function resolveDataLocations({
  * @param {string|null} electron.electronLogsDir `app.getPath("logs")`, or
  *   null when electron-log writes nothing (a dev run without an instance
  *   root: there that folder is the installed app's).
- * @param {string[]} electron.appLogFiles The app log and its rotated copy.
+ * @param {string} electron.appLogFile The app log really written.
  * @returns {{path: string, owner: string|null}[]}
  */
-export function listClearTargets(locations, { userData, electronLogsDir, appLogFiles }) {
+export function listClearTargets(locations, { userData, electronLogsDir, appLogFile }) {
   const p = pathFor(locations.platform);
   const underRoot = Boolean(locations.instanceRoot);
+  // Outside Erudi's log folder, the log is in the temporary folder, under
+  // its own names (utils/appLog.js).
+  const appLogOwner =
+    p.dirname(appLogFile) === locations.backendLogDir ? locations.backendLogDir : null;
   const targets = [
+    ...Object.values(appLogSet(appLogFile, p)).map((file) => ({ path: file, owner: appLogOwner })),
     { path: locations.backendHome, owner: locations.dataDir },
     { path: locations.backendLogDir, owner: locations.backendLogDir },
   ];
@@ -236,8 +262,8 @@ export function listClearTargets(locations, { userData, electronLogsDir, appLogF
   for (const name of ELECTRON_OWN_FILES) {
     targets.push({ path: p.join(userData, name), owner: underRoot ? userData : null });
   }
-  for (const file of appLogFiles) {
-    targets.push({ path: file, owner: underRoot ? locations.appLogDir : null });
+  for (const file of locations.legacyAppLogFiles) {
+    targets.push({ path: file, owner: null });
   }
   const seen = new Set();
   return targets.filter((target) => !seen.has(target.path) && seen.add(target.path));

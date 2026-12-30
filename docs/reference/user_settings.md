@@ -53,7 +53,7 @@ other value, a boolean, a float or a numeric string is a 422. Nothing below five
 offered: the memory brake's idle timings are calibrated against a reap at five minutes or
 later. With Never the memory brake still frees memory when the computer runs short, and the
 Unload button of the conversation settings window still unloads the model. The delay does not apply to the knowledge-base
-embedding model, which, once used, stays loaded until the backend stops. See [LLMs](../guides/llms.md#memory-and-the-idle-unload).
+embedding model, which is released after a fixed 5 minutes unused. See [LLMs](../guides/llms.md#memory-and-the-idle-unload).
 
 `system_notifications_enabled` (`true` by default and `true` after the migration that added
 it) is the **System notifications** switch: whether the app shows a system notification

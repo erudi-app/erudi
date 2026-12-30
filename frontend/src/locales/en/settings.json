@@ -41,6 +41,25 @@
     "minutes": "{{minutes}} minutes",
     "never": "Never"
   },
+  "embeddingModel": {
+    "title": "Knowledge base embedding model",
+    "description": "multilingual-e5-small turns your documents and questions into embeddings, so that a Knowledge Base can find the passages that answer you.",
+    "present": "On this computer, {{size}} on disk.",
+    "absent": "Not on this computer. The Knowledge Base page offers to download it.",
+    "incomplete": "Not complete on this computer: {{size}} of files are on disk. The Knowledge Base page offers to download it.",
+    "downloading": "Downloading…",
+    "deleting": "Deleting…",
+    "deleteLabel": "Delete the embedding model",
+    "bundled": "Part of Erudi on this computer, {{size}} on disk.",
+    "bundledMissing": "Part of Erudi, but missing from this installation. Reinstall Erudi to restore it.",
+    "confirm": {
+      "title": "Delete the embedding model?",
+      "message": "This frees {{size}}. {{consequence}}",
+      "knowledgeBases_one": "{{count}} knowledge base will need the model again; it and its documents stay.",
+      "knowledgeBases_other": "{{count}} knowledge bases will need the model again; they and their documents stay.",
+      "noKnowledgeBase": "No knowledge base uses it yet."
+    }
+  },
   "updatePreferences": {
     "title": "Updates",
     "description": "What Erudi does on its own when a new version, or a newer model catalog, is published. The Update Erudi card below checks, downloads and installs on demand, whatever you choose here.",
