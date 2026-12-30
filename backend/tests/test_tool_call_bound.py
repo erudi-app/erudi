@@ -353,7 +353,9 @@ async def test_a_runaway_turn_searches_then_answers(server, monkeypatch, caplog)
     ]
     events = await _turn(monkeypatch)
     assert [(e["t"], e.get("args") or e.get("text")) for e in events if e["t"] != "turn"] == [
-        ("thinking", "I will search."),
+        # The narration streams live, then its hop's call retracts it (#297).
+        ("answer", "I will search."),
+        ("answer_retracted", "I will search."),
         ("tool_call", {"query": "blender"}),
         ("tool_call", {"query": "blender page"}),
         ("tool_result", "result for blender"),
@@ -376,8 +378,13 @@ async def test_a_call_that_never_ends_ends_the_turn_on_the_loop_line(server, mon
         )
     ]
     events = await _turn(monkeypatch)
-    answers = [e for e in events if e["t"] == "answer"]
+    # The narration streamed live was retracted by the call's first chunk
+    # (#297): the turn's only answer is the loop line.
+    assert {"t": "answer_retracted", "text": "I will search."} in events
+    answers = [e for e in events if e["t"] == "answer" and "curated_error" in e]
     assert [a["curated_error"]["kind"] for a in answers] == ["loop_limit"]
+    retracted_at = events.index({"t": "answer_retracted", "text": "I will search."})
+    assert [e for e in events[retracted_at:] if e["t"] == "answer"] == answers
     assert not [e for e in events if e["t"] == "tool_result"]
     # One record of the cut, where the turn handles it; the call's own line
     # says it was cut, not that it failed.

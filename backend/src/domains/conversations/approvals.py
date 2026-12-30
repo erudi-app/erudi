@@ -132,7 +132,7 @@ def pending_approval_of(db, conversation_id: int) -> Optional[dict]:
             "tool_key": row.tool_key,
             "kind": call_kind(row.tool_name),
             "args": dict(row.args or {}),
-            "explanation": explanation(row.tool_name, row.args or {}),
+            "explanation": explanation(row.tool_name, row.args or {}, row.effects),
         }
         for row in rows
         if row.approval_id == first.approval_id
@@ -174,7 +174,10 @@ def answer(db, conversation_id: int, approval_id: str, decision: str, reason: Op
             db.rollback()
             raise not_pending_conflict()
         if scope in ("conversation", "always"):
-            for key in sorted({row.tool_key for row in flipped if is_tool_key(row.tool_key)}):
+            # Every key a shell command's card asked under (``rule_keys``),
+            # else the row's own.
+            keys = {key for row in flipped for key in (row.rule_keys or (row.tool_key,))}
+            for key in sorted(key for key in keys if is_tool_key(key)):
                 repo.set_rule(conversation_id if scope == "conversation" else None, key, "allow")
         db.commit()
     except Exception:

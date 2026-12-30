@@ -151,33 +151,8 @@ jobs:
         with:
           node-version: "22"
 
-      # Restore only: cache-warmer.yml writes main's entries, with the keys
-      # scripts/ci/actions_cache.py names for this runner.
-      - name: Cache keys
-        id: cache-keys
-        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
-
-      - name: Find the pip cache folder
-        id: pip-cache
-        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the pip cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ steps.pip-cache.outputs.dir }}
-          key: ${{ steps.cache-keys.outputs.pip }}
-          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
-
-      - name: Find the npm cache folder
-        id: npm-cache
-        run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the npm cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ steps.npm-cache.outputs.dir }}
-          key: ${{ steps.cache-keys.outputs.npm }}
-          restore-keys: ${{ steps.cache-keys.outputs.npm_prefix }}
+      # No Actions cache: the warmer writes no macOS entry, so the backend's
+      # and the app's dependencies are downloaded.
 
       # The macOS prod lock, hash-checked, into a fresh venv on PATH (the
       # release leg's), so the test build freezes what the release shipped.

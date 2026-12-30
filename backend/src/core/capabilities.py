@@ -37,6 +37,9 @@ APP_CAPABILITIES: frozenset[str] = frozenset(
 EVENT_CAPABILITIES: dict[str, str] = {
     # The streams (and, for most, the stored trace).
     "answer": BASE,
+    # Pre-tool narration leaving the answer for the reasoning (#297): the
+    # streams only, stored as a ``thinking`` event.
+    "answer_retracted": BASE,
     "compaction": BASE,
     "done": BASE,
     "error": BASE,

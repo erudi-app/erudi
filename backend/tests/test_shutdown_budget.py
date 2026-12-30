@@ -23,6 +23,7 @@ from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.domains.conversations.checkpoint_prunes import CHECKPOINT_PRUNE_CANCEL_SECONDS
 from src.domains.conversations.ephemeral import SHUTDOWN_PURGE_SECONDS
 from src.engines.mlx_child_log import DISCARD_RETRY_S
+from src.shell.mirrors import SHELL_MIRROR_DRAIN_SECONDS
 from src.ingestion.chunking import REAPER_JOIN_TIMEOUT_S
 
 pytestmark = pytest.mark.unit
@@ -48,6 +49,7 @@ def test_the_backend_values_are_the_table_s():
     assert api.CONVERSATION_WORK_STOP_SECONDS == _BACKEND["conversation_work_stop_seconds"]
     assert api.LOAD_STOP_TIMEOUT_SECONDS == _BACKEND["load_stop_seconds"]
     assert CHECKPOINT_PRUNE_CANCEL_SECONDS == _BACKEND["checkpoint_prune_cancel_seconds"]
+    assert SHELL_MIRROR_DRAIN_SECONDS == _BACKEND["shell_mirror_drain_seconds"]
     assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
@@ -79,6 +81,14 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
         + _BACKEND["postgres_stop_seconds"]
     )
     assert clean < run.SHUTDOWN_HARD_LIMIT_SECONDS
+
+
+def test_the_shell_mirror_drain_never_lengthens_a_clean_shutdown():
+    """It is waited for beside the KB embedder's stop, whose bound (the stop
+    signal, the kill, the log deletion) is longer: it adds nothing."""
+    assert SHELL_MIRROR_DRAIN_SECONDS <= (
+        CHILD_STOP_TIMEOUT_S + CHILD_KILL_TIMEOUT_S + DISCARD_RETRY_S
+    )
 
 
 def test_the_load_stop_never_lengthens_a_clean_shutdown():
@@ -123,3 +133,22 @@ def test_electron_waits_longer_than_the_backend_can_take_to_exit():
         + _BACKEND["exit_grace_seconds"]
     )
     assert _ELECTRON_GRACE_S >= backend_outer_bound + 2
+
+
+async def test_the_shutdown_waits_for_the_mirror_drain_beside_the_embedder(monkeypatch):
+    """S1 (round 2): the drain runs beside the KB embedder's stop and is
+    awaited to its end, even when the embedder stops at once."""
+    import asyncio
+
+    drained = []
+
+    async def slow_drain():
+        await asyncio.sleep(0.2)
+        drained.append(True)
+
+    monkeypatch.setattr(api, "drain_shell_mirrors", slow_drain)
+    monkeypatch.setattr(api, "shutdown_embedder", lambda: None)
+
+    await api._stop_kb_embedder_and_drain_mirrors()
+
+    assert drained == [True]

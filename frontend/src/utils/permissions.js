@@ -73,6 +73,8 @@ const EXPLAIN_PREFIX = "permissions:explain.";
  * explanation at all, gives the generic sentence naming the tool.
  */
 export function explanationText(call) {
+  const shell = shellSentences(call);
+  if (shell) return shell.join(" ");
   const { key, params } = call?.explanation ?? {};
   const name = typeof key === "string" ? key.replace(EXPLAIN_PREFIX, "") : "";
   const values = { tool: call?.tool ?? "", ...(params ?? {}) };
@@ -81,6 +83,29 @@ export function explanationText(call) {
     return i18n.t(full, values);
   }
   return i18n.t(`${EXPLAIN_PREFIX}generic`, values);
+}
+
+const SHELL_PREFIX = "permissions:explain.shell.";
+
+/**
+ * A shell command's sentences (`explanation.key` "shell"), each from its
+ * template (`permissions:explain.shell.<key>`) with the place it happens in
+ * (`where.<place>`), or null for any other call. The backend builds them from
+ * the command's measured effects (backend/src/shell/effects.py); a sentence
+ * whose template the catalog lacks is left out, and a command left with none
+ * says it changes files.
+ */
+export function shellSentences(call) {
+  const explanation = call?.explanation;
+  if (explanation?.key !== "shell" || !Array.isArray(explanation.sentences)) return null;
+  const place = explanation.params?.where;
+  const where = lookup(`${SHELL_PREFIX}where.${place}`) ?? "";
+  const sentences = explanation.sentences
+    .filter(
+      (s) => s && typeof s.key === "string" && i18n.exists(`${SHELL_PREFIX}${s.key}`, s.params)
+    )
+    .map((s) => i18n.t(`${SHELL_PREFIX}${s.key}`, { ...(s.params ?? {}), where }));
+  return sentences.length > 0 ? sentences : [i18n.t(`${SHELL_PREFIX}changes`, { where })];
 }
 
 /** One argument's value as text: strings as they are, anything else as JSON. */
@@ -96,6 +121,8 @@ function argumentText(value) {
  */
 export function callText(call) {
   const args = call?.args && typeof call.args === "object" ? call.args : {};
+  // A command is shown as it runs, alone.
+  if (call?.kind === "command" && typeof args.command === "string") return args.command;
   const lines = [String(call?.tool ?? "")];
   for (const [name, value] of Object.entries(args)) {
     lines.push(`${name}: ${argumentText(value)}`);

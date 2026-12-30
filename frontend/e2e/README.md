@@ -375,7 +375,9 @@ slowest), rounded up to the half minute, at least two minutes; a new group
 starts from its run on a development machine and is revisited from its first
 job summaries. Today `fresh-install` and `downloads` come from the hosted
 runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`
-and `assistants` from a development machine (about 21 s, 95 s, 9 s and 24 s;
+and `assistants` from a development machine (about 21 s, 95 s, 9 s and 24 s,
+`assistants` before `shell.spec.js` joined it, estimated at 30 s more, its Stop
+included;
 `gestures` before `images.spec.js` joined it, which is estimated at 20 s
 more), to revisit from their first Windows job summaries. `relaunch` took 2.7 s
 then 4.0 s on a development machine before `approvals.spec.js` joined its first

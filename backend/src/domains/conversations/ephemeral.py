@@ -14,10 +14,13 @@ force-quit, a backend killed -- is deleted here:
   rows and the thread leaves such a thread, and once its row is gone nothing
   tells whether the conversation was ephemeral; a thread without its
   conversation is never read again and would be handed to a later
-  conversation that got the same id, so every one is deleted.
+  conversation that got the same id, so every one is deleted. Then every
+  work folder of this instance whose conversation is gone
+  (``workdirs.sweep_orphans``): to the Trash, or permanently when its marker
+  says its conversation was ephemeral.
 
 Each conversation goes through ``ConversationService.delete_conversation``
-(rows, thread, pasted images, after any turn in flight). One INFO line per
+(rows, thread, pasted images, work folder, after any turn in flight). One INFO line per
 sweep, ASCII only.
 """
 
@@ -32,6 +35,7 @@ from sqlalchemy import text
 from src.core.exceptions import ConversationNotFoundException
 from src.core.logging import logger
 from src.database.core import SessionLocal
+from src.domains.conversations import workdirs
 from src.domains.conversations.services import ConversationService
 
 # How long the shutdown waits for the purge before it closes the
@@ -92,8 +96,18 @@ async def sweep_at_start(checkpointer) -> None:
         logger.info(f"Ephemeral conversations purged at startup: {purged}")
         orphans = await purge_orphan_threads(db, checkpointer)
         logger.info(f"Orphan conversation threads purged at startup: {orphans}")
+        known = await run_in_threadpool(_workdir_ids, db)
+        counts = await run_in_threadpool(workdirs.sweep_orphans, known)
+        logger.info(
+            f"Orphan work folders at startup: trashed={counts['trashed']}, "
+            f"deleted={counts['deleted']}, failed={counts['failed']}"
+        )
     finally:
         db.close()
+
+
+def _workdir_ids(db) -> List[str]:
+    return [row[0] for row in db.execute(text("SELECT workdir_id FROM conversations"))]
 
 
 async def purge_at_shutdown(checkpointer) -> None:

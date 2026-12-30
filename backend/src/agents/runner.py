@@ -5,8 +5,8 @@ One ``create_agent`` per turn. The turn is captured as STRUCTURED EVENTS (#90):
 ``{"t":"tool_call",...}``, ``{"t":"tool_result",...}`` — so thinking and tool
 activity are surfaced instead of dropped. ``astream_text`` yields them as they
 come: the conversation service frames them as NDJSON and persists a replayable
-trace, the arena service frames its ``answer`` events (and the ``error`` of a
-failed turn) as NDJSON.
+trace, the arena service frames its ``answer`` and ``answer_retracted`` events
+(and the ``error`` of a failed turn) as NDJSON.
 
   - Conversation: ``thread_id`` set + ``summarize=True`` + a checkpointer →
     history is restored from the checkpointer (only the new message is sent),
@@ -30,14 +30,17 @@ writes that line into the thread state in place of the empty assistant message.
 On tool-carrying turns (#297), text a model hop streams BEFORE its tool call is
 not the answer — it is pre-answer narration (often hallucinated guessing on
 small local models: an invented payload figure narrated at length, THEN the
-``search_knowledge_base`` call, THEN the grounded answer). The capture loop
-therefore BUFFERS each hop's post-splitter answer text instead of yielding it:
-the moment the hop's first ``tool_call_chunk`` arrives, the buffer is re-emitted
-as ``thinking`` events (before the ``tool_call`` event) and further text in that
-hop streams as thinking too; a hop that ends WITHOUT a tool call flushes its
-buffer as ``answer`` at stream end. The accepted cost is that on agentic turns
-the final answer's text appears at hop end rather than token-by-token; plain
-and systematic (zero-tool) turns are untouched and still stream live.
+``search_knowledge_base`` call, THEN the grounded answer). Every hop's
+post-splitter answer text streams live as ``answer`` events, and the capture
+loop notes what the current hop streamed: the moment the hop's first
+``tool_call_chunk`` arrives, it emits ONE ``answer_retracted`` event carrying
+exactly that text (``ANSWER_RETRACTED_EVENT``, before the ``tool_call``
+event), which moves it from the answer to the reasoning, and further text in
+that hop streams as ``thinking``. A hop that ends WITHOUT a tool call is the
+answer and is never retracted. The text a retraction carries is always the end
+of the answer streamed so far: every earlier hop of the turn called a tool, so
+its text was retracted already. Narration followed by a tool call is never part
+of the stored answer, nor of the answer an interrupted turn is closed with.
 
 Everything runs inside ``engine.generation_guard()`` so model resolution + the
 whole stream serialize on the single-model engine and the idle-cleanup monitor
@@ -1492,6 +1495,30 @@ COMPACTION_REMOVED_FROM = "removed_from"
 # Trace event of a turn that failed unexpectedly (#615): the cleaned cause and the
 # request id of the failing request, persisted with the failed message.
 ERROR_DETAIL_EVENT = "error_detail"
+# Stream event of a tool-carrying turn (#297): ``{"t": "answer_retracted",
+# "text"}``. ``text`` is exactly the answer text the current model hop has
+# streamed, always the end of the answer so far, and it was narration: the
+# hop called a tool. A consumer removes ``text`` from the end of its answer
+# and appends it to the reasoning, at this point of the trace. Stream only:
+# the conversation service stores the text as a ``thinking`` event and the
+# answer without it, so a reload never meets this event.
+ANSWER_RETRACTED_EVENT = "answer_retracted"
+
+
+def without_retracted(answer: str, retracted: str) -> str:
+    """``answer`` less the ``retracted`` text an ``answer_retracted`` event
+    carries, which is its end. A consumer that accumulates every answer event
+    (the notices it put in front included) always ends with it; one that does
+    not is left unchanged, and the mismatch is logged rather than guessed."""
+    if answer.endswith(retracted):
+        return answer[: len(answer) - len(retracted)]
+    logger.warning(
+        f"Retracted narration is not the end of the answer: "
+        f"answer_chars={len(answer)}, retracted_chars={len(retracted)}"
+    )
+    return answer
+
+
 _COMPACTION_PHASES = frozenset({"start", "done"})
 # Why a compaction happened, as ``done`` says it: the computer's memory bounds
 # the working window, or the conversation outgrew the model's own window.
@@ -3537,6 +3564,11 @@ class AgentRunner:
                     # A turn without a checkpointer cannot pause: its step
                     # refuses what would ask, and never shows a card.
                     permission_step = permissions if stateful else None
+                    # The shell decides its own calls (``src.shell.tool``):
+                    # this run's session, and the verdicts its calls go out with.
+                    shell = getattr(context, "shell", None)
+                    if shell is not None:
+                        shell.begin_run(verdicts, pausable=stateful)
                     # Outermost: a refused call never reaches another
                     # tool wrapper (the KB-before-web guard would search).
                     middleware = [
@@ -3677,18 +3709,41 @@ class AgentRunner:
                 last_tool_result: Optional[str] = None
                 splitter = ThinkSplitter()
                 pending_tool_calls: dict = {}
-                # Pre-tool narration reclassification (#297), tool-carrying turns
-                # only: each model hop's post-splitter ANSWER text is buffered here.
-                # The hop's first tool_call_chunk re-emits the buffer as thinking
-                # (the text was narration, not the answer) and flips
-                # ``hop_has_tool_call`` so the rest of the hop streams as thinking;
-                # a ToolMessage resets the flag for the next hop; stream end flushes
-                # whatever is buffered as the real answer. ``emitted_model_text``
-                # and ``char_count`` are only touched on that final ANSWER flush --
-                # reclassified narration must not defeat the #90 fallback.
+                # Pre-tool narration (#297), tool-carrying turns only: each model
+                # hop's post-splitter ANSWER text streams live and is noted here.
+                # The hop's first tool_call_chunk retracts it (``_retract_hop``:
+                # one ``answer_retracted`` event carrying exactly that text,
+                # which moves it to the reasoning) and flips
+                # ``hop_has_tool_call`` so the rest of the hop streams as
+                # thinking; a ToolMessage resets the flag for the next hop. The
+                # hop that ends the turn is the answer: ``emitted_model_text``
+                # and ``char_count`` count its text at stream end, never a
+                # retracted hop's -- narration must not defeat the #90 fallback.
                 agentic = bool(effective_tools)
-                hop_text_buffer: list[str] = []
+                hop_answer: list[str] = []
                 hop_has_tool_call = False
+
+                def _retract_hop() -> Optional[dict]:
+                    """The retraction of the answer text this hop streamed, or
+                    None when it streamed none. That text is the end of
+                    ``streamed_answer`` (nothing else answers mid-hop), which
+                    forgets it: an interrupted turn is closed without it."""
+                    if not hop_answer:
+                        return None
+                    del streamed_answer[len(streamed_answer) - len(hop_answer) :]
+                    retracted = "".join(hop_answer)
+                    hop_answer.clear()
+                    return {"t": ANSWER_RETRACTED_EVENT, "text": retracted}
+
+                def _count_hop_answer() -> None:
+                    """The hop that ends the turn is the answer: count its text."""
+                    nonlocal emitted_model_text, char_count
+                    for text in hop_answer:
+                        if text.strip():
+                            emitted_model_text = True
+                        char_count += len(text)
+                    hop_answer.clear()
+
                 logger.info(
                     f"Agent stream started: llm={getattr(llm, 'id', '?')}, "
                     f"thread_id={thread_id}"
@@ -3738,12 +3793,12 @@ class AgentRunner:
                                 tool_text = getattr(token, "text", "") or ""
                                 if tool_text.strip():
                                     last_tool_result = _fallback_text(token, tool_text)
-                                # Defensive (#297): narration not yet reclassified (tool
-                                # calls that arrived without streamed chunks) goes out
-                                # as thinking BEFORE the tool_call events.
-                                for buffered in hop_text_buffer:
-                                    yield {"t": "thinking", "text": buffered}
-                                hop_text_buffer.clear()
+                                # Defensive (#297): narration not yet retracted (tool
+                                # calls that arrived without streamed chunks) is
+                                # retracted BEFORE the tool_call events.
+                                retraction = _retract_hop()
+                                if retraction is not None:
+                                    yield retraction
                                 for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
                                     yield tc_event
                                 yield {
@@ -3751,8 +3806,8 @@ class AgentRunner:
                                     "name": getattr(token, "name", "") or "",
                                     "text": tool_text,
                                 }
-                                # The hop ended with tools: the next model hop buffers
-                                # fresh (#297).
+                                # The hop ended with tools: the next model hop starts
+                                # with no call seen (#297).
                                 hop_has_tool_call = False
                                 continue
                             if meta.get("langgraph_node") == "model":
@@ -3760,14 +3815,14 @@ class AgentRunner:
                                 for tc_chunk in tc_chunks:
                                     _accumulate_tool_call(pending_tool_calls, tc_chunk)
                                 if agentic and tc_chunks and not hop_has_tool_call:
-                                    # First tool_call_chunk of this hop (#297): the text
-                                    # streamed so far was pre-tool narration -- re-emit
-                                    # it as thinking NOW (before the tool_call event),
-                                    # preserving stream liveness.
+                                    # First tool_call_chunk of this hop (#297): the
+                                    # answer text it streamed was pre-tool narration --
+                                    # retract it NOW (before the tool_call event): it
+                                    # moves to the reasoning.
                                     hop_has_tool_call = True
-                                    for buffered in hop_text_buffer:
-                                        yield {"t": "thinking", "text": buffered}
-                                    hop_text_buffer.clear()
+                                    retraction = _retract_hop()
+                                    if retraction is not None:
+                                        yield retraction
                                 # Dedicated reasoning channel (#554): both servers
                                 # extract chain-of-thought server-side and the chat
                                 # client re-attaches it to the chunk. A reasoning-only
@@ -3793,8 +3848,8 @@ class AgentRunner:
                                         )
                                     chunk_count += 1
                                 if reasoning_delta:
-                                    # Never buffered by the #297 narration logic:
-                                    # reasoning is thinking by definition, on every hop.
+                                    # Reasoning is thinking by definition, on every
+                                    # hop: never answer text a tool call retracts (#297).
                                     reasoning_chars += len(reasoning_delta)
                                     yield {"t": "thinking", "text": reasoning_delta}
                                 if text:
@@ -3810,10 +3865,12 @@ class AgentRunner:
                                             yield {"t": "thinking", "text": event["text"]}
                                         elif agentic:
                                             # Tool-carrying turn, no tool call yet this
-                                            # hop: hold the text (#297) -- it is either
-                                            # narration (a tool call follows) or the
-                                            # final answer (flushed at stream end).
-                                            hop_text_buffer.append(event["text"])
+                                            # hop: the text streams live (#297) and is
+                                            # noted -- it is either narration (a tool
+                                            # call follows and retracts it) or the
+                                            # final answer (counted at stream end).
+                                            hop_answer.append(event["text"])
+                                            yield _record(event)
                                         else:
                                             if event["text"].strip():
                                                 emitted_model_text = True
@@ -3826,9 +3883,9 @@ class AgentRunner:
                         # go out, and the turn ends here, its memory with it.
                         pause = await self._pending_approval(agent, run_config, permission_step)
                         if pause is not None:
-                            for buffered in hop_text_buffer:
-                                yield {"t": "thinking", "text": buffered}
-                            hop_text_buffer.clear()
+                            retraction = _retract_hop()
+                            if retraction is not None:
+                                yield retraction
                             for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
                                 yield tc_event
                             yield {"t": "approval_request", **pause}
@@ -3839,15 +3896,10 @@ class AgentRunner:
                                 f"duration_ms={(time.perf_counter() - stream_start_s) * 1000:.0f}"
                             )
                             return
-                        # The final hop ended without a tool call: its buffered text IS
-                        # the final answer (#297) -- flush it as ANSWER events (this is
-                        # the only place buffered text counts as emitted answer).
-                        for text in hop_text_buffer:
-                            if text.strip():
-                                emitted_model_text = True
-                            char_count += len(text)
-                            yield _record({"t": "answer", "text": text})
-                        hop_text_buffer.clear()
+                        # The final hop ended without a tool call: the text it
+                        # streamed IS the final answer (#297) -- the only place a
+                        # tool-carrying turn's text counts as emitted answer.
+                        _count_hop_answer()
                         # Flush any buffered splitter text (a trailing partial tag, or an
                         # unclosed <think> -> thinking) BEFORE the empty-final decision.
                         for event in splitter.flush():
@@ -3995,9 +4047,6 @@ class AgentRunner:
                                 await self._write_compaction_state(
                                     agent, run_config, refusal.state_update
                                 )
-                        for text in hop_text_buffer:
-                            yield _record({"t": "answer", "text": text})
-                        hop_text_buffer.clear()
                         yield _record(curated_answer(refusal.kind, **refusal.params))
                     except (
                         GraphRecursionError,
@@ -4006,8 +4055,8 @@ class AgentRunner:
                     ) as exc:
                         # #277: the agent hit its recursion limit (a small model looping
                         # on the same tool call). Degrade gracefully instead of surfacing a
-                        # generic error after a long hang: flush any buffered answer text,
-                        # then, if the model never produced usable text, fall back to the
+                        # generic error after a long hang: keep the answer text streamed
+                        # so far, then, if the model never produced usable text, fall back to the
                         # last tool result (like the #90 empty-final path) or a curated
                         # loop-limit turn.
                         # A single call whose arguments never end is cut by the chat
@@ -4022,14 +4071,9 @@ class AgentRunner:
                             getattr(llm, "id", "?"),
                             thread_id,
                         )
-                        # Deliver what was gathered: an interrupted hop's buffered text
-                        # (#297) had no tool call yet, so it flushes as answer.
-                        for text in hop_text_buffer:
-                            if text.strip():
-                                emitted_model_text = True
-                            char_count += len(text)
-                            yield _record({"t": "answer", "text": text})
-                        hop_text_buffer.clear()
+                        # Deliver what was gathered: the text an interrupted hop
+                        # streamed (#297) had no tool call yet, so it is answer.
+                        _count_hop_answer()
                         for event in splitter.flush():
                             if event["t"] == "answer":
                                 if event["text"].strip():
@@ -4058,11 +4102,8 @@ class AgentRunner:
                         )
                         if stateful:
                             await self._repair_alternation(agent, run_config, slipped)
-                        # Same parity as the generic failure below: text buffered before
-                        # the timeout is delivered ahead of the curated turn.
-                        for text in hop_text_buffer:
-                            yield _record({"t": "answer", "text": text})
-                        hop_text_buffer.clear()
+                        # Text streamed before the timeout stays ahead of the
+                        # curated turn.
                         yield _record(_stream_timeout_answer(exc))
                     except Exception as exc:
                         overflow = parse_context_overflow(exc)
@@ -4080,9 +4121,6 @@ class AgentRunner:
                             )
                             if stateful:
                                 await self._repair_alternation(agent, run_config, slipped)
-                            for text in hop_text_buffer:
-                                yield _record({"t": "answer", "text": text})
-                            hop_text_buffer.clear()
                             yield _record(
                                 _context_overflow_answer(overflow, _memory_bound_of(engine))
                             )
@@ -4106,9 +4144,6 @@ class AgentRunner:
                             )
                             if stateful:
                                 await self._repair_alternation(agent, run_config, slipped)
-                            for text in hop_text_buffer:
-                                yield _record({"t": "answer", "text": text})
-                            hop_text_buffer.clear()
                             # Reuse the parent watchdog's curated first-chunk turn.
                             yield _record(_prefill_timeout_answer(ceiling))
                         else:
@@ -4143,12 +4178,6 @@ class AgentRunner:
                             child_death = death.cause if death is not None else None
                             if stateful:
                                 await self._repair_alternation(agent, run_config, slipped)
-                            # Parity with the pre-#297 live stream: text buffered before the
-                            # failure would already have been yielded, so flush it ahead of
-                            # the sentinel instead of dropping it.
-                            for text in hop_text_buffer:
-                                yield _record({"t": "answer", "text": text})
-                            hop_text_buffer.clear()
                             if metal_line:
                                 # #504: the model is probably too large for this
                                 # machine's graphics memory right now. The curated

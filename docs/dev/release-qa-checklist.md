@@ -94,6 +94,17 @@ restored for 7 days, and a missing one costs the CUDA legs their full compile
 
 A missing or stale entry never fails a release: it only makes the CUDA legs slower.
 
+No push nor pull request builds the app or runs a model on a hosted macOS runner.
+Before the tag, dispatch both on `main`:
+
+```
+gh workflow run app-build-smoke.yml --ref main
+gh workflow run quality.yml --ref main -f purpose=run
+```
+
+Read each macOS job, not the run's colour alone: `app-smoke-macos` is advisory, so
+its failure leaves the run green. A macOS job GitHub gave no runner did not run.
+
 ## Read the draft's Quality blocks first
 
 Before downloading anything, read the draft's notes: each stage's

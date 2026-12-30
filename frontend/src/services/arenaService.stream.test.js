@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Streaming path of askArena: the backend streams NDJSON (`answer` events and,
-// for a failed turn, one `error` event shaped like a conversation's). Each
+// Streaming path of askArena: the backend streams NDJSON (`answer` and
+// `answer_retracted` events and, for a failed turn, one `error` event shaped
+// like a conversation's). Each
 // event is forwarded to onStreamEvent as it arrives, whatever the chunking,
 // and the trimmed answer text is returned. A non-OK response must reject
 // before any body read.
@@ -45,6 +46,26 @@ describe("askArena streaming", () => {
 
     expect(onStreamEvent.mock.calls.map(([e]) => e.text)).toEqual(["Hello ", "world", "  "]);
     expect(result).toBe("Hello world");
+  });
+
+  it("returns the answer without the narration a tool step retracted", async () => {
+    tracedFetchMock.mockResolvedValue(
+      streamOf(
+        line({ t: "answer", text: "Maybe 30." }),
+        line({ t: "answer_retracted", text: "Maybe 30." }),
+        line({ t: "answer", text: "It is 90." })
+      )
+    );
+    const onStreamEvent = vi.fn();
+
+    const result = await askArena({ question: "hi", llmId: 1, onStreamEvent });
+
+    expect(onStreamEvent.mock.calls.map(([e]) => e.t)).toEqual([
+      "answer",
+      "answer_retracted",
+      "answer",
+    ]);
+    expect(result).toBe("It is 90.");
   });
 
   it("rejects when the backend answers non-OK, before reading any body", async () => {

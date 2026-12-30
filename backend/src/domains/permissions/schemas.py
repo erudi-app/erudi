@@ -62,10 +62,14 @@ class ConversationPermissionsUpdate(BaseModel):
 
 
 class ApprovalExplanation(BaseModel):
-    """The card's sentence: the template key and its parameters."""
+    """The card's sentence: the template key and its parameters. A shell
+    command's card (``key`` ``shell``) carries one sentence per kind of
+    effect instead (``sentences``: ``{key, params}`` each, under
+    ``permissions:explain.shell``)."""
 
     key: str
     params: dict
+    sentences: Optional[List[dict]] = None
 
 
 class ApprovalCallItem(BaseModel):

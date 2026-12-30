@@ -208,9 +208,9 @@ def test_macos_has_no_cuda_compile_cache(cache):
 
 def test_each_runner_names_its_own_keys(cache):
     linux = cache.keys_for("Linux", "X64", fake_git)
-    mac = cache.keys_for("macOS", "ARM64", fake_git)
+    windows = cache.keys_for("Windows", "X64", fake_git)
     for name in ("pip", "npm", "e5_gguf", "llama_server"):
-        assert linux[name] != mac[name], name
+        assert linux[name] != windows[name], name
 
 
 def test_a_git_failure_fails_the_keys(cache):
@@ -228,11 +228,11 @@ def test_the_keys_command_prints_step_outputs(cache, monkeypatch, capsys):
 def test_a_warmer_leg_fails_when_its_keys_are_not_the_planned_ones(cache, monkeypatch, capsys):
     monkeypatch.setattr(cache, "_git", fake_git)
     planned = _current(cache)
-    ok = ["keys", "--os", "macOS", "--arch", "ARM64", "--planned", json.dumps(planned)]
+    ok = ["keys", "--os", "Windows", "--arch", "X64", "--planned", json.dumps(planned)]
     assert cache.main(ok) == 0
     capsys.readouterr()
     # A runner whose arch moved would write entries the plan never finds.
-    wrong = ["keys", "--os", "macOS", "--arch", "X64", "--planned", json.dumps(planned)]
+    wrong = ["keys", "--os", "Windows", "--arch", "ARM64", "--planned", json.dumps(planned)]
     assert cache.main(wrong) == 1
     # stdout is the step's $GITHUB_OUTPUT: the annotation goes to stderr.
     captured = capsys.readouterr()
@@ -251,13 +251,13 @@ def test_a_key_that_cannot_be_named_is_annotated_on_stderr(cache, monkeypatch, c
 # ---------------------------------------------------------------------- plan
 
 
-def test_the_targets_are_the_three_warmer_legs(cache):
+def test_the_targets_are_the_two_warmer_legs(cache):
+    # No macOS target: no push to main takes a macOS runner, so no job of
+    # main's code writes a macOS entry and its macOS jobs download.
     targets = {(t["runner_os"], t["arch"]): t for t in cache.TARGETS}
-    assert set(targets) == {("Linux", "X64"), ("Windows", "X64"), ("macOS", "ARM64")}
+    assert set(targets) == {("Linux", "X64"), ("Windows", "X64")}
     assert targets["Linux", "X64"]["caches"] == ["pip", "npm", "e5_gguf", "llama_server"]
     assert targets["Windows", "X64"]["caches"] == ["pip", "npm", "e5_gguf"]
-    # MLX: no llama-server, no e5 GGUF on macOS.
-    assert targets["macOS", "ARM64"]["caches"] == ["pip", "npm"]
 
 
 def test_every_target_installs_an_existing_entrypoint_and_lock(cache):
@@ -274,7 +274,6 @@ def test_the_plan_names_the_cuda_compile_keys_and_never_warms_them(cache):
             current[target]["ccache_cuda"]
             == cache.keys_for(*target.split("-"), fake_git)["ccache_cuda"]
         )
-    assert "ccache_cuda" not in current["macOS-ARM64"]
     # main holds every key but the CUDA compile caches: no warmer leg.
     entries = [
         _entry(i, key)
@@ -304,7 +303,7 @@ def test_nothing_is_warmed_when_main_holds_every_key(cache):
     assert cache.plan_legs(current, entries) == []
 
 
-def test_a_requirement_change_warms_every_leg_and_only_then_macos(cache):
+def test_a_requirement_change_warms_every_leg(cache):
     current = _current(cache)
     entries = []
     for i, (target, keys) in enumerate(current.items()):
@@ -316,10 +315,10 @@ def test_a_requirement_change_warms_every_leg_and_only_then_macos(cache):
                 key = key.replace(TREE, "0" * 40)
             entries.append(_entry(len(entries), key))
     legs = cache.plan_legs(current, entries)
-    assert [leg["os"] for leg in legs] == ["ubuntu-latest", "windows-latest", "macos-15"]
+    assert [leg["os"] for leg in legs] == ["ubuntu-latest", "windows-latest"]
 
 
-def test_a_change_the_mac_does_not_cache_never_starts_the_mac(cache):
+def test_a_missing_server_warms_linux_alone(cache):
     current = _current(cache)
     entries = []
     for target, keys in current.items():
@@ -357,7 +356,7 @@ def test_an_entry_on_another_ref_does_not_count(cache):
             if not name.endswith("_prefix")
         )
     ]
-    assert len(cache.plan_legs(current, entries)) == 3
+    assert len(cache.plan_legs(current, entries)) == 2
 
 
 def test_the_plan_command_reads_mains_entries_and_prints_the_legs(
@@ -371,7 +370,7 @@ def test_the_plan_command_reads_mains_entries_and_prints_the_legs(
     assert cache.main(["plan", "--repo", "erudi-app/erudi"]) == 0
     out = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
     assert json.loads(out["keys"]) == _current(cache)
-    assert len(json.loads(out["legs"])) == 3
+    assert len(json.loads(out["legs"])) == 2
     (get,) = {url for method, url in api.calls if method == "GET"}
     assert "ref=refs/heads/main" in get
     assert all(method == "GET" for method, _ in api.calls)
@@ -412,6 +411,17 @@ def test_the_plan_fails_when_main_cannot_be_listed(cache, monkeypatch, capsys):
 # --------------------------------------------------------------------- purge
 
 
+def test_mains_macos_entries_are_leftovers_the_purge_deletes(cache):
+    current = _current(cache)
+    mac = cache.keys_for("macOS", "ARM64", fake_git)
+    entries = [_entry(1, mac["pip"]), _entry(2, mac["npm"])]
+    stale = cache.stale_entries(current, entries)
+    assert [(entry["id"], reason) for entry, reason in stale] == [
+        (1, "no current key of its runner"),
+        (2, "no current key of its runner"),
+    ]
+
+
 def test_mains_superseded_entries_are_purged_once_the_current_one_exists(cache):
     current = _current(cache)
     pip = current["Linux-X64"]["pip"]
@@ -424,7 +434,7 @@ def test_a_prefix_entry_stays_while_the_current_one_is_missing(cache):
     # A failed warm keeps the previous entry: readers fall back to it by prefix.
     current = _current(cache)
     old_pip = current["Linux-X64"]["pip"].replace(TREE, "0" * 40)
-    old_npm = current["macOS-ARM64"]["npm"].replace(LOCK, "0" * 40)
+    old_npm = current["Windows-X64"]["npm"].replace(LOCK, "0" * 40)
     assert cache.stale_entries(current, [_entry(1, old_pip), _entry(2, old_npm)]) == []
 
 
@@ -725,7 +735,7 @@ def test_a_purge_without_keys_refuses(cache, monkeypatch, capsys):
 def test_the_keys_of_this_checkout_can_be_named(cache):
     # The real git, on the real tree: every object the keys name exists.
     keys = cache.planned_keys(cache._git)
-    assert set(keys) == {"Linux-X64", "Windows-X64", "macOS-ARM64"}
+    assert set(keys) == {"Linux-X64", "Windows-X64"}
     for target in ("Linux-X64", "Windows-X64"):
         assert cache.MANAGED.match(keys[target]["ccache_cuda"]), target
 

@@ -80,8 +80,8 @@ export function createTurnAccumulator({ conversationId } = {}) {
     }
     // The first answer text of the turn ends the live trace strip (it
     // collapses) and replaces the typing indicator: a state change the user
-    // sees at once, whatever window thinking opened.
-    const startsAnswer = evt.t === "answer" && content === "";
+    // sees at once, whatever window thinking opened. Blank text is none yet.
+    const startsAnswer = evt.t === "answer" && !content.trim() && !!evt.text?.trim();
     switch (evt.t) {
       case "turn":
         // The user row is persisted (backend contract): its id is what the
@@ -121,6 +121,23 @@ export function createTurnAccumulator({ conversationId } = {}) {
           trace.push({ t: "notice", ...evt.notice });
         }
         break;
+      case "answer_retracted": {
+        // The text the model wrote before calling a tool was narration
+        // (#297): it leaves the end of the answer and joins the reasoning at
+        // this point of the trace, as the backend stores it. A text that is
+        // not the end of the answer is left where it is (and logged): moving
+        // anything else would corrupt the answer.
+        const text = evt.text || "";
+        if (text && content.endsWith(text)) {
+          content = content.slice(0, content.length - text.length);
+          trace.push({ t: "thinking", text });
+        } else if (text) {
+          log.warn(
+            `Retracted narration of conversation ${conversationId} is not the end of its answer`
+          );
+        }
+        break;
+      }
       // A request for the user's approval (the turn pauses on it: `done`
       // follows) and the decision that answered one join the trace like the
       // strip's events: the card and its folded line render from it.

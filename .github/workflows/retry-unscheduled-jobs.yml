@@ -5,8 +5,9 @@
 # "The job was not acquired by Runner of type hosted even after multiple
 # attempts", no runner name and no step. A maintainer used to re-run those
 # jobs by hand; this workflow does it after each workflow that has macOS jobs
-# (`n1 (macos-mlx)` of Release quality, `e2e-mac`, the macOS legs of Backend CI,
-# App Build Smoke and Quality).
+# (`n1 (macos-mlx)` of Release quality, `e2e-mac`, the macOS legs of Backend CI
+# at a tag, of App Build Smoke on dispatch and of Quality at a tag or on
+# dispatch).
 #
 # It re-runs a run when at least one of its jobs is such a job (cancelled, no
 # runner, that annotation) and its attempt is below MAX_ATTEMPTS

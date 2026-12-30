@@ -17,6 +17,7 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
+from src.shell.effects import apply_created_changes
 from src.agents.permissions import (
     DEFAULT_PERMISSION_MODE,
     PERMISSION_MODES,
@@ -26,7 +27,9 @@ from src.agents.permissions import (
     recorded_id,
 )
 from src.core.exceptions import InvalidInputException
+from src.entities.AgentCreatedPath import AgentCreatedPath
 from src.entities.Conversation import Conversation
+from src.entities.Message import Message
 from src.entities.PermissionRule import PermissionRule
 from src.entities.ToolApproval import APPROVAL_PENDING, ToolApproval
 from src.entities.UserSettings import UserSettings
@@ -41,6 +44,9 @@ class FlippedApproval:
     tool_key: str
     assistant_message_id: Optional[int]
     user_message_id: Optional[int] = None
+    # The keys an "allow" answer writes a rule for: the row's key, or every
+    # key a shell command's effects asked under.
+    rule_keys: tuple = ()
 
 
 class PermissionRepository:
@@ -167,6 +173,7 @@ class PermissionRepository:
                     args=call.args,
                     status=call.status,
                     decided_by=call.decided_by,
+                    effects=call.effects,
                     decided_at=None if call.status == APPROVAL_PENDING else func.now(),
                 )
             )
@@ -272,13 +279,63 @@ class PermissionRepository:
                 ToolApproval.tool_key,
                 ToolApproval.assistant_message_id,
                 ToolApproval.user_message_id,
+                ToolApproval.effects,
             )
             .execution_options(synchronize_session=False)
         )
         if approval_id is not None:
             statement = statement.where(ToolApproval.approval_id == approval_id)
         rows = self.db.execute(statement).all()
-        return [FlippedApproval(r[0], r[1], r[2], r[3], r[4]) for r in rows]
+        return [FlippedApproval(r[0], r[1], r[2], r[3], r[4], _rule_keys(r[2], r[5])) for r in rows]
+
+    def call_row(self, conversation_id: int, message_id: str, tool_call_id: str):
+        """The row of one call, or None."""
+        return (
+            self.db.query(ToolApproval)
+            .filter(
+                ToolApproval.conversation_id == conversation_id,
+                ToolApproval.message_id == recorded_id(message_id),
+                ToolApproval.tool_call_id == recorded_id(tool_call_id),
+            )
+            .one_or_none()
+        )
+
+    # ---------------------------------------------------- agent-created paths
+
+    def created_paths(self, conversation_id: int) -> dict:
+        """The paths the agent created in the conversation's work folder,
+        each with the identity of the agent's version."""
+        rows = self.db.query(
+            AgentCreatedPath.path,
+            AgentCreatedPath.ino,
+            AgentCreatedPath.size,
+            AgentCreatedPath.mtime_ns,
+        ).filter(AgentCreatedPath.conversation_id == conversation_id)
+        return {row[0]: (row[1], row[2], row[3]) for row in rows}
+
+    def update_created_paths(self, conversation_id: int, add: dict, remove, moves) -> None:
+        """Keep the set in step with an applied command
+        (``src.shell.effects.apply_created_changes``)."""
+        current = self.created_paths(conversation_id)
+        after = apply_created_changes(current, add, remove, moves)
+        stale = [p for p in current if after.get(p) != current[p]]
+        for i in range(0, len(stale), 1000):
+            self.db.query(AgentCreatedPath).filter(
+                AgentCreatedPath.conversation_id == conversation_id,
+                AgentCreatedPath.path.in_(stale[i : i + 1000]),
+            ).delete(synchronize_session=False)
+        for path, (ino, size, mtime_ns) in after.items():
+            if current.get(path) != after[path]:
+                self.db.add(
+                    AgentCreatedPath(
+                        conversation_id=conversation_id,
+                        path=path,
+                        ino=ino,
+                        size=size,
+                        mtime_ns=mtime_ns,
+                    )
+                )
+        self.db.flush()
 
     def attach_answer(
         self,
@@ -298,3 +355,18 @@ class PermissionRepository:
             .values(assistant_message_id=answer_id, user_message_id=question_id)
             .execution_options(synchronize_session=False)
         )
+
+    def user_texts(self, conversation_id: int) -> list:
+        """What the user typed in the conversation (its stored questions)."""
+        rows = (
+            self.db.query(Message.content)
+            .filter(Message.conversation_id == conversation_id, Message.sender == "user")
+            .order_by(Message.id)
+        )
+        return [row[0] for row in rows if row[0]]
+
+
+def _rule_keys(tool_key: str, effects) -> tuple:
+    if isinstance(effects, dict) and effects.get("asked_keys"):
+        return tuple(effects["asked_keys"])
+    return (tool_key,)

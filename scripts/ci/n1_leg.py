@@ -19,8 +19,8 @@ folder, its requirements, whether it runs the CPU engine), and
 ``calibration=<calibrate|>``, the kind of calibration run this is (empty when
 it is none). From the sources, a pull
 request plays the CPU legs when it touches the engine surface
-(`n1_surface.py`), and the macOS leg when it touches the MLX surface
-(`mlx_surface.py`) as well; a dispatch plays the three source legs; a tag
+(`n1_surface.py`), and never the macOS leg (hosted macOS runners are kept for
+releases and dispatches); a dispatch plays the three source legs; a tag
 push none. ``--stage`` asks for a release stage on a frozen backend (a run
 with `frozen_from`): the stage's legs (`STAGES`: `n1`, the three legs on each
 installer's backend; `cudabundle`, the two CUDA installers' backend on a
@@ -122,7 +122,7 @@ LEGS: dict[str, dict] = {
     },
 }
 CPU_LEGS = ("ubuntu-cpu", "windows-cpu")
-# The legs a run from the sources plays (a pull request, a dispatch).
+# The legs a dispatch from the sources plays (a pull request plays CPU_LEGS only).
 SOURCE_LEGS = ("ubuntu-cpu", "windows-cpu", "macos-mlx")
 # The release stages, on a frozen backend (`frozen_from`).
 STAGES = {
@@ -162,9 +162,7 @@ def decide(
         return STAGES[stage], "calibrate" if purpose == "calibrate" else ""
     if event == "pull_request":
         n1 = _load(HERE / "n1_surface.py", "n1_surface").touches_n1(changed or [])
-        mlx = _load(HERE / "mlx_surface.py", "mlx_surface").touches_mlx(changed or [])
-        legs = (CPU_LEGS + (("macos-mlx",) if mlx else ())) if n1 else ()
-        return legs, ""
+        return CPU_LEGS if n1 else (), ""
     if event == "workflow_dispatch":
         return SOURCE_LEGS, "calibrate" if purpose == "calibrate" else ""
     return (), ""

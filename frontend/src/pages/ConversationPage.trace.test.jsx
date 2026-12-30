@@ -185,6 +185,49 @@ describe("NDJSON reader (#90)", () => {
     await settle();
   });
 
+  it("leaves the strip as the reader set it while a hop streams and retracts blank lines", async () => {
+    // Many models write "\n\n" before a tool call: nothing to read, so neither
+    // that text nor its retraction folds, opens or replaces anything.
+    const ctrl = makeControlledStream();
+    tracedFetchMock.mockImplementation(makeRoute({ queryResponse: ctrl.response }));
+    await renderAndSettle();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.click(screen.getByText("SEND"));
+    const push = async (str) => {
+      await pushAndSettle(ctrl, str);
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+    };
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+      await Promise.resolve();
+    });
+    await settle();
+    await push('{"t":"thinking","text":"I should look."}\n');
+    const expanded = () => screen.getByTestId("trace-strip").getAttribute("data-expanded");
+    expect(expanded()).toBe("true");
+
+    await push('{"t":"answer","text":"\\n\\n"}\n');
+    expect(expanded()).toBe("true");
+
+    // Folded by the reader: the retraction does not open it again.
+    fireEvent.click(screen.getByTestId("trace-strip-toggle"));
+    await push(
+      '{"t":"answer_retracted","text":"\\n\\n"}\n{"t":"tool_call","name":"calculator","args":{}}\n'
+    );
+    expect(expanded()).toBe("false");
+
+    await push('{"t":"answer","text":"Four."}\n');
+    expect(screen.getByTestId("answer").textContent).toBe("Four.");
+    await act(async () => {
+      ctrl.push('{"t":"done"}\n');
+      ctrl.end();
+      await Promise.resolve();
+    });
+    await settle();
+  });
+
   it("maps an error event to the red error bubble and mounts no strip", async () => {
     const ctrl = makeControlledStream();
     tracedFetchMock.mockImplementation(makeRoute({ queryResponse: ctrl.response }));

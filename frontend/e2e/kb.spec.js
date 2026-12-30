@@ -185,7 +185,8 @@ test("an agentic turn searches the documents and the answer quotes the excerpt",
   // on the first hop, then the tool's result (the excerpt) on the second,
   // answering the call it made.
   const [toolHop, answerHop] = toolRound(controlDir, ASK_DOCUMENTS);
-  expect(toolNames(toolHop.body)).toEqual(["calculator", "search_knowledge_base"]);
+  // The assistant's conversations carry the shell too (#541).
+  expect(toolNames(toolHop.body)).toEqual(["bash", "calculator", "search_knowledge_base"]);
   const { tool, call } = toolExchange(answerHop);
   expect(call.function.name).toBe("search_knowledge_base");
   expect(tool.content).toContain(FACT);
@@ -193,7 +194,7 @@ test("an agentic turn searches the documents and the answer quotes the excerpt",
 
   // The answer quotes the request it got (echo-history), the excerpt included.
   await expect(bubbleOf(answer)).toContainText(FACT);
-  await expect(bubbleOf(answer)).toContainText("tools: calculator, search_knowledge_base");
+  await expect(bubbleOf(answer)).toContainText("tools: calculator, search_knowledge_base, bash");
 
   // Agentic on the model's own verified capability, not on a debug flag.
   const log = new BackendLog(e2e.backendLog).textSince(0);
@@ -228,7 +229,8 @@ test("the calculator answers a tool round on the same agentic conversation", asy
   expect(results).toEqual([expect.stringContaining("42")]);
 
   const [toolHop, answerHop] = toolRound(controlDir, ASK_CALCULATOR);
-  expect(toolNames(toolHop.body)).toEqual(["calculator", "search_knowledge_base"]);
+  // The assistant's conversations carry the shell too (#541).
+  expect(toolNames(toolHop.body)).toEqual(["bash", "calculator", "search_knowledge_base"]);
   const { tool, call } = toolExchange(answerHop);
   expect(call.function.name).toBe("calculator");
   expect(JSON.parse(call.function.arguments)).toEqual({ expression: "6*7" });

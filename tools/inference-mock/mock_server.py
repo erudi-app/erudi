@@ -164,6 +164,10 @@ DEFAULT_TOKENS = 8
 #: The reasoning ``[MOCK:think]`` streams before the answer.
 THINK_CHUNKS = ("Mock", " reasoning", " before", " the", " answer.")
 
+#: The text ``[MOCK:narrate]`` writes before the call of a tool hop, as
+#: content: what a model says before it calls a tool.
+NARRATE_CHUNKS = ("Mock", " narration", " before", " the", " call.")
+
 #: llama-server's fallback template when the GGUF carries none (ChatML).
 CHATML_TEMPLATE = (
     "{% for message in messages %}{{'<|im_start|>' + message['role'] + '\\n' + "
@@ -244,7 +248,7 @@ def select_carrier(messages: List[Dict[str, Any]]) -> Optional[int]:
     return None
 
 
-_FLAG_DIRECTIVES = ("think", "echo-history", "echo-summary", "tool-loop")
+_FLAG_DIRECTIVES = ("think", "echo-history", "echo-summary", "tool-loop", "narrate")
 #: ``[MOCK:error=...]``: ``oom`` (a 500, no real equivalent) and ``overflow``
 #: (llama-server's ``exceed_context_size_error``).
 ERRORS = ("oom", "overflow")
@@ -256,7 +260,7 @@ def parse_directives(text: str) -> Dict[str, Any]:
 
     ``tokens`` -> int, ``delay`` -> seconds (float), ``error`` -> ``"oom"``,
     ``tool`` -> a tool name, ``tool-hold``/``answer-hold`` -> a token, and the
-    flags (``think``, ``echo-history``, ``echo-summary``, ``tool-loop``) ->
+    flags (``think``, ``echo-history``, ``echo-summary``, ``tool-loop``, ``narrate``) ->
     ``True``. An unknown name, a bad value or a repeated name raises ``DirectiveError``.
     """
     found: Dict[str, Any] = {}
@@ -299,6 +303,8 @@ def parse_directives(text: str) -> Dict[str, Any]:
         raise DirectiveError("tool-hold and answer-hold need distinct tokens")
     if "tool-loop" in found and not {"tool", "tool-hold"} & set(found):
         raise DirectiveError("tool-loop needs tool= or tool-hold=")
+    if "narrate" in found and not {"tool", "tool-hold"} & set(found):
+        raise DirectiveError("narrate needs tool= or tool-hold=")
     return found
 
 
@@ -549,6 +555,7 @@ class Plan:
     """What the mock answers to one request."""
 
     kind: str  # ping | title | summary | error | oom | overflow | tool_call | text
+    # A tool_call's content is the text written before its call (``narrate``).
     content: List[str] = field(default_factory=list)
     reasoning: List[str] = field(default_factory=list)
     tool_name: Optional[str] = None
@@ -563,7 +570,8 @@ class Plan:
     @property
     def completion_tokens(self) -> int:
         if self.kind == "tool_call":
-            return math.ceil(len((self.tool_name or "") + (self.tool_arguments or "")) / 4)
+            call = math.ceil(len((self.tool_name or "") + (self.tool_arguments or "")) / 4)
+            return call + len(self.content)
         return len(self.content) + len(self.reasoning)
 
 
@@ -627,6 +635,7 @@ def plan_request(body: Dict[str, Any], images: Optional[ImageModel] = None) -> P
         arguments = tool_arguments(offered[tool_name], _directive_segment(carrier_text))
         return Plan(
             "tool_call",
+            content=list(NARRATE_CHUNKS) if directives.get("narrate") else [],
             tool_name=tool_name,
             tool_arguments=json.dumps(arguments, sort_keys=True, ensure_ascii=False),
             tool_id=tool_call_id(messages, carrier_text),
@@ -1361,10 +1370,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._event(self._delta(model, {"role": "assistant", "content": None}))
             pieces: Iterable[Dict[str, Any]] = [self._reasoning_delta(t) for t in plan.reasoning]
+            pieces = itertools.chain(pieces, ({"content": text} for text in plan.content))
             if plan.kind == "tool_call":
                 pieces = itertools.chain(pieces, self._call_deltas(plan))
-            else:
-                pieces = itertools.chain(pieces, ({"content": text} for text in plan.content))
             for piece in pieces:
                 if plan.delay_s:
                     time.sleep(plan.delay_s)
@@ -1396,7 +1404,7 @@ class Handler(BaseHTTPRequestHandler):
         if plan.reasoning:
             message["reasoning_content"] = "".join(plan.reasoning)
         if plan.kind == "tool_call":
-            message["content"] = None
+            message["content"] = "".join(plan.content) or None
             message["tool_calls"] = [
                 {
                     "id": plan.tool_id,

@@ -21,7 +21,7 @@ from typing_extensions import NotRequired
 
 from src.agents.prompts import ANSWER_LANGUAGE_LINES
 from src.agents.token_accounting import SUMMARY_SOURCE_MARKER, last_human_index
-from src.agents.tools import SEARCH_TOOLS, past_result_text
+from src.agents.tools import LIGHT_COPY_TOOLS, past_result_text
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 
@@ -766,7 +766,7 @@ class UnusedChatModel(BaseChatModel):
 
 def past_result_copy(message):
     """``message`` as a later turn sends it: a Knowledge Base or web search
-    result becomes its light copy (``src.agents.tools.past_result_text``: the
+    result, or a shell command's output, becomes its light copy (``src.agents.tools.past_result_text``: the
     content and its sources, without the instruction lines), a copy keeping
     its id, name and call id; any other message, and a result with nothing
     to cut, is returned as is (the same object)."""
@@ -822,12 +822,13 @@ def past_tool_result_ids(messages) -> frozenset:
         for message in messages[:keep]
         if message.type == "tool"
         and message.id is not None
-        and getattr(message, "name", None) in SEARCH_TOOLS
+        and getattr(message, "name", None) in LIGHT_COPY_TOOLS
     )
 
 
 class _StripStaleToolResults(AgentMiddleware):
-    """Send PAST turns' search results (KB search, web search) as their light copy.
+    """Send PAST turns' search results (KB search, web search) and shell
+    outputs as their light copy.
 
     The checkpointer persists every ToolMessage, and a past search's
     excerpts and snippets stay in every request until a compaction absorbs

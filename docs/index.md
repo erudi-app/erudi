@@ -32,6 +32,7 @@ weights locally.
 
 - [Conversations](guides/conversations.md) — sessions, streaming, parameters
 - [Permissions of the tools](guides/permissions.md) — modes, rules, approval cards
+- [The agent's shell](guides/shell.md) — work folders, copy-on-write, Stop, the fallback mode
 - [LLMs](guides/llms.md) — catalog, downloads, model management
 - [Knowledge Base](guides/knowledge_base.md) — ingestion, retrieval, attaching a KB
 - [Hardware Detection](guides/hardware.md) — engine selection and performance scores

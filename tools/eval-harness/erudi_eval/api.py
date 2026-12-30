@@ -286,6 +286,16 @@ def summarize_turn(sent_at: float, events: Iterable[tuple[float, dict[str, Any]]
                 m.thinking_chunks += 1
                 m.thinking_chars += len(text)
             continue
+        if kind == "answer_retracted":
+            # Narration before a tool call (#297): it streamed as answer and
+            # moves to the reasoning. Its chunks stay counted where they
+            # streamed; an answer left empty starts over.
+            moved = len(ev.get("text") or "")
+            m.answer_chars -= moved
+            m.thinking_chars += moved
+            if m.answer_chars == 0:
+                m.first_answer_s = None
+            continue
         if kind in ("tool_call", "tool_result"):
             if kind == "tool_call":
                 m.tool_calls.append(str(ev.get("name")))

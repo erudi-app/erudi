@@ -242,7 +242,7 @@ curl -N -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:2718
 ```
 
 The response is `application/x-ndjson`: one JSON event per line, typed `turn`, `answer`,
-`thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`, or `done`. See the
+`answer_retracted`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`, or `done`. See the
 [Conversations guide](guides/conversations.md).
 
 ## Repository layout

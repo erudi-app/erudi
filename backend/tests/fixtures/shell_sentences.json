@@ -1,0 +1,38 @@
+{
+  "_comment": "The templates of a shell command's approval card: every sentence key backend/src/shell/effects.py builds (`counted`: the ones that take a count, with a plural form in every language) and every place a command runs in (`where`). Read by backend/tests/test_shell_effects.py (against SENTENCE_KEYS and COUNTED_KEYS) and by frontend/src/utils/shellSentences.test.js (every locale carries each template, and the whole matrix renders in each).",
+  "keys": [
+    "deleted_file",
+    "deleted_folder",
+    "deleted_files",
+    "deleted_items",
+    "unlinked",
+    "overwritten",
+    "overwritten_many",
+    "modified_file",
+    "modified_many",
+    "modified_in_place",
+    "created_file",
+    "created_many",
+    "created_unknown",
+    "moved_one",
+    "moved_many",
+    "linked",
+    "metadata",
+    "read",
+    "unknown"
+  ],
+  "counted": [
+    "deleted_folder",
+    "deleted_files",
+    "deleted_items",
+    "unlinked",
+    "overwritten_many",
+    "modified_many",
+    "modified_in_place",
+    "created_many",
+    "moved_many",
+    "linked",
+    "metadata"
+  ],
+  "where": ["conversation"]
+}

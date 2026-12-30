@@ -72,18 +72,22 @@ runs:
     # Restore only: a tag never writes a cache entry. cache-warmer.yml
     # writes main's, with the keys scripts/ci/actions_cache.py names for
     # this runner; what is installed from them is still hash-checked (the
-    # lock, package-lock.json's integrity).
+    # lock, package-lock.json's integrity). The warmer writes none for macOS:
+    # the mac leg downloads.
     - name: Cache keys
+      if: runner.os != 'macOS'
       id: cache-keys
       shell: bash
       run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
     - name: Find the pip cache folder
+      if: runner.os != 'macOS'
       id: pip-cache
       shell: bash
       run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
     - name: Restore the pip cache
+      if: runner.os != 'macOS'
       uses: actions/cache/restore@v6
       with:
         path: ${{ steps.pip-cache.outputs.dir }}
@@ -91,11 +95,13 @@ runs:
         restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
 
     - name: Find the npm cache folder
+      if: runner.os != 'macOS'
       id: npm-cache
       shell: bash
       run: echo "dir=$(npm config get cache)" >> "$GITHUB_OUTPUT"
 
     - name: Restore the npm cache
+      if: runner.os != 'macOS'
       uses: actions/cache/restore@v6
       with:
         path: ${{ steps.npm-cache.outputs.dir }}
@@ -517,6 +523,20 @@ runs:
         exe=backend/dist/backend/backend
         if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
         python scripts/ci/check_build_flags.py "$exe" --expect-smoke false
+
+    # The shell tool's dependencies import and work in the frozen backend of
+    # every leg (backend/src/core/bashkit_probe.py): a FAIL line fails the step
+    # before anything is packaged. The runner is thrown away, so the probe may
+    # send a file to its Trash.
+    - name: Probe the shell tool in the frozen backend
+      env:
+        ERUDI_PROBE_TRASH: "1"
+      shell: bash
+      run: |
+        set -euo pipefail
+        exe=backend/dist/backend/backend
+        if [ "${RUNNER_OS}" = "Windows" ]; then exe="$exe.exe"; fi
+        "$exe" --bashkit-probe
 
     # The canary: the release backend boots with every seam variable set to
     # a value no seam could use. The lock is closed in a release, so the

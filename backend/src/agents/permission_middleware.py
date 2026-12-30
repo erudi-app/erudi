@@ -22,6 +22,15 @@ before it runs (``src.agents.permissions.decide``), in two places:
   never reaches its tool; it gets an error result in the tools node, so the
   results keep the order of the calls.
 
+A tool that decides its own calls (``SELF_DECIDING_TOOLS``: the shell, whose
+effects exist only once its command ran on a mirror) is left out of both
+when the turn offers it: it gets no row here and reaches its tool, which
+records its own row and pauses on its own card (``src.shell.tool``), in the
+tools node, reading the rules again when it resumes. Its call is decided
+here only when its id is shared with another offered call of the step: all
+the calls under that id are refused, since the shell may ask and a card
+could show only one of them.
+
 The step also counts the turn's tool steps from the thread state (the
 tool-calling AI messages after the last answer), which a resume keeps while
 LangGraph's recursion budget starts again with every run: past
@@ -46,6 +55,7 @@ from langchain_core.messages import ToolMessage
 
 from src.agents.permissions import (
     RULE_REFUSE,
+    SELF_DECIDING_TOOLS,
     PermissionSettings,
     RecordedCall,
     StepRow,
@@ -151,8 +161,8 @@ class _PermissionMiddleware(AgentMiddleware):
         store: PermissionStore,
         *,
         max_hops: int,
+        offered: frozenset,
         verdicts: Optional[dict] = None,
-        offered: Optional[frozenset] = None,
         pausable: bool = True,
     ):
         super().__init__()
@@ -160,8 +170,8 @@ class _PermissionMiddleware(AgentMiddleware):
         self.store = store
         self.max_hops = max_hops
         self.verdicts: dict = verdicts if verdicts is not None else {}
-        # The names of the tools the turn offers (None: every name counts as
-        # offered); a call of any other name is no permission matter.
+        # The names of the tools the turn offers; a call of any other name is
+        # no permission matter.
         self.offered = offered
         # Whether the turn can pause on a card (a checkpointed turn); a turn
         # that cannot refuses what would ask (fail closed).
@@ -198,6 +208,7 @@ class _PermissionMiddleware(AgentMiddleware):
         chosen: dict = {}
         fates: dict = {}
         actions: dict = {}
+        shell_shared = self._shell_shared(calls)
         for call in calls:
             name = call.get("name") or ""
             call_id = call.get("id") or ""
@@ -206,6 +217,13 @@ class _PermissionMiddleware(AgentMiddleware):
                 # is no permission matter: no row, no card, no rule; the
                 # agent's unknown-tool error answers it (B1).
                 self.verdicts[call_id] = CallVerdict(VERDICT_RUN, unknown=True)
+                continue
+            if recorded_id(call_id) in shell_shared:
+                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
+                continue
+            if name in SELF_DECIDING_TOOLS:
+                # The shell decides it from the command's measured effects.
+                self.verdicts.pop(call_id, None)
                 continue
             rule = effective_rule(
                 tool_key_of(name), settings.conversation_rules, settings.global_rules
@@ -274,7 +292,18 @@ class _PermissionMiddleware(AgentMiddleware):
         return None
 
     def _offered(self, name: str) -> bool:
-        return self.offered is None or name in self.offered
+        return name in self.offered
+
+    def _shell_shared(self, calls: list) -> set:
+        """The recorded ids an offered shell call shares with another offered
+        call of the step: every call under such an id is refused."""
+        offered = [c for c in calls if self._offered(c.get("name") or "")]
+        counts = Counter(recorded_id(c.get("id")) for c in offered)
+        return {
+            recorded_id(c.get("id"))
+            for c in offered
+            if (c.get("name") or "") in SELF_DECIDING_TOOLS and counts[recorded_id(c.get("id"))] > 1
+        }
 
     async def _from_rows(self, calls: list, rows: list, message_id: str) -> None:
         by_call = {row.tool_call_id: row for row in rows}
@@ -287,7 +316,18 @@ class _PermissionMiddleware(AgentMiddleware):
         def row_of(call):
             return by_call.get(recorded_id(call.get("id")))
 
-        pending = [c for c in calls if (row_of(c) or _NO_ROW).status == APPROVAL_PENDING]
+        shell_shared = self._shell_shared(calls)
+
+        def decides_itself(call):
+            return (call.get("name") or "") in SELF_DECIDING_TOOLS and self._offered(
+                call.get("name") or ""
+            )
+
+        pending = [
+            c
+            for c in calls
+            if not decides_itself(c) and (row_of(c) or _NO_ROW).status == APPROVAL_PENDING
+        ]
         settings = await self.store.settings(self.conversation_id)
         if pending:
             approval_id = row_of(pending[0]).approval_id
@@ -299,6 +339,12 @@ class _PermissionMiddleware(AgentMiddleware):
             settings = await self.store.settings(self.conversation_id)
         for call in calls:
             call_id = call.get("id") or ""
+            if recorded_id(call_id) in shell_shared:
+                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
+                continue
+            if decides_itself(call):
+                self.verdicts.pop(call_id, None)
+                continue
             row = row_of(call)
             if row is None:
                 # No row: a name the turn does not offer goes to the agent's
@@ -355,6 +401,11 @@ class _PermissionMiddleware(AgentMiddleware):
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
         verdict = self.verdicts.get(call.get("id") or "")
+        name = call.get("name") or ""
+        if name in SELF_DECIDING_TOOLS and self._offered(name) and verdict is None:
+            # The shell decides its own call (also on a resume of its own
+            # card, which runs the tools node without this step).
+            return await handler(request)
         if verdict is not None and verdict.unknown:
             # A name the turn does not offer: the tools node answers with its
             # unknown-tool error. Should the name resolve to a tool after all,

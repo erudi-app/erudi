@@ -157,6 +157,28 @@ describe("arenaStore", () => {
     expect(isEngineBusy()).toBe(false);
   });
 
+  it("drops a panel's retracted narration from its answer, the final answer kept", async () => {
+    sendArena({ question: "4 + 5 ?" });
+    await settle();
+    const stream = streamFor(1)[0];
+    stream.push({ t: "answer", text: "Around " });
+    stream.push({ t: "answer", text: "a thousand." });
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(answers()[0]).toBe("Around a thousand.");
+    stream.push({ t: "answer_retracted", text: "Around a thousand." });
+    await settle();
+    expect(answers()[0]).toBe("");
+    stream.push({ t: "answer", text: "Nine." });
+    stream.push({ t: "someday" });
+    await settle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(answers()[0]).toBe("Nine.");
+    stream.end();
+    streamFor(2)[0].end();
+    await settle();
+  });
+
   it("waits behind a chat turn sent before it, and a chat turn sent after it waits behind it", async () => {
     const chatStreams = [];
     const chatFetcher = vi.fn(async (url, options) => {

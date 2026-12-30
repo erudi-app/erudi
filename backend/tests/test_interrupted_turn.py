@@ -30,6 +30,8 @@ from src.agents import runner as runner_module
 from src.agents.runner import AgentRunner
 from tests._helpers import ToolableFakeChatModel
 from tests.test_prefix_cache_turns import (  # noqa: F401  (``_engine`` is an autouse fixture)
+    _PARAMS,
+    _Llm,
     _RecEngine,
     _SlowModel,
     _engine,
@@ -122,6 +124,58 @@ async def test_an_answer_streamed_to_its_end_is_not_marked_as_cut(monkeypatch):
     assert [m.type for m in messages] == ["human", "ai"]
     assert messages[-1].content == "The whole answer."
     assert runner_module.CUT_ANSWER_KWARG not in messages[-1].additional_kwargs
+
+
+class _NarratesThenCallsThenStalls(ToolableFakeChatModel):
+    """Streams narration, then the first chunk of a tool call, then does not
+    return: the hop is stopped after its narration was retracted (#297)."""
+
+    async def _astream(self, messages, stop=None, run_manager=None, **kwargs):
+        yield ChatGenerationChunk(message=AIMessageChunk(content="Guessing first."))
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(
+                content="",
+                tool_call_chunks=[
+                    {
+                        "name": "calculator",
+                        "args": "",
+                        "id": "c1",
+                        "index": 0,
+                        "type": "tool_call_chunk",
+                    }
+                ],
+            )
+        )
+        await asyncio.sleep(30)
+
+
+async def test_a_stop_after_a_retraction_closes_the_turn_without_the_narration(monkeypatch):
+    """The narration streamed live, then its hop's tool call retracted it: a
+    Stop that follows closes the turn as one that had not answered yet -- the
+    thread never holds the narration as the answer."""
+    from src.agents.tools import calculator
+
+    _patch_model(monkeypatch, _NarratesThenCallsThenStalls(messages=iter([])))
+    checkpointer = InMemorySaver()
+    gen = AgentRunner(checkpointer=checkpointer).astream_text(
+        llm=_Llm(),
+        user_message="hi",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="1",
+        summarize=False,
+        tools=[calculator],
+    )
+    seen = []
+    while not any(e.get("t") == "answer_retracted" for e in seen):
+        seen.append(await asyncio.wait_for(gen.__anext__(), timeout=5))
+    await asyncio.wait_for(gen.aclose(), timeout=5)
+
+    assert {"t": "answer", "text": "Guessing first."} in seen
+    messages = await _state(checkpointer)
+    assert [m.type for m in messages] == ["human", "ai"]
+    assert "Guessing" not in messages[-1].content
+    assert messages[-1].content == runner_module.INTERRUPTED_ANSWER_MESSAGE
 
 
 async def test_the_message_after_a_stop_mid_answer_reads_that_answer_as_cut(monkeypatch):

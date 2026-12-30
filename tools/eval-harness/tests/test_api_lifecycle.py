@@ -74,6 +74,26 @@ def test_throughput_is_unavailable_rather_than_absurd_when_everything_arrives_at
     )
 
 
+def test_retracted_narration_counts_as_thinking_not_answer():
+    """Narration a step streamed before its tool call is retracted (#297): its
+    characters move from the answer to the reasoning, its chunks stay counted
+    where they streamed, and the first answer is the one that stayed."""
+    evs = stream(
+        [
+            (1.0, {"t": "answer", "text": "Maybe 30."}),
+            (1.1, {"t": "answer_retracted", "text": "Maybe 30."}),
+            (1.2, {"t": "tool_call", "name": "search_knowledge_base", "args": {}}),
+            (2.0, {"t": "tool_result", "name": "search_knowledge_base", "text": "..."}),
+            (2.5, {"t": "answer", "text": "It is 90."}),
+            (3.0, {"t": "done"}),
+        ]
+    )
+    m = summarize_turn(0.0, parse_ndjson(evs))
+    assert m.answer_chars == 9 and m.thinking_chars == 9
+    assert m.first_answer_s == 2.5
+    assert m.ttft_s == 1.0 and m.first_event_type == "answer"
+
+
 CAPTURE = """\
 [2026-09-15T09:59:59.000Z] Backend stdout: {"event": "shutdown", "ts": "2026-09-15T09:59:59.000Z"}
 [2026-09-15T10:00:01.000Z] Starting backend at /Applications/Erudi.app/Contents/Resources/backend/backend

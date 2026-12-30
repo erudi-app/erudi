@@ -367,10 +367,9 @@ def test_release_and_smoke_check_the_frozen_bundle_ships_the_docx_parts():
 def test_mac_app_signature_is_verified_in_smoke_and_before_the_release_publishes():
     # Without a certificate electron-builder signs the main executable only, which
     # `codesign --verify --deep --strict` rejects and macOS 26 refuses to launch
-    # (#690). The smoke leg has it sign every file ad hoc (`-c.mac.identity=-`,
-    # which electron-builder skips on a pull request without
-    # CSC_FOR_PULL_REQUEST) and verifies; the release builds with no publish,
-    # verifies the signed and notarized app, and only then publishes it.
+    # (#690). The smoke leg (a dispatch, never a pull request) has it sign every
+    # file ad hoc (`-c.mac.identity=-`) and verifies; the release builds with no
+    # publish, verifies the signed and notarized app, and only then publishes it.
     import yaml
 
     root = _BACKEND.parent
@@ -391,7 +390,6 @@ def test_mac_app_signature_is_verified_in_smoke_and_before_the_release_publishes
     names = [s.get("name") for s in steps]
     build = _step(steps, "Build packaged app (unsigned, no publish)")
     assert "matrix.eb_sign_args" in build["run"]
-    assert build["env"]["CSC_FOR_PULL_REQUEST"] == "true"
     check = _step(steps, "Check the macOS app signature")
     assert check["if"] == "runner.os == 'macOS'"
     assert check["run"].strip() == f"bash {script} frontend/dist/mac-arm64/Erudi.app"
@@ -849,3 +847,36 @@ def test_the_mac_test_build_can_never_reach_a_release():
     for upload in uploads:
         for path in str(upload["with"]["path"]).split():
             assert "dist" not in path and not path.endswith((".app", ".dmg", ".zip")), path
+
+
+_PROBE_STEP = "Probe the shell tool in the frozen backend"
+
+
+@pytest.mark.unit
+def test_release_and_smoke_probe_the_shell_tool_in_the_frozen_backend():
+    jobs = _workflow("app-build-smoke.yml")["jobs"]
+    for where, steps in (
+        (_RELEASE_BUILD, _release_steps()),
+        *((name, job["steps"]) for name, job in jobs.items()),
+    ):
+        names = [s.get("name") for s in steps]
+        probe = _step(steps, _PROBE_STEP)
+        # Every leg, and a failing probe fails the leg.
+        assert "if" not in probe and "continue-on-error" not in probe, where
+        assert '"$exe" --bashkit-probe' in probe["run"], where
+        assert probe["env"] == {"ERUDI_PROBE_TRASH": "1"}, where
+        freeze = next(
+            i for i, s in enumerate(steps) if "pyinstaller backend/" in str(s.get("run", ""))
+        )
+        assert freeze < names.index(_PROBE_STEP), where
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", ["backend.spec", "backend-mac-silicon.spec"])
+def test_specs_collect_the_shell_tool_dependencies(name):
+    spec = _read(name)
+    assert '"src.core.bashkit_probe",' in spec
+    assert '"bashkit._bashkit",' in spec
+    assert '"send2trash.mac.legacy"' in spec
+    assert '_bashkit_optional = ("bashkit.deepagents", "bashkit.pydantic_ai")' in spec
+    assert "*_bashkit_optional," in spec
