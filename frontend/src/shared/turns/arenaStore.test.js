@@ -522,7 +522,8 @@ describe("arenaStore", () => {
 
   it("moves a panel to the model an update replaced its own with", () => {
     rememberSuccessor(MODELS[1], 9);
-    initArena([MODELS[0], { id: 9, name: "m2 new" }, { id: 4, name: "m4" }]);
+    // Not at the panel's own place, which a panel without a successor takes.
+    initArena([MODELS[0], { id: 4, name: "m4" }, { id: 9, name: "m2 new" }]);
     expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2 new"]);
     initArena([MODELS[0], { id: 4, name: "m4" }]);
     expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m4"]);

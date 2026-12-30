@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, waitFor, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, waitFor, act } from "@testing-library/react";
 
 // A conversation open while its model is updated (#560): each step of the
 // update bumps the download context's completionCount, and the page takes the
@@ -13,8 +13,7 @@ const { ctx, tracedFetchMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("../services/api/client", () => ({
-  default: { get: vi.fn() },
-  apiClient: { get: vi.fn() },
+  default: { get: vi.fn(), patch: vi.fn(async () => ({})) },
   tracedFetch: tracedFetchMock,
 }));
 vi.mock("../contexts/DownloadModalContext", () => ({
@@ -33,7 +32,12 @@ vi.mock("../components/ConversationHeader", () => ({
   },
 }));
 vi.mock("../components/CommandPopups", () => ({
-  default: ({ settings }) => <output data-testid="settings">{settings.values.temperature}</output>,
+  default: ({ settings }) => (
+    <>
+      <output data-testid="settings">{settings.values.temperature}</output>
+      <button onClick={() => settings.setField("web_search_enabled", true)}>WEB ON</button>
+    </>
+  ),
 }));
 vi.mock("../components/QuestionInput", () => ({
   default: ({ disabled }) => <button disabled={disabled}>SEND</button>,
@@ -108,6 +112,33 @@ describe("a conversation open while its model is updated", () => {
     expect(screen.getByTestId("settings").textContent).toBe("0.6");
     expect(screen.getByText("SEND").disabled).toBe(false);
     expect(headers.map(({ modelName }) => modelName)).not.toContain("");
+  });
+
+  it("reads the conversation again when a setting was saved while it was read", async () => {
+    // The first read answers with the row from before the save, once the save is made.
+    let release;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    apiClient.get.mockImplementation(async (url) => {
+      if (!String(url).endsWith("/conversations/7")) return answer(url);
+      reads += 1;
+      const seen = { ...conversation };
+      if (reads === 1) await held;
+      return seen;
+    });
+    await step(() => {
+      models = [OLD, NEW];
+      conversation = { ...conversation, llm_id: 71 };
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("WEB ON"));
+      conversation = { ...conversation, web_search_enabled: true };
+      release();
+    });
+    await waitFor(() => expect(screen.getByTestId("header").textContent).toBe("Qwen3.5 4B"));
+    expect(reads).toBe(2);
   });
 
   it("reads the thread again when a card waited: the move refused it", async () => {
