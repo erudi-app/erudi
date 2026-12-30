@@ -169,6 +169,19 @@ describe("APIClient error text in the interface language (#780)", () => {
     expect(entryData("api.failure").detail).toBe(english);
   });
 
+  it("carries the reason a refusal gives beside its sentence", async () => {
+    const refused = appError(409, "STATE_CONFLICT", "The memory changed since it was read.");
+    const body = await refused.json();
+    body.error.detail = { reason: "changed" };
+    fetchMock.mockResolvedValueOnce({ ...refused, json: async () => body });
+    const error = await apiClient.put("/memory/a", {}).catch((e) => e);
+    expect(error.reason).toBe("changed");
+    expect(error.detail).toBe("The memory changed since it was read.");
+
+    fetchMock.mockResolvedValueOnce(appError(409, "STATE_CONFLICT", "no reason"));
+    expect((await apiClient.get("/llms/local").catch((e) => e)).reason).toBeNull();
+  });
+
   it("falls back to the HTTP status for a code it has no sentence for", async () => {
     fetchMock.mockResolvedValueOnce(appError(409, "SOME_OTHER_CODE", "an English sentence"));
 
