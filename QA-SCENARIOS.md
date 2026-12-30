@@ -938,6 +938,7 @@ say which hardware was missing. The rest run on any machine.*
 - [ ] When I quit and relaunch, then my conversations, knowledge bases, downloaded models, and settings all persist.
 - [ ] When the catalog refreshes on restart, then my downloaded and in-progress models are never altered (only remote suggestions reconcile, with stable IDs).
 - [ ] When I update from a version whose catalog listed community quants, then after the first launch `curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/remote` lists foundation publishers' models only, and a community model I had installed is still in **Your models**, with its conversations, and still answers.
+- [ ] When I look through the Models page's catalog, then the Mistral family is there with its open releases (Ministral 3 3B, 8B and 14B, Mistral Small 3.2, Mistral Nemo, Devstral Small 2), each model once, and no catalog name ends with a weight format (`BF16`, `FP8`, `MXFP4`); a model I installed earlier under such a name keeps it. *(needs bundled snapshots built after this discovery: `docs/dev/release-qa-checklist.md`, "Refresh the bundled catalog")*
 - [ ] When I **force-kill** the app and relaunch, then it recovers (stale DB locks pruned) and interrupted download/KB jobs are marked failed and cleaned up.
 - [ ] When I close the window on **macOS**, then the app keeps running; on **Windows/Linux**, closing the last window quits and stops the backend.
 - [ ] When I use Help → **"Clear All Data"** and confirm, then the backend stops, the data is deleted, and the app quits.
