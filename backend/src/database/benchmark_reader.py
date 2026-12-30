@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import html
 import re
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from typing import Iterable
 
@@ -510,7 +510,15 @@ def ident(text: str) -> Ident:
     s = flat(text).lower().replace("_", "-")
     s = re.sub(r"^[\w.-]+/", "", s)  # an org prefix
     effort = None
-    em = _EFFORT.search(s) or re.search(r"(?<=[a-z0-9])\s+(x?high|max|low|medium|minimal)\s*$", s)
+    em = _EFFORT.search(s)
+    if em is None:
+        em = re.search(r"(?<=[a-z0-9])\s+(x?high|max|low|medium|minimal)\s*$", s)
+        if em and em.group(1) in TIERS:
+            # "Mistral Medium", "Qwen3 Max": the model's tier. An effort follows a name that
+            # already has a tier or a size ("V4-Flash Max").
+            before = s[: em.start()]
+            if not (_SIZE.search(before) or TIERS & set(re.split(r"[^a-z0-9]+", before))):
+                em = None
     if em:
         effort = em.group(1)
         s = s[: em.start()] + " " + s[em.end() :]
@@ -759,16 +767,19 @@ class BenchName:
     canonical: str | None
     raw: str
     mode: str | None = None  # "tools" readings are kept but never ranked
-    shots: int | None = None
     assumed: bool = False
+    strict: bool = False  # IFEval's strict prompt-level accuracy, stated as such
+
+
+def is_prompt_strict(metric: str) -> bool:
+    """IFEval has four accuracies (prompt or instruction level, strict or loose) and cards
+    also publish their average: the strict prompt-level one is the benchmark's own."""
+    return "prompt" in metric.lower() and "strict" in metric.lower()
 
 
 def _resolve_one(name: str) -> BenchName:
     out = BenchName(None, name)
     low = name.lower()
-    sh = _SHOTS.search(low)
-    if sh:
-        out.shots = int(sh.group(1))
     base = name
     for group in re.findall(r"\(([^)]*)\)", name):
         g = group.strip().lower()
@@ -800,6 +811,7 @@ def _resolve_one(name: str) -> BenchName:
                 break
     if hit:
         out.canonical, out.assumed = hit
+        out.strict = out.canonical == "IFEval" and is_prompt_strict(low)
     return out
 
 
@@ -974,25 +986,18 @@ class Reading:
     raw_name: str
     header: str
     mode: str | None = None
-    shots: int | None = None
     assumed: bool = False
     source: str = "table"
     table: int = -1
-    heading: str = ""
     scaled: bool = False
+    strict: bool = False
 
 
 @dataclass
 class CardResult:
     repo: str
     readings: list[Reading] = field(default_factory=list)
-    tables_seen: int = 0
-    tables_benchmark: int = 0
-    tables_subject_found: int = 0
     notes: list[str] = field(default_factory=list)
-
-    def to_json(self) -> dict:
-        return asdict(self)
 
 
 def _is_section_row(row: list[str], name_col: int) -> bool:
@@ -1049,7 +1054,6 @@ def _name_column(head: list[str], body: list[list[str]]) -> int:
 def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Context) -> None:
     if len(t.rows) < 2 or max(len(r) for r in t.rows) < 2:
         return
-    res.tables_seen += 1
     if t.heading and _SPEC_HEADING.search(t.heading) and not _BENCH_HEADING.search(t.heading):
         return
     head, body, transposed = orient(t)
@@ -1074,7 +1078,6 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
         return  # not a benchmark table (specs, sampling settings, download lists...)
     if spec_rows * 2 > len(labels):
         return
-    res.tables_benchmark += 1
     excluded = excluded_by_path(t.path, subject)
     if excluded:
         res.notes.append(f"table {t.index}: skipped, {excluded}")
@@ -1122,7 +1125,6 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
             f"table {t.index}: no column identifies the model; headers={[flat(h) for h in head]}"
         )
         return
-    res.tables_subject_found += 1
     # the scale of the table's percentages, over every model's cells
     fractions = fraction_scale(
         cell
@@ -1206,12 +1208,11 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
                     else bn.mode
                     if bn.mode in ("tools", "heavy")
                     else (mode or (section_mode if not subject.variant else None)),
-                    bn.shots,
                     bn.assumed,
                     "table",
                     t.index,
-                    t.heading,
                     rescale,
+                    bn.strict,
                 )
             )
 
@@ -1247,7 +1248,6 @@ def read_eval_results(repo: str, files: dict[str, str]) -> list[Reading]:
                     f"{ds}:{task}",
                     fname,
                     mode,
-                    None,
                     False,
                     "eval_results",
                 )
@@ -1304,10 +1304,10 @@ def read_model_index(
                     label,
                     kind,
                     bn.mode,
-                    bn.shots,
                     bn.assumed,
                     "model-index",
                     scaled=rescale,
+                    strict=bn.canonical == "IFEval" and is_prompt_strict(kind),
                 )
             )
 
@@ -1417,37 +1417,38 @@ def read_card(
 MODE_ORDER = (None, "think", "instruct")  # plain column, else thinking, else non-thinking
 
 
-def best_values(
-    res: CardResult,
-    *,
-    allow_assumed: bool = False,
-    sources: tuple[str, ...] = ("table", "model-index"),
-) -> dict[str, float]:
-    """One value per canonical benchmark, for the ranking. ``.eval_results`` is left out by default: on
-    the trial corpus it carried a with-tools score filed as the plain benchmark (Kimi K3 HLE), values read
-    off a chart (MiniMax-M3) and third-party additions; it serves as a cross-check only.
-    README tables first; within a source the
-    plain column, else thinking, else non-thinking. Never: a with-tools or chart-read value, a
-    lower-is-better benchmark, an effort-qualified column unless it is the only one; two different
-    values for the same (source, mode) make a hole, not a pick."""
+# ``.eval_results`` is never ranked: on the trial corpus it carried a with-tools score filed
+# as the plain benchmark (Kimi K3's HLE), values read off a chart (MiniMax-M3) and
+# third-party additions. It serves as a cross-check.
+RANKED_SOURCES = ("table", "model-index")
+
+
+def best_values(res: CardResult, *, allow_assumed: bool = False) -> dict[str, float]:
+    """One value per canonical benchmark, for the ranking: README tables first, then
+    ``model-index``; within a source the plain column, else thinking, else non-thinking.
+    Never a with-tools or "heavy" reading, a lower-is-better benchmark, nor an
+    effort-qualified column unless the card has a single effort. Two different values for
+    the same source and mode make a hole, not a pick; IFEval's strict prompt-level accuracy
+    comes before any other reading of IFEval."""
     out: dict[str, float] = {}
     conflict: set[str] = set()
     efforts = {r.mode for r in res.readings if r.mode and "effort:" in r.mode}
     order = list(MODE_ORDER) + (sorted(efforts) if len(efforts) == 1 else [])
-    for src in sources:
+    for src in RANKED_SOURCES:
         for mode in order:
-            found: dict[str, set[float]] = {}
+            found: dict[str, list[Reading]] = {}
             for r in res.readings:
                 if r.source != src or r.benchmark is None or r.mode != mode:
                     continue
-                if (r.assumed and not allow_assumed) or KIND_OF.get(r.benchmark) == "lower":
+                if (r.assumed and not allow_assumed) or KIND_OF[r.benchmark] == "lower":
                     continue
-                found.setdefault(r.benchmark, set()).add(r.value)
-            for b, vs in found.items():
+                found.setdefault(r.benchmark, []).append(r)
+            for b, readings in found.items():
                 if b in out or b in conflict:
                     continue
-                if len(vs) == 1:
-                    out[b] = next(iter(vs))
+                values = {r.value for r in readings if r.strict} or {r.value for r in readings}
+                if len(values) == 1:
+                    out[b] = values.pop()
                 else:
                     conflict.add(b)
     return out

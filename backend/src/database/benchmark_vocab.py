@@ -71,7 +71,7 @@ VOCAB: Dict[str, Tuple[str, List[str], str]] = {
     ),
     "HMMT Nov 25": (MATHS, ["hmmtnov25", "hmmtnov2025", "hmmt2025nov", "hmmtnovember2025"], "pct"),
     "HMMT Feb 26": (MATHS, ["hmmtfeb26", "hmmtfeb2026", "hmmt2026feb", "hmmtfebruary2026"], "pct"),
-    "AIME 2025": (MATHS, ["aime2025", "aime25", "aime2025i"], "pct"),
+    "AIME 2025": (MATHS, ["aime2025", "aime25"], "pct"),
     "AIME 2024": (MATHS, ["aime2024", "aime24"], "pct"),
     "AIME 2026": (MATHS, ["aime2026", "aime26"], "pct"),
     "MATH-500": (MATHS, ["math500"], "pct"),

@@ -31,6 +31,7 @@ from src.database.benchmark_reader import (
     best_values,
     extract_tables,
     flat,
+    ident,
     non_text,
     orient,
     parse_cell,
@@ -552,6 +553,37 @@ def test_an_effort_column_is_ranked_only_when_it_is_the_only_one():
     assert best_values(flash)["GPQA Diamond"] == gpqa["instruct"]
 
 
+@pytest.mark.parametrize(
+    "header, tier, effort",
+    [
+        ("Qwen3 Max", {"max"}, None),
+        ("Mistral Medium", {"medium"}, None),
+        ("V4-Flash Max", {"flash"}, "max"),
+        ("Qwen3.5-9B Max", set(), "max"),
+        ("Kimi K3 (max)", set(), "max"),
+        ("GPT-5.4 xHigh", set(), "xhigh"),
+    ],
+)
+def test_a_trailing_effort_word_never_swallows_the_tier(header, tier, effort):
+    found = ident(header)
+    assert (found.tier, found.effort) == (tier, effort)
+
+
+def test_ifeval_s_strict_prompt_accuracy_comes_before_its_other_metrics():
+    # Granite 4.0 gives three IFEval rows: instruction strict, prompt strict, average.
+    assert best_values(read("ibm-granite/granite-4.0-h-small"))["IFEval"] == 85.22
+    assert values_of("| IFEval | 80 | 70 |\n| IFEval (Prompt Strict) | 75 | 60 |\n") == {
+        "IFEval": 75.0
+    }
+    # two unlabelled values differ: a hole
+    assert values_of("| IFEval | 80 | 70 |\n| IF-Eval | 75 | 60 |\n") == {}
+
+
+def test_aime_2025_i_is_not_aime_2025():
+    assert resolve_benchmark("AIME 2025").canonical == "AIME 2025"
+    assert resolve_benchmark("AIME 2025-I").canonical is None
+
+
 def test_a_multi_value_cell_is_a_hole():
     res = read("moonshotai/Kimi-K3")
     assert "43.5 / 56.0" in card_text("moonshotai/Kimi-K3")
@@ -694,4 +726,4 @@ def test_an_unknown_context_never_reads_a_dateless_column_as_a_dated_model():
 
 def test_the_same_card_always_gives_the_same_readings():
     a, b = read("moonshotai/Kimi-K3"), read("moonshotai/Kimi-K3")
-    assert a.to_json() == b.to_json()
+    assert a == b
