@@ -170,7 +170,7 @@ function OpenPalette({ onClose }) {
           "shadow-[0_8px_30px_-4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.06)]",
         ].join(" ")}
       >
-        <div className="flex items-center gap-3 border-b border-white/10 px-5 py-4">
+        <div className="flex items-center gap-3 border-b border-white/10 px-5 py-4 transition-colors focus-within:border-emerald-400">
           <Search aria-hidden className="w-5 h-5 shrink-0 text-emerald-400" />
           <input
             ref={inputRef}
@@ -190,7 +190,7 @@ function OpenPalette({ onClose }) {
               setActive(0);
             }}
             onKeyDown={onKeyDown}
-            className="flex-1 bg-transparent text-base text-gray-100 placeholder-gray-400 focus:outline-none"
+            className="flex-1 border-0 bg-transparent text-base text-gray-100 placeholder-gray-400 focus:outline-none focus:ring-0"
           />
         </div>
 

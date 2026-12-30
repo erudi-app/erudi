@@ -25,7 +25,7 @@ You are running a memory and storage evaluation of the **installed** Erudi deskt
 ## Steps
 
 1. Install `uv` if missing (`winget install --id=astral-sh.uv -e` or the official PowerShell installer), then `uv --version`.
-2. `uv run erudi_eval.py selftest`. Check that it finds the install, the data root (`%LOCALAPPDATA%\erudi\backend\prod`), the stdout capture log (`%TEMP%\erudi-backend.log`), and that the primary metric is `private_working_set`. A GPU source is not needed on this build: `GPU source none` is the expected line. Fix whatever is wrong in the harness code.
+2. `uv run erudi_eval.py selftest`. Check that it finds the install, the data root (`%LOCALAPPDATA%\erudi\backend\prod`), the stdout capture log (`%LOCALAPPDATA%\erudi\logs\erudi-backend.log`), and that the primary metric is `private_working_set`. A GPU source is not needed on this build: `GPU source none` is the expected line. Fix whatever is wrong in the harness code.
 3. `uv run --with pytest pytest tests/`. Platform-specific tests may skip; any failure on Windows must be understood and fixed (or explained if it is a macOS-only assumption in the test).
 4. Short smoke run first, to validate discovery and metrics on the real app without long phases:
    `uv run erudi_eval.py run --flavour win-cpu --phases preflight,cold_boot,idle_after_boot,ui_tour,quit --idle-seconds 30`

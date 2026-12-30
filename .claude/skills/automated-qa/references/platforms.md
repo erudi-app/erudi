@@ -14,7 +14,7 @@ changes, this file is what goes stale first.
 | Backend data (models, DB, KB) | `~/Library/Application Support/erudi/backend/prod/` | `%LOCALAPPDATA%\erudi\backend\prod\` | `$XDG_DATA_HOME/erudi/backend/prod/` (default `~/.local/share/erudi/...`) |
 | Backend's own log dir | `~/Library/Logs/erudi/` | `%LOCALAPPDATA%\erudi\logs\` | `$XDG_STATE_HOME/erudi/logs/` (default `~/.local/state/erudi/logs/`) |
 | Electron logs (`main.log`, `backend.log`) | `~/Library/Logs/Erudi/` | `%APPDATA%\Erudi\logs\` | `~/.config/Erudi/logs/` |
-| Backend stdout capture | `$TMPDIR/erudi-backend.log` | `%TEMP%\erudi-backend.log` | `/tmp/erudi-backend.log` |
+| Backend stdout capture | `~/Library/Logs/erudi/erudi-backend.log` | `%LOCALAPPDATA%\erudi\logs\erudi-backend.log` | `~/.local/state/erudi/logs/erudi-backend.log` |
 | Electron profile (localStorage, caches) | `~/Library/Application Support/Erudi/` (same dir as the data on a case-insensitive FS) | `%APPDATA%\Erudi\` | `~/.config/Erudi/` |
 | Electron profile of a run from source | `~/Library/Application Support/erudi/` (the same folder as the installed app's on a case-insensitive FS) | `%APPDATA%\erudi\` (the same folder as the installed app's) | `~/.config/erudi/` (a separate folder) |
 | Inference child | `mlx_vlm.server` (an `mp.Process` of the backend) | `llama-server.exe` | `llama-server` |

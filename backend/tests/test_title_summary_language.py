@@ -17,7 +17,7 @@ from src.agents.language import (
     language_name,
     strip_foreign_scripts,
 )
-from src.domains.conversations.services import ConversationService
+from src.domains.conversations.services import ConversationService, _checked_title
 
 pytestmark = pytest.mark.unit
 
@@ -443,3 +443,50 @@ class TestTitleStreamFailure:
             service.conversation_repo.get_conversation_by_id(conversation.id).name
             == "New Conversation"
         )
+
+
+class TestTitleThatIsNotOne:
+    """A small model may announce its title instead of writing it, and a colon
+    is also part of real titles: only the announcement is dropped."""
+
+    @pytest.mark.parametrize(
+        "raw,expected,source",
+        [
+            # Announced on a line of its own, with or without the colon.
+            ("Here is a title:\nPhotosynthesis Basics", "Photosynthesis Basics", ENGLISH),
+            ("Sure! Here is a title for you\nPhotosynthesis", "Photosynthesis", ENGLISH),
+            ("Voici un titre court :\n\n**La Photosynthèse**", "La Photosynthèse", FRENCH),
+            ("**Titre :**\nLa Photosynthèse", "La Photosynthèse", FRENCH),
+            ("Claro, aquí tienes un título:\nLa Fotosíntesis", "La Fotosíntesis", SPANISH),
+            ("好的，标题如下：\n光合作用", "光合作用", CHINESE),
+            # Announced on the title's own line.
+            ("Here is a title: Photosynthesis Basics", "Photosynthesis Basics", ENGLISH),
+            ("Voici un titre : La Photosynthèse", "La Photosynthèse", FRENCH),
+            ("Aquí tienes el título: La Fotosíntesis", "La Fotosíntesis", SPANISH),
+            ("以下是标题：光合作用", "光合作用", CHINESE),
+            # Cut by the token cap before any title.
+            ("Voici un titre pour votre message :", "", FRENCH),
+            ("Here is a short and descriptive", "", ENGLISH),
+        ],
+    )
+    def test_an_announcement_is_not_the_title(self, raw, expected, source):
+        assert _checked_title(raw, source) == expected
+
+    @pytest.mark.parametrize(
+        "raw,expected,source",
+        [
+            ("Python: Lists And Sets", "Python: Lists And Sets", ENGLISH),
+            ("Photosynthèse : les bases", "Photosynthèse : les bases", FRENCH),
+            ("Fotosíntesis: lo básico", "Fotosíntesis: lo básico", SPANISH),
+            ("光合作用：基础知识", "光合作用：基础知识", CHINESE),
+            ("Here Comes The Sun", "Here Comes The Sun", ENGLISH),
+            ("Voici Les Volcans", "Voici Les Volcans", FRENCH),
+            # A title alone on its line with a colon after it loses the colon.
+            ("Photosynthesis Basics:", "Photosynthesis Basics", ENGLISH),
+            ("**Photosynthesis Basics:**", "Photosynthesis Basics", ENGLISH),
+            ("Title: Volcanoes:", "Volcanoes", ENGLISH),
+            ("光合作用：", "光合作用", CHINESE),
+        ],
+    )
+    def test_a_title_with_a_colon_is_kept(self, raw, expected, source):
+        assert _checked_title(raw, source) == expected
