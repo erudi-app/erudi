@@ -76,7 +76,6 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterator
 
-from src.core.logging import logger
 from src.shell import attributes
 from src.utils.delete_tree import delete_tree, long_path, unlock
 
@@ -1617,6 +1616,10 @@ def execute(
             ) from failure
         raise
     if not_carried:
+        # Imported here: the logger makes the data folder, and ``backend
+        # --bashkit-probe`` runs this module without one.
+        from src.core.logging import logger
+
         logger.warning(
             f"Shell apply {token}: access rights or attributes not kept on {len(not_carried)} "
             f"rewritten file(s): {type(not_carried[0]).__name__}, errno {not_carried[0].errno}"
