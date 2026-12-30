@@ -2365,6 +2365,14 @@ function takeQueue(record) {
   return taken;
 }
 
+/**
+ * Hands `items` (`{question, images, imagePaths, attachments}`) back to the
+ * composer of conversation `id`, in order, above what is typed.
+ */
+export function restoreToComposer(id, items) {
+  queueRestore(String(id), composerContentOf(items));
+}
+
 // Messages that left the queue come back into their conversation's composer
 // (now, or when one mounts), after `lead` (a message given back with them),
 // in order, above what is typed: those the backend deleted from its queue,
