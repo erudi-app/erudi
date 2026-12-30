@@ -107,7 +107,7 @@ export default function MemoryEditor({
         await apiClient.put(path, { title, detail, revision });
         end(onSaved);
       } catch (err) {
-        if (err.detail?.reason !== "changed") throw err;
+        if (err.reason !== "changed") throw err;
         const now = await apiClient.get(path);
         // Our own save, sent again after an answer that never came.
         if (now.title === title.trim() && now.detail === detail) end(onSaved);

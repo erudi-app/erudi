@@ -10,7 +10,7 @@ export const FOLDER_REFUSED = "FOLDER_REFUSED";
  * refuses it (`chat:folder.refused.<reason>`), else the request's own error.
  */
 export function folderRefusalText(err) {
-  const reason = err?.data?.error?.detail?.reason ?? err?.reason;
+  const reason = err?.reason;
   const key = `chat:folder.refused.${reason}`;
   if (reason && i18n.exists(key)) return i18n.t(key);
   return requestErrorText(err);

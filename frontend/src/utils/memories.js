@@ -10,7 +10,7 @@ const REASONS = ["not_editable", "no_trash", "in_use"];
 /** What a refused read, save or deletion says. */
 export function memoryErrorText(error) {
   if (error?.status === 404) return i18n.t("memory:errors.gone");
-  const reason = error?.detail?.reason;
+  const reason = error?.reason;
   return i18n.t(`memory:errors.${REASONS.includes(reason) ? reason : "failed"}`);
 }
 
