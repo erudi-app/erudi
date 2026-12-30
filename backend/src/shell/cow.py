@@ -746,6 +746,17 @@ class Plan:
     new_paths: frozenset = frozenset()
 
 
+def kept_mode(node: Node, before: Node | None = None) -> int:
+    """The mode the apply gives a file: the command's, but never without its
+    owner's right to read it. A file nobody can read cannot be mirrored, so
+    every later command would be refused, the ``chmod`` that undoes it
+    included. (Taking the right to write locks nothing: it is applied.) A
+    mode the command did not change (``before``) is left as it is."""
+    if before is not None and before.mode == node.mode:
+        return node.mode
+    return node.mode | stat.S_IRUSR
+
+
 def diff(
     R0: dict[str, Node],
     M0: dict[str, Node],
@@ -931,23 +942,27 @@ def diff(
             ops.append({"op": "rename", "src": s, "dst": q, "ino": None, "phase": 2})
     for c, q, k in sorted(links, key=lambda x: (_depth(x[1]), x[1])):
         ops.append({"op": "link", "src": c, "dst": q, "ino": real_ino.get(k), "phase": 2})
-    if content_changed is not None:  # clone: touch/chmod stayed in the mirror; carry them over
-        for k, qs in names1.items():
-            if k[0] == "f" and k in names0:
-                a, b = R0[names0[k][0]], M1[qs[0]]
-                if (a.mtime_ns, a.mode) != (b.mtime_ns, b.mode):
-                    ops.append(
-                        {
-                            "op": "meta",
-                            "dst": sorted(qs)[0],
-                            "ino": real_ino[k],
-                            "mtime_ns": b.mtime_ns,
-                            "mode": b.mode,
-                            "old_mtime_ns": a.mtime_ns,
-                            "old_mode": a.mode,
-                            "phase": 2,
-                        }
-                    )
+    for k, qs in names1.items():
+        if k[0] != "f" or k not in names0:
+            continue
+        a, b = R0[names0[k][0]], M1[qs[0]]
+        mode = kept_mode(b, a)
+        # A clone's touch and chmod stayed in the mirror: carried over. Under
+        # hard links they are on the file already, but for the mode it keeps.
+        carried = content_changed is not None and (a.mtime_ns, a.mode) != (b.mtime_ns, b.mode)
+        if carried or mode != b.mode:
+            ops.append(
+                {
+                    "op": "meta",
+                    "dst": sorted(qs)[0],
+                    "ino": real_ino[k],
+                    "mtime_ns": b.mtime_ns,
+                    "mode": mode,
+                    "old_mtime_ns": a.mtime_ns,
+                    "old_mode": a.mode,
+                    "phase": 2,
+                }
+            )
     for i, (p, k) in enumerate(top_trash):
         ops.append(
             {
@@ -1032,6 +1047,8 @@ def prepare(
     for kind, q, s in plan.new_content:
         src, dst = _abs(mirror, q), _abs(real, s)
         if kind == "f":
+            if kept_mode(M1[q]) != M1[q].mode:
+                os.chmod(src, kept_mode(M1[q]))  # the mirror's own file, now the folder's
             try:
                 os.link(src, dst)  # same volume: no copy, same inode
             except OSError:
@@ -1377,14 +1394,14 @@ def file_sha(p: str) -> str:
 
 def content_changed_in(mirror: Path, real: Path) -> Callable[[str, str], bool]:
     """The ``content_changed`` of ``diff`` for a clone mirror. A file the
-    command made unreadable counts as changed: its previous version goes to
-    the Trash, and the rules ask."""
+    command made unreadable is the clone's own: read all the same (its mode
+    is in the scan already)."""
 
     def changed(q: str, p: str) -> bool:
-        try:
-            return file_sha(_abs(mirror, q)) != file_sha(_abs(real, p))
-        except PermissionError:
-            return True
+        path = _abs(mirror, q)
+        if not os.access(path, os.R_OK):
+            os.chmod(path, os.lstat(path).st_mode | stat.S_IRUSR)
+        return file_sha(path) != file_sha(_abs(real, p))
 
     return changed
 

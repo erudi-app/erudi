@@ -236,3 +236,74 @@ def test_the_start_sweep_deletes_a_mirror_with_locked_folders(home, unlocked_aft
     assert mirrors.sweep_at_start() == 1
 
     assert not left.exists()
+
+
+@posix
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "command, note",
+    [
+        ("echo a > x; chmod 000 x", "x"),
+        ("echo a > x; chmod 200 x", "x"),
+        ("chmod 000 keep.txt", "keep.txt"),
+        ("mv keep.txt k2.txt; chmod 000 k2.txt", "k2.txt"),
+        ("mkdir n; echo a > n/x; chmod 000 n/x", "n/x"),
+    ],
+)
+async def test_a_command_cannot_lock_the_shell_with_a_file_nobody_reads(
+    monkeypatch, home, unlocked_after, mode, command, note
+):
+    # On a clone, one unreadable file refuses every later command, the chmod
+    # that would undo it included.
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: mode)
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash(command, "c1")]),
+        AIMessage(content="", tool_calls=[_bash(f"cat {note}; chmod 644 {note}", "c2")]),
+        AIMessage("Done."),
+    )
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    shell.user_file("keep.txt")
+    await _turn(AgentRunner(checkpointer=checkpointer), shell)
+    first, second = [m.content for m in await _tool_results(checkpointer)]
+    assert f"Note: {note} stays readable" in first
+    assert second.endswith("[exit code 0]"), second
+    assert stat.S_IMODE(os.stat(shell.folder / note).st_mode) == 0o644
+
+
+@posix
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_file_made_read_only_is_kept_so_and_can_be_undone(monkeypatch, home, mode):
+    # Taking the right to write is the command's to do: it locks nothing.
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: mode)
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("echo a > x; chmod 444 x keep.txt", "c1")]),
+        AIMessage("Done."),
+        AIMessage(content="", tool_calls=[_bash("chmod 644 x keep.txt && echo b > x", "c2")]),
+        AIMessage("Done."),
+    )
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    shell.user_file("keep.txt")
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    await _turn(runner, shell)
+    modes = [stat.S_IMODE(os.stat(shell.folder / n).st_mode) for n in ("x", "keep.txt")]
+    assert modes == [0o444, 0o444]
+    await _turn(runner, shell)
+    assert (shell.folder / "x").read_text() == "b\n"
+
+
+@posix
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_file_the_user_made_unreadable_keeps_its_mode(
+    monkeypatch, home, unlocked_after, mode
+):
+    shell, results = await _play(
+        monkeypatch,
+        home,
+        mode,
+        lambda s: os.chmod(s.user_file("secret.txt"), 0o000),
+        "ls; touch secret.txt",
+    )
+    assert "Note" not in results[0]

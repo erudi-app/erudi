@@ -485,20 +485,35 @@ class ShellSession:
 
 
 def _mode_notes(M0: dict, M1: dict) -> list:
-    """What to tell the model of a ``chmod`` on a folder: the apply never
-    changes a folder's mode."""
+    """What to tell the model of a ``chmod`` the apply does not follow: a
+    folder's mode never changes, and a file keeps its owner's right to read
+    it (``cow.kept_mode``)."""
     names = [
         p
         for p, n in M0.items()
         if n.kind == "d" and p in M1 and M1[p].ino == n.ino and M1[p].mode != n.mode
     ]
-    if not names:
-        return []
-    more = f" and {len(names) - 1} more" if len(names) > 1 else ""
-    return [
-        f"Note: chmod had no effect on the folder {names[0]}{more}: this shell never "
-        "changes a folder's permissions."
+    notes = []
+    if names:
+        notes.append(
+            f"Note: chmod had no effect on the folder {names[0]}{_more(names)}: this shell "
+            "never changes a folder's permissions."
+        )
+    # A mirror file is found again by its inode, wherever the command moved it.
+    was = {n.ino: n for n in M0.values() if n.kind == "f"}
+    kept = [
+        q for q, n in M1.items() if n.kind == "f" and cow.kept_mode(n, was.get(n.ino)) != n.mode
     ]
+    if kept:
+        notes.append(
+            f"Note: {kept[0]}{_more(kept)} stays readable by its owner: without that, no "
+            "later command could run here."
+        )
+    return notes
+
+
+def _more(names: list) -> str:
+    return f" and {len(names) - 1} more" if len(names) > 1 else ""
 
 
 def _reserved_names(folder: Path) -> set:

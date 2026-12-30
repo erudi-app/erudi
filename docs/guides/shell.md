@@ -138,7 +138,9 @@ on the folder; one that moves it is not applied, and the model reads why. A fold
 cannot be read (or, on macOS, a file) cannot be mirrored: every command is refused, and the
 model reads which entry it is and that only you can give the right to read it. A folder the
 command itself locks is unlocked in the mirror to be measured. The apply never changes a
-folder's permissions: a `chmod` on a folder has no effect, and the result says so. No lock
+folder's permissions: a `chmod` on a folder has no effect, and the result says so. Nor does
+it take from a file its owner's right to read it, since a file nobody can read would refuse
+every later command; the right to write it can be taken, and given back. No lock
 keeps a mirror from being deleted (`backend/src/utils/delete_tree.py`).
 
 **No links on Windows.** There bashkit's `ln` would answer 0 and make an empty file; the
