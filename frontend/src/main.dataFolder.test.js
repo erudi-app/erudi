@@ -40,17 +40,15 @@ describe("main.js delegates Erudi's folders", () => {
   });
 
   it("writes the app log and the pasted images where dataLocations puts them", () => {
-    expect(source).toMatch(/const logFile = dataLocations\.appLogFile;/);
-    expect(source).not.toMatch(/os\.tmpdir\(\)/);
+    expect(source).toMatch(/file: dataLocations\.appLogFile,/);
     expect(source).toMatch(/savePastedImage\(dataUrl, dataLocations\.pastedImagesDir\)/);
   });
 
-  it("creates and marks the log folder before its first line, through utils/appLog.js", () => {
-    const prepare = source.indexOf("appLog.prepare()");
-    expect(prepare).toBeGreaterThan(-1);
-    expect(prepare).toBeLessThan(source.indexOf("switchAppLogForVersion({"));
-    expect(prepare).toBeLessThan(source.indexOf("log(`Starting app"));
+  // The path every reader is given is the one utils/appLog.js really writes.
+  it("names the app log by the file utils/appLog.js prepared", () => {
+    expect(source).toMatch(/const logFile = appLog\.prepare\(\);/);
     expect(source).toMatch(/appLog\.append\(logMessage\)/);
+    expect(source).toMatch(/appLog\.settle\(/);
     expect(source).not.toMatch(/appendFileSync/);
   });
 
@@ -90,7 +88,9 @@ describe("main.js delegates Clear All Data", () => {
     );
     expect(ready).not.toBeNull();
     expect(ready[1]).toMatch(/await openFirstWindow\(\{/);
-    expect(ready[1]).toMatch(/finishPendingClear: \(\) => clearAllDataFlow\.finishPending\(\)/);
+    expect(ready[1]).toMatch(
+      /finishPendingClear: \(\) =>\s+clearAllDataFlow\s+\.finishPending\(\)/
+    );
     expect(ready[1]).not.toMatch(/\bcreateWindow\(\)/);
   });
 

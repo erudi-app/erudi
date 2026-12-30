@@ -43,8 +43,8 @@ export function createClearTargetGuard({ platform, home, instanceRoot, userData,
 }
 
 /**
- * Whether another user owns `target` (a folder shared on a multi-user Linux
- * machine, say): a permission error on it is then final. Windows
+ * Whether another user owns `target` (a shared /tmp/erudi-backend.log on a
+ * multi-user Linux machine): a permission error on it is then final. Windows
  * has no user ids here (`getuid` is undefined); there a permission error is a
  * held file and is retried.
  */

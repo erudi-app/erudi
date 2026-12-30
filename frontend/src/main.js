@@ -61,6 +61,7 @@ const { createOverlayDot } = require("./utils/overlayDot");
 const {
   resolveDataLocations,
   listClearTargets,
+  appLogSet,
   isConversationWorkdir,
   UPDATE_NOTES_FILE,
   LAST_SEEN_VERSION_FILE,
@@ -92,6 +93,7 @@ const dataLocations = resolveDataLocations({
   platform: process.platform,
   env: process.env,
   home: os.homedir(),
+  tmpdir: os.tmpdir(),
   cwd: process.cwd(),
   isPackaged: app.isPackaged,
   devBackendRoot: path.resolve(app.getAppPath(), "..", "backend"),
@@ -251,7 +253,8 @@ function killBackend(proc) {
 
 // Create a log file for debugging. This is THE file QA reads (app:getLogPath);
 // renderer logs are forwarded here too via the "renderer-log" IPC channel. In
-// Erudi's log folder, beside backend.log (utils/appLog.js).
+// Erudi's log folder, beside backend.log, or in the temporary folder when
+// that folder cannot be written (utils/appLog.js).
 // A folder of the instance that main creates before the backend does is marked
 // as Erudi's here (the backend marks it only when it creates it itself).
 function ensureInstanceFolder(dir) {
@@ -261,17 +264,14 @@ function ensureInstanceFolder(dir) {
     fs.mkdirSync(dir, { recursive: true });
   }
 }
-const logFile = dataLocations.appLogFile;
-const oldLogFile = path.join(dataLocations.backendLogDir, "erudi-backend.old.log");
-// The app version the app log belongs to (#576), beside the log.
-const appLogVersionFile = path.join(dataLocations.backendLogDir, "erudi-backend.log.version");
-const appLog = createAppLog({ file: logFile, instanceRoot: dataLocations.instanceRoot });
-try {
-  appLog.prepare();
-} catch (err) {
-  // Not fatal: log() below reports, on the console, a file it cannot write.
-  console.error("Failed to create the log folder:", err);
-}
+const appLog = createAppLog({
+  file: dataLocations.appLogFile,
+  fallbackDir: os.tmpdir(),
+  instanceRoot: dataLocations.instanceRoot,
+});
+const logFile = appLog.prepare();
+// Its rotated copy, and the app version the log belongs to (#576).
+const { old: oldLogFile, version: appLogVersionFile } = appLogSet(logFile);
 const LOG_MAX_BYTES = 10 * 1024 * 1024; // 10 MB size cap
 const LOG_STAT_EVERY = 200; // fs.stat is cheap but not free — sample it
 let logWriteCount = 0;
@@ -315,6 +315,13 @@ const log = (message) => {
 // died or a renderer that crashed reaches the page that exists to report bugs.
 const logWarn = (message, error) => log(formatMainRecord("WARN", message, error));
 const logError = (message, error) => log(formatMainRecord("ERROR", message, error));
+
+if (appLog.folderError) {
+  logWarn(
+    "Erudi's log folder cannot be written; the app log is in the temporary folder",
+    appLog.folderError
+  );
+}
 
 // The Electron folders Clear All Data may delete carry the ownership file
 // (utils/clearAllDataSetup.js). Under ERUDI_DATA_ROOT, setUpElectronPaths
@@ -1040,10 +1047,14 @@ ipcMain.handle("diagnostics:appLogTail", (_event, limit) => {
  *
  * `shell.showItemInFolder` takes whatever path it is given, and the path the
  * renderer passes comes from an HTTP response. Rather than trust it, the
- * handler checks the file sits in the directory this app writes logs to
- * (utils/dataLocations.js, which mirrors
- * `backend/src/launcher/runtime_paths.py`).
+ * handler checks the file sits in a directory this app writes logs to: the
+ * backend's (utils/dataLocations.js, which mirrors
+ * `backend/src/launcher/runtime_paths.py`) and the app log's, the same one
+ * unless the log fell back to the temporary folder.
  */
+function knownLogDirectories() {
+  return [dataLocations.backendLogDir, path.dirname(logFile)].map((dir) => path.resolve(dir));
+}
 
 // Reveal a log file in the OS file manager. Called with the backend log path
 // the backend reported, or with nothing, in which case the app log is used.
@@ -1053,7 +1064,7 @@ ipcMain.handle("logs:reveal", (_event, filePath) => {
   let target = logFile;
   if (typeof filePath === "string" && filePath) {
     const resolved = path.resolve(filePath);
-    if (path.dirname(resolved) === path.resolve(dataLocations.backendLogDir)) {
+    if (knownLogDirectories().includes(path.dirname(resolved))) {
       target = resolved;
     } else {
       logWarn(`Refused to reveal a path outside the log directories: ${resolved}`);
@@ -1216,12 +1227,14 @@ async function openDataFolder() {
 // What Clear All Data deletes (utils/dataLocations.js): the backend's data
 // and log folders, the agent's home (~/.erudi), the pasted images an earlier version kept elsewhere, the
 // Electron logs (electron-log writes nothing in a dev run without an
-// instance root, and there that folder is the installed app's), and Erudi's
-// own files in the user data folder. The app log is in the log folder.
+// instance root, and there that folder is the installed app's), Erudi's own
+// files in the user data folder, and the app log, here and where released
+// versions wrote it.
 function clearTargets() {
   return listClearTargets(dataLocations, {
     userData: app.getPath("userData"),
     electronLogsDir: app.isPackaged || dataLocations.electronDir ? app.getPath("logs") : null,
+    appLogFile: logFile,
   });
 }
 
@@ -1499,7 +1512,18 @@ app
     // Before the window and the backend: they would write again what a Clear
     // All Data left to delete (utils/appStartup.js).
     await openFirstWindow({
-      finishPendingClear: () => clearAllDataFlow.finishPending(),
+      // Then the log gets back what that clear took of this launch's.
+      finishPendingClear: () =>
+        clearAllDataFlow
+          .finishPending()
+          .finally(() =>
+            appLog.settle(
+              appLogVersionFile,
+              appLogSwitchAllowed({ isPackaged: app.isPackaged, hasSingleInstanceLock })
+                ? app.getVersion()
+                : null
+            )
+          ),
       createApplicationMenu,
       createWindow,
       logError,

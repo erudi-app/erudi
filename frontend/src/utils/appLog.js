@@ -4,6 +4,8 @@
 // Main writes it before the backend runs, and when the backend never starts at
 // all, so main creates the folder and marks it as Erudi's
 // (utils/folderOwnership.js): Clear All Data then deletes it, log included.
+// A folder that cannot be created or written stops the backend too: the log
+// then goes to the temporary folder, so that start still leaves a trace.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -11,28 +13,73 @@ import { claimFolder } from "./folderOwnership";
 
 /**
  * @param {object} options
- * @param {string} options.file The app log.
+ * @param {string} options.file The app log, in Erudi's log folder.
+ * @param {string} options.fallbackDir The temporary folder.
  * @param {string|null} options.instanceRoot Under an ERUDI_DATA_ROOT, a folder
  *   that was already there is the user's and is never marked.
- * @returns {{prepare: () => void, append: (text: string) => void}} `prepare`
- *   creates and marks the folder; `append` writes, preparing the folder again
- *   when it was deleted meanwhile (the start that finishes a Clear All Data).
- *   Both throw when the file system refuses.
  */
-export function createAppLog({ file, instanceRoot }) {
-  const prepare = () => {
-    claimFolder(path.dirname(file), { namespaced: !instanceRoot });
+export function createAppLog({ file, fallbackDir, instanceRoot }) {
+  let used = file;
+  // What this launch wrote, kept until `settle`.
+  let launch = [];
+  // Never the temporary folder: it is not Erudi's to mark.
+  const claim = () => {
+    if (used === file) claimFolder(path.dirname(file), { namespaced: !instanceRoot });
   };
+
   return {
-    prepare,
-    append(text) {
+    /** Why the log is not in Erudi's folder, or null. */
+    folderError: null,
+
+    /**
+     * Create and mark the folder.
+     * @returns {string} The file this launch writes.
+     */
+    prepare() {
       try {
-        fs.appendFileSync(file, text);
+        claim();
+        fs.appendFileSync(used, "");
+      } catch (error) {
+        this.folderError = error;
+        used = path.join(fallbackDir, path.basename(file));
+      }
+      return used;
+    },
+
+    /** Throws when the file system refuses. */
+    append(text) {
+      launch?.push(text);
+      try {
+        fs.appendFileSync(used, text);
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
-        prepare();
-        fs.appendFileSync(file, text);
+        // Deleted under the app: the start that finishes a Clear All Data.
+        claim();
+        fs.appendFileSync(used, text);
       }
+    },
+
+    /**
+     * Once nothing deletes anything any more: write back what this launch had
+     * logged, and its version file, if the clear it finished took them.
+     * @param {string} versionFile
+     * @param {string|null} version The version that file records, or null.
+     */
+    settle(versionFile, version) {
+      const lines = launch;
+      launch = null;
+      if (!lines?.length) return;
+      let content = "";
+      try {
+        content = fs.readFileSync(used, "utf8");
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      if (!content.includes(lines[0])) {
+        claim();
+        fs.writeFileSync(used, lines.join(""));
+      }
+      if (version && !fs.existsSync(versionFile)) fs.writeFileSync(versionFile, version);
     },
   };
 }

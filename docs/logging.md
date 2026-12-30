@@ -17,7 +17,7 @@ from the click in the UI down to the backend work it triggered.
 | `backend.log` | `backend/logs/backend.log` | macOS: `~/Library/Logs/erudi/backend.log` · Windows: `%LOCALAPPDATA%\erudi\logs\backend.log` · Linux: `${XDG_STATE_HOME:-~/.local/state}/erudi/logs/backend.log` |
 | `erudi-backend.log` | `backend/logs/erudi-backend.log` | macOS: `~/Library/Logs/erudi/erudi-backend.log` · Windows: `%LOCALAPPDATA%\erudi\logs\erudi-backend.log` · Linux: `${XDG_STATE_HOME:-~/.local/state}/erudi/logs/erudi-backend.log` |
 
-Both files share one folder. The Electron main process writes `erudi-backend.log` from its first line, and creates the folder itself, so the file is there when the backend never starts.
+Both files share one folder. The Electron main process writes `erudi-backend.log` from its first line, and creates the folder itself, so the file is there when the backend never starts. When that folder cannot be created or written, the app log goes to the system's temporary directory instead, with a `WARNING` naming the failure; the error screen, Diagnostics and *Open log folder* give the file really written.
 
 With `ERUDI_DATA_ROOT` set, both files are in `<root>/logs/` (and the updater's `main.log` in `<root>/electron/logs/`), so an instance beside the installed app shares no log with it. *Help → Clear All Data* deletes every log above ([privacy.md](privacy.md#what-clear-all-data-removes)).
 

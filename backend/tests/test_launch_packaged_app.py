@@ -164,6 +164,8 @@ def test_backend_port_is_the_last_ready_line_of_the_app_log(tmp_path):
 
 
 def test_the_app_log_read_is_the_one_the_app_writes(tmp_path):
+    """A contract with the table main.js is held to: renaming or moving the
+    app log on either side alone fails."""
     table = json.loads(
         (_ROOT / "backend" / "tests" / "fixtures" / "runtime_paths_layout.json").read_text(
             encoding="utf-8"
