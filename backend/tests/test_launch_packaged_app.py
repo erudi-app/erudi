@@ -163,6 +163,17 @@ def test_backend_port_is_the_last_ready_line_of_the_app_log(tmp_path):
     assert launch.read_backend_port(tmp_path) == 27185
 
 
+def test_the_app_log_read_is_the_one_the_app_writes(tmp_path):
+    """A contract with the table main.js is held to: renaming or moving the
+    app log on either side alone fails."""
+    table = json.loads(
+        (_ROOT / "backend" / "tests" / "fixtures" / "runtime_paths_layout.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert launch.app_log_path(tmp_path) == tmp_path / "logs" / table["app_log_file"]
+
+
 def test_devtools_port_comes_from_the_electron_user_data_folder(tmp_path):
     assert launch.read_devtools_port(tmp_path) is None
     (tmp_path / "electron").mkdir()

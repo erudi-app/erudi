@@ -444,3 +444,31 @@ describe("session token", () => {
     expect(JSON.stringify(sendSpy.mock.calls)).not.toContain(TOKEN);
   });
 });
+
+describe("APIClient request bound", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const hanging = () =>
+    fetchMock.mockImplementation(
+      (url, { signal }) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () =>
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+          );
+        })
+    );
+
+  it("lets one request wait longer than the client's default", async () => {
+    vi.useFakeTimers();
+    hanging();
+    const outcome = vi.fn();
+    apiClient.delete("/slow", { timeoutMs: 120000 }).catch(outcome);
+
+    await vi.advanceTimersByTimeAsync(119000);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(outcome).toHaveBeenCalled();
+    expect(fetchMock.mock.calls[0][1]).not.toHaveProperty("timeoutMs");
+  });
+});

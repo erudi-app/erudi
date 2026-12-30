@@ -291,11 +291,14 @@ class APIClient {
    *   every tick. Never set this for a request a person asked for: it
    *   should still count once, like any other real failure. Not forwarded
    *   to `fetch()`.
+   *   `timeoutMs` bounds this request's wait for an answer in place of the
+   *   client's default, for a route that may rightly take longer. Not
+   *   forwarded to `fetch()`.
    * @param {number} attempt - Current attempt number
    * @returns {Promise<*>} Parsed response
    */
   async request(endpoint, options = {}, attempt = 1) {
-    const { silentFailure = false, ...fetchOptions } = options;
+    const { silentFailure = false, timeoutMs = this.timeout, ...fetchOptions } = options;
     const url = `${this.baseURL || getApiBaseUrl()}${endpoint}`;
     const controller = new AbortController();
     const rid = nextRequestId();
@@ -315,7 +318,7 @@ class APIClient {
 
     try {
       // Set timeout
-      const timeoutId = setTimeout(() => controller.abort(), this.timeout);
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       const session = sessionHeadersFor();
       const headers = requestHeaders(

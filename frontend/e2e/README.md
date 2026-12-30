@@ -103,7 +103,7 @@ job summary has one section per launch (`End-to-end: relaunch (launch 2 of
 | `errors`        | `errors.spec.js`                                                                                                              | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own                                                                                                                                                                                                                                                                                                                                                            |
 | `gestures`      | `gestures.spec.js`, `images.spec.js`                                                                                          | install the vision fixture (a message carries an image), lower a conversation's compaction threshold until it compacts or compact it by hand, and take conversations apart from the end                                                                                                                                                                                                                                                                                                                                                              |
 | `relaunch`      | `approvals.spec.js`, `catalog.spec.js`, `model-update.spec.js`, `persistence.spec.js`, `settings.spec.js`, `shutdown.spec.js` | two launches on one data root: what the first writes (a model, a conversation, the settings, an approval card left waiting) is what the second must find. On the second launch Settings restarts the backend (the inference engine switch) after what reads it. `shutdown.spec.js` sorts last: the first launch ends on its held answer, and its second-launch test reads the app log only. Playwright runs a group's files in the order of their paths, so a spec added to this group must sort before it (`test_run_e2e_suite.py` fails otherwise) |
-| `assistants`    | `arena.spec.js`, `kb.spec.js`                                                                                                 | each installs its own models and writes nothing the other reads: the Arena runs first, on the two models it installs, before the knowledge-base assistant joins the model list                                                                                                                                                                                                                                                                                                                                                                       |
+| `assistants`    | `arena.spec.js`, `kb.spec.js`                                                                                                 | each installs its own models and writes nothing the other reads: the Arena runs first, on the two models it installs, before the knowledge-base assistant joins the model list; `kb.spec.js` ends on the Settings' embedding model card, which on macOS deletes the model and downloads it again                                                                                                                                                                                                                                                     |
 
 A new spec joins the group whose starting state it needs, or a new group.
 
@@ -399,7 +399,8 @@ runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`
 and `assistants` from a development machine (about 21 s, 95 s, 9 s and 24 s,
 `conversations` before `folders.spec.js` joined it, estimated at 25 s more;
 `assistants` before `shell.spec.js` joined it, estimated at 30 s more, its Stop
-included;
+included, and before the Settings test of `kb.spec.js`, a few seconds, not
+measured;
 `gestures` before `images.spec.js` joined it, which is estimated at 20 s
 more), to revisit from their first Windows job summaries. `relaunch` took 2.7 s
 then 4.0 s on a development machine before `approvals.spec.js` joined its first
@@ -424,9 +425,10 @@ On macOS every budget is multiplied by a factor (`BUDGET_FACTORS` in
 `run_e2e_suite.py`, 1.5; 1 on Windows and Linux, where the budgets are
 measured): the hosted macOS runner (3 vCPU, the frozen MLX child) is slower.
 The factor is an estimate, to recalibrate from the `Suite: passed in N s`
-lines of the first tag's macOS job summary; a development Mac (Apple M-series)
-ran every group within its plain budget (`errors` 97 s, `conversations` 38 s,
-`assistants` 28 s). Every bound below uses the budgets as scaled for the OS
+lines of the first tag's macOS job summary. A development Mac (Apple M-series)
+runs every group within its scaled budget, busy with other work too: the
+slowest measured there are `conversations` 115 s, `errors` 110 s, `assistants`
+80 s and `relaunch` 106 s over its two launches. Every bound below uses the budgets as scaled for the OS
 the run is on, the step's timeout included (`step_timeout_minutes(groups,
 "macOS")` for the macOS job).
 
@@ -534,8 +536,60 @@ request runs).
 
 ## Running it locally
 
-Build a smoke app first (BUILD.md, "Smoke builds and release builds"), from the
-repository root:
+On a Mac (Apple Silicon), one command builds the test app and runs the suite:
+
+```bash
+bash scripts/dev/mac_e2e.sh                      # every group
+bash scripts/dev/mac_e2e.sh assistants errors    # the groups named
+bash scripts/dev/mac_e2e.sh --logs /some/folder  # where the logs go (--keep keeps the build)
+```
+
+A run of some groups says so in its result line (`Result: PASS, partial:
+groups errors (1 of 7; not run: ...)`): it is for working, not for a pull
+request.
+
+**Before a pull request that changes the app is queued**, the maintainer runs
+every group on a Mac, on the commit to be queued, and notes the result with that
+commit in a comment on the pull request (CONTRIBUTING.md, "Submitting a pull
+request"). A change to documentation only, or to CI only, is exempt.
+
+The command (`scripts/dev/mac_e2e.py`) runs what the release's macOS job runs
+(below), on the checkout as it is: its tracked files and the untracked ones git
+does not ignore, never a `.env` file nor a nested repository. The backend is
+frozen as a smoke build from the hash-checked macOS lock and its build flags are
+checked, the app is packaged unpacked, signed ad hoc and never published, then
+the suite runs. Two things differ from that job: the frozen backend's
+`--bashkit-probe` runs too, as in the release builds and the full-app smoke, and
+the app has a bundle identifier of its own (`com.erudi.app.e2e`). It ends with
+one table (group, tests, suite
+time, result). The logs, the Playwright traces and the job summary's rows go to
+`--logs` (by default a new folder under `$TMPDIR/erudi-mac-e2e-logs`). It needs
+Python 3.12 and Node, 18 GiB free on the disk, and Erudi windows open and close
+on the screen while the suite runs.
+
+It builds on a copy of the sources in a temporary folder, so nothing is written
+in the checkout, and every child gets an environment without the shell's tokens,
+signing settings or `ERUDI_*` variables. electron-builder looks a signing
+identity up in an empty keychain made for the run, so no identity of the login
+keychain signs the app, and the run fails unless its signature is ad hoc. The
+app runs on throwaway data roots with Chromium's mock keychain, so it uses
+nothing of an installed Erudi nor of `~/.erudi`. Nothing goes to the Trash: the
+probe skips its Trash check and no spec applies a delete. The test app's macOS
+preferences (`com.erudi.app.e2e`) are removed after the suite.
+
+Kept between runs, under `~/Library/Caches/erudi-mac-e2e` (or
+`ERUDI_MAC_E2E_CACHE`, an absolute path): the backend's venv, keyed by the
+lock's hash, PyInstaller's cache, and an `npm ci` of the lock when the
+checkout's `node_modules` does not match it. The command deletes only folders it
+marked as its own.
+
+Ctrl-C, SIGTERM and a closed terminal stop the build step or the app, the suite
+and the mocks, wait for them, then delete the temporary folder. A folder a
+process still uses is kept, and the next run refuses until that process ends. A
+second run started while one is in progress is refused.
+
+The build by hand, for the other OSes or one step at a time (BUILD.md, "Smoke
+builds and release builds"), from the repository root:
 
 ```bash
 # the backend, frozen as a smoke build (backend-cpu.spec on Windows and Linux)
@@ -576,6 +630,8 @@ A group of two launches runs that way twice on the same data root: the second
 command with `--relaunch` and `ERUDI_E2E_LAUNCH=2 ERUDI_E2E_LAUNCHES=2` (the
 first with `ERUDI_E2E_LAUNCH=1 ERUDI_E2E_LAUNCHES=2`).
 
+The budgets on a Mac are the macOS factor's ([Budgets](#budgets)).
+
 On a Mac the run is the release's macOS job's: the MLX engine with the mock in
 its MLX child and in the knowledge base's, the MLX fixtures, and Chromium's
 mock keychain, so an installed Erudi's `Erudi Safe Storage` item never brings
@@ -600,7 +656,8 @@ lack of time, did not come up, timed out, failed, closed badly), and the
 `e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
 journal, the results and the Playwright traces for 7 days.
 
-On macOS the suite runs at a release tag, in each `Release quality <tag>`
+On macOS CI runs the suite at a release tag only; before that, the maintainer
+runs it on a Mac ([Running it locally](#running-it-locally)). At the tag it runs in each `Release quality <tag>`
 run that follows `release.yml` (again when a Release run is re-run) (`.github/workflows/e2e-mac.yml`;
 `docs/dev/quality-gates.md`, "The macOS end-to-end job"): a test app built from
 the tag's commit (the signed installer has no seam), every group on the MLX

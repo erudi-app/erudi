@@ -221,7 +221,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          python release-tooling/scripts/ci/e2e_mac.py status --root "$E2E_ROOT" --tag "$TAG" --commit "$COMMIT" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --build-outcome "$BUILD_OUTCOME" --suite-outcome "$SUITE_OUTCOME" --out e2e-mac-status
+          python release-tooling/scripts/ci/e2e_mac.py status --root "$E2E_ROOT" --manifest frontend/e2e/groups.json --tag "$TAG" --commit "$COMMIT" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --build-outcome "$BUILD_OUTCOME" --suite-outcome "$SUITE_OUTCOME" --out e2e-mac-status
           python release-tooling/scripts/ci/release_quality.py render --stage e2e-mac --statuses e2e-mac-status --tag "$TAG" --commit "$COMMIT" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" --run-url "$RUN_URL"
 
       - name: Hand the status on

@@ -137,7 +137,11 @@
       "internal": "Algo salió mal en Erudi. Inténtalo de nuevo; si sigue ocurriendo, infórmalo desde la página Diagnóstico.",
       "modelLoading": "No se pudo cargar el modelo.",
       "insufficientMemory": "No hay memoria suficiente para el modelo. Cierra otras aplicaciones o elige un modelo más pequeño.",
-      "engineFailure": "El modelo dejó de funcionar. Inténtalo de nuevo; si sigue ocurriendo, infórmalo desde la página Diagnóstico."
+      "engineFailure": "El modelo dejó de funcionar. Inténtalo de nuevo; si sigue ocurriendo, infórmalo desde la página Diagnóstico.",
+      "embeddingIndexing": "Se están indexando documentos. Elimina el modelo cuando termine la indexación.",
+      "embeddingDownloading": "El modelo se está descargando. Elimínalo cuando termine la descarga.",
+      "embeddingBundled": "Este modelo forma parte de Erudi y no se puede eliminar.",
+      "embeddingDeleteFailed": "No se pudieron eliminar todos los archivos del modelo. Esta tarjeta muestra lo que queda."
     }
   },
   "engine": {

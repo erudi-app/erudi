@@ -110,7 +110,7 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 - **Responsibility**: document ingestion and hybrid retrieval
 - **Endpoints**: `POST /erudi/knowledge_base/create`,
   `GET /erudi/knowledge_base/{llm_id}/status`,
-  `GET|POST /erudi/knowledge_base/embedding-model/status|download`
+  `GET|POST /erudi/knowledge_base/embedding-model/status|download`, `GET|DELETE /erudi/knowledge_base/embedding-model`
 - **Entities**: `KnowledgeBase`, `KnowledgeDocument`, `KBJob`; chunks live in the
   `rag.kb_chunks` table
 - **Formats**: `.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt`, `.md`. Images are accepted and
