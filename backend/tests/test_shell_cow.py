@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import stat
 import unicodedata
 from pathlib import Path
 
@@ -389,16 +388,11 @@ def _user_adds_into_dirA(real):
     (real / "dirA" / "added-by-user.txt").write_text("mine\n")
 
 
-def _user_creates_case_variant(real):
-    (real / "Z.TXT").write_text("mine\n")
-
-
 CONFLICTS = [
     ("user-resaves-moved-file", "mv a.txt z.txt", _user_resaves_a),
     ("user-resaves-modified-file", "sed -i s/alpha/A/ a.txt", _user_resaves_a),
     ("user-creates-target-dir", "mkdir new && mv a.txt new/", _user_creates_new),
     ("user-adds-into-deleted-dir", "rm -rf dirA", _user_adds_into_dirA),
-    ("user-creates-case-variant-target", "mv a.txt z.txt", _user_creates_case_variant),
 ]
 
 
@@ -419,6 +413,26 @@ async def test_a_folder_changed_during_the_command_gets_nothing_applied(conflict
         assert now.get(p) is not None and now[p].ino == n.ino, p
     assert os.listdir(run.trash.root) == []
     assert not [x for x in os.listdir(run.real) if x.startswith(cow.APPLY_PREFIX)]
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_case_variant_the_user_made_meanwhile_is_never_written_over(mode, tmp_path):
+    # Z.TXT is z.txt where the volume folds case (macOS, Windows): a
+    # conflict, nothing applied. Elsewhere (Linux) it is another file: the
+    # command applies beside it.
+    run = Run(tmp_path, mode)
+    await run.measure("mv a.txt z.txt", meddle=lambda real: (real / "Z.TXT").write_text("mine\n"))
+
+    if (run.real / "z.txt").exists():
+        with pytest.raises(cow.Conflict):
+            run.apply()
+        assert (run.real / "a.txt").read_text() == "alpha\n"
+    else:
+        run.apply()
+        assert (run.real / "z.txt").read_text() == "alpha\n"
+        assert not (run.real / "a.txt").exists()
+    assert (run.real / "Z.TXT").read_text() == "mine\n"
+    assert os.listdir(run.trash.root) == []
 
 
 async def test_a_command_that_creates_a_reserved_name_at_the_root_is_refused(tmp_path):
@@ -736,7 +750,7 @@ def test_a_meta_op_never_follows_a_final_symlink(tmp_path):
     real.mkdir()
     outside = tmp_path / "outside.txt"
     outside.write_text("x")
-    os.chmod(outside, 0o644)
+    before = os.stat(outside)
     (real / "a").symlink_to(outside)
     ino = os.lstat(real / "a").st_ino
     op = {
@@ -745,7 +759,9 @@ def test_a_meta_op_never_follows_a_final_symlink(tmp_path):
     }  # fmt: skip
     _journal(real, [op])
     cow.recover(real, lambda p: None)
-    assert stat.S_IMODE(os.stat(outside).st_mode) == 0o644
+    # The date tells on Windows too, where a file has no POSIX mode.
+    after = os.stat(outside)
+    assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
 
 
 def test_a_symlink_made_on_a_reused_inode_is_new_content():

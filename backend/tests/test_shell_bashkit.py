@@ -173,10 +173,14 @@ async def test_mv_keeps_the_inode_of_a_file_a_folder_and_a_symbolic_link(tmp_pat
 async def test_ln_makes_a_symbolic_link_and_an_absolute_target_is_refused(tmp_path):
     m = Mirrored(tmp_path)
     await m.run("ln config.json c2")
-    if os.name != "nt":
-        # On Windows bashkit makes no symbolic link (the right to create one
-        # is not granted to the runner's user): only the refusal of an
-        # absolute target below holds there.
+    if os.name == "nt":
+        # There bashkit answers 0 and makes an empty file, whatever the
+        # target (even where the user may create links): the effects then
+        # show a file created, and the target is left alone.
+        assert not os.path.islink(m.mirror / "c2")
+        assert (m.mirror / "c2").read_bytes() == b""
+        assert (m.mirror / "config.json").stat().st_size > 0
+    else:
         assert os.path.islink(m.mirror / "c2")
     result = await m.run(f"ln -s {m.outside}/secret.txt s2; cat s2")
     assert "outside" not in result.stdout

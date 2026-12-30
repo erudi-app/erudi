@@ -606,23 +606,36 @@ async def test_the_loop_stays_responsive_while_a_large_delete_is_measured(monkey
     assert max(gaps) < 0.5, max(gaps)
 
 
+def _with_known_metadata(path):
+    """``path`` with a mode and an old date of its own; its ``stat``. A
+    command's ``touch`` changes the date on every system, its ``chmod`` the
+    mode where files have one (bashkit's does nothing on Windows)."""
+    os.chmod(path, 0o644)
+    os.utime(path, ns=(10**18, 10**18))
+    return os.stat(path)
+
+
+def _metadata(st):
+    return st.st_mode, st.st_mtime_ns
+
+
 async def test_a_refused_chmod_leaves_the_real_file_as_it_was(monkeypatch, home):
     # Nit: on a hard-link mirror a chmod reaches the shared inode at once;
     # a command not applied gives the file its mode and date back.
     from src.shell import session as session_module
 
     monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
-    _model(monkeypatch, AIMessage(content="", tool_calls=[_bash("chmod 600 a.txt", "c1")]))
+    _model(
+        monkeypatch, AIMessage(content="", tool_calls=[_bash("touch a.txt; chmod 600 a.txt", "c1")])
+    )
     shell = Shell(home, _Store(rules={"files.create": "ask"}))
     path = shell.user_file("a.txt")
-    os.chmod(path, 0o644)
-    before = os.stat(path)
+    before = _with_known_metadata(path)
 
     events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
 
     assert events[-1]["t"] == "approval_request"
-    after = os.stat(path)
-    assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+    assert _metadata(os.stat(path)) == _metadata(before)
 
 
 async def test_a_settled_shell_card_never_runs_its_command(monkeypatch, home):
@@ -895,18 +908,17 @@ async def test_a_refused_chmod_then_delete_gives_the_real_file_its_mode_back(mon
 
     monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
     _model(
-        monkeypatch, AIMessage(content="", tool_calls=[_bash("chmod 000 a.txt && rm a.txt", "c1")])
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("touch a.txt; chmod 000 a.txt && rm a.txt", "c1")]),
     )
     shell = Shell(home, _Store())
     path = shell.user_file("a.txt")
-    os.chmod(path, 0o644)
-    before = os.stat(path)
+    before = _with_known_metadata(path)
 
     events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
 
     assert events[-1]["t"] == "approval_request"
-    after = os.stat(path)
-    assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+    assert _metadata(os.stat(path)) == _metadata(before)
 
 
 async def test_a_chmod_then_move_not_applied_gives_the_real_file_its_mode_back(monkeypatch, home):
@@ -916,19 +928,19 @@ async def test_a_chmod_then_move_not_applied_gives_the_real_file_its_mode_back(m
     _model(
         monkeypatch,
         AIMessage(
-            content="", tool_calls=[_bash("chmod 600 a.txt && mv a.txt b.txt && rm c.txt", "c1")]
+            content="",
+            tool_calls=[_bash("touch a.txt; chmod 600 a.txt && mv a.txt b.txt && rm c.txt", "c1")],
         ),
     )
     shell = Shell(home, _Store())
     path = shell.user_file("a.txt")
     shell.user_file("c.txt")
-    os.chmod(path, 0o644)
-    before = os.stat(path)
+    before = _with_known_metadata(path)
 
     events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
 
     assert events[-1]["t"] == "approval_request"
-    assert os.stat(path).st_mode == before.st_mode
+    assert _metadata(os.stat(path)) == _metadata(before)
 
 
 async def test_a_trash_failure_after_the_renames_reports_what_was_applied(monkeypatch, home):
@@ -969,13 +981,13 @@ async def test_a_stop_gives_the_real_file_its_mode_back_once_the_command_returns
     _model(
         monkeypatch,
         AIMessage(
-            content="", tool_calls=[_bash("chmod 000 a.txt; sleep 2; chmod 000 a.txt", "c1")]
+            content="",
+            tool_calls=[_bash("touch a.txt; chmod 000 a.txt; sleep 2; chmod 000 a.txt", "c1")],
         ),
     )
     shell = Shell(home, _Store())
     path = shell.user_file("a.txt")
-    os.chmod(path, 0o644)
-    before = os.stat(path)
+    before = _with_known_metadata(path)
     task = asyncio.ensure_future(_turn(AgentRunner(checkpointer=InMemorySaver()), shell))
     await asyncio.sleep(1.0)
     task.cancel()
@@ -983,7 +995,7 @@ async def test_a_stop_gives_the_real_file_its_mode_back_once_the_command_returns
         await task
 
     await mirrors.drain(timeout=10)
-    assert os.stat(path).st_mode == before.st_mode
+    assert _metadata(os.stat(path)) == _metadata(before)
 
 
 # ------------------------------------------------------------ the fallback's allowlist
@@ -1197,7 +1209,9 @@ def test_a_shell_turn_cannot_pause_until_a_run_says_it_can(home):
 async def _stop_a_chmod(monkeypatch, shell, *, mode="000"):
     _model(
         monkeypatch,
-        AIMessage(content="", tool_calls=[_bash(f"chmod {mode} a.txt; sleep 2", "c1")]),
+        AIMessage(
+            content="", tool_calls=[_bash(f"touch a.txt; chmod {mode} a.txt; sleep 2", "c1")]
+        ),
     )
     task = asyncio.ensure_future(_turn(AgentRunner(checkpointer=InMemorySaver()), shell))
     await asyncio.sleep(1.0)
@@ -1214,19 +1228,22 @@ async def test_a_stopped_command_s_restore_never_undoes_a_later_applied_change(m
     monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
     shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
     path = shell.user_file("a.txt")
-    os.chmod(path, 0o644)
+    before = _with_known_metadata(path)
     await _stop_a_chmod(monkeypatch, shell, mode="444")
 
     _model(
         monkeypatch,
-        AIMessage(content="", tool_calls=[_bash("chmod 600 a.txt", "c2")]),
+        AIMessage(content="", tool_calls=[_bash("chmod 600 a.txt; touch a.txt", "c2")]),
         AIMessage("Done."),
     )
     await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    applied = os.stat(path)
+    assert applied.st_mtime_ns != before.st_mtime_ns
+    if os.name != "nt":
+        assert stat.S_IMODE(applied.st_mode) == 0o600
 
     await mirrors.drain(timeout=10)
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert _metadata(os.stat(path)) == _metadata(applied)
 
 
 async def test_a_quit_restores_a_stopped_command_s_metadata_at_once(monkeypatch, home):
@@ -1236,10 +1253,11 @@ async def test_a_quit_restores_a_stopped_command_s_metadata_at_once(monkeypatch,
     monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
     shell = Shell(home, _Store())
     path = shell.user_file("a.txt")
-    os.chmod(path, 0o644)
+    before = _with_known_metadata(path)
     await _stop_a_chmod(monkeypatch, shell)
+    assert os.stat(path).st_mtime_ns != before.st_mtime_ns  # the touch reached it
 
     await mirrors.drain(timeout=0.1)
 
-    assert stat.S_IMODE(os.stat(path).st_mode) == 0o644
+    assert _metadata(os.stat(path)) == _metadata(before)
     await mirrors.drain(timeout=10)
