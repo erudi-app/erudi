@@ -340,6 +340,44 @@ def test_a_folder_holding_a_name_like_erudis_is_deleted_like_any_other(mode, tmp
     assert not (real / "photos").exists()
 
 
+@pytest.mark.parametrize("mode", MODES)
+def test_a_path_longer_than_windows_takes_is_a_file_like_another(mode, tmp_path, real):
+    """260 characters and more: a file the copy missed would be deleted
+    without being counted on the card."""
+    deep = "/".join(["photos", *["a folder with a rather long name"] * 9])
+    top = cow.long_path(real)
+    os.makedirs(os.path.join(top, *deep.split("/")))
+    with open(os.path.join(top, *deep.split("/"), "thesis.txt"), "w") as f:
+        f.write("years of work\n")
+    run = Run(tmp_path, real, mode)
+    assert f"{deep}/thesis.txt" in run.R0
+
+    def command(m):
+        source = os.path.join(cow.long_path(m), *deep.split("/"), "thesis.txt")
+        os.rename(source, m / "thesis.txt")
+
+    run.measure(command)
+    assert run.plan.effects.moved == [(f"{deep}/thesis.txt", "thesis.txt")]
+    run.apply()
+    assert (real / "thesis.txt").read_text() == "years of work\n"
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, reason="folder modes"
+)
+def test_a_large_folder_with_an_unreadable_one_is_known_as_large(real):
+    """A whole home folder on macOS: some of it cannot be listed."""
+    for i in range(30):
+        (real / f"f{i}.txt").write_text("x")
+    locked = real / "photos" / "locked"
+    locked.mkdir(mode=0o000)
+    try:
+        assert cow.larger_than(real, 20)
+        assert not cow.larger_than(real, 100)
+    finally:
+        locked.chmod(0o700)
+
+
 # ------------------------------------------------- how large
 
 

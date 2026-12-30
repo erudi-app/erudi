@@ -71,7 +71,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from src.utils.delete_tree import delete_tree, unlock
+from src.utils.delete_tree import delete_tree, long_path, unlock
 
 # Names at a folder's root that belong to Erudi (the work folder's marker,
 # the apply folders); ``src.domains.conversations.workdirs`` uses the same.
@@ -212,7 +212,8 @@ def _kind(mode: int) -> str | None:
 
 
 def _abs(root: Path | str, rel: str) -> str:
-    return os.path.join(str(root), *rel.split("/")) if rel else str(root)
+    root = long_path(root)
+    return os.path.join(root, *rel.split("/")) if rel else root
 
 
 def _parent(p: str) -> str:
@@ -323,7 +324,7 @@ def _no_symlink_parent(real: Path, rel: str) -> None:
     """Refuse a path whose parent inside the folder is a symlink (an op must
     never act through one)."""
     parts = rel.split("/")[:-1]
-    current = str(real)
+    current = long_path(real)
     for part in parts:
         current = os.path.join(current, part)
         st = _lstat(current)
@@ -481,6 +482,7 @@ def scan(
     work folder, where no name is reserved. Nothing is opened but folders, and an online-only folder
     is not even listed: a scan downloads nothing."""
     out = Snapshot()
+    root = long_path(root)
     if not os.path.isdir(root):
         return out
     if not skip_reserved:
@@ -524,6 +526,29 @@ def scan(
                 elif n.kind == "d":
                     stack.append((r, e.path))
     return out
+
+
+def larger_than(root: Path, limit: int, exclude: frozenset = frozenset()) -> bool:
+    """Whether the folder holds more than ``limit`` entries, whatever in it
+    cannot be read."""
+    seen = 0
+    stack = [("", long_path(root))]
+    while stack:
+        rel, absdir = stack.pop()
+        try:
+            with os.scandir(absdir) as it:
+                for e in it:
+                    r = f"{rel}/{e.name}" if rel else e.name
+                    if r in exclude:
+                        continue
+                    seen += 1
+                    if seen > limit:
+                        return True
+                    if e.is_dir(follow_symlinks=False) and not e.is_junction():
+                        stack.append((r, e.path))
+        except OSError:
+            continue  # a folder this account may not list
+    return False
 
 
 def survey(real: Path, *, exclude: frozenset = frozenset(), limit: int | None = None) -> Snapshot:
@@ -813,7 +838,7 @@ def _first_unreadable(
 ) -> tuple[str, str] | None:
     """The first folder of ``root`` that cannot be read (its list, or what it
     lists), or with ``files`` the first such file: ``(path, kind)``."""
-    stack = [("", str(root))]
+    stack = [("", long_path(root))]
     while stack:
         rel, absdir = stack.pop()
         try:
@@ -847,7 +872,7 @@ def empty_folder(folder: Path, into: Path) -> None:
     with os.scandir(folder) as it:
         names = [e.name for e in it]
     for name in names:
-        src, dst = os.path.join(str(folder), name), os.path.join(str(into), name)
+        src, dst = os.path.join(long_path(folder), name), os.path.join(long_path(into), name)
         try:
             os.rename(src, dst)
         except PermissionError:

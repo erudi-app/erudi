@@ -305,7 +305,9 @@ class ShellSession:
         except cow.MirrorUnsupported as exc:
             self._give_up_mirrors(exc)
         except PermissionError:
-            pass
+            limit = mirror_limit(self.mode)
+            if cow.larger_than(self.workdir, limit, self.chosen.exclude):
+                self._give_up_mirrors(cow.TooLarge(f"more than {limit} entries"))
 
     def _give_up_mirrors(self, reason: Exception) -> None:
         logger.info(f"Shell folder {self.workdir.name} is not copied: {reason}")

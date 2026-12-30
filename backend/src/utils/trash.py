@@ -25,6 +25,8 @@ import os
 from pathlib import Path
 from typing import Callable, Optional
 
+from src.utils.delete_tree import plain_path
+
 _override: Optional[Callable[[Path], None]] = None
 
 
@@ -37,8 +39,9 @@ def set_trash_override(handler: Optional[Callable[[Path], None]]) -> None:
 def send_to_trash(path: Path) -> None:
     """Move ``path`` (a file, a symlink or a whole folder) to the Trash.
     Raises ``OSError`` when the item cannot go there."""
+    path = Path(plain_path(path))
     if _override is not None:
-        _override(Path(path))
+        _override(path)
         return
     from send2trash import send2trash
 
