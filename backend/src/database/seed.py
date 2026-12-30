@@ -1566,7 +1566,10 @@ class Database_Seeder:
         the existing catalog intact. ``before_commit`` runs once the database took
         every row: what it raises leaves the catalog as it was.
         """
-        existing = {row.link: row for row in db.query(Llm).filter(Llm.local == 0).all()}
+        # Locked: a row another request turns into an installed model while this runs
+        # waits for the end, and is never deleted as one.
+        rows = db.query(Llm).filter(Llm.local == 0).with_for_update().all()
+        existing = {row.link: row for row in rows}
         added = updated = 0
         seen_links: set = set()
         for fresh in fresh_base + fresh_derived:
@@ -1632,7 +1635,9 @@ class Database_Seeder:
         from src.database import catalog_snapshot, catalog_store
 
         tag = getattr(config.LLM_Engine, "FORMAT_TAG", None)
-        cached = catalog_store.cached_catalog(tag) if tag else None
+        startup_vars = db.query(StartupVariables).first()
+        floor = startup_vars.catalog_sequence if startup_vars else 0
+        cached = catalog_store.cached_catalog(tag, floor) if tag else None
         if cached is not None:
             try:
                 return self.apply_catalog(db, cached)
@@ -1667,6 +1672,9 @@ class Database_Seeder:
         from src.database.catalog_snapshot import dict_to_llm
 
         def stamp() -> None:
+            # First: writing files takes the time the disk takes, and the row
+            # below is one the interface writes too.
+            before_commit()
             startup_vars = db.query(StartupVariables).first()
             if startup_vars:
                 startup_vars.models_seeded = True
@@ -1675,8 +1683,6 @@ class Database_Seeder:
                 # offline flag a fallback-only first boot may have left behind.
                 startup_vars.offline_mode = False
                 startup_vars.catalog_sequence = max(startup_vars.catalog_sequence, catalog.sequence)
-                db.flush()
-            before_commit()
 
         fresh = [dict_to_llm(e) for e in catalog.rows]
         return self.reconcile_remote_catalog(

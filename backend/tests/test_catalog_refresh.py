@@ -213,6 +213,26 @@ class TestANewerCatalog:
         (line,) = said(caplog, logging.WARNING)
         assert "No space left" in line
 
+    async def test_a_commit_that_fails_leaves_the_catalog_for_the_next_check(
+        self, signer, github, db, events, monkeypatch, caplog
+    ):
+        # The files are on the disk by then: they must not pass for the catalog in use.
+        github.files = signer.publish(T0 + 60, [NEW])
+
+        def lost():
+            raise RuntimeError("server closed the connection unexpectedly")
+
+        with monkeypatch.context() as broken:
+            broken.setattr(db, "commit", lost)
+            await refresh.check(events.append)
+        assert links(db) == {"org/Bundled-GGUF"} and events == []
+        assert [r.levelno for r in caplog.records if r.exc_info] == [logging.ERROR]
+
+        await refresh.check(events.append)
+        assert links(db) == {"org/New-GGUF"} and len(events) == 1
+        assert store.sequence_in_use("gguf") == T0 + 60
+        assert db.query(StartupVariables).one().catalog_sequence == T0 + 60
+
     async def test_a_catalog_the_database_refuses_is_not_saved(
         self, signer, github, db, events, caplog
     ):
@@ -238,6 +258,7 @@ def applied(monkeypatch):
     applied = []
     monkeypatch.setattr(refresh, "_highest_accepted", lambda: 0)
     monkeypatch.setattr(refresh, "_apply", lambda *a: applied.append(a[1].sequence))
+    monkeypatch.setattr(refresh, "_enabled", lambda: True)
     return applied
 
 
@@ -367,6 +388,28 @@ class TestOutOfReach:
         await asyncio.wait_for(refresh.check(events.append), timeout=5)
         assert "TimeoutError" in said(caplog)[0]
 
+    @pytest.mark.parametrize(
+        "proxy", ["ftp://me:s3cret@127.0.0.1:21", "http://me:s3cret@127.0.0.1:99999"]
+    )
+    async def test_a_proxy_that_cannot_be_used_is_one_warning(
+        self, signer, applied, events, monkeypatch, caplog, proxy
+    ):
+        monkeypatch.setenv("HTTPS_PROXY", proxy)
+        for _day in range(2):
+            assert await refresh.check(events.append) is False
+        (line,) = said(caplog, logging.WARNING)
+        assert "proxy" in line and "s3cret" not in caplog.text
+        assert not [r for r in caplog.records if r.levelno > logging.WARNING or r.exc_info]
+
+    async def test_only_an_answer_counts_as_one(self, signer, github, applied, events):
+        assert await refresh.check(events.append) is False  # nothing published: a 404
+        github.files = Signer().publish(T0 + 60, [NEW])
+        assert await refresh.check(events.append) is True  # refused
+        github.files = signer.publish(T0, [NEW])
+        assert await refresh.check(events.append) is True  # nothing newer
+        github.files = signer.publish(T0 + 60, [NEW])
+        assert await refresh.check(events.append) is True
+
     async def test_no_address_of_the_transfer_reaches_the_log(
         self, signer, github, applied, events, caplog
     ):
@@ -396,6 +439,15 @@ class TestTheRequest:
                 "accept-encoding": "identity",
                 "connection": "keep-alive",
             }
+
+    async def test_turned_off_after_the_manifest_the_second_request_never_leaves(
+        self, signer, github, applied, events, monkeypatch, caplog
+    ):
+        monkeypatch.setattr(refresh, "_enabled", lambda: False)
+        github.files = signer.publish(T0 + 60, [NEW])
+        await refresh.check(events.append)
+        assert github.asked == [trust.MANIFEST_NAME]
+        assert applied == [] and events == [] and said(caplog, logging.WARNING) == []
 
     async def test_a_cookie_is_never_sent_back(self, signer, github, applied, events):
         github.files = signer.publish(T0 + 60, [NEW])
@@ -431,11 +483,14 @@ class Clock:
         step = self._steps.pop(0)
         self.now += seconds if step is None else step
 
-    async def run(self, monkeypatch, enabled=lambda: True):
+    async def run(self, monkeypatch, enabled=lambda: True, answered=lambda at: True, lasts=0):
         start = self.now
 
         async def check(emit):
-            self.checks.append(self.now - start)
+            at = self.now - start
+            self.checks.append(at)
+            self.now += lasts
+            return answered(at)
 
         monkeypatch.setattr(refresh, "check", check)
         monkeypatch.setattr(refresh, "_enabled", enabled)
@@ -455,6 +510,33 @@ class TestWhen:
         assert len(checks) == 3
         assert checks[0] == refresh.FIRST_CHECK_DELAY_S > 0
         assert all(DAY <= b - a <= DAY + refresh.TICK_S for a, b in zip(checks, checks[1:]))
+
+    async def test_out_of_reach_it_tries_again_sooner_then_less_and_less(self, monkeypatch):
+        ticks = 16 * 3600 // refresh.TICK_S
+        checks = await Clock(monkeypatch, [None] * ticks).run(
+            monkeypatch, answered=lambda at: False
+        )
+        minutes = [round((b - a) / 60) for a, b in zip(checks, checks[1:])]
+        assert minutes == [15, 30, 60, 120, 240, 240, 240]
+
+    async def test_a_launch_before_the_wifi_is_up_catches_up_then_goes_back_to_a_day(
+        self, monkeypatch
+    ):
+        # Out of reach twice, an answer, a day, out of reach again: the first wait is the
+        # shortest again.
+        answers = iter([False, False, True, False, True])
+        ticks = 2 * DAY // refresh.TICK_S
+        checks = await Clock(monkeypatch, [None] * ticks).run(
+            monkeypatch, answered=lambda at: next(answers)
+        )
+        minutes = [round((b - a) / 60) for a, b in zip(checks, checks[1:])]
+        assert minutes == [15, 30, 24 * 60, 15]
+
+    async def test_the_wait_is_counted_from_the_start_of_a_check(self, monkeypatch):
+        # A check may last two minutes: counted from its end, each day's would slip further.
+        ticks = 5 * DAY // refresh.TICK_S
+        checks = await Clock(monkeypatch, [None] * ticks).run(monkeypatch, lasts=600)
+        assert all(b - a <= DAY for a, b in zip(checks, checks[1:])) and len(checks) > 4
 
     async def test_a_computer_that_slept_a_week_checks_once_when_it_wakes(self, monkeypatch):
         checks = await Clock(monkeypatch, [None, None, 7 * DAY, None, None]).run(monkeypatch)
@@ -605,6 +687,15 @@ class TestTheSeam:
         refresh.arm_catalog_seam()
         await refresh.check(events.append)
         assert applied == [1_790_000_060]
+
+    def test_armed_it_ignores_the_proxy_of_the_computer(self, armed, monkeypatch):
+        monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+        proxied = httpx.URL(MOCK)
+        direct = refresh._client()
+        assert direct._transport_for_url(proxied) is not direct._transport
+        refresh.arm_catalog_seam()
+        double = refresh._client()
+        assert double._transport_for_url(proxied) is double._transport
 
     async def test_armed_it_never_leaves_the_double(self, armed, github, applied, events):
         github.answer = lambda r: httpx.Response(

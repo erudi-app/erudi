@@ -2,15 +2,16 @@
 
 Every week the catalog is published, signed, on the GitHub release ``catalog``
 (docs/dev/catalog-publication.md). While the app runs, a task of its own asks for the signed
-manifest shortly after the start, then once a day, and fetches the payload only when the
-manifest names a newer catalog than the one in use. The catalog is then applied in place by the
+manifest shortly after the start, then once a day (sooner while GitHub is out of reach), and
+fetches the payload only when the manifest names a newer catalog than the one in use. The catalog is then applied in place by the
 reconcile every boot runs (``Database_Seeder.apply_catalog``: installed models are never
 touched) and saved for the next start (``src.database.catalog_store``), in that order and in one
 transaction: a catalog is saved only if the database took it.
 
-Whatever goes wrong, the catalog in use stays. Nothing here is read before
-``src.core.catalog_trust`` authenticated it, and the highest sequence ever applied, kept in the
-database, refuses an older catalog however well signed.
+Whatever goes wrong, the catalog in use stays. The files are written just before the commit: a
+commit that fails leaves them behind, and the next check takes the catalog again. Nothing here is
+read before ``src.core.catalog_trust`` authenticated it, and the highest sequence ever applied,
+kept in the database, refuses an older catalog however well signed.
 
 The task never holds the event loop: the transfer is asynchronous, and the files, the
 verification and the database run in a thread. ``Refresh the model catalog`` in Settings turns it
@@ -37,6 +38,9 @@ RELEASE_URL = "https://github.com/erudi-app/erudi/releases/download/catalog"
 # After the start, once the first screen has made its own requests.
 FIRST_CHECK_DELAY_S = 10
 CHECK_EVERY_S = 24 * 3600
+# While GitHub is out of reach: a computer often starts, or wakes, before its network. The last
+# wait repeats until an answer.
+RETRY_AFTER_S = (15 * 60, 30 * 60, 3600, 2 * 3600, 4 * 3600)
 # How often the task looks at the clock. A sleep of a day would not count the time the computer
 # itself sleeps; the wall clock read at each tick does.
 TICK_S = 15 * 60
@@ -57,6 +61,10 @@ Emit = Callable[[Dict[str, Any]], None]
 
 class _Unavailable(Exception):
     """GitHub did not give the file: the network, or its answer."""
+
+
+class _UnusableProxy(_Unavailable):
+    """The computer's network settings name a proxy no request can go through."""
 
 
 class _Stopped(Exception):
@@ -119,7 +127,10 @@ async def _get(client: httpx.AsyncClient, name: str, cap: int) -> bytes:
         client.cookies.clear()
         async with client.stream("GET", url) as response:
             if response.has_redirect_location:
-                url = url.join(response.headers["location"])
+                try:
+                    url = url.join(response.headers["location"])
+                except httpx.InvalidURL as e:
+                    raise trust.CatalogRefused("the download was redirected to no address") from e
                 continue
             if response.status_code != 200:
                 raise _Unavailable(f"HTTP {response.status_code}")
@@ -173,21 +184,33 @@ def _verify_and_apply(signed: bytes, manifest: trust.Manifest, payload: bytes, t
 async def _refresh() -> Optional[trust.Manifest]:
     """Take the published catalog when it is newer than the one in use; its manifest then."""
     tag = config.LLM_Engine.FORMAT_TAG
-    in_use = await asyncio.to_thread(catalog_store.sequence_in_use, tag)
-    floor = max(in_use, await asyncio.to_thread(_highest_accepted))
+    applied = await asyncio.to_thread(_highest_accepted)
+    saved = await asyncio.to_thread(catalog_store.sequence_in_use, tag, applied)
+    # The two differ when the last start fell back to the bundled catalog, or when a commit
+    # failed after the files were written: the catalog in use is then the older one.
+    in_use, floor = min(saved, applied), max(saved, applied)
     try:
         async with asyncio.timeout(CHECK_TIMEOUT_S):
             # Building the client reads the certificates and the system's proxy.
             async with await asyncio.to_thread(_client) as client:
                 signed = await _get(client, trust.MANIFEST_NAME, trust.MAX_MANIFEST_BYTES)
                 manifest = trust.open_manifest(signed, floor)
-                if manifest.sequence <= in_use:
+                # The user may have turned the refresh off since the manifest was asked for.
+                if manifest.sequence <= in_use or not await _asked_for():
                     return None
                 payload = await _get(client, manifest.payload, manifest.size)
     except (httpx.HTTPError, OSError) as e:  # a TimeoutError is an OSError
         raise _Unavailable(f"{type(e).__name__}: {e}") from e
-    except httpx.InvalidURL as e:
-        raise trust.CatalogRefused("the download was redirected to no address") from e
+    except (
+        httpx.InvalidURL,
+        ValueError,
+        ImportError,
+        ArithmeticError,
+        ExceptionGroup,  # noqa: F821 (a builtin since 3.11, which ruff's default target predates)
+    ) as e:
+        # What httpx raises for a proxy it cannot use: an unknown scheme, a missing library, a
+        # port out of range. Its text may hold the proxy's address: only its type is said.
+        raise _UnusableProxy(type(e).__name__) from e
     # Kept apart from the task: a cancelled wait does not stop a thread, and the shutdown waits
     # for this one before it stops the database.
     _state.applying = asyncio.get_running_loop().run_in_executor(
@@ -205,12 +228,21 @@ def _say(level: str, message: str, **kwargs) -> None:
     getattr(logger, level)(message, **kwargs)
 
 
-async def check(emit: Emit) -> None:
-    """Look for a newer catalog once. Any failure keeps the one in use and is logged here."""
+async def check(emit: Emit) -> bool:
+    """Look for a newer catalog once. Any failure keeps the one in use and is logged here.
+    False when GitHub was out of reach: that check is worth making again soon."""
     try:
         manifest = await _refresh()
+    except _UnusableProxy as e:
+        _say(
+            "warning",
+            "No newer model catalog could be fetched, keeping the one in use: "
+            f"this computer's proxy settings cannot be used ({e})",
+        )
+        return False
     except _Unavailable as e:
         _say("info", f"No newer model catalog could be fetched, keeping the one in use: {e}")
+        return False
     except trust.CatalogRefused as e:
         _say("warning", f"The published model catalog is refused, keeping the one in use: {e}")
     except _Stopped:
@@ -227,7 +259,7 @@ async def check(emit: Emit) -> None:
         _state.last_failure = ""
         if manifest is None:
             logger.debug("The model catalog in use is the published one")
-            return
+            return True
         logger.info(f"Model catalog refreshed: {manifest.sequence}, {manifest.generated_at}")
         emit(
             {
@@ -236,6 +268,7 @@ async def check(emit: Emit) -> None:
                 "generated_at": manifest.generated_at,
             }
         )
+    return True
 
 
 # ---------------------------------------------------------------- the task
@@ -265,13 +298,19 @@ _sleep = asyncio.sleep
 async def _run(emit: Emit) -> None:
     await _sleep(FIRST_CHECK_DELAY_S)
     last: Optional[float] = None
+    wait, failures = 0, 0
     while True:
         now = time.time()
-        # A clock set back would otherwise put the next check off for as long.
-        due = last is None or now < last or now - last >= CHECK_EVERY_S
-        if due and await _asked_for():
-            last = now
-            await check(emit)
+        # A clock set back would otherwise put the next check off for as long. Half a tick of
+        # tolerance: two ticks a hair closer than the wait are the wait.
+        if last is None or now < last or now - last >= wait - TICK_S / 2:
+            if await _asked_for():
+                last = now
+                if await check(emit):
+                    wait, failures = CHECK_EVERY_S, 0
+                else:
+                    wait = RETRY_AFTER_S[min(failures, len(RETRY_AFTER_S) - 1)]
+                    failures += 1
         await _sleep(TICK_S)
 
 

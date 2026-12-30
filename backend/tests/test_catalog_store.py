@@ -9,6 +9,9 @@ import logging
 import time
 
 import pytest
+from sqlalchemy import delete, event, insert, select, text, update
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from src.core import catalog_trust as trust
 from src.core import config
@@ -176,6 +179,16 @@ class TestSaving:
                 cache(signer, T0 + 2)
         assert store.sequence_in_use("gguf") == T0 + 1
 
+    def test_every_byte_is_on_the_disk_before_a_file_takes_its_name(self, signer, monkeypatch):
+        calls = []
+        fsync, replace = store.os.fsync, store.os.replace
+        monkeypatch.setattr(store.os, "fsync", lambda fd: (calls.append("sync"), fsync(fd)))
+        monkeypatch.setattr(
+            store.os, "replace", lambda a, b: (calls.append(store.Path(b).name), replace(a, b))
+        )
+        cache(signer, T0 + 1)
+        assert calls == ["sync", trust.payload_name(T0 + 1), "sync", trust.MANIFEST_NAME]
+
 
 @pytest.mark.integration
 class TestAtBoot:
@@ -214,3 +227,80 @@ class TestAtBoot:
         assert store.cached_catalog("gguf") is None
         (said,) = warnings(caplog)
         assert "could not be applied" in said
+
+    def test_an_older_catalog_put_in_the_data_folder_is_not_applied(self, signer, db, caplog):
+        db.query(StartupVariables).one().catalog_sequence = T0 + 9
+        db.commit()
+        cache(signer, T0 + 1)
+        Database_Seeder().reconcile_catalog_from_snapshot(db)
+        assert self._links(db) == {"org/Bundled-GGUF"}
+        (said,) = warnings(caplog)
+        assert "older" in said
+        assert store.sequence_in_use("gguf") == T0
+
+    def test_an_older_app_starts_on_its_own_catalog(self, signer, db, caplog):
+        # Installed over a newer one: what it ships with is below the floor, and is all it has.
+        # The floor stays, so the next check brings the published one back.
+        db.query(StartupVariables).one().catalog_sequence = T0 + 9
+        db.commit()
+        Database_Seeder().reconcile_catalog_from_snapshot(db)
+        assert self._links(db) == {"org/Bundled-GGUF"}
+        assert db.query(StartupVariables).one().catalog_sequence == T0 + 9
+        assert warnings(caplog) == []
+
+    def test_after_an_app_update_the_catalog_it_replaced_is_no_warning(
+        self, signer, db, tmp_path, caplog
+    ):
+        cache(signer, T0 + 1)
+        bundle(tmp_path, T0 + 9)
+        for _start in range(2):
+            Database_Seeder().reconcile_catalog_from_snapshot(db)
+        assert self._links(db) == {"org/Bundled-GGUF"}
+        assert warnings(caplog) == []
+
+    def test_a_row_cannot_become_an_installed_model_while_it_is_replaced(
+        self, signer, test_db_engine
+    ):
+        # Read as a suggestion, then deleted: switched to installed in between, a model of the
+        # user's would go with it. The other write waits for the end instead.
+        gone = Llm.name == "Switched in between"
+        refused = []
+        with test_db_engine.connect() as other, test_db_engine.connect() as mine:
+            other.execute(
+                insert(Llm).values(name="Switched in between", link="org/Gone", local=0, type="x")
+            )
+            other.commit()
+            whole = mine.begin()
+            db = Session(bind=mine, autoflush=False, join_transaction_mode="create_savepoint")
+
+            @event.listens_for(db, "before_flush")
+            def between_the_read_and_the_write(*_):
+                other.execute(text("SET LOCAL lock_timeout = '200ms'"))
+                try:
+                    other.execute(update(Llm).where(gone).values(local=1))
+                    refused.append(False)
+                except OperationalError:
+                    refused.append(True)
+                other.rollback()
+
+            try:
+                Database_Seeder().reconcile_catalog_from_snapshot(db)
+            finally:
+                db.close()
+                whole.rollback()
+                other.execute(delete(Llm).where(gone))
+                other.commit()
+        assert refused and refused[0]
+
+    def test_the_files_are_written_before_the_start_up_row_is_held(self, signer, db):
+        # A disk that takes seconds must not hold the welcome dialog, which writes that row.
+        stamped = []
+        Database_Seeder().apply_catalog(
+            db,
+            store.Catalog([BUNDLED], T0 + 3),
+            before_commit=lambda: stamped.append(
+                db.scalar(select(StartupVariables.catalog_sequence))
+            ),
+        )
+        assert stamped == [0]
+        assert db.query(StartupVariables).one().catalog_sequence == T0 + 3

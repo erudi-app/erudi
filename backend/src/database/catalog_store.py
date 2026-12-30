@@ -7,7 +7,9 @@ refresh (``src.database.catalog_refresh``) saves the last catalog it accepted in
 ``<data>/catalog/``, as published: the signed manifest and its payload, under their own names.
 
 The newest of the two is the one in use, so an app update that ships a newer catalog wins over
-the saved one. The saved one is verified again each time it is read
+the saved one. A saved one older than the newest ever applied (``StartupVariables``) is refused.
+The bundled one has no such floor: an older app installed over a newer one starts on it, being all
+it has, and the next check of the refresh brings the published one back. The saved one is verified again each time it is read
 (``src.core.catalog_trust``); one that does not verify is deleted, with one WARNING, and the
 catalog the app ships with takes its place.
 """
@@ -54,7 +56,7 @@ def rows_of(formats: Dict[str, List[Dict[str, Any]]], format_tag: str) -> List[D
     return rows
 
 
-def _read_saved(format_tag: str) -> Optional[Catalog]:
+def _read_saved(format_tag: str, floor: int) -> Optional[Catalog]:
     try:
         signed = (cache_dir() / trust.MANIFEST_NAME).read_bytes()
     except FileNotFoundError:
@@ -62,6 +64,10 @@ def _read_saved(format_tag: str) -> Optional[Catalog]:
     # Its date was checked against the clock when it was accepted: a clock set back since then
     # does not take it away.
     manifest = trust.open_manifest(signed, now=lambda: trust.MAX_SEQUENCE)
+    if manifest.sequence <= bundled_sequence():
+        return None  # an app update shipped a newer one
+    if manifest.sequence < floor:
+        raise trust.CatalogRefused(f"it is older ({manifest.sequence}) than the last one ({floor})")
     try:
         payload = (cache_dir() / manifest.payload).read_bytes()
     except FileNotFoundError as e:
@@ -69,24 +75,23 @@ def _read_saved(format_tag: str) -> Optional[Catalog]:
     return Catalog(rows_of(trust.open_payload(manifest, payload), format_tag), manifest.sequence)
 
 
-def cached_catalog(format_tag: str) -> Optional[Catalog]:
-    """The saved catalog, when it is newer than the one the app ships with."""
+def cached_catalog(format_tag: str, floor: int = 0) -> Optional[Catalog]:
+    """The saved catalog, when it is newer than the one the app ships with. ``floor`` is the
+    highest sequence ever applied."""
     if not trust.CATALOG_PUBLIC_KEYS:
         return None
     try:
-        saved = _read_saved(format_tag)
+        return _read_saved(format_tag, floor)
     except trust.CatalogRefused as e:
         logger.warning(f"The saved model catalog is not used and is deleted: {e}")
         discard()
-        return None
     except OSError as e:
         logger.warning(f"The saved model catalog is not used, it cannot be read: {e}")
-        return None
-    return saved if saved is not None and saved.sequence > bundled_sequence() else None
+    return None
 
 
-def sequence_in_use(format_tag: str) -> int:
-    cached = cached_catalog(format_tag)
+def sequence_in_use(format_tag: str, floor: int = 0) -> int:
+    cached = cached_catalog(format_tag, floor)
     return cached.sequence if cached is not None else bundled_sequence()
 
 
