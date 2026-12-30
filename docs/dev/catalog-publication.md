@@ -4,7 +4,8 @@ The model catalog (which pre-built quant exists for each foundation model, its f
 [benchmark ranking](../guides/llms.md#benchmark-ranking)) is the same for every user. One workflow,
 `.github/workflows/catalog-publish.yml`, builds it for both engine formats and publishes it,
 signed, on a fixed GitHub release named `catalog`. It runs every Monday at 06:00 UTC and on
-dispatch, from `main` only.
+dispatch, from `main` only; a [build-only run](#judging-a-change-before-it-is-merged) takes any
+branch and publishes nothing.
 
 The app ships with two snapshots of the catalog
 (`backend/src/database/catalog_snapshot_mlx.json` and `catalog_snapshot_gguf.json`), which the
@@ -163,24 +164,18 @@ gh workflow run catalog-publish.yml --ref main \
 
 ### Judging a change before it is merged
 
-A change of the discovery, the resolver or the ranking is judged on a real build. The workflow
-refuses any ref but `main`, and the build step needs no key, so the build runs from a throwaway
-branch that is never merged, with two edits of `catalog-publish.yml`:
-
-- in the job `build`, delete `needs: ready` and its `if:`;
-- delete its step `Take the last published catalog as the reference`. The guard then compares with
-  the snapshots the branch carries.
+A change of the discovery, the resolver or the ranking is judged on a real build. The input
+`build_only` runs the job `build` alone, from any branch: no key is needed, nothing is signed nor
+published, and the guard compares with the snapshots the branch carries. Both catalogs are kept as
+artifacts, `catalog-built-mlx` and `catalog-built-gguf`.
 
 ```bash
-gh workflow run catalog-publish.yml --ref <throwaway branch>
+gh workflow run catalog-publish.yml --ref <branch> -f build_only=true
 gh run download <run id> --pattern 'catalog-built-*' --dir built
 ```
 
-The job `ready` is red, both catalogs are built and uploaded as `catalog-built-mlx` and
-`catalog-built-gguf`, and nothing is signed or published: `sign` runs on `main` only, and `publish`
-needs it. A build the guard blocks uploads nothing; its summary names the codes to pass as
-`accept_regression`. Then compare the models each format gains and loses, and give every loss a
-reason:
+A build the guard blocks keeps no artifact; its summary names the codes to pass as
+`accept_regression`. Compare the models each format gains and loses, and give every loss a reason:
 
 ```bash
 for format in mlx gguf; do

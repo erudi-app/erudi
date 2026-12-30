@@ -308,7 +308,9 @@ last published one (`catalog_guard.py`, `catalog_ranking.guard`), and publishes 
 updater reads that one. The private key is a secret of the environment
 `catalog-publish`, read by the only step of the `sign` job, which uses no action
 and runs only the runner's `openssl`; `publish` is the only job that may write.
-Until a public key is committed, the weekly run ends green without building. The public keys and
+Until a public key is committed, the weekly run ends green without building. A dispatch with
+`build_only` builds from any branch and stops there, both catalogs kept as artifacts: what a change of
+the discovery is judged on. The public keys and
 the one verifier are `src/core/catalog_trust.py` (`cryptography` and the standard
 library only); a catalog is never read another way. The bundled
 `catalog_snapshot_*.json` are refreshed from it by the maintainer
