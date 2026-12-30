@@ -9,11 +9,13 @@ import { render, screen, act, cleanup, waitFor } from "@testing-library/react";
 // on the error screen.
 
 vi.mock("./pages/LandingPage", () => ({ default: () => <div>MODELS_PAGE</div> }));
-vi.mock("./pages/ChatPage", () => ({ default: () => <div>CHAT</div> }));
+vi.mock("./pages/ChatPage", () => ({ default: () => <div>HOME_PAGE</div> }));
 vi.mock("./pages/ConversationPage", () => ({ default: () => <div>CONV</div> }));
 vi.mock("./pages/ArenaPage", () => ({ default: () => <div>ARENA</div> }));
 vi.mock("./pages/KnowledgeBasePage", () => ({ default: () => <div>KB</div> }));
 vi.mock("./components/UpdateBanner", () => ({ default: () => null }));
+// The sidebar of every page has its own tests (components/Sidebar.test.jsx).
+vi.mock("./components/Sidebar", () => ({ default: () => <nav data-testid="sidebar" /> }));
 vi.mock("./components/InteractionLogger", () => ({ default: () => null }));
 vi.mock("./contexts/DownloadModalContext", () => ({
   DownloadModalProvider: ({ children }) => <>{children}</>,
@@ -62,12 +64,12 @@ describe("App fallback health polling (no preload bridge)", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(screen.queryByText("MODELS_PAGE")).toBeNull();
+    expect(screen.queryByText("HOME_PAGE")).toBeNull();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
+    expect(screen.getByText("HOME_PAGE")).toBeTruthy();
     expect(apiClient.get).toHaveBeenCalledTimes(2);
     expect(apiClient.get).toHaveBeenNthCalledWith(2, "/health/");
   });
@@ -103,7 +105,7 @@ describe("App fallback health polling (no preload bridge)", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(screen.getByText("MODELS_PAGE")).toBeTruthy();
+    expect(screen.getByText("HOME_PAGE")).toBeTruthy();
   });
 
   it("Quit closes the window", async () => {
@@ -135,6 +137,6 @@ describe("App bridge extras", () => {
 
     render(<App />);
 
-    await waitFor(() => expect(screen.getByText("MODELS_PAGE")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("HOME_PAGE")).toBeTruthy());
   });
 });

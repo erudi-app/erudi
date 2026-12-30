@@ -6,7 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 
 // A KB assistant whose base model was deleted survives with
 // `weights_available === false` (#376). Its Installed card already disables
-// Chat and offers Re-bind; the Chat page must agree: /model does not offer it,
+// Chat and offers Re-bind; the home page must agree: /model does not offer it,
 // it is never auto-selected (neither as the default nor through `?model=`),
 // and with nothing selectable the header asks for a model and the composer
 // stays disabled instead of creating a conversation that can only fail.
@@ -22,9 +22,6 @@ vi.mock("../contexts/DownloadModalContext", () => ({
   useDownloadModal: () => ({ open: vi.fn(), completionCount: 0 }),
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
-vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
 // The composer stub exposes the `disabled` prop the page passes it.
 vi.mock("../components/QuestionInput", () => ({
   default: ({ disabled }) => <div data-testid="composer" data-disabled={String(disabled)} />,

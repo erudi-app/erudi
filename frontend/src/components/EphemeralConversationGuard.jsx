@@ -4,7 +4,7 @@ import { conversationIdFromPath, leaveConversation } from "../utils/ephemeralCon
 
 /**
  * Deletes an ephemeral conversation when the user leaves it (#428): when the
- * conversation id in the route changes -- another conversation, the Chat page,
+ * conversation id in the route changes -- another conversation, the home page,
  * any other page -- and when the window closes or reloads (`pagehide`; on
  * macOS closing the window does not quit the app). Mounted once inside the
  * router, so leaving is read from the route itself and never from a page

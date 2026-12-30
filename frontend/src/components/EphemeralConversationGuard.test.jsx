@@ -135,7 +135,7 @@ describe("EphemeralConversationGuard", () => {
     expect(deletes()).toHaveLength(0);
   });
 
-  // Leaving for any page that is not a conversation (the Chat page here) takes
+  // Leaving for any page that is not a conversation (the home page here) takes
   // the same branch as opening another conversation.
   it("deletes once when the user goes to another page, however often the route changes afterwards", async () => {
     markEphemeral(5);

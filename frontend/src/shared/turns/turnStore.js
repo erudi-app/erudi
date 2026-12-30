@@ -26,6 +26,7 @@ import { createTurnAccumulator, joinFailure, TURN_ID_REUSED } from "./ndjsonTurn
 import { readChunk, readNdjson } from "./readNdjson";
 import { getSlotHolder, requestSlot, resetEngineSlot } from "./engineSlot";
 import { whenQueueSettled } from "./queueSettle";
+import { DEFAULT_CONVERSATION_NAME } from "../../utils/conversationNames";
 
 export { isEngineBusy } from "./engineSlot";
 
@@ -37,10 +38,6 @@ const log = createLogger("turnStore");
 // animation frame so that a hidden or minimized window, where frames stop,
 // keeps receiving.
 export const ANSWER_FLUSH_MS = 33;
-
-// The name the backend stores for a conversation with no title: a first turn
-// on a conversation still carrying it streams the title first.
-const DEFAULT_CONVERSATION_NAME = "New Conversation";
 
 // A query whose `queue_id` names no message queued in its conversation (it
 // was sent already, or put back by the settle) is refused before anything is

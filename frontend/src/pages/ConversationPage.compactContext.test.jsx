@@ -33,23 +33,6 @@ vi.mock("react-router-dom", () => ({
   useLocation: () => locationMock,
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-// The history list, reduced to its names and a trigger for deleting another
-// conversation.
-vi.mock("../components/ChatCollapsibleSection", () => ({
-  default: ({ items, onDelete }) => (
-    <div>
-      <ul aria-label="history">
-        {items.map((c) => (
-          <li key={c.id}>{c.name}</li>
-        ))}
-      </ul>
-      <button type="button" onClick={() => onDelete(99)}>
-        delete-other-conversation
-      </button>
-    </div>
-  ),
-}));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div>{content}</div>,
@@ -157,7 +140,6 @@ let messages;
 // What POST /compact answers (a function of nothing, so a test can gate it).
 let compactAnswer;
 // What GET /conversations/ answers (the sidebar's list).
-let conversationList;
 
 const routeFetch = async (url, opts = {}) => {
   const u = String(url);
@@ -167,7 +149,6 @@ const routeFetch = async (url, opts = {}) => {
   if (u.endsWith("/llms/local")) return { ok: true, json: async () => MODELS };
   if (u.endsWith("/fetch_messages")) return { ok: true, json: async () => messages };
   if (/\/conversations\/\d+$/.test(u)) return { ok: true, json: async () => detail };
-  if (u.endsWith("/conversations/")) return { ok: true, json: async () => conversationList };
   return { ok: true, json: async () => [] };
 };
 
@@ -209,7 +190,6 @@ beforeEach(() => {
   detail = { ...DETAIL };
   messages = HISTORY;
   compactAnswer = async () => jsonResponse(200, { summarized: 0 });
-  conversationList = [];
   navigateMock.mockReset();
   locationMock.state = null;
   paramsMock.id = "7";
@@ -751,16 +731,6 @@ describe("panels and re-reads", () => {
     await waitFor(() => expect(contextPanel()).toBeNull());
   });
 
-  it("are kept when another conversation is deleted from the history", async () => {
-    await renderPage();
-    typeAndEnter("/context");
-    await screen.findByRole("region", { name: "Context usage" });
-    fireEvent.click(screen.getByRole("button", { name: "delete-other-conversation" }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(contextPanel()).toBeTruthy();
-    expect(navigateMock).not.toHaveBeenCalled();
-  });
-
   it("scroll the thread when one is added, never when one is closed", async () => {
     const scrollTo = vi.fn();
     Element.prototype.scrollTo = scrollTo;
@@ -867,23 +837,17 @@ describe("an answer that ends after a switch to another conversation", () => {
     return { stream, ...view };
   };
 
-  it("refreshes the history list and loads the conversation now shown", async () => {
+  it("loads the conversation now shown", async () => {
     const { stream, rerender } = await streamingOnA();
     typeAndEnter("A long answer please");
     await screen.findByText("Long");
 
     switchTo(rerender, "8");
-    conversationList = [
-      { id: 8, name: "B conversation", last_message_time: "2026-11-05T10:00:00Z" },
-      { id: 7, name: "Trip Title", last_message_time: "2026-11-05T11:00:00Z" },
-    ];
     messages = [{ id: 20, sender: "user", content: "B's own question" }];
     stream.end();
 
     await screen.findByText("B's own question");
     expect(screen.queryByText("Lyon is lovely.")).toBeNull();
-    const history = screen.getByRole("list", { name: "history" });
-    expect(within(history).getByText("Trip Title")).toBeTruthy();
     await waitFor(() => expect(composer().disabled).toBe(false));
   });
 

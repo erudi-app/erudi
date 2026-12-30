@@ -1,18 +1,4 @@
 {
-  "sidebar": {
-    "localModels": "本地模型",
-    "remoteModels": "远程模型",
-    "localTooltip": "已下载并可在您的电脑上直接使用的模型。这些模型可用于聊天和专项训练！",
-    "remoteTooltip": "可供下载的模型。点击任意模型即可将其下载到本地存储。",
-    "searchPlaceholder": "在找模型吗？",
-    "loading": "正在加载模型...",
-    "deleteModel": "删除模型",
-    "unavailableTitle": "在您的硬件上不可用",
-    "unavailableBadge": "不可用",
-    "noneFound": "未找到模型...",
-    "noneLocal": "这里还没有模型...",
-    "noneRemote": "没有可用的模型..."
-  },
   "installed": {
     "eyebrow": "已安装",
     "refreshTitle": "刷新已安装的模型",

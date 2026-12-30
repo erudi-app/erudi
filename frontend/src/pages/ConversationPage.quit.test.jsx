@@ -14,8 +14,6 @@ vi.mock("react-router-dom", () => ({
   useNavigate: () => () => {},
   useLocation: () => ({ pathname: "/conversation/7", state: null }),
 }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
 vi.mock("../components/ConversationHeader", () => ({ default: () => null }));
 vi.mock("../components/TypingIndicator", () => ({ default: () => null }));
 vi.mock("../components/MarkdownRenderer", () => ({
@@ -105,8 +103,7 @@ afterEach(() => {
 });
 
 const entries = () => sendSpy.mock.calls.map(([entry]) => entry);
-const pageRead = () =>
-  entries().find((e) => e.msg === "Failed to fetch messages and conversations");
+const pageRead = () => entries().find((e) => e.msg === "Failed to fetch the messages");
 
 /** Send, then lose the backend while the answer is being written. */
 const loseBackendMidAnswer = async (announce) => {

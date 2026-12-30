@@ -19,10 +19,6 @@ vi.mock("../services/api/client", () => ({
   apiClient: { get: getMock, put: putMock },
 }));
 
-vi.mock("../components/Sidebar", () => ({
-  default: () => <div data-testid="sidebar" />,
-}));
-
 import SettingsPage from "./SettingsPage";
 import { resources } from "../i18n/resources";
 import { SUPPORTED_LANGUAGES } from "../i18n/languages";

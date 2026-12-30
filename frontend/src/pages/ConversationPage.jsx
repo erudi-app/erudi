@@ -9,8 +9,6 @@ import React, {
 } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import Sidebar from "../components/Sidebar";
-import ChatCollapsibleSection from "../components/ChatCollapsibleSection";
 import QuestionInput from "../components/QuestionInput";
 import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
@@ -43,7 +41,6 @@ import {
   setViewing,
   stop as stopTurn,
   stopApproval,
-  syncApprovalsFromList,
   subscribe as subscribeTurns,
   takeBackLast as takeBackLastTurn,
 } from "../shared/turns/turnStore";
@@ -80,7 +77,8 @@ import ErrorDetails from "../components/ErrorDetails";
 import { API_BASE_URL } from "../config/api.js";
 import apiClient, { tracedFetch } from "../services/api/client";
 import { createLogger } from "../utils/logger";
-import { conversationPath } from "../utils/routes";
+import { useConversationList } from "../shared/conversationList";
+import { HOME_PATH } from "../utils/routes";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { COMMAND_SCOPES, commandsFor } from "../utils/slashCommands";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
@@ -566,7 +564,6 @@ export default function ConversationPage() {
   const [messages, setMessages] = useState([]);
   const [copiedMessageId, setCopiedMessageId] = useState(null);
   const [starredIds, setStarredIds] = useState({});
-  const [conversations, setConversations] = useState([]);
   const scrollRef = useRef(null);
   // Which conversation the current `messages` state belongs to. Session-only
   // image bytes are preserved from `prev` on a refetch, but ONLY when prev is
@@ -608,7 +605,6 @@ export default function ConversationPage() {
   // cut was saved by the backend as it stopped (#817). Each time the new
   // backend is ready, the models and the conversation are read again.
   const backendReadyCount = useBackendReadyCount();
-  const [collapsed, setCollapsed] = useState(false);
   // The first exchange's answer takes longer (the model loads cold): the
   // store derives it and clears it at the first stream event.
   const firstReplyPending = turnSnapshot.live?.firstReply ?? false;
@@ -791,10 +787,6 @@ export default function ConversationPage() {
     };
   }, [contentionShown, dropContentionNotice]);
 
-  const toggleSidebar = () => {
-    setCollapsed((prev) => !prev);
-  };
-
   useEffect(() => {
     if (!window.fsAPI?.readImageAsDataURL) return;
     // undefined = not yet attempted; [] = attempted but file gone; [...] = loaded
@@ -918,8 +910,8 @@ export default function ConversationPage() {
 
   // The card this conversation waits on, as the backend has it now
   // (`pending_approval`): read after a gesture that may have refused it (a
-  // model switch, a permission mode change) or when the history list says
-  // one waits that this window does not hold.
+  // model switch, a permission mode change, a compaction) or when the history
+  // list says one waits that this window does not hold.
   const readPendingApproval = useCallback(async (conversationId) => {
     const since = approvalReadMark();
     try {
@@ -930,28 +922,18 @@ export default function ConversationPage() {
     }
   }, []);
 
-  const fetchMessagesAndConversations = useCallback(async () => {
+  const fetchMessages = useCallback(async () => {
     const seq = ++readSeqRef.current;
     readsInFlightRef.current += 1;
-    const approvalsSince = approvalReadMark();
+    // A card held here may have gone since (a compaction, another window).
+    if (getSnapshot(id).pendingApproval) {
+      readPendingApproval(id);
+    }
     try {
-      const [msgRes, convRes] = await Promise.all([
-        tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`),
-        tracedFetch(`${API_BASE_URL}/conversations/`),
-      ]);
+      // The conversation list is the sidebar's: it reads it again itself
+      // when a turn ends (Sidebar.jsx).
+      const msgRes = await tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`);
       const msgs = await msgRes.json();
-      const convs = await convRes.json();
-      // The sidebar's list is the same whatever conversation is shown: it is
-      // always refreshed (a first turn's new title and the new order).
-      convs.sort((a, b) => new Date(b.last_message_time) - new Date(a.last_message_time));
-      setConversations(convs);
-      // Which conversations wait for an approval: a card the backend no
-      // longer holds goes, and one this window does not hold yet is read.
-      syncApprovalsFromList(convs, { since: approvalsSince });
-      const listed = convs.find((conversation) => String(conversation.id) === String(id));
-      if (listed?.approval_pending === true && !getSnapshot(id).pendingApproval) {
-        readPendingApproval(id);
-      }
       // The rows of a conversation the page has left (or a page that is
       // gone) land nowhere, and neither do the rows of a read that a newer
       // one has overtaken: they would replace fresher rows.
@@ -975,11 +957,23 @@ export default function ConversationPage() {
       });
       loadedConvIdRef.current = id;
     } catch (err) {
-      log.error("Failed to fetch messages and conversations", err);
+      log.error("Failed to fetch the messages", err);
     } finally {
       readsInFlightRef.current -= 1;
     }
   }, [id, sessionImageRows, readPendingApproval]);
+
+  // The history list (the sidebar's) says a card waits here that this window
+  // does not hold: read it.
+  const { items: listedConversations } = useConversationList();
+  useEffect(() => {
+    const listed = listedConversations.find(
+      (conversation) => String(conversation.id) === String(id)
+    );
+    if (listed?.approval_pending === true && !getSnapshot(id).pendingApproval) {
+      readPendingApproval(id);
+    }
+  }, [id, listedConversations, readPendingApproval]);
 
   // The page's part of a turn: register the settings flush — a turn dispatched
   // for this conversation awaits it, so a change still within its save delay
@@ -1007,8 +1001,8 @@ export default function ConversationPage() {
     // Context is usable again once the turn is over (like Model): a snapshot
     // taken while it streamed would describe a request already sent.
     clearContextPanels();
-    fetchMessagesAndConversations();
-  }, [id, turnSnapshot.endedSeq, fetchMessagesAndConversations, clearContextPanels]);
+    fetchMessages();
+  }, [id, turnSnapshot.endedSeq, fetchMessages, clearContextPanels]);
 
   // The refetch covered the settled turn (#303): the store may forget it.
   // Only rows newer than the turn's baseline count — an old identical row
@@ -1073,14 +1067,14 @@ export default function ConversationPage() {
         }
         if (readsInFlightRef.current === 0) {
           attempt += 1;
-          fetchMessagesAndConversations();
+          fetchMessages();
         }
         schedule();
       }, delay);
     };
     schedule();
     return () => clearTimeout(timer);
-  }, [id, awaitedSettledTurnId, awaitedUserMessageId, fetchMessagesAndConversations]);
+  }, [id, awaitedSettledTurnId, awaitedUserMessageId, fetchMessages]);
 
   // A turn starts (sent here, or a queued one the store dispatched): the
   // /context panels describe a request that is now sent, so they go. Applied
@@ -1138,18 +1132,13 @@ export default function ConversationPage() {
         // A row older than a save or a /model made while it loads is dropped,
         // and so is a row of a conversation the page has left.
         const stamp = loadStamp();
-        const [convRes, msgRes, convDetailRes] = await Promise.all([
-          tracedFetch(`${API_BASE_URL}/conversations/`),
+        const [msgRes, convDetailRes] = await Promise.all([
           tracedFetch(`${API_BASE_URL}/conversations/${id}/fetch_messages`),
           tracedFetch(`${API_BASE_URL}/conversations/${id}`),
         ]);
 
-        // Load conversations
-        const convs = await convRes.json();
         const msgs = await msgRes.json();
         if (cancelled) return;
-        convs.sort((a, b) => new Date(b.last_message_time) - new Date(a.last_message_time));
-        setConversations(convs);
 
         // Load messages — unless a newer read has overtaken this one.
         if (readSeqRef.current === seq) {
@@ -1201,7 +1190,7 @@ export default function ConversationPage() {
         setEphemeral(Boolean(conversation.ephemeral));
         setLoadFailed(false);
       } catch (err) {
-        log.error("Failed to fetch conversations", err);
+        log.error("Failed to load the conversation", err);
         if (cancelled) return;
         setLoadFailed(true);
       }
@@ -1310,9 +1299,9 @@ export default function ConversationPage() {
   // A /compact this page did not start (one started before the user left
   // the page and came back) re-reads the conversation when it ends, so its
   // separator shows.
-  const rereadRef = useRef(fetchMessagesAndConversations);
+  const rereadRef = useRef(fetchMessages);
   useLayoutEffect(() => {
-    rereadRef.current = fetchMessagesAndConversations;
+    rereadRef.current = fetchMessages;
   });
   useEffect(() => {
     return subscribeCompacting((conversationId) => {
@@ -1368,24 +1357,6 @@ export default function ConversationPage() {
     } catch (err) {
       log.error("Conversation export failed", failureForLog(err));
       setExportError(t("chat:export.failed", { error: requestErrorText(err) }));
-    }
-  };
-
-  const handleConversationClick = (newId) => navigate(conversationPath(newId));
-
-  const handleRename = (cid, newName) =>
-    setConversations((prev) => prev.map((c) => (c.id === cid ? { ...c, name: newName } : c)));
-
-  const handleDelete = async (cid) => {
-    // Ownership contract (#228): ChatCollapsibleSection owns the DELETE request.
-    // This parent handler runs AFTER the child has deleted and does post-delete
-    // UI only — optimistic filter, server refresh, and navigating away from a
-    // now-deleted open conversation. It must NOT issue its own DELETE, or the
-    // request fires twice (~10ms apart, distinct request ids).
-    setConversations((prev) => prev.filter((conv) => conv.id !== cid));
-    await fetchMessagesAndConversations();
-    if (cid === Number(id)) {
-      navigate("/erudi/chat");
     }
   };
 
@@ -1517,13 +1488,13 @@ export default function ConversationPage() {
       if (outcome.after === AFTER_COMPACT.LEAVE) {
         // The conversation is gone: no re-read (it would only fail); the
         // new-conversation page shows the notice and the current list.
-        navigate("/erudi/chat", { state: { notice } });
+        navigate(HOME_PATH, { state: { notice } });
         return;
       }
       if (outcome.after === AFTER_COMPACT.RELOAD) {
         setLoadAttempt((n) => n + 1);
       } else if (outcome.after === AFTER_COMPACT.REREAD) {
-        await withinCeiling(fetchMessagesAndConversations(), COMPACT_REREAD_CEILING_MS);
+        await withinCeiling(fetchMessages(), COMPACT_REREAD_CEILING_MS);
         if (!here()) return;
         clearContextPanels();
       }
@@ -1546,7 +1517,7 @@ export default function ConversationPage() {
     const switched = await changeModel(model.id);
     if (hadCard && switched) {
       await readPendingApproval(conversationId);
-      if (idRef.current === conversationId) fetchMessagesAndConversations();
+      if (idRef.current === conversationId) fetchMessages();
     }
     return switched;
   };
@@ -1556,7 +1527,7 @@ export default function ConversationPage() {
   const permissionsSettled = () => {
     const conversationId = id;
     readPendingApproval(conversationId).then(() => {
-      if (idRef.current === conversationId) fetchMessagesAndConversations();
+      if (idRef.current === conversationId) fetchMessages();
     });
   };
 
@@ -1565,7 +1536,7 @@ export default function ConversationPage() {
   const decideApproval = (msg, approvalId, answer, reason) => {
     if (!answerApproval(id, { approvalId, answer, reason, priorTrace: msg.trace ?? [] })) {
       // Not the card waiting (answered elsewhere meanwhile): read it again.
-      fetchMessagesAndConversations();
+      fetchMessages();
     }
   };
 
@@ -1915,33 +1886,7 @@ export default function ConversationPage() {
   };
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar showCollapsible={true} onToggleSidebar={toggleSidebar} collapsed={collapsed} />
-
-      <aside
-        className={`relative bg-[#272727] text-white transition-all duration-300 ease-in-out ${
-          collapsed ? "w-0 p-0" : "w-80 p-6 flex flex-col"
-        }`}
-      >
-        {!collapsed && (
-          <>
-            <h1 className="text-3xl font-bold mb-6 flex-shrink-0">{t("chat:history.title")}</h1>
-            {/* The history stays usable while an answer is written (#604):
-                navigating away never interrupts the turn, which the session
-                store owns. */}
-            <div className="flex-1 mb-4 overflow-hidden">
-              <ChatCollapsibleSection
-                title={t("chat:history.previousChats")}
-                items={conversations}
-                selectedId={Number(id)}
-                onSelect={handleConversationClick}
-                onRename={handleRename}
-                onDelete={handleDelete}
-              />
-            </div>
-          </>
-        )}
-      </aside>
+    <div className="flex h-full overflow-hidden">
       <main className="flex-1 flex flex-col bg-gradient-to-br from-[#041915] to-[#0f2d27] overflow-hidden">
         <div className="relative flex justify-center w-full px-8 pt-6">
           <ConversationHeader

@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { inferenceTierLabel } from "../utils/inferenceTier";
 import { formatList, formatNumber } from "../i18n/format";
 import { useSearchParams, useNavigate } from "react-router-dom";
-import Sidebar from "../components/Sidebar";
 import ModelLibrary from "../components/ModelLibrary";
 import InfoRow from "../components/InfoRow";
 import DragDropArea from "../components/DragDropArea";
@@ -15,6 +14,7 @@ import EmbeddingModelGateModal from "../components/modals/EmbeddingModelGateModa
 import { GATE, gateStateFromStatus, shouldPoll, isGateBlocking } from "../utils/embeddingGate";
 import { isKbAssistant } from "../utils/modelWeights";
 import { createLogger } from "../utils/logger";
+import { MODELS_PATH } from "../utils/routes";
 
 const log = createLogger("KnowledgeBasePage");
 
@@ -373,14 +373,12 @@ export default function KnowledgeBasePage() {
 
   // "Not now" / decline: the KB is unusable without the embedding model, so
   // leave the page entirely (back to the landing) rather than sit on a dead KB.
-  const handleGateLeave = () => navigate("/erudi/models");
+  const handleGateLeave = () => navigate(MODELS_PATH);
   // "Close" after a successful download: the model is present now, stay on the KB.
   const handleGateClose = () => setGateState(GATE.HIDDEN);
 
   return (
-    <div className="flex h-screen bg-[#071b18]">
-      <Sidebar />
-
+    <div className="flex h-full bg-[#071b18]">
       {/* The gate overlay is scoped to this <main> (relative + absolute modal):
           it blurs and blocks the KB content only, keeping the sidebar usable
           while the embedding model downloads. */}

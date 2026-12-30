@@ -8,7 +8,7 @@ waits for your approval on a card, or it is refused. Two settings decide.
 - **The mode**: **Ask** (the default), **Auto** or **Never ask**. Settings holds the global
   mode; a conversation can set its own (its settings window, or `/permissions`), which
   then applies there instead. A new conversation can set it before its first message, in
-  the settings window of the new-conversation page, like its other starting settings
+  the settings window of the home page, like its other starting settings
   (`permission_mode` of `POST /erudi/conversations/`); otherwise it follows the global
   mode.
 - **The rule of each tool**: **Allow**, **Ask** or **Refuse**. Settings holds the global

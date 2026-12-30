@@ -55,8 +55,14 @@
     "reportBug": "报告问题",
     "reportBugWithCount_one": "报告问题（{{count}} 个新错误）",
     "reportBugWithCount_other": "报告问题（{{count}} 个新错误）",
-    "toggleModelsSidebar": "显示或隐藏模型侧栏",
-    "toggleChatSidebar": "显示或隐藏聊天侧栏"
+    "label": "主导航",
+    "home": "Erudi 首页",
+    "newConversation": "新对话",
+    "search": "搜索",
+    "searchShortcut": "Ctrl+K",
+    "searchShortcutMac": "⌘K",
+    "collapseSidebar": "收起侧边栏",
+    "expandSidebar": "展开侧边栏"
   },
   "boot": {
     "logoAlt": "erudi 标志",
@@ -101,5 +107,10 @@
     "failed": "应用无法提取其文本",
     "empty_folder": "此文件夹中没有受支持的文档",
     "too_many": "仅附加了前 {{limit}} 个文件"
+  },
+  "relative": {
+    "yesterday": "昨天",
+    "daysAgo_one": "{{count}} 天",
+    "daysAgo_other": "{{count}} 天"
   }
 }

@@ -15,6 +15,7 @@ import UpdateBanner from "./components/UpdateBanner";
 import UpdateNoticeDialog from "./components/modals/UpdateNoticeDialog";
 import EngineFailureModal from "./components/modals/EngineFailureModal";
 import InteractionLogger from "./components/InteractionLogger";
+import AppLayout from "./components/AppLayout";
 import EphemeralConversationGuard from "./components/EphemeralConversationGuard";
 import AttentionBridge from "./components/AttentionBridge";
 import { apiClient } from "./services/api/client";
@@ -33,6 +34,15 @@ import { isEngineNotice } from "./utils/engineNotice";
 import { settleQueuedMessages } from "./shared/turns/queueSettle";
 import { holdForBackendRestart, resumeAfterBackendRestart } from "./shared/turns/turnStore";
 import { createLogger } from "./utils/logger";
+import {
+  ARENA_PATH,
+  CONVERSATION_ROUTE,
+  DIAGNOSTICS_PATH,
+  HOME_PATH,
+  KNOWLEDGE_BASE_PATH,
+  MODELS_PATH,
+  SETTINGS_PATH,
+} from "./utils/routes";
 
 const log = createLogger("App");
 
@@ -238,16 +248,19 @@ export default function App() {
               sight; opens the page a notification click asks for. */}
           <AttentionBridge />
           <Routes>
-            <Route path="/" element={<Navigate to="/erudi/models" replace />} />
-            <Route path="/erudi" element={<Navigate to="/erudi/models" replace />} />
-            <Route path="*" element={<Navigate to="/erudi/models" replace />} />
-            <Route path="/erudi/chat" element={<ChatPage />} />
-            <Route path="/erudi/models" element={<LandingPage />} />
-            <Route path="/erudi/conversations/:id" element={<ConversationPage />} />
-            <Route path="/erudi/arena" element={<ArenaPage />} />
-            <Route path="/erudi/attach_knowledge_base" element={<KnowledgeBasePage />} />
-            <Route path="/erudi/settings" element={<SettingsPage />} />
-            <Route path="/erudi/diagnostics" element={<DiagnosticsPage />} />
+            <Route element={<AppLayout />}>
+              {/* The app opens on the home page, and every unknown route leads there. */}
+              <Route path="/" element={<Navigate to={HOME_PATH} replace />} />
+              <Route path="/erudi" element={<Navigate to={HOME_PATH} replace />} />
+              <Route path="*" element={<Navigate to={HOME_PATH} replace />} />
+              <Route path={HOME_PATH} element={<ChatPage />} />
+              <Route path={MODELS_PATH} element={<LandingPage />} />
+              <Route path={CONVERSATION_ROUTE} element={<ConversationPage />} />
+              <Route path={ARENA_PATH} element={<ArenaPage />} />
+              <Route path={KNOWLEDGE_BASE_PATH} element={<KnowledgeBasePage />} />
+              <Route path={SETTINGS_PATH} element={<SettingsPage />} />
+              <Route path={DIAGNOSTICS_PATH} element={<DiagnosticsPage />} />
+            </Route>
           </Routes>
         </Router>
       </KnowledgeBaseProvider>

@@ -1,26 +1,25 @@
-import React, { useEffect, useState, useCallback } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useTranslation } from "react-i18next";
-import Sidebar from "../components/Sidebar";
-import ChatCollapsibleSection from "../components/ChatCollapsibleSection";
-import GradientBox from "../components/GradientBox";
+import React, { useEffect, useRef, useState, useCallback } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Trans, useTranslation } from "react-i18next";
+import { Ghost, Sparkles } from "lucide-react";
 import QuestionInput from "../components/QuestionInput";
-import { NEW_CONVERSATION_DRAFT_KEY } from "../shared/composerDrafts";
-import ConversationHeader from "../components/ConversationHeader";
+import { NEW_CONVERSATION_DRAFT_KEY, dropDraft } from "../shared/composerDrafts";
+import { onNewConversationRequest } from "../shared/newConversation";
+import HomeModelLine from "../components/HomeModelLine";
+import WelcomeDialog from "../components/WelcomeDialog";
 import CommandPopups from "../components/CommandPopups";
 import ErrorModal from "../components/modals/ErrorModal";
-import logoErudi from "../assets/images/logos/logoerudifinal.png";
 import { API_BASE_URL } from "../config/api.js";
 import apiClient, { tracedFetch } from "../services/api/client";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { createLogger } from "../utils/logger";
 import { conversationPath, MODELS_PATH } from "../utils/routes";
+import { greetingPeriod } from "../utils/greeting";
 import { canAttachImages } from "../utils/modelCapabilities";
 import { hasMissingWeights, isKbAssistant, offeredModels } from "../utils/modelWeights";
 import { COMMAND_SCOPES, commandsFor, commandsOutside } from "../utils/slashCommands";
 import useConversationSettings, { DRAFT } from "../shared/hooks/useConversationSettings";
 import CommandNotice from "../components/CommandNotice";
-import ToggleSwitch from "../components/ToggleSwitch";
 import { markEphemeral } from "../utils/ephemeralConversations";
 import { send } from "../shared/turns/turnStore";
 import { requestErrorText } from "../utils/apiErrors";
@@ -33,11 +32,21 @@ const log = createLogger("ChatPage");
 // menu does not offer them here).
 const COMMANDS = commandsFor(COMMAND_SCOPES.DRAFT);
 const NEEDS_CONVERSATION = commandsOutside(COMMAND_SCOPES.DRAFT);
-// What the header's settings icon runs: the settings window.
+// What the model line's settings icon runs: the settings window; its effort,
+// the effort popup.
 const CONFIG_COMMAND = { name: "config", arg: null };
+const EFFORT_COMMAND = { name: "effort", arg: null };
 // Where the composer's "+" menu opens here: below the message box.
 const PLUS_MENU_PLACEMENT = "below";
 
+/**
+ * The home page, where the app opens: a new conversation. A greeting by the
+ * time of day, the composer, and under it the model line (`HomeModelLine`):
+ * the conversation is created with the first message sent. The ghost icon at
+ * the top right makes it ephemeral (#428). With no model to chat with, the
+ * composer is disabled and one line leads to the Models page; on a first
+ * launch the welcome dialog opens over it.
+ */
 export default function ChatPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -46,13 +55,16 @@ export default function ChatPage() {
   const { completionCount } = useDownloadModal();
 
   const [models, setModels] = useState([]);
+  // The first answer of /llms/local came: before it, "no model" is not known.
+  const [modelsLoaded, setModelsLoaded] = useState(false);
   const [selectedModel, setSelectedModel] = useState("");
-  const [conversations, setConversations] = useState([]);
   const [errorMessage, setErrorMessage] = useState("");
-  const [collapsed, setCollapsed] = useState(false);
-  // The ephemeral toggle (#428), off by default: set before the first
-  // message, it creates a conversation that is deleted when the user leaves it.
+  // The ephemeral switch (#428, the ghost icon), off by default: set before
+  // the first message, it creates a conversation that is deleted when the
+  // user leaves it.
   const [ephemeral, setEphemeral] = useState(false);
+  // Read once per visit: the greeting does not change under the user's eyes.
+  const [period] = useState(() => greetingPeriod());
 
   // The draft the conversation is created from (#609): the picked model's
   // resolved defaults, and what the user set through /config (the settings
@@ -66,6 +78,19 @@ export default function ChatPage() {
   // conversation page handed over when it sent the user here (a /compact
   // that found its conversation deleted).
   const [commandNotice, setCommandNotice] = useState(() => location.state?.notice ?? null);
+  // How many times the page started over (the sidebar's New conversation
+  // while it is shown): the composer is mounted again, empty and focused.
+  const [restarts, setRestarts] = useState(0);
+  useEffect(
+    () =>
+      onNewConversationRequest(() => {
+        dropDraft(NEW_CONVERSATION_DRAFT_KEY);
+        setEphemeral(false);
+        setCommandNotice(null);
+        setRestarts((n) => n + 1);
+      }),
+    []
+  );
   // Read once: the history entry forgets it, so a reload of the window
   // (which keeps the entry's state) never shows it again.
   const handedOverNotice = Boolean(location.state?.notice);
@@ -86,10 +111,6 @@ export default function ChatPage() {
       text: t("chat:commands.needsConversation", { command: `/${command.name}` }),
     });
 
-  const toggleSidebar = () => {
-    setCollapsed((prev) => !prev);
-  };
-
   const fetchModels = useCallback(() => {
     apiClient
       .get("/llms/local")
@@ -97,6 +118,7 @@ export default function ChatPage() {
         // An empty list is an answer too: the last models are gone.
         if (Array.isArray(data)) {
           setModels(data);
+          setModelsLoaded(true);
           // Keep the user's current selection on refreshes while it is still
           // selectable; otherwise default to the first model whose weights
           // are on disk. An orphaned KB assistant (weights_available === false,
@@ -131,23 +153,6 @@ export default function ChatPage() {
     fetchModels();
   }, [completionCount, fetchModels]);
 
-  useEffect(() => {
-    const fetchConversations = async () => {
-      try {
-        const data = await apiClient.get("/conversations/");
-        const sorted = data.sort(
-          (a, b) => new Date(b.last_message_time) - new Date(a.last_message_time)
-        );
-        setConversations(sorted);
-      } catch (err) {
-        log.error("Failed to fetch conversations:", err);
-        setErrorMessage(t("chat:errors.loadConversations", { error: requestErrorText(err) }));
-      }
-    };
-
-    fetchConversations();
-  }, [t]);
-
   // Preselect the model referenced by the ?model= URL parameter (#223).
   // Producers pass either the numeric id or the exact name; the id from the
   // backend is a number while the URL value is a string, so compare through
@@ -170,14 +175,20 @@ export default function ChatPage() {
     if (modelFromParamUsable) setSelectedModel(modelFromParam.name);
   }
 
+  const refetchedForParamRef = useRef(null);
   useEffect(() => {
-    if (!modelParam || models.length === 0) return;
+    if (!modelParam || !modelsLoaded) return;
 
     if (modelFromParam && !modelFromParamUsable) {
       // A deep link to an orphaned assistant (#376) keeps the default pick.
       log.warn("Model from URL parameter has no weights on disk:", modelParam);
     } else if (modelFromParam) {
       log.log("Setting model from URL parameter:", modelFromParam);
+    } else if (refetchedForParamRef.current !== modelParam) {
+      // A model installed while this page was open (a deep link right after
+      // a download): the list is read again, once for this reference.
+      refetchedForParamRef.current = modelParam;
+      fetchModels();
     } else {
       log.warn("Model not found for URL parameter:", modelParam);
     }
@@ -197,10 +208,6 @@ export default function ChatPage() {
   useEffect(() => {
     if (llm) selectModel(llm);
   }, [llm, selectModel]);
-
-  const handleConversationClick = (id) => {
-    navigate(conversationPath(id));
-  };
 
   const handleAsk = useCallback(
     async (question, images = [], imagePaths = [], attachmentPaths = []) => {
@@ -249,132 +256,107 @@ export default function ChatPage() {
     [llm, navigate, ready, createPayload, ephemeral, t]
   );
 
-  const handleRename = (id, newName) => {
-    setConversations((prev) => prev.map((c) => (c.id === id ? { ...c, name: newName } : c)));
-  };
-
-  const handleDelete = (id) => {
-    setConversations((prev) => prev.filter((conv) => conv.id !== id));
-  };
-
-  const handleRefreshConversations = async () => {
-    try {
-      const data = await apiClient.get("/conversations/");
-      const sorted = data.sort(
-        (a, b) => new Date(b.last_message_time) - new Date(a.last_message_time)
-      );
-      setConversations(sorted);
-    } catch (err) {
-      log.error("Failed to refresh conversations:", err);
-      setErrorMessage(t("chat:errors.refreshConversations", { error: requestErrorText(err) }));
-    }
-  };
-
+  const greeting = t(`chat:home.greeting.${period}`);
   return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar showCollapsible={true} onToggleSidebar={toggleSidebar} collapsed={collapsed} />
-
-      {/* barre latérale */}
-      <aside
-        className={`${
-          collapsed ? "w-0 opacity-0" : "w-80 opacity-100 p-6 space-y-6"
-        } relative bg-[#272727] text-white transition-all duration-300`}
+    <main
+      data-testid="home-page"
+      className="h-full flex-1 bg-[#071b18] flex items-center justify-center relative overflow-y-auto py-12 px-8"
+    >
+      {/* The ephemeral switch (#428): a private-browsing ghost, green while on. */}
+      <button
+        type="button"
+        data-testid="home-ephemeral-toggle"
+        aria-pressed={ephemeral}
+        aria-label={t("chat:ephemeral.toggle")}
+        title={t("chat:ephemeral.toggleHint")}
+        onClick={() => setEphemeral((on) => !on)}
+        className={[
+          "absolute top-5 right-5 inline-flex items-center justify-center w-10 h-10 rounded-xl border transition",
+          "focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60",
+          ephemeral
+            ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300"
+            : "border-transparent text-gray-400 hover:text-gray-200 hover:bg-white/5",
+        ].join(" ")}
       >
-        {/* Content only when expanded */}
-        {!collapsed && (
-          <>
-            <h1 className="text-3xl font-bold">{t("chat:history.title")}</h1>
+        <Ghost aria-hidden className="w-5 h-5" />
+      </button>
 
-            {/*<ChatCollapsibleSection title="Hot Chats"
-              disabled={loading}
-            />} coming in next version*/}
-            <ChatCollapsibleSection
-              title={t("chat:history.previousChats")}
-              items={conversations}
-              onItemClick={handleConversationClick}
-              onRename={handleRename}
-              onDelete={handleDelete}
-              onRefresh={handleRefreshConversations}
-            />
-          </>
+      <div className="w-[700px] max-w-full">
+        <h1
+          data-testid="home-greeting"
+          data-period={period}
+          className="flex items-center justify-center gap-3 text-center text-3xl md:text-4xl font-semibold tracking-tight text-[#F2F7F4]"
+        >
+          <Sparkles aria-hidden className="w-8 h-8 shrink-0 text-emerald-400" />
+          <span>{greeting}</span>
+        </h1>
+        {ephemeral && (
+          <p data-testid="home-ephemeral-notice" className="mt-3 text-center text-sm text-gray-400">
+            {t("chat:home.ephemeralNotice")}
+          </p>
         )}
-      </aside>
 
-      {/* zone centrale */}
-      <main className="flex-1 bg-[#071b18] flex items-center justify-center relative overflow-hidden py-12 px-8">
-        {/* Nothing to chat with: no model at all, or only orphaned assistants */}
-        {nothingOffered ? (
-          <GradientBox className="w-[700px] max-w-full">
-            {onlyOrphans ? (
-              <div className="text-white text-center py-10 space-y-6">
-                <h2 className="text-xl font-semibold">{t("chat:empty.orphansTitle")}</h2>
-                <p className="text-white/80">{t("chat:empty.orphansBody")}</p>
-                <div className="flex justify-center gap-3">
-                  <button
-                    type="button"
-                    className="px-4 py-2 rounded-lg font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 transition-colors"
-                    onClick={() => navigate(MODELS_PATH)}
-                  >
-                    {t("chat:empty.orphansDownload")}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="text-white text-center py-10">{t("chat:empty.noModels")}</div>
+        <div className="mt-8">
+          <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
+          <QuestionInput
+            key={restarts}
+            autoFocus={restarts > 0}
+            draftKey={NEW_CONVERSATION_DRAFT_KEY}
+            onSend={handleAsk}
+            disabled={!selectedModel}
+            placeholder={t("chat:composer.placeholderNew")}
+            // The home page's "+" menu opens below the message box.
+            plusMenuPlacement={PLUS_MENU_PLACEMENT}
+            canAttachImages={canAttachImages(llm)}
+            commands={COMMANDS}
+            onCommand={runCommand}
+            unavailableCommands={NEEDS_CONVERSATION}
+            onUnavailableCommand={explainUnavailable}
+          />
+        </div>
+
+        {/* Nothing to chat with: no model at all, or only orphaned
+            assistants. One line leads to the Models page. */}
+        {modelsLoaded && nothingOffered ? (
+          <div data-testid="home-no-model" className="mt-4 text-center text-sm text-gray-300">
+            <p>
+              <Trans
+                i18nKey={onlyOrphans ? "chat:home.orphans" : "chat:home.noModel"}
+                components={{
+                  models: (
+                    <Link
+                      to={MODELS_PATH}
+                      data-testid="home-choose-model"
+                      className="text-emerald-300 underline underline-offset-2 hover:text-emerald-200"
+                    />
+                  ),
+                }}
+              />
+            </p>
+            {onlyOrphans && (
+              <p className="mt-2 text-xs text-gray-400">{t("chat:empty.orphansBody")}</p>
             )}
-          </GradientBox>
+          </div>
         ) : (
-          <div className="w-[700px] max-w-full">
-            {/* Logo Erudi */}
-            <div className="flex justify-center mb-8">
-              <img src={logoErudi} alt="Erudi" className="h-20 w-auto" />
-            </div>
-
-            {/* The same header as a conversation; its settings edit the draft. */}
-            <ConversationHeader
+          modelsLoaded && (
+            <HomeModelLine
               modelName={selectedModel}
               attention={!selectedModel}
               models={models}
               currentModelId={draft.values.llm_id}
               onPickModel={pickModel}
+              effort={draft.values.reasoning_effort}
+              onOpenEffort={() => runCommand(EFFORT_COMMAND)}
               onOpenSettings={() => runCommand(CONFIG_COMMAND)}
             />
-
-            {/* The ephemeral toggle (#428): what it does, said plainly. */}
-            <div className="mt-4 flex items-center gap-3 px-2">
-              <ToggleSwitch
-                checked={ephemeral}
-                onChange={setEphemeral}
-                label={t("chat:ephemeral.toggle")}
-              />
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-gray-100">{t("chat:ephemeral.toggle")}</p>
-                <p className="text-xs text-gray-400">{t("chat:ephemeral.toggleHint")}</p>
-              </div>
-            </div>
-
-            {/* Question Input - Always visible */}
-            <div className="mt-6">
-              <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
-              <QuestionInput
-                draftKey={NEW_CONVERSATION_DRAFT_KEY}
-                onSend={handleAsk}
-                disabled={!selectedModel}
-                placeholder={t("chat:composer.placeholderNew")}
-                // The home page's "+" menu opens below the message box.
-                plusMenuPlacement={PLUS_MENU_PLACEMENT}
-                canAttachImages={canAttachImages(llm)}
-                commands={COMMANDS}
-                onCommand={runCommand}
-                unavailableCommands={NEEDS_CONVERSATION}
-                onUnavailableCommand={explainUnavailable}
-              />
-            </div>
-          </div>
+          )
         )}
-      </main>
+      </div>
 
-      {/* Error Popup */}
+      {/* A first launch: the welcome dialog, over the home page while no
+          model is installed. */}
+      <WelcomeDialog active={modelsLoaded && nothingOffered} />
+
       <ErrorModal errorMessage={errorMessage} onClose={() => setErrorMessage("")} />
 
       {/* The popup of the command being run (/config, /effort, /model). */}
@@ -391,6 +373,6 @@ export default function ChatPage() {
         // when the draft's model changes.
         unloadRefreshKey={llm?.id}
       />
-    </div>
+    </main>
   );
 }

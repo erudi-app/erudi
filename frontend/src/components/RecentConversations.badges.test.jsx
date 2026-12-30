@@ -19,10 +19,16 @@ vi.mock("../services/api/client", () => ({
 }));
 
 vi.mock("react-router-dom", () => ({
+  // A row opens its conversation through a link.
+  Link: ({ to, children, ...rest }) => (
+    <a href={to} {...rest}>
+      {children}
+    </a>
+  ),
   useNavigate: () => navigateMock,
 }));
 
-import ChatCollapsibleSection from "./ChatCollapsibleSection.jsx";
+import RecentConversations from "./RecentConversations.jsx";
 import {
   configureTurnStore,
   resetTurnStore,
@@ -103,7 +109,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     expect(screen.queryByRole("status")).toBeNull();
 
     await act(async () => {
@@ -113,7 +119,9 @@ describe("the history rows' answering indicator", () => {
     expect(badge.getAttribute("aria-label")).toBe("Answering");
     expect(badge.getAttribute("data-badge")).toBe("answering");
     // On the answering row only.
-    expect(screen.getByText("Named chat").parentElement.contains(badge)).toBe(true);
+    expect(
+      screen.getByText("Named chat").closest('[data-testid="conversation-row"]').contains(badge)
+    ).toBe(true);
     expect(screen.getAllByRole("status")).toHaveLength(1);
 
     // The turn ends while nobody views the conversation: the dot says an
@@ -136,8 +144,7 @@ describe("the history rows' answering indicator", () => {
     configureTurnStore({ fetcher: storeRoutes({ detail: { id: 7, name: "Named chat" } }) });
     // Just opened: the list alone knows conversation 9 waits.
     render(
-      <ChatCollapsibleSection
-        title="Previous Chats"
+      <RecentConversations
         items={[
           { id: 7, name: "Named chat", approval_pending: false },
           { id: 9, name: "Another chat", approval_pending: true },
@@ -147,7 +154,9 @@ describe("the history rows' answering indicator", () => {
     const listed = screen.getByRole("status");
     expect(listed.getAttribute("data-badge")).toBe("approval");
     expect(listed.getAttribute("aria-label")).toBe("Waiting for your approval");
-    expect(screen.getByText("Another chat").parentElement.contains(listed)).toBe(true);
+    expect(
+      screen.getByText("Another chat").closest('[data-testid="conversation-row"]').contains(listed)
+    ).toBe(true);
 
     // The store learns conversation 7 waits too, and that 9 no longer does.
     await act(async () => {
@@ -156,7 +165,9 @@ describe("the history rows' answering indicator", () => {
     });
     const badge = screen.getByRole("status");
     expect(badge.getAttribute("data-badge")).toBe("approval");
-    expect(screen.getByText("Named chat").parentElement.contains(badge)).toBe(true);
+    expect(
+      screen.getByText("Named chat").closest('[data-testid="conversation-row"]').contains(badge)
+    ).toBe(true);
   });
 
   it("shows answer-failed after an error, and seeing the window again clears it", async () => {
@@ -168,7 +179,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
 
     // The page shows the conversation, but the window is hidden: the end
     // still marks it unseen.
@@ -214,7 +225,7 @@ describe("the history rows' answering indicator", () => {
       { id: 7, name: "New Conversation" },
       { id: 9, name: "Another chat" },
     ];
-    const { rerender } = render(<ChatCollapsibleSection title="Previous Chats" items={untitled} />);
+    const { rerender } = render(<RecentConversations items={untitled} />);
     // The default name shows translated ("New Conversation" in English).
     expect(screen.getByText("New Conversation")).toBeTruthy();
 
@@ -228,8 +239,7 @@ describe("the history rows' answering indicator", () => {
 
     // The refetch brought the stored name: the draft yields to it.
     rerender(
-      <ChatCollapsibleSection
-        title="Previous Chats"
+      <RecentConversations
         items={[
           { id: 7, name: "Renamed by hand" },
           { id: 9, name: "Another chat" },
@@ -254,7 +264,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     await act(async () => {
       send("7", { question: "hi" });
     });
@@ -265,7 +275,8 @@ describe("the history rows' answering indicator", () => {
     const label = (name) =>
       screen
         .getByText(name)
-        .parentElement.querySelector('[role="status"]')
+        .closest('[data-testid="conversation-row"]')
+        .querySelector('[role="status"]')
         ?.getAttribute("aria-label");
     // The conversation being answered shows as answering, the other waits.
     expect(label("Named chat")).toBe("Answering");
@@ -284,7 +295,7 @@ describe("the history rows' answering indicator", () => {
         query,
       }),
     });
-    render(<ChatCollapsibleSection title="Previous Chats" items={items} />);
+    render(<RecentConversations items={items} />);
     await act(async () => {
       send("7", { question: "hi" });
     });

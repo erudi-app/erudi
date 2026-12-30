@@ -1,5 +1,6 @@
 import { ERROR_SENTINEL, baseName, decodeMarkerPath, getAttachmentNames } from "./messageContent";
 import { manualCompactions, automaticCompactions } from "./traceEvents";
+import { DEFAULT_CONVERSATION_NAME } from "./conversationNames";
 
 // One conversation as Markdown (#430): a pure function of what the backend
 // returns for it and of the labels the caller translated.
@@ -11,8 +12,6 @@ import { manualCompactions, automaticCompactions } from "./traceEvents";
 // model's reasoning (the trace, read only for its compactions and, through
 // `labels.answer`, the kinds of its notes and curated line), the failed turns, the summaries a compaction
 // wrote (the model's working memory, not conversation), and any file path.
-
-const DEFAULT_CONVERSATION_NAME = "New Conversation";
 
 const SEPARATOR = "---";
 

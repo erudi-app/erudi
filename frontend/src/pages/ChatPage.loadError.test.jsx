@@ -17,9 +17,6 @@ vi.mock("../services/api/client", () => ({
   tracedFetch: vi.fn(),
 }));
 
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ChatCollapsibleSection", () => ({ default: () => null }));
-vi.mock("../components/GradientBox", () => ({ default: ({ children }) => <div>{children}</div> }));
 vi.mock("../components/QuestionInput", () => ({ default: () => null }));
 vi.mock("../components/modals/ErrorModal", () => ({
   default: ({ errorMessage }) => (errorMessage ? <p role="alert">{errorMessage}</p> : null),

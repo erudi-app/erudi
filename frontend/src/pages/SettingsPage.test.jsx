@@ -14,10 +14,6 @@ vi.mock("../services/api/client", () => ({
   apiClient: { get: getMock, put: putMock },
 }));
 
-vi.mock("../components/Sidebar", () => ({
-  default: () => <div data-testid="sidebar" />,
-}));
-
 import SettingsPage, { showsInferenceEngineSetting } from "./SettingsPage";
 import i18n from "../i18n";
 
@@ -131,7 +127,6 @@ describe("SettingsPage", () => {
 
   it("PUTs the new web search value when toggled and updates the UI", async () => {
     renderPage();
-    expect(screen.getByTestId("sidebar")).toBeTruthy();
     const toggle = await screen.findByRole("switch", { name: "Web search" });
     // The privacy trade-off and the inheritance rule are spelled out.
     const page = document.body.textContent;

@@ -1,6 +1,7 @@
 /**
- * boot: the packaged app starts on a fresh data root, reaches `ready` and
- * shows the Models page from what it ships, before any Hugging Face request
+ * boot: the packaged app starts on a fresh data root, reaches `ready`, opens
+ * on the home page (no model yet: the welcome dialog over it) and shows the
+ * Models page from what it ships, before any Hugging Face request
  * (the launcher's --e2e points them all at the Hugging Face mock). Its steps follow one another on
  * the same window, so they run in order and stop at the first failure.
  */
@@ -11,11 +12,12 @@ import { expect, test } from "./fixtures";
 
 test.describe.configure({ mode: "serial" });
 
-test("the window leaves the loading screen for the Models page", async ({ appPage }) => {
+test("the window leaves the loading screen for the home page", async ({ appPage }) => {
   // The loading screen holds until the backend is ready (App.jsx).
   await expect(appPage.getByTestId("loading-screen")).toHaveCount(0, { timeout: 60_000 });
-  await expect(appPage).toHaveURL(/#\/erudi\/models$/);
-  await expect(appPage.getByTestId("models-page")).toBeVisible();
+  await expect(appPage).toHaveURL(/#\/erudi\/chat$/);
+  await expect(appPage.getByTestId("home-page")).toBeVisible();
+  await expect(appPage.getByTestId("sidebar")).toBeVisible();
 });
 
 test("the window talks to the backend the launcher found ready", async ({ appPage, api, e2e }) => {
@@ -31,13 +33,15 @@ test("the window talks to the backend the launcher found ready", async ({ appPag
   await expect(pill).toHaveAttribute("data-state", "connected");
 });
 
-test("a first launch greets with the welcome dialog, which closes", async ({ appPage }) => {
+test("a first launch greets with the welcome dialog over the home page, which closes", async ({
+  appPage,
+}) => {
+  // No model yet: the composer is disabled and one line leads to Models.
+  await expect(appPage.getByTestId("home-no-model")).toBeVisible();
+  await expect(appPage.getByTestId("composer-input")).toBeDisabled();
   // Closing it while the hardware is still read opens another popup instead.
-  await expect(appPage.getByTestId("machine-readout")).toHaveAttribute("data-loading", "false", {
-    timeout: 30_000,
-  });
   const welcome = appPage.getByTestId("welcome-modal");
-  await expect(welcome).toBeVisible();
+  await expect(welcome).toHaveAttribute("data-loading", "false", { timeout: 30_000 });
   await appPage.keyboard.press("Escape");
   await expect(welcome).toHaveCount(0);
 });
@@ -48,6 +52,9 @@ test("the Models page shows no model installed and the shipped catalog", async (
 }) => {
   expect(await api.get("/llms/local")).toEqual([]);
   expect((await api.get("/llms/remote")).length).toBeGreaterThan(0);
+  await appPage.getByTestId("home-choose-model").click();
+  await expect(appPage).toHaveURL(/#\/erudi\/models$/);
+  await expect(appPage.getByTestId("models-page")).toBeVisible();
   const installed = appPage.getByTestId("installed-models");
   await expect(installed.getByTestId("installed-models-empty")).toBeVisible();
   await expect(installed.getByTestId("installed-models-list")).toHaveCount(0);

@@ -21,19 +21,9 @@ vi.mock("../services/api/client", () => {
 });
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
-vi.mock("../components/Sidebar", () => ({ default: () => null }));
-vi.mock("../components/ConnectionStatus", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
 vi.mock("../components/CategorySections", () => ({ default: () => null }));
 vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
-vi.mock("../components/ExploreIndex", () => ({ default: () => null }));
-vi.mock("../components/ModelCollapsibleSection", async () => {
-  const { forwardRef } = await import("react");
-  const Section = forwardRef(() => null);
-  Section.displayName = "ModelCollapsibleSectionMock";
-  return { default: Section };
-});
-vi.mock("../assets/images/logos/logoerudifinal.png", () => ({ default: "logo.png" }));
 
 import apiClient from "../services/api/client";
 import LandingPage from "./LandingPage.jsx";
@@ -92,7 +82,6 @@ beforeEach(() => {
   });
   apiClient.get.mockReset();
   apiClient.get.mockImplementation(async (path) => {
-    if (path === "/startup/welcome-popup") return { has_already_displayed: true };
     if (path.startsWith("/llms/search/huggingface")) return [searchHit];
     return {};
   });

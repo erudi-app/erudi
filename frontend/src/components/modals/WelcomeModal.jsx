@@ -75,6 +75,7 @@ export default function WelcomeModal({ isOpen, onClose, hardwareInfo, loading })
   return (
     <div
       data-testid="welcome-modal"
+      data-loading={loading ? "true" : "false"}
       role="dialog"
       aria-modal={true}
       className="fixed inset-0 bg-black bg-opacity-50 backdrop-blur-sm flex items-center justify-center z-50 p-4"
