@@ -565,6 +565,32 @@ def test_an_unreadable_previous_snapshot_blocks(snapshot_dir, content):
     assert len(json.loads(snapshot_dir.read_text(encoding="utf-8"))) == 10
 
 
+def test_ranking_only_reads_the_cards_again_and_keeps_the_rows(snapshot_dir):
+    entries = [snap.llm_to_dict(r) for r in _oracle_base_rows()]
+    derived = snap.llm_to_dict(Llm(name="d", local=0, link="c/d", type="x", is_base=False))
+    entries.insert(3, derived)
+    snapshot_dir.write_text(json.dumps(entries), encoding="utf-8")
+    with patch.object(Database_Seeder, "build_fresh_catalog") as build:
+        snap.main(["--ranking-only", "gguf"])
+    build.assert_not_called()
+    written = json.loads(snapshot_dir.read_text(encoding="utf-8"))
+    assert [e["link"] for e in written] == [e["link"] for e in entries]
+    assert written[3] == derived
+    for old, new in zip(entries, written):
+        if new["is_base"]:
+            added = {k: new["catalog_facts"].pop(k) for k in ("benchmarks", "ranking")}
+            assert added["benchmarks"]["values"]
+        assert new == old
+    # the guard holds here too
+    failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
+    snap.main(["--ranking-only", "gguf"])
+    before = snapshot_dir.read_bytes()
+    with patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)):
+        with pytest.raises(snap.RankingGuardBlocked):
+            snap.main(["--ranking-only", "gguf"])
+    assert snapshot_dir.read_bytes() == before
+
+
 # ---------------------------------------------------------------- the shipped snapshots
 
 
