@@ -333,7 +333,7 @@ def test_nothing_is_written_from_a_release_somebody_altered(github, api, publish
     publish(T0)
     data = github.asset(name)
     github.remove(name)
-    github.store(name, data[:-2] + bytes(2))
+    github.store(name, data[:-1] + bytes([data[-1] ^ 1]))
     with pytest.raises(trust.CatalogRefused):
         pull_catalog.pull(api, folder)
     assert list(folder.iterdir()) == []
