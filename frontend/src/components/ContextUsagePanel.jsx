@@ -93,6 +93,7 @@ export default function ContextUsagePanel({ usage, onDismiss }) {
 
   return (
     <section
+      data-testid="context-usage"
       aria-label={t("chat:context.title")}
       className="relative mx-auto w-full max-w-xl rounded-2xl border border-white/10 bg-[rgba(22,40,36,0.45)] p-4 text-sm text-gray-200"
     >

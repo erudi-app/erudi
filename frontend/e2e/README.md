@@ -31,41 +31,41 @@ substitute: the specs test what ships.
 
 ## Layout
 
-| Path                      | What it is                                                                                                                                               |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `groups.json`             | the spec groups: each runs on an app of its own, on a fresh data root                                                                                    |
-| `playwright.config.js`    | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`                                                                               |
-| `fixtures.js`             | the `test` and `expect` every spec imports (below)                                                                                                       |
-| `globalTeardown.js`       | the end of a run: the whole backend log against what the tests allowed                                                                                   |
-| `boot.spec.js`            | the app boots on a fresh data root on the home page, the welcome dialog over it, and shows the Models page from what it ships                            |
-| `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install                                                                          |
-| `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded; the settings window and the "+" menu                                             |
-| `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop; a Stop before any word, or mid-answer, then the next message's request |
-| `slipped.spec.js`         | messages slipped into an answer at its tool step (on Knowledge Base assistants), on a strict template too                                                |
-| `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out                                                                         |
-| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction                                                                          |
-| `images.spec.js`          | images kept until a summary absorbs them: both sent, counted, summarized                                                                                 |
-| `persistence.spec.js`     | a model and a conversation kept across a quit and a relaunch; a turn after it                                                                            |
-| `settings.spec.js`        | the language and the idle delay, at once and after a relaunch; the engine switch                                                                         |
-| `shutdown.spec.js`        | a quit while an answer is being written leaves no ERROR nor WARN from the window (checked where the quit leaves the window up: macOS)                    |
-| `arena.spec.js`           | two panels, each a conversation: one answers after the other, history, a card per panel, own work folders, listed nowhere                                |
-| `kb.spec.js`              | an assistant made from a document; agentic turns calling the knowledge base and the calculator                                                           |
-| `approvals.spec.js`       | approval cards answered (once, refused with a reason, stopped, always), the Settings card and `/permissions`; a card left at the quit, interrupted       |
-| `helpers/environment.js`  | the app under test, from the launcher's environment                                                                                                      |
-| `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                                                                                        |
-| `helpers/cdp.js`          | the DevTools endpoint, the CDP connection (a local browser: file inputs get paths), the app window                                                       |
-| `helpers/backendApi.js`   | a small client for the backend the app runs, and the read of the launch's session token in the app window                                                |
-| `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                                                                                          |
-| `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                                                                                                   |
-| `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities                                                                          |
-| `helpers/provision.js`    | a model installed through the real download path, and a Knowledge Base assistant of it (a turn with tool steps), for specs that need one                 |
-| `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns                                                                              |
-| `helpers/locales.js`      | the interface's sentences, in the language the window speaks                                                                                             |
-| `helpers/images.js`       | real PNG images of a chosen size, and the query that sends one                                                                                           |
-| `helpers/relaunch.js`     | a group of two launches: each launch's tests, what the first keeps for the second                                                                        |
-| `helpers/quitLog.js`      | what the app log says about one quit: the window's lines during the stop, its errors and warnings                                                        |
-| `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                                                                                         |
-| `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright                                                                         |
+| Path                      | What it is                                                                                                                                                                                  |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `groups.json`             | the spec groups: each runs on an app of its own, on a fresh data root                                                                                                                       |
+| `playwright.config.js`    | one worker, the group's specs (`ERUDI_E2E_GROUP`), `test-results/<group>/`                                                                                                                  |
+| `fixtures.js`             | the `test` and `expect` every spec imports (below)                                                                                                                                          |
+| `globalTeardown.js`       | the end of a run: the whole backend log against what the tests allowed                                                                                                                      |
+| `boot.spec.js`            | the app boots on a fresh data root on the home page, the welcome dialog over it, and shows the Models page from what it ships                                                               |
+| `download.spec.js`        | models downloaded from the Hugging Face mock: search, progress, cancel, install                                                                                                             |
+| `chat.spec.js`            | an answer streamed, stopped, reloaded and titled; its reasoning folded; the settings window and the "+" menu                                                                                |
+| `queue.spec.js`           | messages queued behind an answer: run in order, pulled back, handed back by Stop; a Stop before any word, or mid-answer, then the next message's request                                    |
+| `slipped.spec.js`         | messages slipped into an answer at its tool step (on Knowledge Base assistants), on a strict template too                                                                                   |
+| `errors.spec.js`          | turns that fail: out of memory then a clean retry, an overflow, a hold timed out                                                                                                            |
+| `gestures.spec.js`        | edit, regenerate and take back anywhere; the summarized part after a compaction                                                                                                             |
+| `images.spec.js`          | images kept until a summary absorbs them: both sent, counted, summarized                                                                                                                    |
+| `persistence.spec.js`     | a model and a conversation kept across a quit and a relaunch; a turn after it                                                                                                               |
+| `settings.spec.js`        | the language and the idle delay, at once and after a relaunch; the engine switch                                                                                                            |
+| `shutdown.spec.js`        | a quit while an answer is being written leaves no ERROR nor WARN from the window (checked where the quit leaves the window up: macOS)                                                       |
+| `arena.spec.js`           | two panels, each a conversation: one answers after the other, history, settings of one panel, commands for every panel, a narrow window, a card per panel, own work folders, listed nowhere |
+| `kb.spec.js`              | an assistant made from a document; agentic turns calling the knowledge base and the calculator                                                                                              |
+| `approvals.spec.js`       | approval cards answered (once, refused with a reason, stopped, always), the Settings card and `/permissions`; a card left at the quit, interrupted                                          |
+| `helpers/environment.js`  | the app under test, from the launcher's environment                                                                                                                                         |
+| `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                                                                                                                           |
+| `helpers/cdp.js`          | the DevTools endpoint, the CDP connection (a local browser: file inputs get paths), the app window                                                                                          |
+| `helpers/backendApi.js`   | a small client for the backend the app runs, and the read of the launch's session token in the app window                                                                                   |
+| `helpers/backendLog.js`   | the backend log's records, the ERROR checks and their allowlist                                                                                                                             |
+| `helpers/mockControl.js`  | the mock's control directory: holds, releases, journal                                                                                                                                      |
+| `helpers/hfFixtures.js`   | the Hugging Face mock's repositories the specs download, and their capabilities                                                                                                             |
+| `helpers/provision.js`    | a model installed through the real download path, and a Knowledge Base assistant of it (a turn with tool steps), for specs that need one                                                    |
+| `helpers/conversation.js` | a conversation driven through the window; the mirror wait; the mock's turns                                                                                                                 |
+| `helpers/locales.js`      | the interface's sentences, in the language the window speaks                                                                                                                                |
+| `helpers/images.js`       | real PNG images of a chosen size, and the query that sends one                                                                                                                              |
+| `helpers/relaunch.js`     | a group of two launches: each launch's tests, what the first keeps for the second                                                                                                           |
+| `helpers/quitLog.js`      | what the app log says about one quit: the window's lines during the stop, its errors and warnings                                                                                           |
+| `reporters/summary.js`    | the run as Markdown, appended to the CI job summary test by test                                                                                                                            |
+| `**/*.test.js`            | the helpers' unit tests, run by Vitest (`npm run test:run`), never by Playwright                                                                                                            |
 
 ## Groups
 
@@ -296,6 +296,8 @@ state is read through these `data-testid`:
 | `message-editor`                                   | an edit's inline composer                                                      | `message-editor-input`, `message-editor-send`, `message-editor-cancel`                                                                                                                                                                                                                                                                                               |
 | `drop-following-confirm`, `drop-following-cancel`  | the confirmation of an edit or a regenerate                                    | its two buttons (the dialog itself is `role="dialog"`)                                                                                                                                                                                                                                                                                                               |
 | `compaction-separator`                             | a compaction's separator                                                       | `data-manual` (a `/compact` run); inside the `message` it is drawn on                                                                                                                                                                                                                                                                                                |
+| `context-usage`                                    | the context usage panel at the end of a thread                                 |                                                                                                                                                                                                                                                                                                                                                                      |
+| `compact-dialog-confirm`, `compact-dialog-cancel`  | the buttons of the confirmation `/compact` asks                                |                                                                                                                                                                                                                                                                                                                                                                      |
 | `trace-strip`                                      | the reasoning strip                                                            | `data-expanded`, `data-steps`; `trace-strip-toggle`, and a `trace-row` per step (`data-kind`: `thinking`, `tool_call`, `tool_result`)                                                                                                                                                                                                                                |
 | `error-details`                                    | a failure's Details                                                            | `error-details-toggle`, `error-details-text` (the cause)                                                                                                                                                                                                                                                                                                             |
 | `conversation-row`                                 | a conversation in the sidebar's Recents (on every page)                        | `data-conversation-id`, `aria-current="page"` on the open one; `conversation-row-name`, its title; its indicator is `role="status"` with `data-badge` (`answering`, `waiting`, `ready`, `failed`, `approval`)                                                                                                                                                        |
@@ -377,8 +379,8 @@ job summaries. Today `fresh-install` and `downloads` come from the hosted
 runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`
 and `assistants` from a development machine (about 21 s, 95 s, 9 s and 24 s,
 `assistants` before `shell.spec.js` joined it, estimated at 30 s more, its Stop
-included, and before `arena.spec.js` asked three prompts of two panels, a model
-swap for each answer, estimated at 20 s more;
+included, and before `arena.spec.js` asked three prompts of two panels and compacted both, a model
+swap for each answer, estimated at 25 s more;
 `gestures` before `images.spec.js` joined it, which is estimated at 20 s
 more), to revisit from their first Windows job summaries. `relaunch` took 2.7 s
 then 4.0 s on a development machine before `approvals.spec.js` joined its first

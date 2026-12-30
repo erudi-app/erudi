@@ -22,13 +22,13 @@
       "unavailable": "每个面板保存各自的值：请打开某个面板的设置，将其保存为该模型的默认值。"
     },
     "context": {
-      "description": "查看每个面板占用了其模型上下文的多少"
+      "description": "查看每个面板占用的上下文"
     },
     "compact": {
-      "description": "立即总结所有面板中之前的消息"
+      "description": "总结所有面板中之前的消息"
     },
     "effort": {
-      "description": "设置每个面板的模型回答前的推理程度"
+      "description": "设置所有面板的推理强度"
     },
     "model": {
       "description": "让所有面板使用同一个模型"

@@ -7,6 +7,9 @@
  *   streams while the first is complete (one model in memory at a time), and
  *   each turn ends on its `done`;
  * - a second prompt is sent with each panel's own history;
+ * - a panel's settings window changes its conversation alone, the composer's
+ *   commands run for every panel, and a narrow window puts the panels one
+ *   under the other;
  * - a panel that pauses on a permission card lets the other one run; each card
  *   is answered for its own conversation, whose shell writes in its own work
  *   folder;
@@ -152,6 +155,70 @@ test("the next prompt goes out with each panel's history", async ({ appPage, api
     expect(rows.at(-1).content).toContain(tokens(30));
   }
   await expect(answers(panels(appPage).nth(1))).toHaveCount(2);
+});
+
+test("a panel's settings are its own, the composer's commands are every panel's", async ({
+  appPage,
+  api,
+}) => {
+  const efforts = async () =>
+    (await Promise.all(sides.map((id) => api.get(`/conversations/${id}`)))).map(
+      (conversation) => conversation.reasoning_effort
+    );
+  const dialog = appPage.getByRole("dialog");
+  const effort = dialog.getByRole("slider").first();
+  const close = async () => {
+    await appPage.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  };
+  const before = await efforts();
+  await panels(appPage).nth(0).getByTestId("conversation-settings-button").click();
+  await effort.fill("1");
+  await expect.poll(efforts).toEqual(["low", before[1]]);
+  await close();
+
+  await sendFromComposer(appPage, "/effort");
+  await effort.fill("3");
+  await expect.poll(efforts).toEqual(["high", "high"]);
+  await close();
+
+  await sendFromComposer(appPage, "/context");
+  for (let i = 0; i < 2; i += 1) {
+    await expect(panels(appPage).nth(i).getByTestId("context-usage")).toBeVisible();
+  }
+
+  await sendFromComposer(appPage, "/compact");
+  await dialog.getByTestId("compact-dialog-confirm").click();
+  for (let i = 0; i < 2; i += 1) {
+    await expect(panels(appPage).nth(i).getByTestId("compaction-separator")).toBeVisible({
+      timeout: STREAM_WAIT_MS,
+    });
+  }
+  await expect(appPage.getByTestId("composer-input")).toBeEnabled();
+});
+
+test("the panels never overlap, side by side or one under the other", async ({ appPage }) => {
+  const session = await appPage.context().newCDPSession(appPage);
+  const boxesAt = async (width) => {
+    await session.send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height: 800,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    return [await panels(appPage).nth(0).boundingBox(), await panels(appPage).nth(1).boundingBox()];
+  };
+  try {
+    const [left, right] = await boxesAt(1280);
+    expect(right.y).toBe(left.y);
+    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+    const [above, below] = await boxesAt(700);
+    expect(below.x).toBe(above.x);
+    expect(below.y).toBeGreaterThanOrEqual(above.y + above.height);
+  } finally {
+    await session.send("Emulation.clearDeviceMetricsOverride");
+    await session.detach();
+  }
 });
 
 test("a panel waiting on its card lets the other run, each in its own work folder", async ({

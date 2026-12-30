@@ -34,21 +34,6 @@
       "saveFailed": "no se pudo guardar el archivo"
     }
   },
-  "header": {
-    "chatWith": "Chatear con",
-    "selectModel": "Seleccionar modelo",
-    "selectModelPlaceholder": "Seleccionar modelo...",
-    "toggleSettings": "Mostrar u ocultar ajustes",
-    "creativity": "Creatividad",
-    "diversity": "Diversidad",
-    "customizePrompt": "Personalizar instrucciones",
-    "apply": "Aplicar",
-    "tooltips": {
-      "temperature": "Controla la creatividad. Más bajo = preciso, más alto = creativo.",
-      "topP": "Controla la variedad de palabras. Más bajo = predecible, más alto = variado.",
-      "prompt": "Personaliza las instrucciones del sistema que guían el comportamiento de la IA."
-    }
-  },
   "conversationHeader": {
     "chattingWith": "Estás chateando con <model/>",
     "attentionLine": "<gap/><model/>",
@@ -357,12 +342,6 @@
     "truncated": "(pasos anteriores omitidos)",
     "openFolder": "Abrir la carpeta",
     "noFolderYet": "La carpeta de esta conversación aún no contiene archivos."
-  },
-  "prompt": {
-    "title": "Personalizar instrucciones del sistema",
-    "description": "Define instrucciones personalizadas que guíen cómo responde la IA. Se aplicarán a todos los mensajes de esta conversación.",
-    "placeholder": "Escribe aquí tus instrucciones del sistema personalizadas...",
-    "saveChanges": "Guardar cambios"
   },
   "download": {
     "confirmTitle": "¿Seguro que quieres descargar <model>{{name}}</model>?",

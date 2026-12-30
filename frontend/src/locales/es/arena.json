@@ -22,13 +22,13 @@
       "unavailable": "Cada panel guarda sus propios valores: abre los ajustes de un panel para convertirlos en los predeterminados de su modelo."
     },
     "context": {
-      "description": "Ver cuánto del contexto de su modelo ocupa cada panel"
+      "description": "Ver el contexto que ocupa cada panel"
     },
     "compact": {
-      "description": "Resumir ahora los mensajes anteriores, en todos los paneles"
+      "description": "Resumir los mensajes anteriores de todos los paneles"
     },
     "effort": {
-      "description": "Ajustar cuánto razona el modelo de cada panel antes de responder"
+      "description": "Ajustar el esfuerzo de razonamiento de todos los paneles"
     },
     "model": {
       "description": "Dar el mismo modelo a todos los paneles"

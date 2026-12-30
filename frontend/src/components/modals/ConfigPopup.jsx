@@ -64,6 +64,18 @@ Field.propTypes = {
   children: PropTypes.node,
 };
 
+/** The dash beside a control that cannot show that the panels' values differ. */
+export function DiffersMark({ value }) {
+  if (value !== undefined) return null;
+  return (
+    <span className="text-[11px] font-semibold text-emerald-200/90 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-400/25">
+      {NO_VALUE}
+    </span>
+  );
+}
+
+DiffersMark.propTypes = { value: PropTypes.any };
+
 /** The failed-save line every settings popup shows. */
 export function SaveFailedNotice({ shown }) {
   const { t } = useTranslation();
@@ -217,7 +229,11 @@ export default function ConfigPopup({
             </Field>
           </section>
 
-          <Field label={effortLabel} help={t("chat:config.effort.help")}>
+          <Field
+            label={effortLabel}
+            help={t("chat:config.effort.help")}
+            aside={<DiffersMark value={values.reasoning_effort} />}
+          >
             <EffortSlider
               value={values.reasoning_effort}
               onChange={setEffort}
@@ -296,12 +312,15 @@ export default function ConfigPopup({
             label={webSearchLabel}
             help={webSearchHelp}
             aside={
-              <ToggleSwitch
-                checked={values.web_search_enabled === true}
-                onChange={setWebSearch}
-                label={webSearchLabel}
-                disabled={webSearchReason !== null || values.web_search_enabled === null}
-              />
+              <span className="flex items-center gap-2">
+                <DiffersMark value={values.web_search_enabled} />
+                <ToggleSwitch
+                  checked={values.web_search_enabled === true}
+                  onChange={setWebSearch}
+                  label={webSearchLabel}
+                  disabled={webSearchReason !== null || values.web_search_enabled === null}
+                />
+              </span>
             }
           />
 

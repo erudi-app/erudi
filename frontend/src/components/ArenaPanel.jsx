@@ -1,19 +1,20 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import { Trash } from "lucide-react";
-import CommandNotice from "./CommandNotice";
+import CommandPopups from "./CommandPopups";
+import CommandRows from "./CommandRows";
+import ConversationHeader from "./ConversationHeader";
+import ConversationNotices from "./ConversationNotices";
 import ConversationThread from "./ConversationThread";
 import GradientBox from "./GradientBox";
-import HeaderBar from "./HeaderBar";
-import MemoryWarning from "./MemoryWarning";
+import JumpToBottomButton from "./JumpToBottomButton";
 import RetryNotice from "./RetryNotice";
-import CustomizePromptModal from "./modals/CustomizePromptModal";
-import EngineFailureModal from "./modals/EngineFailureModal";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
 import useFollowBottom from "../shared/hooks/useFollowBottom";
 import {
+  forgetReplaced,
   rememberModel,
   rememberSetting,
   reopenPanel,
@@ -21,41 +22,44 @@ import {
   returnArenaPrompt,
   takeBackArena,
 } from "../shared/turns/arenaStore";
-import {
-  clearEditNotice,
-  clearEngineFailure,
-  clearMemoryWarning,
-  clearRegenerateNotice,
-} from "../shared/turns/turnStore";
+import useConversationCommands from "../shared/turns/useConversationCommands";
 import useConversationThread from "../shared/turns/useConversationThread";
 import useThreadGestures from "../shared/turns/useThreadGestures";
-import { hasMissingWeights } from "../utils/modelWeights";
 
 const nothing = () => {};
 // The user's bubble, the Arena's own green.
 const USER_BUBBLE_CLASS = "bg-emerald-900/40";
+// What the header's settings icon runs: the settings window.
+const CONFIG_COMMAND = { name: "config", arg: null };
 
 /**
- * One panel of the Arena: a header (its model, its creativity and diversity,
- * its instructions, its removal) over the thread of its side, an ephemeral
- * conversation drawn as the conversation page draws one. `panel` is the Arena
- * store's; `running` locks the settings while the Arena answers.
+ * One panel of the Arena: the header of a conversation (its model, its
+ * settings window) and the panel's removal, over the thread of its side, an
+ * ephemeral conversation drawn and driven as the conversation page does.
+ * `panel` is the Arena store's, `position` its place from 1. `onSide(panelId,
+ * side)` hands the page what its composer needs of the side (`ArenaSide`), null
+ * once it is gone.
  */
 export default function ArenaPanel({
   panel,
+  position,
   models,
+  modelsLoaded,
   running,
   keptTurns,
-  sentSeq,
+  engineFailure,
   removable,
   onRemove,
+  onSide,
   className = "",
 }) {
   const { t } = useTranslation();
   const model = models.find((m) => m.id === panel.llmId);
+  const removalLabel = removable || running ? t("arena:panel.delete") : t("arena:panel.deleteLast");
   const removal = (
-    <div className="flex items-center pt-3 flex-shrink-0">
+    <div className="flex-shrink-0">
       <button
+        type="button"
         className={`p-1 ${
           removable
             ? "text-gray-400 hover:text-gray-200 cursor-pointer"
@@ -63,9 +67,10 @@ export default function ArenaPanel({
         }`}
         onClick={onRemove}
         disabled={!removable}
-        title={removable || running ? t("arena:panel.delete") : t("arena:panel.deleteLast")}
+        title={removalLabel}
+        aria-label={removalLabel}
       >
-        <Trash className="w-5 h-5 mt-2" />
+        <Trash aria-hidden className="w-5 h-5" />
       </button>
     </div>
   );
@@ -74,23 +79,33 @@ export default function ArenaPanel({
       data-testid="arena-panel"
       data-model={model?.name ?? ""}
       data-conversation-id={panel.conversationId ?? ""}
-      className={`flex flex-col mx-2 min-w-[320px] h-[80vh] transition-all duration-300 ease-in-out ${className}`}
+      role="region"
+      aria-label={t("arena:panel.label", { position, model: model?.name ?? "" })}
+      className={`flex flex-col min-w-0 h-[80vh] transition-all duration-300 ease-in-out ${className}`}
     >
       {panel.conversationId ? (
         // Keyed by its conversation: a new comparison starts from nothing.
         <ArenaSide
           key={panel.conversationId}
           panel={panel}
-          model={model}
           models={models}
-          running={running}
+          modelsLoaded={modelsLoaded}
           keptTurns={keptTurns}
-          sentSeq={sentSeq}
+          engineFailure={engineFailure}
           removal={removal}
+          onSide={onSide}
         />
       ) : (
         <>
-          <PanelHeader removal={removal} models={models} currentModel={model?.name} disabled />
+          <PanelHeader
+            removal={removal}
+            models={models}
+            modelName={model?.name}
+            onPickModel={nothing}
+            modelLocked
+            onOpenSettings={nothing}
+            settingsDisabled
+          />
           {panel.openFailed && <RetryNotice onRetry={() => reopenPanel(panel.id)} />}
         </>
       )}
@@ -98,98 +113,125 @@ export default function ArenaPanel({
   );
 }
 
-function PanelHeader({ removal, onChange = nothing, onModelChange = nothing, ...header }) {
+function PanelHeader({ removal, ...header }) {
   return (
-    <div className="flex items-start justify-between pb-2 gap-2">
+    <div className="relative z-20 flex items-center justify-between pb-2 gap-2">
       <div className="flex-1 min-w-0">
-        <HeaderBar
-          onLiveChange={onChange}
-          onApply={onChange}
-          onCustomizePrompt={nothing}
-          onModelChange={onModelChange}
-          {...header}
-        />
+        <ConversationHeader {...header} />
       </div>
       {removal}
     </div>
   );
 }
 
-function ArenaSide({ panel, model, models, running, keptTurns, sentSeq, removal }) {
+function ArenaSide({ panel, models, modelsLoaded, keptTurns, engineFailure, removal, onSide }) {
   const { t } = useTranslation();
   const id = panel.conversationId;
-  const settings = useConversationSettings(id);
-  const { values, loaded, setField, saveFailed } = settings;
-  const thread = useConversationThread(id, settings);
-  const { turnSnapshot, displayedMessages, loadFailed, reload, pickModel } = thread;
-  // A prompt sent brings the view back to the bottom, as in a conversation.
-  const { scrollRef, follow } = useFollowBottom(`${id}:${sentSeq}`, displayedMessages);
-  const [editingPrompt, setEditingPrompt] = useState(false);
-  const [notice, setNotice] = useState(null);
-
+  const own = useConversationSettings(id);
+  const { values, loaded, saveFailed } = own;
   // What the user sets here is what the panel's next comparison starts from.
-  const set = (field, value) => {
-    rememberSetting(panel.id, field, value);
-    setField(field, value);
-  };
+  const settings = useMemo(
+    () => ({
+      ...own,
+      setField: (field, value) => {
+        rememberSetting(panel.id, field, value);
+        own.setField(field, value);
+      },
+    }),
+    [own, panel.id]
+  );
+  const thread = useConversationThread(id, settings);
+  const { displayedMessages, loadFailed, conversationGone, reload, pickModel } = thread;
+  const { scrollRef, scrolledUp, follow, backToBottom } = useFollowBottom(id, displayedMessages);
+  const commands = useConversationCommands(id, {
+    settings,
+    thread,
+    models,
+    modelsLoaded,
+    scrollRef,
+    engineFailure,
+    // Read again, it says that it no longer exists.
+    onGone: reload,
+  });
+  const { model, modelOrphaned, compacting } = commands;
+
   useEffect(() => {
     if (loaded) rememberModel(panel.id, values);
   }, [loaded, panel.id, values]);
+  useEffect(() => {
+    if (saveFailed) forgetReplaced(panel.id, own.getValues());
+  }, [saveFailed, panel.id, own]);
 
   // Its model is no longer installed (or its weights are gone): the side goes
   // on with the model at its place, when there is one.
-  const orphaned = loaded && !models.some((m) => m.id === values.llm_id && !hasMissingWeights(m));
-  const replacementId = orphaned ? (replacementModel(panel.id)?.id ?? null) : null;
+  const replacementId = modelOrphaned ? (replacementModel(panel.id)?.id ?? null) : null;
   useEffect(() => {
     if (replacementId !== null) pickModel(replacementId);
     // One switch per replacement: `pickModel` is a new function each render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replacementId]);
 
-  // The memory warning is about this computer now: leaving clears it.
-  useEffect(() => () => clearMemoryWarning(id), [id]);
-
+  // A message sent, edited or answered again: the view follows the new
+  // answer, and what the previous request left is gone.
   const onNewTurn = () => {
     follow();
-    setNotice(null);
-    clearRegenerateNotice(id);
-    clearEditNotice(id);
+    commands.startTurn();
   };
   const actions = useThreadGestures(id, thread, {
-    modelReady: loaded && !orphaned,
+    modelReady: loaded && !modelOrphaned,
+    locked: compacting,
     onNewTurn,
-    onNotice: setNotice,
+    onNotice: commands.setNotice,
   });
 
+  // The page's composer runs its commands on every side.
+  const doRef = useRef(null);
+  useLayoutEffect(() => {
+    doRef.current = { ...commands, onNewTurn };
+  });
+  const side = useMemo(
+    () => ({
+      conversationId: id,
+      settings,
+      model,
+      gone: conversationGone,
+      // Whether it can be asked something: read, on a model that can answer.
+      ready: loaded && !loadFailed && !conversationGone && !modelOrphaned && !compacting,
+      startTurn: () => doRef.current.onNewTurn(),
+      runCommand: (command) => doRef.current.runCommand(command),
+      compact: () => doRef.current.compact(),
+      pickModel: (picked) => doRef.current.pickModel(picked),
+      permissionsSettled: () => doRef.current.popups.onPermissionsSettled(),
+    }),
+    [id, settings, model, loaded, loadFailed, conversationGone, modelOrphaned, compacting]
+  );
+  useEffect(() => {
+    onSide(panel.id, side);
+  }, [onSide, panel.id, side]);
+  useEffect(() => () => onSide(panel.id, null), [onSide, panel.id]);
+
+  const rememberMode = (_, mode) => rememberSetting(panel.id, "permission_mode", mode);
   const takeBack = async (turnId) => {
     const confirmed = await takeBackArena(turnId);
-    if (!confirmed) setNotice({ tone: "error", text: t("chat:message.takeBackFailed") });
-  };
-
-  const savePrompt = (prompt) => set("custom_prompt", prompt);
-  const changeSampling = ({ temperature, topP }) => {
-    if (temperature !== values.temperature) set("temperature", temperature);
-    if (topP !== values.top_p) set("top_p", topP);
+    if (!confirmed) {
+      commands.setNotice({ tone: "error", text: t("chat:message.takeBackFailed") });
+    }
   };
 
   return (
     <>
       <PanelHeader
         removal={removal}
-        initialTemperature={values.temperature ?? undefined}
-        initialTopP={values.top_p ?? undefined}
-        onChange={changeSampling}
-        onCustomizePrompt={() => setEditingPrompt(true)}
-        disabled={running || !loaded}
+        modelName={model?.name}
+        attention={modelOrphaned && replacementId === null}
         models={models}
-        currentModel={model?.name}
-        onModelChange={(name) => pickModel(models.find((m) => m.name === name).id)}
+        currentModelId={values.llm_id}
+        onPickModel={commands.pickModel}
+        modelLocked={commands.modelLocked || !loaded}
+        onOpenSettings={() => commands.runCommand(CONFIG_COMMAND)}
+        settingsDisabled={compacting || !loaded}
+        saveFailed={saveFailed}
       />
-      {saveFailed && (
-        <p role="alert" className="pb-2 text-xs text-red-300/90">
-          {t("chat:config.saveFailed")}
-        </p>
-      )}
       <ConversationThread
         thread={thread}
         actions={actions}
@@ -199,29 +241,22 @@ function ArenaSide({ panel, model, models, running, keptTurns, sentSeq, removal 
         keptTurns={keptTurns}
         userBubbleClass={USER_BUBBLE_CLASS}
         className="min-h-0 pt-4 pb-6"
-      />
-      {loadFailed && <RetryNotice onRetry={reload} />}
-      <MemoryWarning id={id} warning={turnSnapshot.memoryWarning} llmId={values.llm_id} />
-      <CommandNotice notice={notice} onDismiss={() => setNotice(null)} />
-      <CommandNotice
-        notice={actions.regenerateNotice}
-        onDismiss={() => clearRegenerateNotice(id)}
-      />
-      <CommandNotice notice={actions.editNotice} onDismiss={() => clearEditNotice(id)} />
+      >
+        <CommandRows commands={commands} />
+      </ConversationThread>
+      <div className="relative">
+        <JumpToBottomButton visible={scrolledUp} onClick={backToBottom} />
+        <ConversationNotices
+          id={id}
+          thread={thread}
+          commands={commands}
+          actions={actions}
+          llmId={values.llm_id}
+        />
+      </div>
       {/* Over the whole window, not inside the panel. */}
       {createPortal(
-        <>
-          <CustomizePromptModal
-            isOpen={editingPrompt}
-            onClose={() => setEditingPrompt(false)}
-            customPrompt={values.custom_prompt ?? ""}
-            onSave={savePrompt}
-          />
-          <EngineFailureModal
-            notice={turnSnapshot.engineFailure}
-            onDismiss={() => clearEngineFailure(id)}
-          />
-        </>,
+        <CommandPopups {...commands.popups} conversations={[{ id }]} onModePicked={rememberMode} />,
         document.body
       )}
     </>
@@ -237,30 +272,30 @@ const PANEL_SHAPE = PropTypes.shape({
 
 ArenaPanel.propTypes = {
   panel: PANEL_SHAPE.isRequired,
+  position: PropTypes.number.isRequired,
   models: PropTypes.array.isRequired,
+  // Whether the page has read the installed models since it opened.
+  modelsLoaded: PropTypes.bool.isRequired,
   running: PropTypes.bool.isRequired,
-  // The turns another panel is already answering the prompt of (a string of
-  // turn ids): they wait here, and no click takes them back.
+  // The turns no click takes back into the composer (a string of turn ids).
   keptTurns: PropTypes.string.isRequired,
-  // The number of the last prompt sent, or null.
-  sentSeq: PropTypes.number,
+  engineFailure: PropTypes.object,
   removable: PropTypes.bool.isRequired,
   onRemove: PropTypes.func.isRequired,
+  onSide: PropTypes.func.isRequired,
   className: PropTypes.string,
 };
 
 ArenaSide.propTypes = {
   panel: PANEL_SHAPE.isRequired,
-  model: PropTypes.object,
   models: PropTypes.array.isRequired,
-  running: PropTypes.bool.isRequired,
+  modelsLoaded: PropTypes.bool.isRequired,
   keptTurns: PropTypes.string.isRequired,
-  sentSeq: PropTypes.number,
+  engineFailure: PropTypes.object,
   removal: PropTypes.node.isRequired,
+  onSide: PropTypes.func.isRequired,
 };
 
 PanelHeader.propTypes = {
   removal: PropTypes.node.isRequired,
-  onChange: PropTypes.func,
-  onModelChange: PropTypes.func,
 };

@@ -1613,8 +1613,8 @@ and a photo pasted there; then, after a line, **Compact the conversation** (`plu
 **Context used** (`plus-menu-context`) and **Export as Markdown** (`plus-menu-export`), each with its
 slash form as a hint and run exactly as typing it does, without touching the text being written.
 The menu lists those of them the page offers at that moment (`PLUS_MENU_COMMANDS` and
-`plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the home page and in
-the Arena it holds the attach item alone, while this conversation answers Compact and Context
+`plusMenuCommands` in `frontend/src/utils/slashCommands.js`): on the home page
+it holds the attach item alone, in the Arena Compact and Context run for every panel, while this conversation answers Compact and Context
 leave it, as they leave the drop-up, and on an ephemeral conversation Export is left out. Enter,
 Space and the arrows on the **+** open it on an item; the arrows, Home and End move, Enter and Space
 run, Escape closes it and gives the focus back to the **+** (an Escape the menu takes never stops
@@ -1804,20 +1804,40 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
 - **The panels.** `frontend/src/shared/turns/arenaStore.js`, a session store, creates one ephemeral
   conversation per panel when the page is first opened, and gives it to the turn store as the
   Arena's (`claimForArena`). A panel (`components/ArenaPanel.jsx`) draws its conversation with the
-  hooks and the component the conversation page uses (`useConversationThread`,
-  `useThreadGestures`, `ConversationThread.jsx`) under the Arena's own header: model picker,
-  creativity and diversity sliders, custom instructions. They are the conversation's settings, saved
-  through its `PATCH` ([`useConversationSettings`](#session-controls-in-the-app-the-header-the-settings-window-the-menu-and-the-slash-commands)),
-  and picking a model follows the `/model` rule. The values the header does not show (effort,
-  compaction threshold, web search) are those a new conversation on that model starts from, and the
-  permission mode is the global one. A panel whose model is no longer installed moves to the model
-  at its place in the list.
+  hooks and the components the conversation page uses (`useConversationThread`,
+  `useThreadGestures`, `useConversationCommands`, `ConversationThread.jsx`,
+  `ConversationNotices.jsx`) under the same header (`ConversationHeader.jsx`): the model's name is
+  the picker, the icon beside it opens the
+  [settings window](#session-controls-in-the-app-the-header-the-settings-window-the-menu-and-the-slash-commands)
+  of that panel's conversation, whole: effort, creativity, diversity, web search, compaction
+  threshold, instructions, permission mode and rules, Unload, Save as defaults. The model is locked
+  while its panel answers, the window stays open to changes, as on the conversation page. A panel
+  whose model is no longer installed moves to the model at its place in the list; one whose
+  conversation no longer exists says so and locks the composer until a new comparison.
+- **What a panel starts from.** A panel's conversation is created like any other: every value the
+  user did not set is left to the backend (the value saved for the model with `/config global`, else
+  the global setting). The store keeps, for each panel, only what the user set on it, permission mode
+  included (`rememberSetting`), and creates its next conversation with that. Picking another model
+  drops the creativity and diversity that were set, and the values the new model has its own for
+  (`rememberModel`); a change that could not be saved is not kept either. The rules set "In this
+  conversation" end with it.
+- **The composer's commands** run for every panel (`COMMAND_SCOPES.ARENA`). `/config`, `/effort`,
+  `/model` and `/permissions` open the same windows once: a change is saved in every panel, and a
+  value the panels do not share shows a dash (`useEveryPanelSettings.js`); `/permissions` sets one
+  mode for all and lists each panel's own rules under its model. `/compact` asks once and
+  summarizes one panel after the other, the engine doing one at a time. `/context` draws each
+  panel's usage in its own thread. Two are not there and say why when typed: `/export`, because a
+  comparison is not kept, and `/config global`, because the panels may hold different values for the
+  same model (each panel's window has its Save as defaults).
+- **The layout.** The panels stand side by side, four on two rows, and none is narrower than
+  20 rem: where the window has no room for that, the next panel goes below, and the page scrolls to
+  it as it does for four panels.
 - **A prompt goes to every panel**, each through its conversation's own turn, in the order of the
   panels. The turns take the engine slot first come, first served, so two local models answer one
   after the other and only one is in memory at a time. The prompt shows as queued in the panels
   that wait. A second prompt waits its turn in every panel; a click on a queued one, or Arrow Up in
   the empty composer, takes it out of every panel and back into the composer, once, as long as no
-  panel has started it.
+  panel has started it. Several that come back together come back in the order they were sent.
 - **A panel paused on a card** holds no slot: the next panel answers. "In this conversation" on a
   card covers that panel only; "Always allow" writes the global rule. While a card waits and
   nothing else runs, the composer holds the next prompt, as in a conversation. The time a card
@@ -1825,12 +1845,16 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   (`duration_ms` in `backend.log` counts each).
 - **Stop** (the square, Escape) ends every panel. The panel that was writing keeps its partial
   answer, a waiting card is refused, and a panel that had not started the running prompt keeps the
-  question with an interrupted answer, to regenerate. The prompts no panel had started come back
-  into the composer. **Take back my message** removes the running prompt from every panel, answered
-  or not, and hands it back followed by the prompts behind it. Regenerate, Edit and Delete act on
+  question with an interrupted answer, to regenerate. An edit that waited its turn and the prompts no
+  panel had started come back into the composer. **Take back my message** removes the running prompt
+  from every panel, answered or not, and hands it back followed by the edits that waited and the
+  prompts behind it. It is not offered on a prompt that slipped into another panel's answer to the
+  one before (a [queued message](#queued-messages) read at a tool step): that answer covers both, and
+  Stop is the way out. Regenerate, Edit and Delete act on
   their panel alone.
 - **A failure** stays in its panel. When every panel failed on a prompt, the prompts behind it come
-  back into the composer; so does a prompt the backend wrote in no panel.
+  back into the composer; so does a prompt the backend wrote in no panel. A removed panel no longer
+  counts. An engine failure the app can act on opens its dialog once, however many panels it hit.
 - **Never a conversation in the app's eyes.** Its conversations are ephemeral, so never listed under
   Recents, searched, counted, exported nor titled; the turn store keeps them out of the sidebar's
   statuses, the badges and the notifications. The Arena's own entry shows their state: a panel waits
@@ -1838,7 +1862,7 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   Arena is opened.
 - **How long they last.** Leaving the page keeps the comparison, running or not. The **New
   comparison** button (once a prompt was sent) deletes the conversations and starts over on the
-  same models and settings; removing a panel deletes its conversation. A window that closes or
+  same models with what the user set on each panel; removing a panel deletes its conversation. A window that closes or
   reloads deletes them all (`pagehide`), and what it cannot delete goes at the
   [quit or the next start](#ephemeral-conversations), work folders included. A backend that restarts
   under the window (the inference-engine switch, a crash) deletes them too: the panels start over,

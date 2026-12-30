@@ -1,43 +1,99 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import { Plus, SquarePen } from "lucide-react";
 import ArenaPanel from "../components/ArenaPanel";
 import CommandNotice from "../components/CommandNotice";
+import CommandPopups from "../components/CommandPopups";
 import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import QuestionInput from "../components/QuestionInput";
 import QueueNotice from "../components/QueueNotice";
+import EngineFailureModal from "../components/modals/EngineFailureModal";
 import apiClient from "../services/api/client";
 import { ARENA_DRAFT_KEY } from "../shared/composerDrafts";
 import { useBackendReadyCount } from "../shared/hooks/useBackendReadyCount";
+import useEveryPanelSettings from "../shared/hooks/useEveryPanelSettings";
 import {
   MAX_PANELS,
   addPanel,
   dismissCleared,
+  dismissEngineFailure,
+  getArenaSnapshot,
   initArena,
   newComparison,
+  rememberSetting,
   removePanel,
   returnLastArenaPrompt,
   sendArena,
   setArenaViewing,
   stopArena,
 } from "../shared/turns/arenaStore";
+import { engineVersion, subscribe as subscribeTurns } from "../shared/turns/turnStore";
 import useArena from "../shared/turns/useArena";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
-import { hasMissingWeights } from "../utils/modelWeights";
+import {
+  COMMAND_SCOPES,
+  commandsFor,
+  commandsOutside,
+  waitsForAnswer,
+} from "../utils/slashCommands";
 import { createLogger } from "../utils/logger";
 
 const log = createLogger("ArenaPage");
+
+// The slash commands the composer offers: each one runs for every panel.
+// /export and /config global are not among them: typed here, they send
+// nothing and a notice says why.
+const COMMANDS = commandsFor(COMMAND_SCOPES.ARENA);
+const NOT_HERE = commandsOutside(COMMAND_SCOPES.ARENA);
+const COMMANDS_WHILE_ANSWERING = COMMANDS.filter((command) => !waitsForAnswer(command));
+const UNAVAILABLE_WHILE_ANSWERING = [...COMMANDS.filter(waitsForAnswer), ...NOT_HERE];
+
+// The least width a panel is readable at.
+const PANEL_MIN_WIDTH = "20rem";
+// The panels side by side (four on two rows), as many per row as fit at
+// PANEL_MIN_WIDTH: the others go below, and the page scrolls down to them.
+const gridColumns = (count) => {
+  const perRow = count === 4 ? 2 : count;
+  const share = `(100% - ${perRow - 1}rem) / ${perRow} - 1px`;
+  return `repeat(auto-fit, minmax(min(100%, max(${PANEL_MIN_WIDTH}, ${share})), 1fr))`;
+};
 
 // The comparison lives in the Arena store (shared/turns/arenaStore.js), and
 // each panel's side in its conversation: both survive leaving the page. The
 // page keeps only the panel animations.
 export default function ArenaPage() {
   const { t } = useTranslation();
-  const { models, panels, running, waitingForApproval, keptTurns, sentSeq, notice, cleared } =
-    useArena();
+  const {
+    models,
+    panels,
+    running,
+    waitingForApproval,
+    keptTurns,
+    engineFailure,
+    sentSeq,
+    notice,
+    cleared,
+  } = useArena();
   const backendReadyCount = useBackendReadyCount();
+  // Whether the models were read since the page opened: the store's list may
+  // hold one deleted meanwhile.
+  const [modelsLoaded, setModelsLoaded] = useState(false);
+  // What each panel's conversation gives the composer (`ArenaPanel`'s side),
+  // by panel id.
+  const [sideOf, setSideOf] = useState({});
+  const onSide = useCallback(
+    (panelId, side) => setSideOf((prev) => ({ ...prev, [panelId]: side })),
+    []
+  );
 
   const [addButtonAnimating, setAddButtonAnimating] = useState(false);
   const [appearingIds, setAppearingIds] = useState(() => new Set());
@@ -77,7 +133,10 @@ export default function ArenaPage() {
   useEffect(() => {
     apiClient
       .get("/llms/local")
-      .then(initArena)
+      .then((localModels) => {
+        initArena(localModels);
+        setModelsLoaded(true);
+      })
       .catch((err) => log.error("Failed to fetch the local models", err));
   }, [backendReadyCount]);
 
@@ -85,8 +144,65 @@ export default function ArenaPage() {
   const busy = running || waitingForApproval;
   useStopOnEscape(busy, stopArena);
 
-  const handleAsk = (question, images = [], imagePaths = [], attachmentPaths = []) =>
+  const sides = useMemo(
+    () => panels.map((panel) => sideOf[panel.id]).filter(Boolean),
+    [panels, sideOf]
+  );
+  const ready =
+    panels.length > 0 && sides.length === panels.length && sides.every((side) => side.ready);
+
+  const handleAsk = (question, images = [], imagePaths = [], attachmentPaths = []) => {
+    setCommandNotice(null);
+    sides.forEach((side) => side.startTurn());
     sendArena({ question, images, imagePaths, attachments: attachmentPaths });
+  };
+
+  // The commands of the composer. One that acts opens its window once, for
+  // every panel; /context shows each panel's usage in its own thread.
+  const [openCommand, setOpenCommand] = useState(null);
+  const [commandNotice, setCommandNotice] = useState(null);
+  const [seenFailure, setSeenFailure] = useState(engineFailure);
+  if (seenFailure !== engineFailure) {
+    // The failure's dialog takes the screen and the keyboard.
+    setSeenFailure(engineFailure);
+    if (engineFailure) setOpenCommand(null);
+  }
+  const everyPanel = useEveryPanelSettings(sides);
+  // +1 at each turn end, any conversation: the loaded model may have changed.
+  const turnsEnded = useSyncExternalStore(subscribeTurns, engineVersion);
+  const runCommand = (command) => {
+    setCommandNotice(null);
+    if (command.name === "context") {
+      sides.forEach((side) => side.runCommand(command));
+      return;
+    }
+    setOpenCommand(command);
+  };
+  const sayUnavailable = (command) =>
+    setCommandNotice({
+      tone: "info",
+      text: NOT_HERE.some((other) => other.name === command.name)
+        ? t(`arena:commands.${command.name}.unavailable`)
+        : t("chat:commands.waitForAnswer", { command: command.name }),
+    });
+  const pickForEveryPanel = (model) =>
+    sides
+      .filter((side) => side.settings.values.llm_id !== model.id)
+      .forEach((side) => side.pickModel(model));
+  // One after the other: the engine summarizes for one conversation at a time
+  // and refuses a second. A panel removed meanwhile has nothing left to do.
+  const compactEveryPanel = async () => {
+    for (const side of sides) {
+      if (getArenaSnapshot().panels.some((p) => p.conversationId === side.conversationId)) {
+        await side.compact();
+      }
+    }
+  };
+  const sideOfConversation = (id) => sides.find((side) => side.conversationId === id);
+  const rememberMode = (id, mode) => {
+    const panel = panels.find((p) => p.conversationId === id);
+    if (panel) rememberSetting(panel.id, "permission_mode", mode);
+  };
 
   const livePanels = panels.length - removingIds.size;
 
@@ -125,24 +241,7 @@ export default function ArenaPage() {
     }, 300);
   };
 
-  let gridClass = "";
-  if (panels.length === 1) {
-    gridClass = "grid grid-cols-1 gap-4 w-full h-full";
-  } else if (panels.length === 2) {
-    gridClass = "grid grid-cols-2 gap-4 w-full";
-  } else if (panels.length === 3) {
-    gridClass = "grid grid-cols-3 gap-4 w-full";
-  } else if (panels.length === 4) {
-    gridClass = "grid grid-cols-2 grid-rows-2 gap-4 w-full";
-  }
-
   const panelModels = panels.map((p) => models.find((m) => m.id === p.llmId));
-  const ready =
-    panels.length > 0 &&
-    panels.every(
-      (p, i) => p.conversationId && panelModels[i] && !hasMissingWeights(panelModels[i])
-    );
-
   const clearedNotice = cleared ? { tone: "error", text: t("arena:cleared") } : null;
 
   return (
@@ -151,15 +250,22 @@ export default function ArenaPage() {
         className="flex-1 flex flex-col bg-[#071b18] relative overflow-auto custom-scroll"
         style={{ paddingBottom: "4rem" }}
       >
-        <div className={`flex-1 p-8 ${gridClass}`}>
-          {panels.map((panel) => (
+        <div
+          data-testid="arena-panels"
+          className="flex-1 p-8 grid content-start gap-4 w-full"
+          style={{ gridTemplateColumns: gridColumns(panels.length) }}
+        >
+          {panels.map((panel, index) => (
             <ArenaPanel
               key={panel.id}
               panel={panel}
+              position={index + 1}
               models={models}
+              modelsLoaded={modelsLoaded}
               running={running}
               keptTurns={keptTurns}
-              sentSeq={sentSeq}
+              engineFailure={engineFailure}
+              onSide={onSide}
               removable={livePanels > 1 && !running}
               onRemove={() => handleDeletePanel(panel.id)}
               className={
@@ -173,9 +279,10 @@ export default function ArenaPage() {
       </main>
       {/* Over the panels, beside the sidebar. */}
       <div className="absolute bottom-0 left-0 right-0 flex justify-center align-center z-30">
-        <div className="max-w-lg w-full mb-8 px-4 py-2 flex items-center gap-3">
+        <div className="max-w-lg w-full mb-8 px-4 py-2 flex items-end gap-3">
           <div className="flex-1">
             <CommandNotice notice={clearedNotice} onDismiss={dismissCleared} />
+            <CommandNotice notice={commandNotice} onDismiss={() => setCommandNotice(null)} />
             <QueueNotice notice={notice} />
             {/* "KB present, embedding model missing" is a state, not a turn
                 error (#594): shown when any selected panel model carries a
@@ -200,11 +307,15 @@ export default function ArenaPage() {
               stopLabel={t("arena:composer.stop")}
               severalModels
               canAttachImages={panelModels.some((model) => canAttachImages(model))}
+              commands={running ? COMMANDS_WHILE_ANSWERING : COMMANDS}
+              onCommand={runCommand}
+              unavailableCommands={running ? UNAVAILABLE_WHILE_ANSWERING : NOT_HERE}
+              onUnavailableCommand={sayUnavailable}
               maxImages={Math.min(...panelModels.map((model) => maxImagesForModel(model)))}
             />
           </div>
 
-          {sentSeq !== null && (
+          {(sentSeq !== null || sides.some((side) => side.gone)) && (
             <RoundButton
               testId="arena-new-comparison"
               title={t("arena:controls.newComparison")}
@@ -228,6 +339,29 @@ export default function ArenaPage() {
           </RoundButton>
         </div>
       </div>
+
+      {/* The window of the command being run, for every panel. */}
+      <CommandPopups
+        command={openCommand}
+        onClose={() => setOpenCommand(null)}
+        settings={everyPanel}
+        model={models.find((model) => model.id === everyPanel.values.llm_id)}
+        models={models}
+        onPickModel={pickForEveryPanel}
+        modelLocked={running}
+        unloadRefreshKey={`${turnsEnded}:${running}:${everyPanel.values.llm_id}`}
+        onCompact={compactEveryPanel}
+        conversations={sides.map((side) => ({
+          id: side.conversationId,
+          label: side.model?.name,
+        }))}
+        onPermissionsSettled={(id) => sideOfConversation(id)?.permissionsSettled()}
+        onModePicked={rememberMode}
+      />
+
+      {/* A panel's turn failed for a reason the app can act on: one dialog,
+          whatever the number of panels that failed for it. */}
+      <EngineFailureModal notice={engineFailure} onDismiss={dismissEngineFailure} />
     </div>
   );
 }
@@ -239,7 +373,7 @@ function RoundButton({ title, onClick, disabled, animating = false, testId, chil
       type="button"
       data-testid={testId}
       aria-label={title}
-      className={`rounded-full transition-all duration-200 -mb-1 ${
+      className={`rounded-full transition-all duration-200 mb-2 ${
         disabled ? "opacity-50 cursor-not-allowed" : ""
       } ${animating ? "transform scale-110" : "transform scale-100"}`}
       onClick={onClick}

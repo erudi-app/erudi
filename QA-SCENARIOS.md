@@ -83,7 +83,7 @@ non-functional behavior.
 - [ ] When a conversation created **before this version** (with a stored Max Tokens value) sends a turn, then it works normally — the stored value is ignored, nothing errors.
 - [ ] When I search any of the four languages for a "Max Tokens" label, then none survives anywhere in the UI.
 - [ ] When the Creativity slider is dragged to the top, then it reaches **2**, not 1.
-- [ ] When the selected model's publisher recommends **nothing**, then a muted one-liner under the sliders says so ("No sampling recommendation from this model's publisher; neutral defaults applied") — in `/config` (in a conversation and on the home page) and the model info modal, and **never** on a card face or in the Arena.
+- [ ] When the selected model's publisher recommends **nothing**, then a muted one-liner under the sliders says so ("No sampling recommendation from this model's publisher; neutral defaults applied") — in `/config` (in a conversation, on the home page and in an Arena panel's settings window) and the model info modal, and **never** on a card face.
 - [ ] When the publisher **does** recommend values, then that one-liner is absent.
 
 **Catalog models end their turn and load**
@@ -150,7 +150,7 @@ non-functional behavior.
 - [ ] When I use a **non-thinking** model at Medium or above, then it reasons step by step **inside the strip** (never in the answer) and the answer stays clean; at None it behaves exactly as before this version *(prompt-instructed: a very small model may not comply — acceptance = the strip appears when it complies, and nothing leaks into the answer when it does not)*.
 - [ ] When a model that **always reasons** is set to None, then the app asks it to answer directly — best-effort: record what the model actually does; residual reasoning is not a FAIL *(documented limitation)*.
 - [ ] When a long conversation is summarized or a title is generated, then those internal calls always run **without** reasoning, whatever the conversation's effort level — no thinking stall, no reasoning in the title.
-- [ ] When I open the Arena or pick a model in a panel, then the panel starts like a new conversation on that model: the effort, creativity, diversity, compaction threshold, web search and instructions saved for that model with `/config global`, else the Settings defaults and the model's recommended creativity and diversity (the panel shows creativity, diversity and instructions only).
+- [ ] When I open the Arena or pick a model in a panel, then the panel starts like a new conversation on that model: the effort, creativity, diversity, compaction threshold, web search and instructions saved for that model with `/config global`, else the Settings defaults and the model's recommended creativity and diversity (its settings window shows them all).
 
 **Compaction threshold**
 - [ ] When I open a new conversation, then `/config` shows its **compaction threshold** at the default saved for its model, else the **global default** (80 % on a fresh install), offered from 50 % to 90 % in steps of 5, and its help icon says that older messages are summarized when the conversation fills that share of the model's context window.
@@ -159,7 +159,7 @@ non-functional behavior.
 - [ ] When I set **50 %** on a small-window model (about 4,096 tokens), then compaction comes about every turn or two, the turn right after a compaction does not compact again, and the answers are never cut short for lack of budget. *(automated in part: N1 `n1.compaction.auto` on a 4,096-token window, C1 and C2)*
 - [ ] When I set **90 %**, then the turn just before a compaction still answers with a real budget (never cut after a few tokens), on a small-window model too.
 - [ ] When I pick a threshold through **Config** on the home page before the first message, then the conversation is created with it (`/config` shows the same value once it opens); before the global default has loaded, the control is disabled; if it cannot be loaded, the control shows 80 % and the conversation gets the global default unless I pick a value.
-- [ ] When I ask an Arena panel enough questions to fill its window, then it compacts like a conversation, with the same line in its thread; there is no threshold control in the Arena.
+- [ ] When I ask an Arena panel enough questions to fill its window, then it compacts like a conversation, with the same line in its thread, at the threshold set in its settings window.
 - [ ] When the interface is in French, then the percentages read `80 %`; in English, `80%`.
 
 **Context window**
@@ -464,7 +464,7 @@ An answer belongs to the app, not to the page that shows it: it keeps running wh
 - [ ] When I send a new prompt while a comparison runs, then it shows as queued in every panel and a short line says it will be asked next; each panel asks it in its turn. A queued conversation message and a queued Arena prompt are answered in the order they were sent.
 - [ ] When I click a queued prompt that no panel has started, or press Arrow Up in the empty composer, then it leaves every panel and comes back into the composer once; a prompt another panel is already answering cannot be clicked.
 - [ ] When a panel has answered, then its messages offer what a conversation's do (copy, star, edit, regenerate, delete the last exchange), for that panel only.
-- [ ] When I press "Take back my message" while a comparison runs, then the prompt leaves every panel, answered or not, and comes back into the composer (with its attachments) followed by the prompts queued behind it.
+- [ ] When I press "Take back my message" while a comparison runs, then the prompt leaves every panel, answered or not, and comes back into the composer (with its attachments) followed by the edit that waited in a panel, if any, and the prompts queued behind it, in order. When a panel had already read that prompt inside its answer to the one before (sent while a tool ran), then the button is not offered on it: Stop is.
 - [ ] When I leave the Arena while a comparison runs and come back, then the comparison has kept running and its panels show what was written, history included.
 
 **Small comforts**
@@ -519,14 +519,14 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When an answer is being written, then the settings icon still opens the window, its model picker is greyed until the answer ends; while a compaction runs the settings icon is greyed.
 - [ ] When the conversation's model was deleted, then the model name in the header shows in red and opens the picker, the composer is blocked, and picking a model there unblocks sending.
 - [ ] When I open the **home page**, then it carries no header: the model line under the message box carries the model picker and the settings icon, and the settings window (its Model section included) sets the values the conversation will be created with; the composer's **+** menu holds **Add photos and files** alone (Compact, Context and Export need a conversation). The old inline settings block of that page is gone.
-- [ ] When I use the **Arena**, then its header is unchanged by this version (its own model pickers and sliders).
-- [ ] When I pick a model in an Arena panel that has history, then the next question goes to the new model with that history, and its creativity and diversity sliders start at the values saved for it with `/config global`, else at its recommended values.
+- [ ] When I use the **Arena**, then each panel has the header of a conversation: "You are chatting with <model>", the name being the picker, and the settings icon that opens the same settings window for that panel.
+- [ ] When I pick a model in an Arena panel that has history, then the next question goes to the new model with that history, and the creativity and diversity of its settings window start at the values saved for it with `/config global`, else at its recommended values.
 - [ ] When I click the **model name** in the header, then a list of the installed models opens; picking one switches the conversation exactly as the settings window's Model section and `/model` do (that model's saved or recommended values applied at once). The picker works from the keyboard (focus, Enter or Space to open, arrows, Escape), is disabled while an answer is being written in this conversation or a compaction runs, never lists a Knowledge Base assistant whose base model is gone, and the home page's model line has the same picker.
 - [ ] When no installed model can be offered (only an orphaned assistant), then the header's picker says how to get one (download a model, or re-bind the assistant) instead of an empty list.
 - [ ] When the model's name is long (e.g. "Qwen3 4B", or a long assistant name), in each of the four interface languages, then the header shows the **full name**, wrapping onto a second line when the room is short, never cut with an ellipsis while space remains beside it; the red "Please select a model" state still shows and opens the picker.
 - [ ] When I press **Tab** through the sidebar, then the logo, the fold button, **New conversation**, **Search**, Models, Knowledge bases, Arena, the **Recents** heading, its **refresh** icon (shown on hover or focus) and each conversation's export, rename and delete icons take the focus with a visible ring; **Enter** or **Space** triggers them, and the refresh icon never folds Recents. While an answer is being written the sidebar stays in the Tab order and usable.
 - [ ] When an assistant's base model was deleted, then on its Models card **Re-bind** opens its list with **Enter**, **Tab** reaches each installed model, **Enter** picks one (the list closes), **Escape** (from **Re-bind** or from an entry) closes the list and returns the focus to **Re-bind**, and so does tabbing out of the list or clicking elsewhere.
-- [ ] When I use the **Arena** header from the keyboard, then its model dropdown opens with Enter, its entries are reachable with Tab and chosen with Enter, Escape (from the button or from an entry) closes it and returns the focus to its button, and tabbing out of it closes it too.
+- [ ] When I use an **Arena** panel's header from the keyboard, then its model picker and its settings icon work as a conversation's; a screen reader names each panel ("Panel 1: <model>") and its removal button.
 - [ ] When a screen reader (or the accessibility inspector) reads the **trash** buttons of the installed model cards, then each is named "Delete model".
 - [ ] When I open the conversation settings window and the Settings page, in each of the four interface languages, then no slash command name appears anywhere (no `/model`, `/config`, `/effort`…): labels only, and Settings explains defaults in its own words. Slash commands remain a typing shortcut in the message box, shown as hints in its drop-up and its **+** menu.
 
@@ -606,23 +606,30 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 
 **Happy path**
 - [ ] When I open Arena with at least two local models, then two panels show, pre-filled with the first two models.
-- [ ] When I pick a model or change settings/custom prompt in one panel, then only that panel changes.
+- [ ] When I pick a model in one panel or change anything in its settings window (effort, creativity, diversity, web search, compaction threshold, instructions, permission mode), then only that panel changes; **Unload** and **Save as defaults** are there too.
+- [ ] When I type `/` in the Arena's composer, then `/config`, `/context`, `/compact`, `/effort`, `/model` and `/permissions` are offered, described for every panel; the "+" menu offers Compact and Context.
+- [ ] When I run `/effort`, `/config` or `/model` there, then the window says it is for every panel, shows a dash for what the panels do not share, and a change is saved in all of them; closing it without a change changes nothing (the instructions of the panels included, when they differ).
+- [ ] When I run `/permissions` there, then the mode I pick is every panel's, and each panel's own rules are listed under its model with their **Remove**.
+- [ ] When I run `/context` there, then each panel shows its own usage at the end of its thread; when I run `/compact` and confirm, then the panels are summarized one after the other, each with its separator.
+- [ ] When I type `/export` or `/config global` there, then nothing is sent and a line says why.
 - [ ] When I send one prompt, then it goes to **every** panel and each streams its own model's answer.
 - [ ] When I ask a second question ("and in one sentence?"), then each panel answers from its own history.
 - [ ] When a panel's model reasons, calls a tool or runs a command, then its steps show in the reasoning strip like in a conversation.
-- [ ] When I press **New comparison** (beside the "+", once I have asked something), then every panel empties and keeps its model, creativity, diversity and instructions; the files its agents had created are gone from the agent's folder.
+- [ ] When I press **New comparison** (beside the "+", once I have asked something), then every panel empties and keeps its model and what I had set on it, permission mode included; a value I never touched follows the Settings (turn **web search** on by default there first: the new comparison has it on, unless the model has its own saved value); the files its agents had created are gone from the agent's folder.
 - [ ] When I click "+", then a panel is added (up to 4, layout reflows); the trash removes one (minimum 1).
+- [ ] When I narrow the window (to 700 px and less), then the panels go one under the other, never one over the other, and the page scrolls to each.
+- [ ] When I scroll up in a panel, then its "back to the latest message" button shows, in that panel alone; my next prompt brings every panel back to the bottom.
 
 **Edge cases & errors**
 - [ ] When only **one** local model exists, then both panels default to it.
 - [ ] When two panels use **different** models, then the answers are produced one model after another (single engine — not truly simultaneous), and the run still completes for every panel.
 - [ ] When two panels use the **same** model, then the loaded model is reused (no reload between them).
 - [ ] When one panel uses a base model and another its **KB assistant** (same weights), then the child is reused like a same-model pair: the panels answer one after another without a `Stopping mlx_vlm.server` / `Stopping llama-server` line in `backend.log` between them.
-- [ ] When a panel's model **errors**, then that panel shows the error in red, in my interface language, as a conversation does, while the others still answer; when every panel fails, the prompts queued behind come back into the composer.
+- [ ] When a panel's model **errors**, then that panel shows the error in red, in my interface language, as a conversation does, while the others still answer; when every panel fails, the prompts queued behind come back into the composer, in the order I sent them.
 - [ ] When a panel's model has a **KB attached**, then KB context is auto-injected for that panel (no toggle).
 - [ ] When I attach an **image** in Arena, then attaching is allowed as soon as **any** panel's model is vision-capable; vision panels use the image for that turn (and still see it at the next question), and a non-vision panel answers text-only with a notice that the images were ignored.
 - [ ] When I attach a **document** in Arena, then it attaches whatever the panels' models are (documents need no vision support), every panel receives its text for that turn, and the chips show on the sent question.
-- [ ] When a comparison is running, then the panels' settings and model pickers are disabled; the composer's send button is the square stop button (see **Fluid conversation**), and pressing it or Escape ends every panel's answer.
+- [ ] When a comparison is running, then the model picker of the panel that answers is disabled and its settings window still opens, as in a conversation; the composer's send button is the square stop button (see **Fluid conversation**), and pressing it or Escape ends every panel's answer.
 - [ ] When I submit an **empty** prompt, then it does not send.
 - [ ] When I reload the window, quit, or kill the app with an Arena in use, then the next Arena starts empty, nothing of the previous one is in Recents or in the search, and its work folders are gone from the agent's folder (at the latest after the next start).
 - [ ] When I switch the inference engine in Settings with an Arena in use, then the Arena starts over and a line above its composer says the previous comparison was deleted; a prompt no panel had started is back in the composer.

@@ -104,6 +104,7 @@ export default function CommandPopups({
       )}
       {onCompact && (
         <ConfirmDialog
+          testId="compact-dialog"
           isOpen={open.compact}
           title={t("chat:compactDialog.title")}
           message={t(settings.everyPanel ? "arena:everyPanel.compact" : "chat:compactDialog.body")}

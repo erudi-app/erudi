@@ -12,6 +12,7 @@ vi.mock("../services/api/client", () => {
   const api = {
     get: (...args) => client.backend.get(...args),
     patch: (...args) => client.backend.patch(...args),
+    put: (...args) => client.backend.put(...args),
   };
   return {
     default: api,
@@ -23,9 +24,15 @@ vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div>{content}</div>,
 }));
 
+import { MemoryRouter } from "react-router-dom";
 import ArenaPage from "./ArenaPage.jsx";
-import { reopenArenaAfterRestart, resetArenaStore, sendArena } from "../shared/turns/arenaStore";
-import { resetTurnStore } from "../shared/turns/turnStore";
+import {
+  getArenaSnapshot,
+  reopenArenaAfterRestart,
+  resetArenaStore,
+  sendArena,
+} from "../shared/turns/arenaStore";
+import { getSnapshot, resetTurnStore } from "../shared/turns/turnStore";
 import { resetComposerDrafts } from "../shared/composerDrafts";
 import { makeConversationBackend } from "../test/conversationBackend";
 
@@ -33,7 +40,7 @@ const MODELS = [
   { id: 1, name: "alpha", supports_vision: false },
   { id: 2, name: "beta", supports_vision: true },
   { id: 3, name: "gamma", supports_vision: false },
-];
+].map((model) => ({ ...model, supports_tools: true, supports_tools_wire: true }));
 const CALL = {
   tool_call_id: "c1",
   tool: "web_search",
@@ -65,9 +72,34 @@ const ask = async (text) => {
 
 async function openArena(models = MODELS) {
   backend.state.models = models;
-  render(<ArenaPage />);
+  render(
+    <MemoryRouter>
+      <ArenaPage />
+    </MemoryRouter>
+  );
   await settle();
 }
+
+const conversationOf = (index) => backend.conversations.get(panels()[index].dataset.conversationId);
+const run = async (command) => {
+  fireEvent.change(composer(), { target: { value: command } });
+  fireEvent.keyDown(composer(), { key: "Enter" });
+  await settle();
+};
+const dialog = () => within(screen.getByRole("dialog"));
+const closeDialog = async () => {
+  fireEvent.click(dialog().getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBe(null));
+};
+const openSettings = async (index) => {
+  fireEvent.click(inPanel(index).getByTestId("conversation-settings-button"));
+  await settle();
+};
+const pickModel = async (scope, name) => {
+  fireEvent.click(scope.getByRole("button", { name: /alpha|beta|gamma/, expanded: false }));
+  fireEvent.click(screen.getByRole("option", { name: new RegExp(name) }));
+  await settle();
+};
 
 beforeEach(() => {
   resetTurnStore();
@@ -115,24 +147,53 @@ describe("the panels", () => {
     expect(backend.conversations.has(gone)).toBe(false);
   });
 
-  it("saves a panel's model, sliders and instructions in its own conversation", async () => {
+  it("changes a panel's model and settings in its own conversation", async () => {
     await openArena();
-    const [first, second] = panels().map((panel) =>
-      backend.conversations.get(panel.dataset.conversationId)
-    );
-    fireEvent.click(inPanel(0).getByLabelText("Select model"));
-    fireEvent.click(inPanel(0).getByRole("button", { name: "gamma" }));
-    await settle();
+    const [first, second] = [conversationOf(0), conversationOf(1)];
+    await pickModel(inPanel(0), "gamma");
     expect(first.llm_id).toBe(3);
     expect(panels()[0].dataset.model).toBe("gamma");
 
-    fireEvent.click(inPanel(0).getByLabelText("Toggle settings"));
-    fireEvent.change(inPanel(0).getAllByRole("slider")[0], { target: { value: "1.5" } });
+    await openSettings(0);
+    fireEvent.change(dialog().getByRole("slider", { name: "Creativity" }), {
+      target: { value: "1.5" },
+    });
+    fireEvent.change(dialog().getByRole("slider", { name: "Reasoning effort" }), {
+      target: { value: "3" },
+    });
+    fireEvent.change(dialog().getByRole("combobox", { name: "Compaction threshold" }), {
+      target: { value: "60" },
+    });
+    fireEvent.click(dialog().getByTestId("conversation-permission-mode-never_ask"));
+    await closeDialog();
     // Sent before the slider's save delay: the turn runs on it all the same.
     await ask("hello");
-    expect(first.settings.temperature).toBe(1.5);
-    expect(first.settings.top_p).toBe(0.9);
-    expect(second.settings.temperature).toBe(0.2);
+    expect(first.settings).toMatchObject({
+      temperature: 1.5,
+      reasoning_effort: "high",
+      compaction_threshold: 60,
+      top_p: 0.9,
+    });
+    expect(first.permissions.mode).toBe("never_ask");
+    expect(second.settings).toMatchObject({ temperature: 0.2, reasoning_effort: "medium" });
+    expect(second.permissions.mode).toBe(null);
+  });
+
+  it("offers no model whose weights are gone", async () => {
+    await openArena([...MODELS, { id: 4, name: "orphan", weights_available: false }]);
+    fireEvent.click(inPanel(0).getByRole("button", { name: "alpha" }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      expect.stringContaining("alpha"),
+      "beta",
+      "gamma",
+    ]);
+  });
+
+  it("names each panel, its removal and its cards' region", async () => {
+    await openArena();
+    expect(screen.getByRole("region", { name: "Panel 1: alpha" })).toBe(panels()[0]);
+    expect(screen.getByRole("region", { name: "Panel 2: beta" })).toBe(panels()[1]);
+    expect(inPanel(0).getByRole("button", { name: "Delete this panel" })).toBeTruthy();
   });
 
   it("moves a panel whose model is gone to the model at its place", async () => {
@@ -162,7 +223,336 @@ describe("the panels", () => {
   });
 });
 
+describe("a deleted model", () => {
+  it("is never asked for again, whichever of the two reads answers first", async () => {
+    await openArena();
+    const gone = conversationOf(0);
+    cleanup();
+    gone.llm_id = null;
+    backend.calls.length = 0;
+    const { get } = backend;
+    let models;
+    const read = new Promise((resolve) => {
+      models = resolve;
+    });
+    backend.get = async (path) => {
+      if (path === "/llms/local") await read;
+      return get(path);
+    };
+    await openArena([MODELS[1], MODELS[2]]);
+    await act(async () => models());
+    await settle();
+    expect(backend.calls.filter((c) => c.method === "PATCH").map((c) => c.body)).toEqual([
+      { llm_id: 2 },
+    ]);
+  });
+});
+
+describe("a side that cannot be asked", () => {
+  it("locks the composer, says its conversation is gone, and a new comparison mends it", async () => {
+    await openArena();
+    cleanup();
+    backend.conversations.delete(getArenaSnapshot().panels[0].conversationId);
+    await openArena();
+    expect(inPanel(0).getByTestId("conversation-gone")).toBeTruthy();
+    expect(composer().disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("arena-new-comparison"));
+    await settle();
+    expect(screen.queryByTestId("conversation-gone")).toBe(null);
+    expect(composer().disabled).toBe(false);
+  });
+});
+
+describe("the composer's commands", () => {
+  it("lists what a conversation offers, for every panel, but the export", async () => {
+    await openArena();
+    fireEvent.change(composer(), { target: { value: "/" } });
+    expect(screen.getAllByRole("option").map((option) => option.dataset.command)).toEqual([
+      "config",
+      "context",
+      "compact",
+      "effort",
+      "model",
+      "permissions",
+    ]);
+    expect(screen.getByText("Adjust the settings of every panel")).toBeTruthy();
+  });
+
+  it("says why the export and the defaults are not here, and sends nothing", async () => {
+    await openArena();
+    await run("/export");
+    expect(screen.getByText(/A comparison is not exported/)).toBeTruthy();
+    await run("/config global");
+    expect(screen.getByText(/Each panel saves its own values/)).toBeTruthy();
+    expect(backend.turns).toHaveLength(0);
+  });
+
+  it("changes a setting in every panel, and shows one they do not share as different", async () => {
+    await openArena();
+    conversationOf(1).settings.reasoning_effort = "high";
+    cleanup();
+    await openArena();
+    await run("/effort");
+    const slider = dialog().getByRole("slider", { name: "Reasoning effort" });
+    expect(slider.getAttribute("aria-valuetext")).toBe(null);
+    expect(dialog().getByText("\u2013")).toBeTruthy();
+    // A click where the handle stands picks that level.
+    fireEvent.click(slider);
+    await settle();
+    expect([0, 1].map((i) => conversationOf(i).settings.reasoning_effort)).toEqual([
+      "none",
+      "none",
+    ]);
+    expect(slider.getAttribute("aria-valuetext")).toBe("None");
+  });
+
+  it("opens the settings window for every panel", async () => {
+    await openArena();
+    await run("/config");
+    expect(dialog().getByText("Settings for every panel")).toBeTruthy();
+    // The panels run different models; the instructions are shared.
+    expect(dialog().getByTestId("conversation-settings-model-picker").textContent).toBe("\u2013");
+    fireEvent.change(dialog().getByRole("textbox", { name: "Custom instructions" }), {
+      target: { value: "Be brief." },
+    });
+    fireEvent.click(dialog().getByRole("button", { name: "Save instructions" }));
+    fireEvent.click(dialog().getByRole("switch", { name: "Web search" }));
+    fireEvent.click(dialog().getByTestId("conversation-permission-mode-auto"));
+    await settle();
+    expect(dialog().queryByText(/Save as defaults/)).toBe(null);
+    for (const i of [0, 1]) {
+      expect(conversationOf(i).settings).toMatchObject({
+        custom_prompt: "Be brief.",
+        web_search_enabled: true,
+      });
+      expect(conversationOf(i).permissions.mode).toBe("auto");
+    }
+  });
+
+  it("never erases instructions the panels do not share by closing the window", async () => {
+    await openArena();
+    conversationOf(1).settings.custom_prompt = "Be brief.";
+    cleanup();
+    await openArena();
+    await run("/config");
+    const editor = dialog().getByRole("textbox", { name: "Custom instructions" });
+    expect(editor.placeholder).toMatch(/different instructions/);
+    fireEvent.blur(editor);
+    await closeDialog();
+    await settle();
+    expect(conversationOf(1).settings.custom_prompt).toBe("Be brief.");
+  });
+
+  it("asks web search only of the panels whose model can run it", async () => {
+    await openArena([MODELS[0], { ...MODELS[1], supports_tools: false }]);
+    await run("/config");
+    const toggle = dialog().getByRole("switch", { name: "Web search" });
+    fireEvent.click(toggle);
+    await settle();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect([0, 1].map((i) => conversationOf(i).settings.web_search_enabled)).toEqual([true, false]);
+  });
+
+  it("gives every panel the model picked", async () => {
+    await openArena();
+    await run("/model");
+    fireEvent.click(dialog().getByRole("button", { name: "gamma" }));
+    await settle();
+    expect(panels().map((panel) => panel.dataset.model)).toEqual(["gamma", "gamma"]);
+  });
+
+  it("lists the rules of each panel under its model", async () => {
+    await openArena();
+    conversationOf(1).permissions.rules = [{ tool_key: "web_search", decision: "allow" }];
+    await run("/permissions");
+    const window = dialog();
+    expect(window.getByText("alpha")).toBeTruthy();
+    expect(window.getByText("beta")).toBeTruthy();
+    expect(window.getAllByTestId("conversation-permission-rule")).toHaveLength(1);
+  });
+
+  it("shows each panel's context usage in its own thread", async () => {
+    await openArena();
+    await run("/context");
+    expect(inPanel(0).getByRole("region", { name: "Context usage" })).toBeTruthy();
+    expect(inPanel(1).getByRole("region", { name: "Context usage" })).toBeTruthy();
+    await ask("next");
+    expect(screen.queryByRole("region", { name: "Context usage" })).toBe(null);
+  });
+
+  it("compacts every panel, one after the other", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    await run("/compact");
+    fireEvent.click(dialog().getByRole("button", { name: "Summarize" }));
+    await settle();
+    const asked = backend.calls.filter((call) => call.path.endsWith("/compact"));
+    expect(asked.map((call) => call.path)).toEqual(
+      panels().map((panel) => `/conversations/${panel.dataset.conversationId}/compact`)
+    );
+    expect(screen.queryByText(/The model is busy/)).toBe(null);
+    expect(composer().disabled).toBe(false);
+  });
+
+  it("waits for the answers to give a model, a usage or a summary", async () => {
+    await openArena();
+    await ask("first");
+    await run("/compact");
+    expect(screen.queryByRole("dialog")).toBe(null);
+    expect(screen.getByText("Wait for the answer to end to use /compact.")).toBeTruthy();
+    expect(getSnapshot(panels()[0].dataset.conversationId).queue).toHaveLength(0);
+  });
+});
+
 describe("a comparison", () => {
+  it("keeps what the user set on a panel for the next one, and nothing else", async () => {
+    await openArena();
+    await openSettings(0);
+    fireEvent.change(dialog().getByRole("slider", { name: "Reasoning effort" }), {
+      target: { value: "4" },
+    });
+    fireEvent.click(dialog().getByTestId("conversation-permission-mode-auto"));
+    await settle();
+    await closeDialog();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    backend.calls.length = 0;
+    fireEvent.click(screen.getByTestId("arena-new-comparison"));
+    await settle();
+    expect(
+      backend.calls
+        .filter((c) => c.method === "POST" && c.path === "/conversations/")
+        .map((c) => c.body)
+    ).toEqual([
+      { llm_id: 1, ephemeral: true, reasoning_effort: "xhigh", permission_mode: "auto" },
+      { llm_id: 2, ephemeral: true },
+    ]);
+  });
+
+  it("does not keep a setting that could not be saved", async () => {
+    await openArena();
+    const { patch } = backend;
+    backend.patch = async () => {
+      throw Object.assign(new Error("HTTP 500"), { status: 500 });
+    };
+    await openSettings(0);
+    fireEvent.change(dialog().getByRole("slider", { name: "Reasoning effort" }), {
+      target: { value: "4" },
+    });
+    await settle();
+    backend.patch = patch;
+    await closeDialog();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    fireEvent.click(screen.getByTestId("arena-new-comparison"));
+    await settle();
+    expect(conversationOf(0).settings.reasoning_effort).toBe("medium");
+  });
+
+  it("locks the model of the panel that answers, not its settings window", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.start());
+    expect(inPanel(0).getByRole("button", { name: "alpha" }).disabled).toBe(true);
+    expect(inPanel(0).getByTestId("conversation-settings-button").disabled).toBe(false);
+    expect(inPanel(1).getByRole("button", { name: "beta" }).disabled).toBe(false);
+  });
+
+  it("brings each view back to the bottom on a new prompt, and offers the way back", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.finish("beta one"));
+    const scroller = panels()[0].querySelector(".overflow-y-auto.min-h-0");
+    const scrolledTo = vi.fn();
+    scroller.scrollTo = scrolledTo;
+    Object.defineProperty(scroller, "scrollHeight", { value: 2000, configurable: true });
+    Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+    scroller.scrollTop = 500;
+    fireEvent.scroll(scroller);
+    scroller.scrollTop = 100;
+    fireEvent.scroll(scroller);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
+    const back = () => inPanel(0).queryByRole("button", { name: "Back to the latest message" });
+    expect(back()).toBeTruthy();
+    expect(inPanel(1).queryByRole("button", { name: "Back to the latest message" })).toBe(null);
+    scrolledTo.mockClear();
+    await ask("second");
+    expect(back()).toBe(null);
+    expect(scrolledTo).toHaveBeenCalledWith({ top: 2000, behavior: "smooth" });
+  });
+
+  it("drops a panel's memory warning when its model changes", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => {
+      t.start();
+      t.event({ t: "memory_warning", reason: "gpu_contention" });
+      t.finish("alpha one");
+    });
+    await turn((t) => t.finish("beta one"));
+    expect(inPanel(0).getByRole("alert").textContent).toMatch(/graphics card/);
+    await pickModel(inPanel(0), "gamma");
+    expect(inPanel(0).queryByRole("alert")).toBe(null);
+  });
+
+  it("shows one dialog when its panels fail for the same engine reason", async () => {
+    await openArena();
+    await ask("first");
+    for (let i = 0; i < 2; i += 1) {
+      await turn((t) => {
+        t.start();
+        t.event({
+          t: "error",
+          text: "[ERROR_MESSAGE_SYSTEM] x",
+          code: "CUDA_DRIVER_TOO_OLD",
+          raw: "r",
+        });
+        t.done(t.store("[ERROR_MESSAGE_SYSTEM] x"));
+      });
+    }
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    fireEvent.click(dialog().getByRole("button", { name: "Not now" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBe(null));
+  });
+
+  it("says a take-back could not be confirmed, in the panel it was asked in", async () => {
+    await openArena();
+    await ask("mistake");
+    await turn((t) => t.start());
+    const { fetch } = backend;
+    backend.fetch = (url, options) =>
+      String(url).endsWith("/retract")
+        ? Promise.resolve({ ok: false, status: 500, json: async () => ({}) })
+        : fetch(url, options);
+    fireEvent.click(inPanel(0).getByTestId("message-take-back"));
+    await settle();
+    expect(inPanel(0).getByText(/The take-back could not be confirmed/)).toBeTruthy();
+    expect(composer().value).toBe("mistake");
+  });
+
+  it("cancels a waiting edit with Stop and gives its text back", async () => {
+    await openArena();
+    await ask("first");
+    await turn((t) => t.finish("alpha one"));
+    await turn((t) => t.start());
+    fireEvent.click(inPanel(0).getByTestId("message-edit"));
+    await settle();
+    const editor = inPanel(0).getAllByRole("textbox")[0];
+    fireEvent.change(editor, { target: { value: "first, reworded" } });
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await settle();
+    expect(inPanel(0).getByText(/Waiting/)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("composer-stop"));
+    await settle();
+    expect(composer().value).toBe("first, reworded");
+    expect(backend.turnsOf(panels()[0].dataset.conversationId)).toHaveLength(1);
+  });
+
   it("answers in each panel in turn and keeps the history over several questions", async () => {
     await openArena();
     await ask("first");

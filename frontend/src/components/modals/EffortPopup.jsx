@@ -3,7 +3,7 @@ import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import ModalShell from "./ModalShell";
 import EffortSlider from "../EffortSlider";
-import { Field, SaveFailedNotice } from "./ConfigPopup";
+import { DiffersMark, Field, SaveFailedNotice } from "./ConfigPopup";
 
 /** /effort (#609): the reasoning effort slider alone, saved as it changes. */
 export default function EffortPopup({ isOpen, onClose, settings }) {
@@ -22,7 +22,11 @@ export default function EffortPopup({ isOpen, onClose, settings }) {
           : t(isDraft ? "chat:effortPopup.subtitleDraft" : "chat:effortPopup.subtitle")
       }
     >
-      <Field label={label} help={t("chat:config.effort.help")}>
+      <Field
+        label={label}
+        help={t("chat:config.effort.help")}
+        aside={<DiffersMark value={values.reasoning_effort} />}
+      >
         <EffortSlider value={values.reasoning_effort} onChange={setEffort} label={label} />
       </Field>
       <SaveFailedNotice shown={saveFailed} />

@@ -22,13 +22,13 @@
       "unavailable": "Chaque panneau enregistre ses propres valeurs : ouvrez les réglages d'un panneau pour en faire les valeurs par défaut de son modèle."
     },
     "context": {
-      "description": "Voir quelle part du contexte de son modèle chaque panneau occupe"
+      "description": "Voir le contexte occupé dans chaque panneau"
     },
     "compact": {
-      "description": "Résumer maintenant les messages précédents, dans tous les panneaux"
+      "description": "Résumer les messages précédents de tous les panneaux"
     },
     "effort": {
-      "description": "Régler combien le modèle de chaque panneau réfléchit avant de répondre"
+      "description": "Régler l'effort de raisonnement de tous les panneaux"
     },
     "model": {
       "description": "Donner le même modèle à tous les panneaux"
