@@ -17,6 +17,8 @@ import {
 } from "../shared/turns/turnStore";
 import useTurnStatuses from "../shared/turns/useTurnStatuses";
 import useCloseOnEscape from "./modals/useCloseOnEscape";
+import ProviderIcon, { PROVIDER_SHAPE } from "./ProviderIcon";
+import { leavesComputer } from "../utils/cloudModels";
 import { dropDraft } from "../shared/composerDrafts";
 import { DEFAULT_CONVERSATION_NAME } from "../utils/conversationNames";
 const log = createLogger("RecentConversations");
@@ -86,7 +88,8 @@ const deletesInFlight = new Set();
  * Enter or Space). A row shows
  * its conversation's turn (an answer written, waiting, waiting for an approval,
  * ready or failed out of sight) and, while the first answer's title streams, that title.
- * A conversation that works in a folder (#541) carries an icon and its name.
+ * A conversation that works in a folder (#541) carries an icon and its name;
+ * one whose messages go to a cloud provider (#901), the provider's icon.
  *
  * Ownership contract (#228): THIS component issues the single DELETE request;
  * `onDelete` (and `onRename` after the PATCH) only updates what is shown.
@@ -275,6 +278,20 @@ export default function RecentConversations({
                     className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-gray-500"
                   />
                 )}
+                {leavesComputer(conv.provider) && (
+                  <span
+                    data-testid="conversation-row-cloud"
+                    title={t("chat:cloud.row", { provider: conv.provider.name })}
+                  >
+                    <ProviderIcon
+                      reach={conv.provider.reach}
+                      className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-gray-500"
+                    />
+                    <span className="sr-only">
+                      {t("chat:cloud.row", { provider: conv.provider.name })}{" "}
+                    </span>
+                  </span>
+                )}
                 {rowName(conv)}
                 {conv.folder && (
                   <span data-testid="conversation-row-folder" className="text-xs text-gray-500">
@@ -435,6 +452,7 @@ RecentConversations.propTypes = {
       name: PropTypes.string,
       approval_pending: PropTypes.bool,
       folder: PropTypes.shape({ name: PropTypes.string, path: PropTypes.string }),
+      provider: PROVIDER_SHAPE,
     })
   ),
   selectedId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),

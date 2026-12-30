@@ -150,13 +150,13 @@
   "modelPopup": {
     "title": "Modèle",
     "subtitle": "Le nouveau modèle apporte ses propres valeurs enregistrées, sinon sa créativité et sa diversité recommandées.",
-    "listLabel": "Modèles installés",
-    "help": "Seuls les modèles installés dont les poids sont sur cet ordinateur sont proposés.",
+    "listLabel": "Modèles",
+    "help": "Les modèles installés dont les poids sont sur cet ordinateur, puis ceux de vos fournisseurs cloud.",
     "current": "Actuel",
     "empty": "Aucun modèle installé n'est utilisable pour le moment."
   },
   "modelPicker": {
-    "listLabel": "Modèles installés",
+    "listLabel": "Modèles",
     "current": "Actuel",
     "empty": "Aucun modèle installé n'est utilisable. Ouvrez Modèles pour en télécharger un."
   },
@@ -385,7 +385,17 @@
     "empty_answer_length": "La génération s'est arrêtée pendant le raisonnement, avant qu'une réponse ne soit écrite. Envoyez un message demandant directement la réponse finale, ou baissez l'effort de raisonnement.",
     "empty_answer_stop": "Le modèle a terminé son tour sans écrire de réponse. Envoyez un message lui demandant de continuer.",
     "empty_answer_after_tools": "Le modèle a appelé ses outils, puis a terminé son tour sans écrire de réponse. Ce qu'ils ont pu modifier est conservé. Envoyez un message lui demandant ce qu'il a fait ou trouvé.",
-    "tool_call_cut": "Le dernier appel d'outil du modèle a été coupé avant la fin ou n'a pas pu être lu : il n'a pas été exécuté. Ce qui a été fait avant est conservé. Demandez la suite en plus petites étapes."
+    "tool_call_cut": "Le dernier appel d'outil du modèle a été coupé avant la fin ou n'a pas pu être lu : il n'a pas été exécuté. Ce qui a été fait avant est conservé. Demandez la suite en plus petites étapes.",
+    "cloud_key_refused": "{{provider}} a refusé la clé API. Vérifiez-la dans les Paramètres, sous Fournisseurs cloud.",
+    "cloud_key_unavailable": "La clé API de {{provider}} n'a pas pu être lue sur cet ordinateur. Déverrouillez son coffre de mots de passe, ou saisissez à nouveau la clé dans les Paramètres, sous Fournisseurs cloud.",
+    "cloud_not_allowed": "{{provider}} n'autorise pas cette requête pour votre compte. Sa réponse est dans les détails.",
+    "cloud_no_credit": "Votre compte {{provider}} n'a plus de crédit ou a atteint sa limite de dépense. Ajoutez du crédit ou relevez la limite sur son site, puis réessayez.",
+    "cloud_rate_limited": "{{provider}} reçoit trop de requêtes de votre compte. Patientez un instant, puis réessayez.",
+    "cloud_overloaded": "{{provider}} est surchargé ou rencontre un problème de son côté. Réessayez dans quelques minutes, ou passez à un autre modèle.",
+    "cloud_unreachable": "{{provider}} est injoignable. Vérifiez votre connexion et l'adresse du fournisseur dans les Paramètres, ou passez à un modèle de cet ordinateur.",
+    "cloud_model_gone": "{{provider}} ne propose plus ce modèle à votre compte. Choisissez-en un autre.",
+    "cloud_images_refused": "Ce modèle de {{provider}} ne lit pas les images. Vos prochains messages partiront sans elles : reposez votre question, ou passez à un autre modèle.",
+    "cloud_declined": "Le système de sécurité du fournisseur a refusé de répondre. Reformulez votre question, ou passez à un autre modèle."
   },
   "notices": {
     "images_ignored": "Ce modèle ne prend pas en charge les images : votre image a été ignorée.",
@@ -451,5 +461,13 @@
       "erudi": "Erudi garde ses propres données dans ce dossier. Choisissez-en un autre.",
       "holds_erudi": "Ce dossier contient les données d'Erudi. Choisissez-en un autre, ou un dossier qu'il contient."
     }
+  },
+  "cloud": {
+    "leaves": "Cette conversation part chez {{provider}} : vos messages, vos pièces jointes, ainsi que les fichiers et les souvenirs que l'agent lit quittent cet ordinateur.",
+    "composer": "Message à {{model}} ({{provider}})…",
+    "unreachable": "injoignable",
+    "row": "Part chez {{provider}}",
+    "samplingFixed": "{{provider}} règle lui-même la créativité et la diversité.",
+    "samplingUntouched": "{{provider}} utilise ses propres valeurs tant que vous n'en modifiez pas une."
   }
 }

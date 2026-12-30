@@ -90,6 +90,13 @@ describe("APIClient request tracing", () => {
     expect(fetchMock.mock.calls[0][1].body).toContain("Private title");
   });
 
+  it("logs no key of a cloud provider", async () => {
+    await apiClient.post("/providers/", { name: "X", key: "sk-secret" });
+    await apiClient.patch("/providers/1", { key: "sk-secret" });
+    expect(JSON.stringify(sendSpy.mock.calls)).not.toContain("sk-secret");
+    expect(fetchMock.mock.calls[0][1].body).toContain("sk-secret");
+  });
+
   it("logs a failure entry with rid, error, and duration on HTTP errors", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,

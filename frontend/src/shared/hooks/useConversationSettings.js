@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import apiClient from "../../services/api/client";
+import { moveInList } from "../conversationList";
+import { noteConversation } from "../turns/cloudConversations";
 import { createLogger } from "../../utils/logger";
 import { defaultsFor } from "../../utils/samplingDefaults";
 import { DEFAULT_REASONING_EFFORT } from "../../utils/reasoningEffort";
@@ -216,6 +218,7 @@ export default function useConversationSettings(conversationId) {
   const reread = useCallback(async (id) => {
     try {
       const row = await apiClient.get(`/conversations/${id}`);
+      noteConversation(row);
       return row ? fromConversation(row) : null;
     } catch (error) {
       log.warn(`Could not re-read conversation ${id} after a failed save`, error);
@@ -354,6 +357,7 @@ export default function useConversationSettings(conversationId) {
     (conversation, stamp) => {
       const id = idRef.current;
       if (stamp && (stamp.id !== id || stamp.changes !== book(id).changes)) return false;
+      noteConversation(conversation);
       takeRow(id, fromConversation(conversation));
       return true;
     },
@@ -373,6 +377,8 @@ export default function useConversationSettings(conversationId) {
         let failed = false;
         try {
           switched = await apiClient.patch(`/conversations/${id}`, { llm_id: llmId });
+          noteConversation(switched);
+          moveInList(id, switched?.provider ?? null);
           row = fromConversation(switched);
         } catch (error) {
           log.error(`Failed to switch conversation ${id} to model ${llmId}`, error);

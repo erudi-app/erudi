@@ -1,0 +1,98 @@
+{
+  "title": "Proveedores en la nube",
+  "description": "Añade un servicio de inferencia en línea compatible con OpenAI o Anthropic. Sus modelos aparecen en el selector, junto a tus modelos locales.",
+  "leaves": "Lo que envías a un modelo en la nube sale de tu ordenador y va a ese proveedor, incluidos los recuerdos que usa. Tus modelos locales no cambian.",
+  "add": "Añadir un proveedor",
+  "loadFailed": "No se han podido leer los proveedores.",
+  "protocol": {
+    "openai": "Compatible con OpenAI",
+    "anthropic": "Compatible con Anthropic"
+  },
+  "row": {
+    "noKey": "sin clave",
+    "keyUnread": "clave ilegible",
+    "connected": "Conectado",
+    "unreachable": "Inaccesible",
+    "shown_one": "{{count}} modelo mostrado",
+    "shown_other": "{{count}} modelos mostrados",
+    "models": "Modelos de {{name}}",
+    "menu": "Acciones para {{name}}",
+    "edit": "Modificar",
+    "delete": "Eliminar"
+  },
+  "form": {
+    "addTitle": "Añadir un proveedor",
+    "editTitle": "Modificar {{name}}",
+    "protocol": "Tipo de API",
+    "protocolHint": {
+      "openai": "OpenAI, Mistral, OpenRouter, Groq, Ollama, LM Studio, vLLM… hablan el formato de OpenAI.",
+      "anthropic": "Anthropic y los servicios que ofrecen una dirección compatible."
+    },
+    "name": "Nombre",
+    "baseUrl": "URL base",
+    "key": "Clave API",
+    "keyKept": "Déjalo vacío para conservar la clave actual",
+    "keyOptional": "Déjalo vacío para un servidor sin claves",
+    "showKey": "Mostrar la clave",
+    "hideKey": "Ocultar la clave",
+    "removeKey": "Quitar la clave",
+    "getKey": "Obtener una clave en {{host}}",
+    "keyInSystem": "Se guarda en el almacén de credenciales de este ordenador (el Llavero en macOS, el Administrador de credenciales en Windows); nunca se escribe en claro en el disco ni en los logs.",
+    "keyInFile": "Este ordenador no tiene almacén de credenciales: la clave se guarda en un archivo de la carpeta de datos de Erudi que solo tu cuenta puede leer. Nunca en los logs.",
+    "test": "Probar la conexión",
+    "testing": "Probando…",
+    "testOk_one": "Conexión correcta: {{count}} modelo de chat",
+    "testOk_other": "Conexión correcta: {{count}} modelos de chat",
+    "testNoList": "Responde, sin lista de modelos: añádelos por su identificador.",
+    "saving": "Guardando…"
+  },
+  "models": {
+    "offered_one": "{{count}} modelo ofrecido por {{name}}. Los que actives aparecen en el selector de modelo.",
+    "offered_other": "{{count}} modelos ofrecidos por {{name}}. Los que actives aparecen en el selector de modelo.",
+    "refresh": "Actualizar la lista",
+    "search": "Buscar un modelo…",
+    "none": "Ningún modelo coincide.",
+    "empty": "Aún no hay modelos. Actualiza la lista o añade uno por su identificador.",
+    "column": {
+      "model": "Modelo",
+      "context": "Contexto",
+      "shown": "En el selector"
+    },
+    "context": "{{size}} tokens",
+    "contextAssumed": "{{size}} tokens (supuesto)",
+    "editContext": "Cambiar la ventana de contexto de {{name}}",
+    "contextField": "Ventana de contexto de {{name}}, en tokens",
+    "toggle": "{{name}} en el selector de modelo",
+    "order": "Los activados primero; después, por orden alfabético",
+    "pages": "Páginas de modelos",
+    "addLabel": "Identificador de un modelo que no está en la lista",
+    "add": "Añadir",
+    "remove": "Quitar {{name}}"
+  },
+  "delete": {
+    "title": "¿Eliminar {{name}}?",
+    "body": "Su clave se borra de este ordenador y sus modelos salen del selector.",
+    "bodyUsed_one": "Su clave se borra de este ordenador y sus modelos salen del selector. {{count}} conversación usa este proveedor: se conserva y pedirá otro modelo.",
+    "bodyUsed_other": "Su clave se borra de este ordenador y sus modelos salen del selector. {{count}} conversaciones usan este proveedor: se conservan y pedirán otro modelo."
+  },
+  "reasons": {
+    "invalid_address": "Esta dirección no es válida. Tiene la forma https://api.ejemplo.com/v1.",
+    "address_with_credentials": "Pon la clave en su campo, no en la dirección.",
+    "http_on_the_internet": "Una dirección de internet debe empezar por https; si no, tu clave y tus mensajes viajarían en claro.",
+    "forbidden_address": "Esta dirección no puede ser la de un proveedor.",
+    "invalid_key": "Esta clave contiene caracteres que una clave no puede tener. Cópiala de nuevo.",
+    "key_needed_again": "La dirección lleva a otro servidor: introduce la clave que se debe usar allí.",
+    "invalid_model": "Este identificador no es válido.",
+    "model_known": "Este modelo ya está en la lista.",
+    "cloud_key_refused": "La clave ha sido rechazada. Compruébala o crea otra.",
+    "cloud_key_unavailable": "No se ha podido leer la clave en este ordenador. Desbloquea su almacén de credenciales o introdúcela de nuevo.",
+    "cloud_not_allowed": "El proveedor rechaza esta solicitud para tu cuenta.",
+    "cloud_no_credit": "Esta cuenta se ha quedado sin crédito o ha alcanzado su límite de gasto.",
+    "cloud_rate_limited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.",
+    "cloud_overloaded": "El proveedor tiene un problema propio. Vuelve a intentarlo en unos minutos.",
+    "cloud_unreachable": "Sin respuesta en esta dirección. Compruébala, así como tu conexión.",
+    "cloud_request_refused": "El servidor responde, pero no como este tipo de API.",
+    "failed": "No se ha podido hacer. Vuelve a intentarlo.",
+    "secret_store": "El almacén de credenciales de este ordenador ha rechazado el acceso. Desbloquéalo y vuelve a intentarlo."
+  }
+}

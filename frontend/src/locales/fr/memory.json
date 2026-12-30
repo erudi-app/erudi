@@ -11,7 +11,9 @@
     "forgetAllBody_one": "Le seul souvenir, quoi que montre la liste, ira dans la Corbeille de cet ordinateur, où vous pourrez encore le reprendre. Les notes des conversations ne sont pas touchées.",
     "forgetAllBody_other": "Les {{count}} souvenirs iront dans la Corbeille de cet ordinateur, pas seulement ceux que montre la liste. Vous pourrez encore les y reprendre. Les notes des conversations ne sont pas touchées.",
     "left_one": "{{count}} souvenir n'a pas pu aller dans la Corbeille et reste ici.",
-    "left_other": "{{count}} souvenirs n'ont pas pu aller dans la Corbeille et restent ici."
+    "left_other": "{{count}} souvenirs n'ont pas pu aller dans la Corbeille et restent ici.",
+    "cloudSwitch": "Utiliser la mémoire globale avec les modèles cloud",
+    "cloudSwitchHint": "Désactivé, un modèle cloud ne lit ni n'écrit ces souvenirs. Les notes d'une conversation, elles, partent chez son fournisseur dans tous les cas."
   },
   "list": {
     "search": "Rechercher dans les souvenirs…",
@@ -59,7 +61,8 @@
     "noNotes": "aucune note pour l'instant",
     "notesCount_one": "{{count}} note",
     "notesCount_other": "{{count}} notes",
-    "see": "Voir"
+    "see": "Voir",
+    "cloudOff": "pas utilisée avec les modèles cloud (Paramètres)"
   },
   "errors": {
     "gone": "Ce souvenir n'est plus là : il a été oublié, renommé ou supprimé.",

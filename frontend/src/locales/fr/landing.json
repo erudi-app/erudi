@@ -32,7 +32,7 @@
     "tagline": "Préparez-vous à discuter avec vos <accent>propres</accent> modèles d'IA et à les <accent>spécialiser</accent> !",
     "notice": {
       "title": "Avis important",
-      "local": "Erudi fonctionne entièrement sur votre appareil — aucune donnée ne quitte votre ordinateur. Les performances dépendent de votre matériel.",
+      "local": "Les modèles que vous téléchargez tournent sur votre appareil : avec eux, aucune donnée ne quitte votre ordinateur. Les performances dépendent de votre matériel.",
       "earlyRelease": "Il s'agit d'une première version et quelques imperfections peuvent subsister. Si vous rencontrez un problème, nous serions ravis d'en être informés.",
       "feedback": "Vos retours façonnent ce que nous construisons ensuite — merci d'utiliser Erudi.",
       "closing": "Bienvenue dans votre espace d'IA privé"

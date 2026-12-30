@@ -308,6 +308,8 @@ class APIClient {
     // A memory's words reach no log (docs/logging.md): not the text saved, not
     // a search, not the name of a file of the user's.
     const memory = isMemoryPath(endpoint);
+    // Nor the body of a provider's request: it may hold an API key.
+    const unsaid = memory || endpoint.startsWith("/providers/");
     const path = memory ? loggedMemoryPath(endpoint) : endpoint;
 
     log.info("api.request", {
@@ -316,7 +318,7 @@ class APIClient {
       path,
       attempt,
       body:
-        typeof options.body === "string" && !memory
+        typeof options.body === "string" && !unsaid
           ? truncateValue(options.body, BODY_PREVIEW_MAX_CHARS)
           : undefined,
     });

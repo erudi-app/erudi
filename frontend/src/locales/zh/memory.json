@@ -11,7 +11,9 @@
     "forgetAllBody_one": "唯一的一条记忆（无论列表显示什么）会移到这台电脑的废纸篓，您仍可从中恢复。对话笔记不受影响。",
     "forgetAllBody_other": "全部 {{count}} 条记忆都会移到这台电脑的废纸篓，而不仅是列表中显示的。您仍可从中恢复。对话笔记不受影响。",
     "left_one": "有 {{count}} 条记忆无法移到废纸篓，仍保留在这里。",
-    "left_other": "有 {{count}} 条记忆无法移到废纸篓，仍保留在这里。"
+    "left_other": "有 {{count}} 条记忆无法移到废纸篓，仍保留在这里。",
+    "cloudSwitch": "将全局记忆用于云端模型",
+    "cloudSwitchHint": "关闭后，云端模型既不读取也不写入这些记忆。对话自身的笔记无论如何都会发送给其服务商。"
   },
   "list": {
     "search": "搜索记忆…",
@@ -59,7 +61,8 @@
     "noNotes": "还没有笔记",
     "notesCount_one": "{{count}} 条笔记",
     "notesCount_other": "{{count}} 条笔记",
-    "see": "查看"
+    "see": "查看",
+    "cloudOff": "不用于云端模型（见“设置”）"
   },
   "errors": {
     "gone": "这条记忆已不存在：它已被忘记、重命名或删除。",

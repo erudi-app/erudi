@@ -5,7 +5,7 @@
   "webSearch": {
     "title": "Búsqueda web",
     "description": "Define si la búsqueda web empieza activada o desactivada en las conversaciones nuevas, en cada modelo sin valores predeterminados guardados. Cada conversación conserva después su propio interruptor de búsqueda web en sus ajustes, así que cambiar este ajuste nunca afecta a una conversación ya existente.",
-    "note": "Desactivada por defecto. Cuando un modelo compatible con herramientas decide buscar, la consulta buscada se envía a motores de búsqueda externos; nada más sale de tu ordenador.",
+    "note": "Desactivada por defecto. Cuando un modelo compatible con herramientas decide buscar, la consulta buscada se envía a motores de búsqueda externos, y nada más.",
     "toggleLabel": "Búsqueda web"
   },
   "reasoningEffort": {
@@ -105,7 +105,7 @@
   },
   "privacy": {
     "title": "Qué sale de tu ordenador",
-    "description": "Los modelos se ejecutan en este ordenador y tus conversaciones y documentos se quedan en él. La página enumera cada solicitud de red que la aplicación puede hacer, cuándo ocurre y el código que lo demuestra.",
+    "description": "Con los modelos de este ordenador, tus conversaciones y documentos se quedan en él. La página enumera cada solicitud de red que la aplicación puede hacer, incluidas las de los proveedores en la nube que añadas, cuándo ocurre y el código que lo demuestra.",
     "note": "Se abre en tu navegador.",
     "linkLabel": "Leer la página"
   },

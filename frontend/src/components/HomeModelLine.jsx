@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Laptop, SlidersHorizontal } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import ModelPicker from "./ModelPicker";
+import ProviderIcon, { PROVIDER_SHAPE } from "./ProviderIcon";
 
 // The reasoning levels the line names (`chat:home.effort.<level>`); a value
 // the line does not know shows nothing rather than a raw key.
@@ -11,7 +12,7 @@ const EFFORT_LEVELS = new Set(["none", "low", "medium", "high", "xhigh"]);
 /**
  * The discreet line under the home page's composer: the model the new
  * conversation starts with (the installed models' picker, `ModelPicker`),
- * where it runs ("On this computer"), its reasoning effort (opens the effort
+ * where it runs ("On this computer", or its cloud `provider`), its reasoning effort (opens the effort
  * popup, `onOpenEffort`) and the settings icon (opens the conversation
  * settings window, `onOpenSettings`).
  *
@@ -22,6 +23,7 @@ const EFFORT_LEVELS = new Set(["none", "low", "medium", "high", "xhigh"]);
  */
 export default function HomeModelLine({
   modelName,
+  provider = null,
   attention = false,
   models,
   currentModelId,
@@ -50,9 +52,16 @@ export default function HomeModelLine({
           fallbackFocusRef={settingsRef}
           testId="home-model-picker"
         />
-        <span className="inline-flex items-center gap-1.5 text-gray-400">
-          <Laptop aria-hidden className="w-3.5 h-3.5" />
-          {t("chat:home.onThisComputer")}
+        <span
+          data-testid="home-model-place"
+          className="inline-flex items-center gap-1.5 text-gray-400"
+        >
+          {provider ? (
+            <ProviderIcon reach={provider.reach} className="w-3.5 h-3.5" />
+          ) : (
+            <Laptop aria-hidden className="w-3.5 h-3.5" />
+          )}
+          {provider ? provider.name : t("chat:home.onThisComputer")}
         </span>
         {EFFORT_LEVELS.has(effort) && (
           <button
@@ -94,6 +103,7 @@ export default function HomeModelLine({
 
 HomeModelLine.propTypes = {
   modelName: PropTypes.string,
+  provider: PROVIDER_SHAPE,
   attention: PropTypes.bool,
   models: PropTypes.array.isRequired,
   currentModelId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),

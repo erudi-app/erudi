@@ -8,6 +8,7 @@ import ToggleSwitch from "../components/ToggleSwitch";
 import UpdatePreferencesCard from "../components/UpdatePreferencesCard";
 import UpdatesCard from "../components/UpdatesCard";
 import MemorySettingsCard from "../components/memory/MemorySettingsCard";
+import ProvidersCard from "../components/providers/ProvidersCard";
 import PermissionsSettingsCard from "../components/permissions/PermissionsSettingsCard";
 import { SETTINGS_FOCUS_PERMISSIONS } from "../components/permissions/ConversationPermissions";
 import EngineSwitchConfirmation from "../components/modals/EngineSwitchConfirmation";
@@ -58,7 +59,8 @@ export function showsInferenceEngineSetting(backendType, inferenceBackend) {
  * Sections: the global Web Search default (#310), the agent's permissions
  * (its mode and a rule per tool, `PermissionsSettingsCard`; a conversation's
  * "All the rules in Settings" link lands here scrolled to it), what the agent
- * remembers (`MemorySettingsCard`, #578), the defaults new
+ * remembers (`MemorySettingsCard`, #578), the cloud providers and their models
+ * (`ProvidersCard`, #901), the defaults new
  * conversations copy (reasoning effort, compaction threshold #607), how long
  * an unused model stays loaded (#619, applied by the backend at once), the
  * Knowledge Base's embedding model (`EmbeddingModelCard`, #929), the
@@ -220,6 +222,8 @@ export default function SettingsPage() {
               />
             }
           />
+
+          <ProvidersCard />
 
           <PermissionsSettingsCard ref={permissionsRef} />
 

@@ -2,7 +2,9 @@ import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Folder, FolderX, Hourglass, SlidersHorizontal } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
+import { leavesComputer } from "../utils/cloudModels";
 import ModelPicker from "./ModelPicker";
+import ProviderIcon, { PROVIDER_SHAPE } from "./ProviderIcon";
 
 /**
  * The header of a conversation and of the new-conversation page (#585): a
@@ -19,6 +21,10 @@ import ModelPicker from "./ModelPicker";
  * in: a button under the line opens it (`onOpenFolder`), or says it is not
  * there (`folderMissing`).
  *
+ * `provider` (#901) is the cloud provider of the model: named beside it, and,
+ * unless it runs on this very computer, a line says that the conversation
+ * leaves the computer.
+ *
  * `attention` is the orphaned-conversation state (#225): the model is gone,
  * the line is replaced by a red "Please select a model" that is the picker's
  * button, and the settings icon is outlined red; both stay usable although
@@ -26,6 +32,7 @@ import ModelPicker from "./ModelPicker";
  */
 export default function ConversationHeader({
   modelName,
+  provider = null,
   attention = false,
   models,
   currentModelId,
@@ -90,6 +97,15 @@ export default function ConversationHeader({
                   components={{ model: picker, gap: <span aria-hidden /> }}
                 />
               </h3>
+              {provider && (
+                <span
+                  data-testid="conversation-provider"
+                  className="inline-flex min-w-0 items-center gap-1.5 text-sm text-gray-400"
+                >
+                  <ProviderIcon reach={provider.reach} />
+                  <span className="truncate">{provider.name}</span>
+                </span>
+              )}
               {ephemeral && (
                 <span
                   title={t("chat:ephemeral.badgeHint")}
@@ -100,6 +116,15 @@ export default function ConversationHeader({
                 </span>
               )}
             </div>
+            {leavesComputer(provider) && (
+              <p
+                data-testid="conversation-leaves"
+                className="mt-1.5 flex items-start gap-2 text-[13px] leading-snug text-gray-400"
+              >
+                <ProviderIcon reach={provider.reach} className="mt-0.5 h-3.5 w-3.5" />
+                {t("chat:cloud.leaves", { provider: provider.name })}
+              </p>
+            )}
             {folder && (
               <button
                 type="button"
@@ -174,6 +199,7 @@ export default function ConversationHeader({
 
 ConversationHeader.propTypes = {
   modelName: PropTypes.string,
+  provider: PROVIDER_SHAPE,
   attention: PropTypes.bool,
   models: PropTypes.array.isRequired,
   currentModelId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),

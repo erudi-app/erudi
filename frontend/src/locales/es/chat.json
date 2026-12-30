@@ -150,13 +150,13 @@
   "modelPopup": {
     "title": "Modelo",
     "subtitle": "El nuevo modelo trae sus propios valores guardados; si no, su creatividad y diversidad recomendadas.",
-    "listLabel": "Modelos instalados",
-    "help": "Solo se muestran los modelos instalados cuyos pesos están en este ordenador.",
+    "listLabel": "Modelos",
+    "help": "Los modelos instalados cuyos pesos están en este ordenador y, después, los de tus proveedores en la nube.",
     "current": "Actual",
     "empty": "Ningún modelo instalado se puede usar ahora mismo."
   },
   "modelPicker": {
-    "listLabel": "Modelos instalados",
+    "listLabel": "Modelos",
     "current": "Actual",
     "empty": "No se puede usar ningún modelo instalado. Abre Modelos para descargar uno."
   },
@@ -385,7 +385,17 @@
     "empty_answer_length": "La generación se detuvo durante el razonamiento, antes de escribir una respuesta. Envía un mensaje pidiendo directamente la respuesta final, o baja el esfuerzo de razonamiento.",
     "empty_answer_stop": "El modelo terminó su turno sin escribir una respuesta. Envía un mensaje pidiéndole que continúe.",
     "empty_answer_after_tools": "El modelo llamó a sus herramientas y luego terminó su turno sin escribir una respuesta. Lo que hayan modificado se conserva. Envía un mensaje preguntándole qué hizo o encontró.",
-    "tool_call_cut": "La última llamada a una herramienta del modelo se cortó antes de terminar o no se pudo leer, así que no se ejecutó. Lo hecho antes se conserva. Pide el resto en pasos más pequeños."
+    "tool_call_cut": "La última llamada a una herramienta del modelo se cortó antes de terminar o no se pudo leer, así que no se ejecutó. Lo hecho antes se conserva. Pide el resto en pasos más pequeños.",
+    "cloud_key_refused": "{{provider}} ha rechazado la clave API. Compruébala en Ajustes, en Proveedores en la nube.",
+    "cloud_key_unavailable": "No se ha podido leer la clave API de {{provider}} en este ordenador. Desbloquea su almacén de credenciales o vuelve a introducir la clave en Ajustes, en Proveedores en la nube.",
+    "cloud_not_allowed": "{{provider}} no permite esta solicitud para tu cuenta. Su respuesta está en los detalles.",
+    "cloud_no_credit": "Tu cuenta de {{provider}} se ha quedado sin crédito o ha alcanzado su límite de gasto. Añade crédito o sube el límite en su sitio web y vuelve a intentarlo.",
+    "cloud_rate_limited": "{{provider}} recibe demasiadas solicitudes de tu cuenta. Espera un momento y vuelve a intentarlo.",
+    "cloud_overloaded": "{{provider}} está sobrecargado o tiene un problema propio. Vuelve a intentarlo en unos minutos o cambia de modelo.",
+    "cloud_unreachable": "No se ha podido contactar con {{provider}}. Comprueba tu conexión y la dirección del proveedor en Ajustes, o cambia a un modelo de este ordenador.",
+    "cloud_model_gone": "{{provider}} ya no ofrece este modelo a tu cuenta. Elige otro.",
+    "cloud_images_refused": "Este modelo de {{provider}} no lee imágenes. Tus próximos mensajes se enviarán sin ellas: vuelve a hacer tu pregunta o cambia de modelo.",
+    "cloud_declined": "El sistema de seguridad del proveedor se ha negado a responder. Reformula tu pregunta o cambia de modelo."
   },
   "notices": {
     "images_ignored": "Este modelo no admite imágenes: se ignoró tu imagen.",
@@ -451,5 +461,13 @@
       "erudi": "Erudi guarda sus propios datos en esta carpeta. Elija otra.",
       "holds_erudi": "Esta carpeta contiene los datos de Erudi. Elija otra, o una carpeta que contenga."
     }
+  },
+  "cloud": {
+    "leaves": "Esta conversación va a {{provider}}: tus mensajes, tus archivos adjuntos y los archivos y recuerdos que lee el agente salen de este ordenador.",
+    "composer": "Mensaje para {{model}} ({{provider}})…",
+    "unreachable": "inaccesible",
+    "row": "Va a {{provider}}",
+    "samplingFixed": "{{provider}} ajusta por sí mismo la creatividad y la diversidad.",
+    "samplingUntouched": "{{provider}} usa sus propios valores mientras no cambies uno de estos."
   }
 }

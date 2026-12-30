@@ -24,6 +24,7 @@ import { composerContentOf, queueRestore } from "../composerDrafts";
 import { readMessageRecord } from "../../utils/messageRecord";
 import { createTurnAccumulator, joinFailure, TURN_ID_REUSED } from "./ndjsonTurn";
 import { readChunk, readNdjson } from "./readNdjson";
+import { noteConversation } from "./cloudConversations";
 import { getSlotHolder, requestSlot, resetEngineSlot } from "./engineSlot";
 import { whenQueueSettled } from "./queueSettle";
 import { DEFAULT_CONVERSATION_NAME } from "../../utils/conversationNames";
@@ -886,6 +887,7 @@ async function probeConversation(record, signal) {
   try {
     const res = await request(`${API_BASE_URL}/conversations/${record.id}`, { signal });
     const conversation = res.ok ? await res.json() : null;
+    noteConversation(conversation);
     const first = Boolean(
       conversation && Array.isArray(conversation.messages) && conversation.messages.length === 0
     );
@@ -895,7 +897,8 @@ async function probeConversation(record, signal) {
     if (conversation && !first) {
       record.probeSettled = true;
     }
-    return { first, title };
+    // The hint is about a model being loaded: a cloud one is not.
+    return { first: first && !conversation?.provider, title };
   } catch (error) {
     if (signal?.aborted) {
       throw error;
@@ -1740,8 +1743,9 @@ async function dispatch(record, item) {
 // API
 
 /**
- * Sends a turn. Starts at once when nothing holds the engine; otherwise waits
- * its turn — behind this conversation's own turn or another one's — and
+ * Sends a turn. Starts at once when nothing holds the engine, or when the
+ * conversation is on a cloud model and answers nothing; otherwise waits its
+ * turn — behind this conversation's own turn or another one's — and
  * dispatches by itself, page mounted or not. `baselineRowId` is the highest
  * persisted row id the caller saw at send time: only rows NEWER than it may
  * cover this turn's bubbles (#303 — an old row with the same text never hides
@@ -1779,7 +1783,7 @@ export function send(
   // conversation (its own answer or queue, a take-back or a delete in
   // flight), else the whole app (the previous page's settle, a backend
   // restart). Every message that waits shows as queued and is mirrored.
-  const holder = getSlotHolder();
+  const holder = getSlotHolder(record.id);
   let placement = "started";
   if (holder?.scope === "arena") {
     placement = "queuedBehindArena";

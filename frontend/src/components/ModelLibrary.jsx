@@ -96,6 +96,10 @@ export default function ModelLibrary({
         )}
       </div>
 
+      <p data-testid="kb-local-only" className="pt-3 text-xs text-white/60">
+        {t("models:library.localOnly")}
+      </p>
+
       {/* Model Name Input - moved below the list */}
       <div className="border-t border-gray-600/30 pt-4">
         <div className="mb-2">

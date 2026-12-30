@@ -18,6 +18,7 @@ import enKnowledgeBase from "../locales/en/knowledgeBase.json";
 import enLanding from "../locales/en/landing.json";
 import enMain from "../locales/en/main.json";
 import enMemory from "../locales/en/memory.json";
+import enProviders from "../locales/en/providers.json";
 import enModels from "../locales/en/models.json";
 import enPermissions from "../locales/en/permissions.json";
 import enSettings from "../locales/en/settings.json";
@@ -32,6 +33,7 @@ import frKnowledgeBase from "../locales/fr/knowledgeBase.json";
 import frLanding from "../locales/fr/landing.json";
 import frMain from "../locales/fr/main.json";
 import frMemory from "../locales/fr/memory.json";
+import frProviders from "../locales/fr/providers.json";
 import frModels from "../locales/fr/models.json";
 import frPermissions from "../locales/fr/permissions.json";
 import frSettings from "../locales/fr/settings.json";
@@ -46,6 +48,7 @@ import esKnowledgeBase from "../locales/es/knowledgeBase.json";
 import esLanding from "../locales/es/landing.json";
 import esMain from "../locales/es/main.json";
 import esMemory from "../locales/es/memory.json";
+import esProviders from "../locales/es/providers.json";
 import esModels from "../locales/es/models.json";
 import esPermissions from "../locales/es/permissions.json";
 import esSettings from "../locales/es/settings.json";
@@ -60,6 +63,7 @@ import zhKnowledgeBase from "../locales/zh/knowledgeBase.json";
 import zhLanding from "../locales/zh/landing.json";
 import zhMain from "../locales/zh/main.json";
 import zhMemory from "../locales/zh/memory.json";
+import zhProviders from "../locales/zh/providers.json";
 import zhModels from "../locales/zh/models.json";
 import zhPermissions from "../locales/zh/permissions.json";
 import zhSettings from "../locales/zh/settings.json";
@@ -68,6 +72,7 @@ export const NAMESPACES = [
   "common",
   "settings",
   "memory",
+  "providers",
   "models",
   "downloads",
   "chat",
@@ -94,6 +99,7 @@ export const resources = {
     landing: enLanding,
     main: enMain,
     memory: enMemory,
+    providers: enProviders,
     models: enModels,
     permissions: enPermissions,
     settings: enSettings,
@@ -109,6 +115,7 @@ export const resources = {
     landing: frLanding,
     main: frMain,
     memory: frMemory,
+    providers: frProviders,
     models: frModels,
     permissions: frPermissions,
     settings: frSettings,
@@ -124,6 +131,7 @@ export const resources = {
     landing: esLanding,
     main: esMain,
     memory: esMemory,
+    providers: esProviders,
     models: esModels,
     permissions: esPermissions,
     settings: esSettings,
@@ -139,6 +147,7 @@ export const resources = {
     landing: zhLanding,
     main: zhMain,
     memory: zhMemory,
+    providers: zhProviders,
     models: zhModels,
     permissions: zhPermissions,
     settings: zhSettings,

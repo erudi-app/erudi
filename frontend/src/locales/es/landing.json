@@ -32,7 +32,7 @@
     "tagline": "¡Prepárese para chatear y <accent>especializar</accent> sus <accent>propios</accent> modelos de IA!",
     "notice": {
       "title": "Aviso importante",
-      "local": "Erudi se ejecuta por completo en tu dispositivo: ningún dato sale de tu ordenador. El rendimiento depende de tu hardware.",
+      "local": "Los modelos que descargas se ejecutan en tu dispositivo: con ellos, ningún dato sale de tu ordenador. El rendimiento depende de tu hardware.",
       "earlyRelease": "Esta es una versión temprana y pueden quedar algunos detalles por pulir. Si encuentra un problema, nos encantaría saberlo.",
       "feedback": "Sus comentarios definen lo que construiremos a continuación. Gracias por usar Erudi.",
       "closing": "Bienvenido a su espacio de IA privado"

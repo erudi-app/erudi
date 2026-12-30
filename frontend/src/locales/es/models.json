@@ -66,7 +66,8 @@
     "newNameTitle": "Nombre del nuevo modelo",
     "newNameHint": "Elige un nombre para tu modelo",
     "namePlaceholder": "Escribe el nombre del modelo...",
-    "selectFirst": "Selecciona primero un modelo"
+    "selectFirst": "Selecciona primero un modelo",
+    "localOnly": "Los asistentes usan los modelos de este ordenador: tus documentos nunca van a un proveedor en la nube."
   },
   "machine": {
     "readingHardware": "leyendo el hardware…",

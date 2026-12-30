@@ -24,7 +24,7 @@ describe("ModelPopup", () => {
     );
     expect(screen.getByRole("button", { name: /Gemma-3-4B/ })).toBeTruthy();
     expect(screen.queryByText("Orphan assistant")).toBeNull();
-    expect(screen.getByRole("button", { name: "Help: Installed models" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Help: Models" })).toBeTruthy();
   });
 
   it("hands the picked model to the page and closes", () => {

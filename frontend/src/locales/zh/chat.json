@@ -150,13 +150,13 @@
   "modelPopup": {
     "title": "模型",
     "subtitle": "新模型会带来为其保存的值，否则使用其推荐的创造力和多样性。",
-    "listLabel": "已安装的模型",
-    "help": "仅列出权重位于此电脑上的已安装模型。",
+    "listLabel": "模型",
+    "help": "权重位于这台电脑上的已安装模型，然后是您的云服务商的模型。",
     "current": "当前",
     "empty": "目前没有可用的已安装模型。"
   },
   "modelPicker": {
-    "listLabel": "已安装的模型",
+    "listLabel": "模型",
     "current": "当前",
     "empty": "没有可用的已安装模型。请打开“模型”下载一个。"
   },
@@ -385,7 +385,17 @@
     "empty_answer_length": "生成在推理过程中停止，尚未写出回答。请发送后续消息，直接要求给出最终回答，或降低推理强度。",
     "empty_answer_stop": "模型结束了本轮，但没有写出回答。请发送后续消息，请它继续。",
     "empty_answer_after_tools": "模型调用了工具，但结束本轮时没有写出回答。工具所做的更改均已保留。请发送后续消息，询问它做了什么或找到了什么。",
-    "tool_call_cut": "模型的最后一次工具调用在完成前被截断或无法读取，因此没有执行。此前已完成的操作均已保留。请分成更小的步骤来要求完成其余部分。"
+    "tool_call_cut": "模型的最后一次工具调用在完成前被截断或无法读取，因此没有执行。此前已完成的操作均已保留。请分成更小的步骤来要求完成其余部分。",
+    "cloud_key_refused": "{{provider}} 拒绝了 API 密钥。请在“设置”的“云服务商”中检查。",
+    "cloud_key_unavailable": "无法从这台电脑读取 {{provider}} 的 API 密钥。请解锁系统的凭据库，或在“设置”的“云服务商”中重新输入密钥。",
+    "cloud_not_allowed": "{{provider}} 不允许您的账户发出此请求。详情中有它的回复。",
+    "cloud_no_credit": "您的 {{provider}} 账户余额不足或已达到消费上限。请在其网站上充值或提高上限，然后重试。",
+    "cloud_rate_limited": "{{provider}} 收到来自您账户的请求过多。请稍候再试。",
+    "cloud_overloaded": "{{provider}} 负载过高或自身出现问题。请几分钟后重试，或换用其他模型。",
+    "cloud_unreachable": "无法连接 {{provider}}。请检查网络连接以及“设置”中该服务商的地址，或换用这台电脑上的模型。",
+    "cloud_model_gone": "{{provider}} 不再向您的账户提供此模型。请另选一个。",
+    "cloud_images_refused": "{{provider}} 的此模型无法读取图片。您之后的消息将不带图片发送：请重新提问，或换用其他模型。",
+    "cloud_declined": "服务商的安全系统拒绝回答。请换一种说法提问，或换用其他模型。"
   },
   "notices": {
     "images_ignored": "此模型不支持图片：已忽略你的图片。",
@@ -451,5 +461,13 @@
       "erudi": "Erudi 将自己的数据保存在此文件夹中。请选择其他文件夹。",
       "holds_erudi": "此文件夹包含 Erudi 的数据。请选择其他文件夹，或其中的某个文件夹。"
     }
+  },
+  "cloud": {
+    "leaves": "此对话会发送到 {{provider}}：您的消息、附件，以及智能体读取的文件和记忆都会离开这台电脑。",
+    "composer": "发消息给 {{model}}（{{provider}}）…",
+    "unreachable": "无法连接",
+    "row": "发送到 {{provider}}",
+    "samplingFixed": "{{provider}} 自行设定创造性和多样性。",
+    "samplingUntouched": "在您调整之前，{{provider}} 使用它自己的数值。"
   }
 }

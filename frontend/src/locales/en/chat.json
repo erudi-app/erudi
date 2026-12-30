@@ -150,13 +150,13 @@
   "modelPopup": {
     "title": "Model",
     "subtitle": "The new model brings its own saved values, otherwise its recommended creativity and diversity.",
-    "listLabel": "Installed models",
-    "help": "Only installed models whose weights are on this computer are listed.",
+    "listLabel": "Models",
+    "help": "The installed models whose weights are on this computer, then those of your cloud providers.",
     "current": "Current",
     "empty": "No installed model can be used right now."
   },
   "modelPicker": {
-    "listLabel": "Installed models",
+    "listLabel": "Models",
     "current": "Current",
     "empty": "No installed model can be used. Open Models to download one."
   },
@@ -385,7 +385,17 @@
     "empty_answer_length": "Generation stopped during reasoning, before an answer was written. Send a follow-up asking for the final answer directly, or lower the reasoning effort.",
     "empty_answer_stop": "The model finished its turn without writing an answer. Send a follow-up asking it to continue.",
     "empty_answer_after_tools": "The model called its tools, then finished its turn without writing an answer. Anything they changed is kept. Send a follow-up asking what it did or found.",
-    "tool_call_cut": "The model's last tool call was cut before its end or could not be read, so it was not run. Anything done before it is kept. Ask for the rest in smaller steps."
+    "tool_call_cut": "The model's last tool call was cut before its end or could not be read, so it was not run. Anything done before it is kept. Ask for the rest in smaller steps.",
+    "cloud_key_refused": "{{provider}} refused the API key. Check it in Settings, under Cloud providers.",
+    "cloud_key_unavailable": "The API key of {{provider}} could not be read from this computer. Unlock its credential store, or enter the key again in Settings, under Cloud providers.",
+    "cloud_not_allowed": "{{provider}} does not allow this request for your account. Details holds its answer.",
+    "cloud_no_credit": "Your {{provider}} account has no credit left, or reached its spending limit. Add credit or raise the limit on its website, then try again.",
+    "cloud_rate_limited": "{{provider}} is receiving too many requests from your account. Wait a moment, then try again.",
+    "cloud_overloaded": "{{provider}} is overloaded or has a problem of its own. Try again in a few minutes, or switch to another model.",
+    "cloud_unreachable": "{{provider}} could not be reached. Check your connection and the address of the provider in Settings, or switch to a model of this computer.",
+    "cloud_model_gone": "{{provider}} no longer offers this model to your account. Pick another one.",
+    "cloud_images_refused": "This model of {{provider}} does not read images. Your next messages will be sent without them: ask your question again, or switch to another model.",
+    "cloud_declined": "The provider's safety system declined to answer. Rephrase your question, or switch to another model."
   },
   "notices": {
     "images_ignored": "This model doesn't support images — your image was ignored.",
@@ -451,5 +461,13 @@
       "erudi": "Erudi keeps its own data in this folder. Choose another one.",
       "holds_erudi": "This folder contains Erudi's own data. Choose another one, or a folder inside it."
     }
+  },
+  "cloud": {
+    "leaves": "This conversation goes to {{provider}}: your messages, your attachments, and the files and memories the agent reads leave this computer.",
+    "composer": "Message {{model}} ({{provider}})…",
+    "unreachable": "unreachable",
+    "row": "Goes to {{provider}}",
+    "samplingFixed": "{{provider}} sets creativity and diversity itself.",
+    "samplingUntouched": "{{provider}} uses its own values until you move one of these."
   }
 }
