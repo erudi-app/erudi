@@ -1629,7 +1629,7 @@ the interface (the Settings page and the header explain defaults in their own wo
 are fixed English identifiers in every interface language
 (`frontend/src/utils/slashCommands.js`); their descriptions and popups are translated. A message
 runs a command only when it is exactly one of `/config`, `/config global`, `/context`, `/compact`,
-`/effort`, `/export` or `/model` (surrounding spaces aside); anything else is an
+`/effort`, `/export`, `/memory`, `/model` or `/permissions` (surrounding spaces aside); anything else is an
 ordinary message sent to the model — an unknown name (`/foo`), an argument a command does not take
 (`/effort high`, `/compact now`), or text before the command. A command never reaches the model, clears the composer and keeps the files
 attached to it for the next message.
@@ -1688,6 +1688,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
 - **`/export`** exports the conversation as Markdown (see [Export as Markdown](#export-as-markdown)).
   On an ephemeral conversation it exports nothing and a notice says it is deleted when it is left;
   while a compaction runs it says to wait for it.
+- **`/memory`** opens the memory window: this conversation's notes and the global memory, in two
+  tabs ([The agent's memory](memory.md)). It is not offered in the Arena; on an ephemeral
+  conversation its first tab says there are no notes.
 - **`/model`** lists the installed models, leaving out a knowledge-base assistant whose weights are
   missing. Picking one sends `PATCH {"llm_id": <id>}` alone, after the pending saves; the backend
   applies the new model's saved values and recommended sampling (see
@@ -1774,7 +1777,7 @@ preselects that model; a reference the page does not know reads the installed mo
 model installed while the page was open).
 
 The home page carries the same settings window and commands as a conversation, editing the draft
-the conversation is created from. `/compact`, `/context` and `/export` are neither in its drop-up
+the conversation is created from. `/compact`, `/context`, `/export`, `/memory` and `/permissions` are neither in its drop-up
 nor in its "+" menu, which holds **Add photos and files** alone and opens below the message box;
 typed exactly, they send nothing
 and a notice says they work once the conversation exists. Picking a model reads its resolved values with `GET
@@ -1830,8 +1833,8 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   all and lists each panel's own rules under its number and model. `/compact` asks once and
   summarizes one panel after the other, the engine doing one at a time: every panel is locked until
   the last one is done, and one found answering is skipped and says so. `/context` draws each
-  panel's usage in its own thread. Two are not there and say why when typed: `/export`, because a
-  comparison is not kept, and `/config global`, because the panels may hold different values for
+  panel's usage in its own thread. Three are not there and say why when typed: `/export`, because a
+  comparison is not kept, `/memory`, because its conversations are ephemeral, and `/config global`, because the panels may hold different values for
   the same model (each panel's window has its Save as defaults).
 - **The layout.** The panels stand side by side, four on two rows, and none is narrower than
   20 rem: where the window has no room for that, the next panel goes below, and the page scrolls to

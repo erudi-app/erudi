@@ -117,7 +117,7 @@ def plan_turn(
     ``shell`` is the conversation's shell (``src.shell.tool.ShellTurn``): the ``bash`` tool joins the turn under the same wire
     gate as the web tool, on the agentic and the plain paths (a plain turn
     with the shell is a tool turn), never on the systematic path. Its
-    description is all it adds: the prompt is the same as without it. The
+    description is all it adds, with the memory's section (below). The
     context count (``context_count``) takes a truthy ``shell`` to count the
     tool's schema.
 

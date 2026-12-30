@@ -61,7 +61,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   /erudi/conversations/queue/{queue_id}`, `POST /erudi/conversations/queue/settle`; the
   permissions of the agent's tools: `GET` / `PUT /erudi/conversations/{id}/permissions`,
   `POST /erudi/conversations/{id}/approvals/{approval_id}` (answer an approval card and resume
-  the paused turn) and `.../stop`, with the global ones on `GET` / `PUT /erudi/permissions/`
+  the paused turn) and `.../stop`, with the global ones on `GET` / `PUT /erudi/permissions/`;
+  the notes of a conversation are on `/erudi/memory`, with `conversation_id`
 - **Entities**: `Conversation`, `Message`, `ConversationQueueItem`, `PermissionRule`,
   `ToolApproval`
 - **Permissions of the agent's tools**: every tool call of a conversation turn is decided by
@@ -258,7 +259,10 @@ shell](guides/shell.md)) runs each command on a mirror of the conversation's wor
 or of the folder the user chose for it (where a command that only reads runs on the folder
 itself, mounted read-only), kept in the agent's home, and applies only its measured effects, journaled, what it destroys or
 replaces going to the Trash (except a write that keeps the file on a hard-link mirror, and the
-fallback mode, which runs on the folder itself).
+fallback mode, which runs on the folder itself). What the agent remembers (`src/memory`, [The
+agent's memory](guides/memory.md)) is files of the agent's home: their titles end the system prompt
+of a turn that carries the shell, their details are read there, and three commands of the shell
+change them under the same decision.
 
 Every turn runs through one streaming primitive, `AgentRunner`
 (`backend/src/agents/runner.py`), built on LangChain's `create_agent`. An

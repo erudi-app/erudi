@@ -25,6 +25,8 @@ waits for your approval on a card, or it is refused. Two settings decide.
 | Shell: a file or folder deleted (to the Trash, but see below) | `files.delete` | Ask |
 | Web search | `web_search` | Allow |
 | Knowledge base search | `knowledge_base` | Allow |
+| Shell: a note of this conversation added or forgotten | `memory.conversation` | Allow |
+| Shell: something remembered, or forgotten, for every conversation | `memory.global` | Ask |
 | Calculator | `calculator` | Allow |
 
 The shell's five keys are decided from what a command **does**, measured on a copy of the
@@ -44,6 +46,10 @@ card said it: each item to the same place. What is deleted or replaced goes to t
 a command rewrote while keeping it on a hard-link copy (Windows, Linux: the card says its
 earlier content cannot be recovered) and every write in the fallback mode, which acts on the folder
 itself ([The agent's shell](shell.md)).
+
+The two memory keys are the shell's too: a command that runs `remember`, `note` or `forget` also
+falls under the key of each memory it changes ([The agent's memory](memory.md)). They are about
+writing; whether a conversation reads the global memory is a switch of its settings.
 
 The web search switch of a conversation still says whether the tool is offered to the
 model at all; its rule says whether a call needs your approval. Only the calls of the tools a
@@ -91,7 +97,8 @@ default and so never reaches Auto):
   folder, what it holds; a bare file name names the file of that name at the folder's top,
   never one of the same name in a sub-folder. An apostrophe is not a quote.
 
-Only the shell's calls have file effects: the web search, the knowledge base and the
+A command that changes a memory whose rule is Ask shows the card in Auto too, whatever files it
+touches. Only the shell's calls have file effects: the web search, the knowledge base and the
 calculator show the card in Auto wherever Ask would, and so does a shell command whose
 effects cannot be measured (the fallback mode) or that only reads. A
 refused call never reaches its tool: the model reads that it was refused, and goes on.
@@ -117,7 +124,8 @@ tool for a key without one).
 
 A shell command's card (`explanation.key` `shell`) carries one sentence per kind of effect
 under a key that asked, most destructive first (`sentences`, built by
-`backend/src/shell/effects.py` from the measured effects): one file names the file, whole
+`backend/src/shell/effects.py` from the measured effects, then by `backend/src/memory/shelf.py`
+from the memories the command changes, each by its title): one file names the file, whole
 (never cut in the middle); more than one gives a count and the folder; and every sentence
 that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
 "Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",
@@ -126,7 +134,8 @@ Trash."). In a folder you chose, a sentence that
 counts files names it ("in the folder Rapport-Q4"). The templates live under `permissions:explain.shell`, one per key in
 `backend/tests/fixtures/shell_sentences.json`, which both sides are held to; the interface
 renders the whole matrix in each language in its tests. **In this conversation** and
-**Always allow** on a shell card set Allow for every key the command asked under.
+**Always allow** on a shell card set Allow for every key the command asked under; the card's
+heading names them all.
 
 The answers:
 

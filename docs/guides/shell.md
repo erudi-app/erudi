@@ -35,7 +35,9 @@ and what your permissions ask about waits for your answer on a card
   are refused by bashkit's file system (cap-std); paths outside `/workspace` (`/tmp`,
   `/home`) are a scratch space in memory that is gone at the end of the answer. There is
   no network (`curl` and `wget` answer that network access is not configured). `python3`
-  runs, without packages and without network (bashkit's embedded Monty).
+  runs, without packages and without network (bashkit's embedded Monty). `/erudi/memory` and
+  `/erudi/notes` hold what the agent remembers, read-only, and `notes` in a free conversation's
+  work folder is hidden from it ([The agent's memory](memory.md)).
 - **Deleting a conversation** sends its work folder to the Trash; **leaving an ephemeral
   conversation** deletes it for good. A folder a delete could not dispose of is disposed of
   the same way at the next start. **Clear All Data** deletes the whole home when Erudi created it (it then carries
@@ -44,8 +46,8 @@ and what your permissions ask about waits for your answer on a card
 
 The shell is offered on the same gate as the web search: a model whose tool calls are
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on
-the systematic knowledge-base path. It adds only the tool and its
-description to the request: the system prompt is the same as without it.
+the systematic knowledge-base path. It adds the tool and its description to the request and,
+where the conversation has a [memory](memory.md), the memory's section of the system prompt.
 
 ## A folder of yours
 

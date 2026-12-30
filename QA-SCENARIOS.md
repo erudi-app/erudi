@@ -528,6 +528,28 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When I delete a conversation whose agent wrote files, then its folder goes to the Trash; leaving an ephemeral conversation deletes its folder for good. Help → Clear All Data lists the conversations' work folders and deletes `~/.erudi`.
 - [ ] When the agent runs two commands in one step and the second would need a card, then the first runs and the second is not run (the agent is told to run it on its own); nothing is asked twice.
 
+## The agent's memory
+
+What Erudi remembers, as files: the global memory (`~/.erudi/memory`, every conversation) and each conversation's notes. Use a model whose tool calls are verified (`docs/guides/memory.md`).
+
+- [ ] When I ask "Remember that my reports are quarterly", then a card asks "Allow this command?" under **Global memory**, says what will be remembered, by its title, for every conversation, and nothing is kept while it waits; **Refuse** keeps nothing; **Allow once** keeps it, and `~/.erudi/memory` holds one new text file whose first line is the title (CH-K1).
+- [ ] When I then open a **new** conversation and ask something it helps with, then the answer takes it into account; `/context` counts it in the system prompt. In an **ephemeral** conversation and in the **Arena**, the model knows nothing of it and cannot remember anything (CH-K2).
+- [ ] When I ask the agent to note something for this conversation, then no card shows, `/memory` lists it under **This conversation**, and another conversation does not know it (CH-K3).
+- [ ] When I open **Settings → Memory**, then the memories are listed, the last changed first, five at a time; the search finds a word of a title or of a detail, with or without its accents and capitals; a click or the pencil opens one, and **Save** changes the file (CH-K4).
+- [ ] When I open a memory in Settings, save its file from TextEdit or Notepad, then press **Save** in the app, then nothing is written over: the app shows the version of the file and lets me take it or save mine (CH-K4).
+- [ ] When I have typed in the editor and click another memory, a tab, the next page or press Escape in the `/memory` window, then my text stays and the app asks me to save or cancel first.
+- [ ] When I turn **Remember things between conversations** off, then no conversation reads or keeps anything, notes included, and the memories are still listed; on again, they are read again (CH-K5).
+- [ ] When I turn **Global memory** off in a conversation's settings, then that conversation no longer knows the global memory and keeps its own notes; **See** opens them.
+- [ ] When I press **Forget** on a memory, then its file is in the Trash; when I press **Forget everything**, then a confirmation says the memories go to the Trash and the conversations' notes stay, and Cancel changes nothing (CH-K6).
+- [ ] When I ask the agent to forget a memory, then the card names it by its title and says it goes to the Trash.
+- [ ] When I set **Global memory** to **Refuse** in Settings → Agent permissions, then the agent can no longer remember or forget anything global, in **Never ask** too; what is there is still read.
+- [ ] When I put a text file of mine (`.md`, saved by Notepad with Windows line endings and accents) in the folder **Open the folder** shows, then it is listed under its first line, and the next answer knows its title.
+- [ ] When I put a file of 1 GB named `big.md` in that folder, then answers start as fast as before, and opening it in Settings says it cannot be edited there.
+- [ ] When I press **Stop** while a command that remembers something still runs, then nothing is remembered.
+- [ ] When I take back or regenerate an answer that remembered something, then the memory stays.
+- [ ] When I delete a conversation that has notes, then they are in the Trash with its folder. Help → Clear All Data says it deletes what Erudi remembers, and does.
+- [ ] In French, Spanish and Chinese, the Memory card, the `/memory` window, the settings section and the cards read naturally, and the French never says "machine".
+
 ## Session controls & slash commands — the chat composer
 
 **Header**
