@@ -284,7 +284,7 @@ its own log (`mlx-child-<port>.log`, `embedder-child-<port>.log`), at `WARNING`.
 The background refresh of the model catalog writes one `INFO` line when it applies a newer catalog
 (`Model catalog refreshed: <sequence>, <date>`), `DEBUG` when there is none, and one line for a
 failure however many days it lasts: the next identical one is `DEBUG`. Being offline is `INFO`, a
-refused signature is a `WARNING`, a database that failed is an `ERROR`. The table of every case is in
+refused signature or an unusable proxy is a `WARNING`, a database that failed is an `ERROR`. The table of every case is in
 [Catalog publication](dev/catalog-publication.md#how-the-app-reads-it). No line carries the address
 a transfer was redirected to: GitHub signs it.
 

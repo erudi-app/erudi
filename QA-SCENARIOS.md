@@ -59,7 +59,7 @@ non-functional behavior.
 - [ ] When a card shows the **weights missing** badge (in French too, where the label is longer), then the badge sits beside the title without covering it; a long model name is cut with an ellipsis and shows in full on hover.
 - [ ] When a newer model catalog is published (`gh release view catalog` names a sequence above the one of the app's `catalog_snapshot_version.json`) and I launch the app, then about ten seconds later `backend.log` says `Model catalog refreshed` once, the Models page shows the new catalog the next time I open it, my installed models are unchanged, and the next launch, offline, still shows it. *(automated: `catalog.spec.js`)*
 - [ ] When the Models page is open and in use while the catalog is refreshed, then no card moves under my pointer; the lists change once I have looked at another window.
-- [ ] When I launch the app **offline**, then the catalog is the one I had, `backend.log` has one `INFO` line `No newer model catalog could be fetched`, and Diagnostics shows nothing about it.
+- [ ] When I launch the app **offline**, then the catalog is the one I had, `backend.log` has one `INFO` line `No newer model catalog could be fetched`, and Diagnostics shows nothing about it; when I turn the network on, then a newer published catalog is applied at the next try, without a relaunch (the tries come 15 minutes, 30 minutes, 1 hour and 2 hours apart, then every 4 hours).
 - [ ] When the network drops, then the connection pill switches from "Connected" to "Offline" live.
 
 ## Home — a new conversation, `/erudi/chat`
@@ -912,7 +912,7 @@ say which hardware was missing. The rest run on any machine.*
 - [ ] When a chat turn fails for an ordinary reason (a corrupt model, a missing file), then only the red bubble appears — no graphics-card dialog.
 
 **Offline & persistence**
-- [ ] When I launch **offline**, then my downloaded models still list and work, the catalog shows from the bundled snapshot, and Hugging Face search reports no connection.
+- [ ] When I launch **offline**, then my downloaded models still list and work, the catalog is the one I had (the last one fetched, or the one the app ships with), and Hugging Face search reports no connection.
 - [ ] When I quit and relaunch, then my conversations, knowledge bases, downloaded models, and settings all persist.
 - [ ] When the catalog refreshes on restart, then my downloaded and in-progress models are never altered (only remote suggestions reconcile, with stable IDs).
 - [ ] When I **force-kill** the app and relaunch, then it recovers (stale DB locks pruned) and interrupted download/KB jobs are marked failed and cleaned up.

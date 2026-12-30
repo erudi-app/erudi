@@ -66,7 +66,8 @@ taskbar dot on Windows) keep showing the unseen answers. A value that is not a b
 `catalog_refresh_enabled` (`true` by default and `true` after the migration that added it) is the
 **Refresh the model catalog** switch: whether the backend looks for a newer published model catalog
 on its own, shortly after the start, then once a day. The backend reads it before each check, so it
-applies without a relaunch: turned on, the next check comes within a quarter of an hour. Off, or
+applies without a relaunch: turned on, the next check comes within a quarter of an hour when the
+day's has not been made, else when it is due. It reads it again before it downloads a catalog. Off, or
 when it cannot be read, nothing is asked and the catalog in use stays. See
 [How the app reads it](../dev/catalog-publication.md#how-the-app-reads-it).
 

@@ -39,7 +39,7 @@ computer: the snapshot for the active engine, or the last published catalog the 
 zero-network operation, so a fresh install has a full browsable catalog on its first boot, offline.
 
 While the app runs, a background task looks for a newer published catalog, ten seconds after the
-start, then once a day, unless **Refresh the model catalog** is off in Settings
+start, then once a day (sooner while GitHub is out of reach), unless **Refresh the model catalog** is off in Settings
 (`user_settings.catalog_refresh_enabled`). A newer one is applied by the same reconcile: rows are
 matched by `link` and keep their ids, new ones are added, those the catalog no longer lists leave.
 Installed models (`local = 1`) and downloads in progress (`local = 2`) are never touched. An open
