@@ -155,14 +155,17 @@ def _end_group(proc: subprocess.Popen) -> None:
     # The server leads its session, so its pid names the group, which outlives it.
     for number, timeout in ((signal.SIGTERM, TERM_TIMEOUT_S), (signal.SIGKILL, KILL_TIMEOUT_S)):
         if not _signal_group(proc.pid, number):
-            break
+            # Not a proof that it is over: macOS also refuses while a process is
+            # being replaced by another (its Python starts that way). `poll`
+            # says whether the server left; one that did not is signalled alone.
+            if proc.poll() is not None:
+                return
+            proc.send_signal(number)
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            proc.poll()
-            if not _signal_group(proc.pid, 0):
+            if proc.poll() is not None and not _signal_group(proc.pid, 0):
                 return
             time.sleep(0.02)
-    proc.poll()
 
 
 # ------------------------------------------------- the messages, for a session

@@ -120,8 +120,22 @@ async def test_a_cancelled_connection_leaves_no_process(delay, data_dir):
     with pytest.raises(asyncio.CancelledError):
         await task
     if server._proc is not None:
-        assert not alive(server._proc.pid)
+        await _until(lambda: not alive(server._proc.pid))
     assert not (data_dir / "mcp_children.json").exists()
+
+
+@posix
+def test_a_group_that_refuses_the_signal_does_not_save_the_server(monkeypatch):
+    # What macOS answers while the process is being replaced by another.
+    server = _server("--ignore-eof")
+    server.start(lambda _line: None, lambda: None)
+
+    def refused(_group, _number):
+        raise PermissionError()
+
+    monkeypatch.setattr(os, "killpg", refused)
+    server.stop()
+    assert server._proc.wait(5) < 0
 
 
 @posix

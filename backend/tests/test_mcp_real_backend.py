@@ -14,6 +14,7 @@ import os
 import queue
 import secrets
 import shlex
+import signal
 import subprocess
 import sys
 import textwrap
@@ -225,8 +226,16 @@ def test_from_the_form_to_the_quit(tmp_path):
             assert time.monotonic() - stopping < 20
         finally:
             if proc.poll() is None:
+                # Before its quit was asked for: it leaves its servers behind.
+                started = [
+                    int(pid)
+                    for path in instance.rglob("mcp_children.json")
+                    for pid in json.loads(path.read_text(encoding="utf-8"))
+                ]
                 proc.kill()
                 proc.wait(10)
+                for pid in started:
+                    os.kill(pid, signal.SIGKILL)
 
     children = [entry["child"] for entry in journal(calls) if "child" in entry]
     assert len(children) == 1 and not alive(children[0])
