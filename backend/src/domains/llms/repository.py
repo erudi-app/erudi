@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 
 from src.database.core import SessionLocal
 from src.entities.Llm import Llm
-from src.entities.DownloadJob import DownloadJobModel
+from src.entities.DownloadJob import UPDATE_PENDING, DownloadJobModel
 from src.entities.ModelDefaults import ModelDefaults
 from src.core.logging import logger
 from src.core import config
@@ -398,6 +398,28 @@ class Download_Job_Repository:
             .first()
         )
 
+    def has_unfinished(self) -> bool:
+        """Whether a download is pending or running, whatever its last
+        progress write (the start of the app ends the ones it finds)."""
+        return self.db.query(
+            self.db.query(DownloadJobModel)
+            .filter(DownloadJobModel.status.in_(["running", "pending"]))
+            .exists()
+        ).scalar()
+
+    def is_being_updated(self, llm_id: int) -> bool:
+        """Whether an update of ``llm_id`` is under way and has not moved its
+        conversations yet: the download runs, or its move is about to."""
+        return self.db.query(
+            self.db.query(DownloadJobModel)
+            .filter(
+                DownloadJobModel.update_of_llm_id == llm_id,
+                DownloadJobModel.update_state == UPDATE_PENDING,
+                DownloadJobModel.status.in_(["pending", "running", "completed"]),
+            )
+            .exists()
+        ).scalar()
+
     def create(
         self,
         remote_model_id: str,
@@ -406,6 +428,8 @@ class Download_Job_Repository:
         temp_local_model_link: str,
         final_local_model_link: str,
         status: str = "pending",
+        update_of_llm_id: Optional[int] = None,
+        update_keep_old: bool = False,
     ) -> DownloadJobModel:
         """Create a new download job record.
 
@@ -416,6 +440,8 @@ class Download_Job_Repository:
             temp_local_model_link: Temp directory path.
             final_local_model_link: Final directory path.
             status: Initial job status (default "pending").
+            update_of_llm_id: The installed model this download updates.
+            update_keep_old: Keep that model once the update succeeded.
 
         Returns:
             DownloadJobModel: Created job entity (not yet committed, use flush()).
@@ -430,6 +456,9 @@ class Download_Job_Repository:
             status=status,
             total_bytes=0.0,
             progress=0.0,
+            update_of_llm_id=update_of_llm_id,
+            update_keep_old=update_keep_old,
+            update_state=UPDATE_PENDING if update_of_llm_id is not None else None,
         )
         self.db.add(job)
         self.db.flush()

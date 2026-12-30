@@ -90,6 +90,7 @@ from src.utils.hf_model_metadata import (
 from src.domains.hardware.repository import Hardware_Repository
 from src.domains.llms.repository import dir_size_bytes, remove_tree_reporting
 from src.domains.llms.services import has_downloadable_gguf
+from src.domains.llms.model_update import finish_updates_at_start
 from src.domains.llms.updates import backfill_local_catalog_facts
 from src.domains.hardware.services import Hardware_Service
 from src.engines.model_resolver import resolve_quant, base_key, is_gated
@@ -1862,6 +1863,12 @@ class Database_Seeder:
             # the catalog value was a guess, never measured. Runs after orphan
             # cleanup so a to-be-removed dir is never measured; cheap and defensive.
             self.backfill_local_model_sizes(db)
+
+            # A model update whose download completed but whose move, or whose
+            # deletion of the old model, the last run did not reach (#560).
+            # After the cleanup, which completes a download it finds whole, and
+            # the size measure, which the assistants copy.
+            finish_updates_at_start(db)
 
             # Installed models downloaded before the catalog facts existed (or
             # by link) get them from the catalog row of their base repository,

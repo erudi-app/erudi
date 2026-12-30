@@ -92,6 +92,8 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
 - **Endpoints**: `GET /erudi/llms/`, `GET /erudi/llms/search?name=`,
   `GET /erudi/llms/search/huggingface`, `POST /erudi/llms/{llm_id}/download`,
   `POST /erudi/llms/download/huggingface`, the `downloads/*` job routes,
+  `GET|POST /erudi/llms/{llm_id}/update` (an installed model's newer release: preview, start; see
+  [Updating a model](guides/llms.md#updating-a-model)),
   `DELETE /erudi/llms/{id}`, `GET /erudi/llms/{llm_id}/dependents`,
   `POST /erudi/llms/{assistant_id}/rebind`,
   `GET|PUT /erudi/llms/{llm_id}/conversation_defaults` (the conversation values saved for a

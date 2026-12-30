@@ -12,8 +12,9 @@ row's repository), else by the repository its ``Model ID:`` metadata line
 names: the base repository for a catalog download, the fetched repository for
 a by-link download (so a community quant or fine-tune is outside the
 families). Its architecture and image input come from its own facts, else
-from the catalog row of the same base repository, else from what
-``backfill_local_catalog_facts`` read in its weights at startup.
+from the catalog row of the same base repository, else, for the architecture,
+from what ``backfill_local_catalog_facts`` read in its weights at startup, and
+for image input from its files (``detect_supports_vision``).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from src.database.catalog_facts import (
     prefer_thinking_for,
     update_target,
 )
+from src.domains.llms.repository import detect_supports_vision
 from src.entities.HardwareProfile import HardwareProfile
 from src.entities.Llm import Llm
 from src.entities.UserSettings import UserSettings
@@ -167,13 +169,19 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
         def known(key: str, twin_value: Any) -> Any:
             return own.get(key) if own.get(key) is not None else twin_value
 
+        multimodal = known("multimodal", getattr(twin, "multimodal", None))
+        if multimodal is None:
+            # Neither catalog row says: the files do, so an update never
+            # takes image input away from a model that has it.
+            multimodal = detect_supports_vision(row.link)
+
         me = Candidate(
             base_repo=repo,
             moe=known("moe", getattr(twin, "moe", None)),
             params_total_b=known("params_total_b", getattr(twin, "params_total_b", None)),
             param_size=row.param_size,
             artifact_size_bytes=row.artifact_size_bytes,
-            multimodal=known("multimodal", getattr(twin, "multimodal", None)),
+            multimodal=multimodal,
             release_date=known("release_date", getattr(twin, "release_date", None))
             or published_at_from_metadata(row.model_metadata),
         )

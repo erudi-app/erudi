@@ -969,6 +969,66 @@ def test_the_catalog_refresh_lands_on_for_a_populated_database_and_goes_back_dow
 
 
 @pytest.mark.integration
+def test_model_updates_land_on_a_populated_database_and_go_back_down(fresh_cluster):
+    # #560: a download made before updates existed is an ordinary one, and the
+    # job outlives the model it updated.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    before = ScriptDirectory.from_config(cfg).get_revision("c8a4e1f6b2d7").down_revision
+    command.upgrade(cfg, before)
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, is_base, category, "
+                    "is_attached_to_kb) VALUES ('Old', 1, '/models/1', 'qwen', true, false, "
+                    "'general', false)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO download_jobs (remote_model_id, remote_model_link, status, "
+                    "total_bytes, progress, total_time_elapsed, time_left) "
+                    "VALUES ('org/m', 'org/m', 'completed', 0, 100, 0, 0)"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    columns = ("update_of_llm_id", "update_keep_old", "update_state", "update_error_code")
+    read = text(f"SELECT {', '.join(columns)} FROM download_jobs")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            assert tuple(conn.execute(read).one()) == (None, False, None, None)
+            conn.execute(
+                text(
+                    "UPDATE download_jobs SET update_state = 'moved', "
+                    "update_of_llm_id = (SELECT id FROM llms)"
+                )
+            )
+            conn.execute(text("DELETE FROM llms"))
+            assert tuple(conn.execute(read).one()) == (None, False, "moved", None)
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, before)
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            left = {c["name"] for c in inspect(conn).get_columns("download_jobs")}
+            assert not left & set(columns)
+            assert conn.execute(text("SELECT status FROM download_jobs")).scalar() == "completed"
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
 def test_tool_permissions_land_on_a_populated_database_and_go_back_down(fresh_cluster):
     # #902: an install updated from a version without permissions asks
     # nothing new: the global mode is ``ask`` and no rule is stored (every

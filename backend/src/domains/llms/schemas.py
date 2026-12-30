@@ -498,6 +498,78 @@ class RebindRequest(BaseModel):
     new_base_llm_id: int = Field(..., description="Id of the local base model to rebind onto")
 
 
+class ModelUpdateTarget(BaseModel):
+    """The release an update downloads: its catalog row, with what the
+    confirmation says of it."""
+
+    llm_id: int = Field(description="The catalog row the update downloads, as of this answer")
+    name: str
+    base_repo: str = Field(description="What the start request names the release by")
+    release_date: Optional[str] = Field(default=None, description="ISO-8601; None = unknown")
+    artifact_size_bytes: Optional[int] = Field(
+        default=None, description="Download size in bytes; None = unknown"
+    )
+
+
+class ModelUpdatePreview(BaseModel):
+    """What updating an installed model does (``GET /llms/{llm_id}/update``).
+
+    Attributes:
+        llm_id: The installed model.
+        name: Its name.
+        target: The release that replaces it.
+        size_difference_bytes: The new model's size less the old one's
+            (negative: the new one is lighter); None when either is unknown.
+        conversation_count: Conversations of the model that move.
+        assistant_count: Knowledge-base assistants that follow.
+        assistant_conversation_count: Conversations of those assistants.
+        disk_free_bytes: Free space where the models are stored; None when it
+            could not be read.
+        disk_required_bytes: What the download needs free, both models
+            staying on the disk until it ends; None when its size is unknown.
+        enough_disk: False when the update would be refused for want of
+            space; True when there is room or nothing could be measured.
+    """
+
+    llm_id: int
+    name: str
+    target: ModelUpdateTarget
+    size_difference_bytes: Optional[int] = None
+    conversation_count: int = Field(..., ge=0)
+    assistant_count: int = Field(..., ge=0)
+    assistant_conversation_count: int = Field(..., ge=0)
+    disk_free_bytes: Optional[int] = None
+    disk_required_bytes: Optional[int] = None
+    enough_disk: bool
+
+
+class ModelUpdateRequest(BaseModel):
+    """Body of ``POST /llms/{llm_id}/update``: the release the user confirmed
+    (``target.base_repo`` of the preview; a catalog refresh can change the
+    row ids in between, never this name) and whether to keep the old model."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    target_base_repo: str = Field(..., min_length=1)
+    keep_old: bool = Field(default=False, strict=True)
+
+
+class DownloadUpdateResponse(BaseModel):
+    """The update a download carries.
+
+    ``state``: ``pending`` (downloading, or about to move: nothing of the old
+    model changed), ``moved`` (conversations and assistants are on the new
+    model; the old one is deleted once nothing uses it), ``done``,
+    ``not_applied`` (nothing was moved: the download failed or was cancelled,
+    or ``error_code`` says why). ``old_llm_id`` is None once the old model is
+    deleted."""
+
+    old_llm_id: Optional[int] = None
+    keep_old: bool
+    state: Literal["pending", "moved", "done", "not_applied"]
+    error_code: Optional[Literal["loses_images", "new_model_missing"]] = None
+
+
 class DownloadJobResponse(BaseModel):
     """Response schema for download job status with progress tracking.
 
@@ -524,6 +596,8 @@ class DownloadJobResponse(BaseModel):
             otherwise, and on a job that failed before codes were stored.
         created_at: Job creation timestamp.
         updated_at: Last status update timestamp (used for stale job detection).
+        update: The installed model this download updates and how far that
+            is; None for an ordinary download.
 
     Example:
         >>> job = DownloadJobResponse(
@@ -547,6 +621,7 @@ class DownloadJobResponse(BaseModel):
     error_code: Optional[str] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
+    update: Optional[DownloadUpdateResponse] = None
 
     class Config:
         """Pydantic configuration for DownloadJobResponse model.
