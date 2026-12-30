@@ -675,6 +675,14 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 - [ ] When I open Settings on a fresh install, then a **Default compaction threshold** card shows **80 %** selected among 50 % to 90 %, and the copy says it sets the starting value for new conversations on models without saved defaults (each conversation keeps its own value afterwards).
 - [ ] When I change the default, then it persists across an app relaunch and only affects conversations created afterwards — an existing conversation keeps its threshold.
 
+**Knowledge base embedding model**
+- [ ] *(Apple Silicon, the model downloaded)* When I open Settings, then a **Knowledge base embedding model** card says what the model is for, that it is on this computer and its size on disk (the size of `models_cache/models--intfloat--multilingual-e5-small` in the data folder), with a **Delete** button.
+- [ ] *(Apple Silicon)* When I press **Delete**, then the confirmation says how much is freed and how many knowledge bases will need the model again, and that they and their documents stay; **Cancel** deletes nothing.
+- [ ] *(Apple Silicon)* When I confirm, then the card says the model is not on this computer, that folder is gone while the rest of `models_cache` and `models/` are untouched, the knowledge bases and documents are still there, a conversation with one shows the missing-model banner, and the Knowledge Base page offers the download, after which document search works again.
+- [ ] *(Apple Silicon)* When I confirm while documents are being indexed, then nothing is deleted and the card says why in my language.
+- [ ] *(Apple Silicon)* When the model was never downloaded, then the card says it is not on this computer and has no button.
+- [ ] *(Windows/Linux)* When I open Settings, then the card says in one line that the model is part of Erudi, with its size, and has no button.
+
 **Idle unload delay**
 - [ ] When I open Settings on a fresh install, then an **Unload the model when idle** card shows **5 minutes** selected among 5, 15, 30 and 60 minutes and **Never**, and the copy says an unused model leaves memory after that delay and reloads at the next message.
 - [ ] When I pick **15 minutes**, then it applies at once (no relaunch needed), persists across an app relaunch, and a model left unused is unloaded about 15 minutes after its last answer (within half a minute; `backend.log` shows the cleanup), not after 5.

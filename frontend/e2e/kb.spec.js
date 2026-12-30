@@ -9,7 +9,9 @@
  * (`[MOCK:tool=search_knowledge_base]`), the excerpt comes back as the tool's
  * result, shows in the reasoning strip and reaches the model's next request,
  * whose answer (`[MOCK:echo-history]`) quotes it. The calculator, offered on
- * agentic turns only, answers a tool round the same way.
+ * agentic turns only, answers a tool round the same way. The Settings then show
+ * the embedding model: deleted and downloaded again where it was downloaded
+ * (macOS), part of the app elsewhere.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -242,5 +244,39 @@ test("the calculator answers a tool round on the same agentic conversation", asy
   expect(trace.find((e) => e.t === "tool_result")).toMatchObject({
     name: "calculator",
     text: "42",
+  });
+});
+
+test("the Settings show the embedding model, and delete it where it was downloaded", async ({
+  appPage,
+  api,
+}) => {
+  // (macOS) the deletion, then the model downloaded again for what follows.
+  test.setTimeout(30_000 + 60_000);
+  const status = "/knowledge_base/embedding-model/status";
+  await appPage.evaluate(() => {
+    window.location.hash = "#/erudi/settings";
+  });
+  const line = appPage.getByTestId("embedding-model-status");
+  const button = appPage.getByTestId("embedding-model-delete");
+  await expect(line).toBeVisible();
+
+  if ((await api.get("/knowledge_base/embedding-model")).bundled) {
+    // Windows and Linux: the model ships with the app.
+    await expect(line).toContainText("Part of Erudi");
+    await expect(button).toHaveCount(0);
+    return;
+  }
+  await button.click();
+  await expect(appPage.getByRole("dialog")).toContainText("1 knowledge base will need the model");
+  await appPage.getByTestId("embedding-model-dialog-confirm").click();
+  await expect(line).toContainText("Not on this computer");
+  await expect(button).toHaveCount(0);
+  expect(await api.get(status)).toMatchObject({ available: false });
+
+  await api.post("/knowledge_base/embedding-model/download");
+  await pollUntil(async () => ((await api.get(status)).available ? true : null), {
+    timeoutMs: 60_000,
+    what: "the embedding model downloaded again",
   });
 });
