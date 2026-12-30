@@ -363,11 +363,13 @@ class Snapshot(dict):
     what it holds that the command never sees nor touches, and why.
     ``online``: the files and folders that are only online
     (``online_only``), whose mirror is a stand-in. ``erudi``: Erudi's own
-    folders in it, whether or not they are there."""
+    folders in it, whether or not they are there; ``links``: the links on the
+    way to one, given by the caller (``src.shell.folders.ErudiParts``)."""
 
     def __init__(self, *args, erudi: frozenset = frozenset()):
         super().__init__(*args)
         self.erudi = erudi
+        self.links: frozenset = frozenset()
         self.hidden: dict[str, str] = {}
         self.online: set[str] = set()
 
@@ -1002,6 +1004,8 @@ class Plan:
     versions: frozenset = frozenset()
     # S0 paths that go to the Trash, each path under a trashed folder included
     lost: frozenset = frozenset()
+    # What it would do to Erudi's own in the chosen folder (``_protected``)
+    protected: tuple = ()
 
 
 def kept_mode(node: Node, before: Node | None = None) -> int:
@@ -1265,7 +1269,7 @@ def diff(
     new_paths = frozenset(q for q, k in key1.items() if k[0].startswith("n"))
     return Plan(
         token, eff, new_content, ops, touched0, destroyed_dirs, targets, new_paths,
-        frozenset(versions), frozenset(trash_set),
+        frozenset(versions), frozenset(trash_set), _protected(R0, M1, touched0),
     )  # fmt: skip
 
 
@@ -1290,23 +1294,35 @@ def _same_name(rel: str) -> str:
     return text if sys.platform.startswith("linux") else text.casefold()
 
 
-def protected_paths(plan: Plan, R0: Snapshot) -> list[str]:
-    """What ``plan`` does to Erudi's own folders in the chosen one: the
-    folders holding one that it moves or deletes, and what it would put at
-    their place or in them."""
-    own = [_same_name(p) for p in getattr(R0, "erudi", ())]
-    if not own:
-        return []
-    held = {p for p in plan.touched0 if any(_under(q, _same_name(p)) for q in own)}
-    made = {op["dst"] for op in plan.ops if op["phase"] == 2}
-    held |= {p for p in made if any(n == q or _under(n, q) for n in [_same_name(p)] for q in own)}
-    return sorted(held)
+def _protected(R0, M1, touched0) -> tuple:
+    """What a command does to Erudi's own in the chosen folder: the folders it
+    moves or deletes that hold a part of it, the links on the way to one that
+    it moves, deletes or replaces, and what it puts at the place of one of
+    Erudi's folders, in it, or as something else than a folder above it."""
+    own = {_same_name(p) for p in getattr(R0, "erudi", ())}
+    links = {_same_name(p) for p in getattr(R0, "links", ())}
+    if not own and not links:
+        return ()
+    held = {
+        p
+        for p in touched0
+        for name in [_same_name(p)]
+        if name in links or any(_under(q, name) for q in own | links)
+    }
+    above = {q[:i] for q in own for i, c in enumerate(q) if c == "/"}
+    for q, n in M1.items():
+        name = _same_name(q)
+        there = R0.get(q)
+        if name in own or any(_under(name, o) for o in own):
+            held.add(q)
+        elif name in above and n.kind != "d" and (there is None or there.kind == "d"):
+            held.add(q)
+    return tuple(sorted(held))
 
 
 def _check_conflicts(real: Path, plan: Plan, R0: Snapshot, touches: bool = False) -> None:
-    held = protected_paths(plan, R0)
-    if held:
-        raise Conflict(f"{held[0]} holds a folder of Erudi's own")
+    if plan.protected:
+        raise Conflict(f"{plan.protected[0]} is or holds Erudi's own")
     for p in plan.touched0.keys() | plan.versions:
         n = R0[p]
         st = _lstat(_abs(real, p))

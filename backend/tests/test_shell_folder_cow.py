@@ -285,7 +285,7 @@ def test_a_folder_that_holds_an_excluded_one_is_neither_moved_nor_deleted(
     run = Run(tmp_path, real, mode, exclude=frozenset({"Library/erudi"}))
     plan = run.measure(command)
 
-    assert cow.protected_paths(plan, run.R0) == ["Library"]
+    assert list(plan.protected) == ["Library"]
     with pytest.raises(cow.Conflict):
         run.apply()
     assert (real / "Library" / "erudi" / "secret").read_text() == "x"

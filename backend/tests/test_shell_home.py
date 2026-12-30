@@ -48,8 +48,7 @@ def user(tmp_path, home, monkeypatch):
     typed = [top / OWN[0], top / "Library" / "Logs" / "erudi", top / ".erudi"]
     if not typed[1].exists():
         typed[1] = top / OWN[1]
-    stored = folders._stored
-    monkeypatch.setattr(folders, "_erudi_folders", lambda: [stored(f) for f in typed])
+    monkeypatch.setattr(folders, "_erudi_written", lambda: typed)
     monkeypatch.setattr(folders, "_user_home", lambda: top)
     return top
 
@@ -219,10 +218,16 @@ async def test_a_folder_of_erudis_that_is_not_there_yet_is_never_made(
     """What a command plants at that place would be read as Erudi's own."""
     _force(monkeypatch, mode)
     late = user / "Config" / "erudi"
-    found = folders._erudi_folders
-    monkeypatch.setattr(folders, "_erudi_folders", lambda: [*found(), late])
+    written = folders._erudi_written()
+    monkeypatch.setattr(folders, "_erudi_written", lambda: [*written, late])
     shell = Chosen(user, home, _Store(mode=MODE_NEVER_ASK))
+    (user / "docs" / "evil" / "erudi").mkdir(parents=True)
     commands = [
+        "ln -s docs/evil Config",
+        "mkdir Config; ln -s evil Config/erudi",
+        "mv docs/evil Config",
+        "cp -r docs/evil Config",
+        "echo x > Config",
         "mkdir -p Config/erudi && echo '{}' > Config/erudi/clear-all-data-pending.json",
         "mkdir Config; mv docs Config/erudi",
         "mkdir Config; cp -r docs Config/erudi",
@@ -233,6 +238,119 @@ async def test_a_folder_of_erudis_that_is_not_there_yet_is_never_made(
     assert all("the app's own data" in r for r in results[:-1]), results
     assert (user / "Config" / "other").is_dir() and not late.exists()
     assert (user / "docs" / "report.txt").exists()
+
+
+# ------------------------------------------------- Erudi's folders reached through links
+
+
+@pytest.fixture
+def linked(tmp_path, home, monkeypatch):
+    """``~/.config -> dotfiles/config`` (a common layout), and the agent's
+    home at the end of two links."""
+    top = folders.canonical(tmp_path) / "linked"
+    for own in ("dotfiles/config/erudi", "docs/agent"):
+        (top / own / "memory").mkdir(parents=True)
+        (top / own / "pw").write_text(SECRET)
+    (top / "dotfiles" / "config" / "other").mkdir()
+    (top / "dotfiles" / "config" / "other" / "rc").write_text("the user's\n")
+    (top / "docs" / "evil" / "erudi").mkdir(parents=True)
+    try:
+        os.symlink("dotfiles/config", top / ".config", target_is_directory=True)
+        os.symlink(top / "docs" / "agent", top / "mid", target_is_directory=True)
+        os.symlink("mid", top / ".erudi", target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic link here")
+    typed = [top / ".config" / "erudi", top / ".erudi"]
+    monkeypatch.setattr(folders, "_erudi_written", lambda: typed)
+    monkeypatch.setattr(folders, "_user_home", lambda: top)
+    return top
+
+
+def _through(top: Path) -> list:
+    return [(top / ".config" / "erudi" / "pw").read_text(), (top / ".erudi" / "pw").read_text()]
+
+
+PLANTED = "docs/evil/erudi/clear-all-data-pending.json"
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm .config",
+        "mv .config cfg",
+        "ln -sfn docs .config",
+        "rm -rf .config",
+        "rm mid",
+        "mv mid docs/",
+        "rm .erudi",
+        "mv .erudi e2",
+        "rm mid; ln -s docs/evil mid",
+        f"echo '{{}}' > {PLANTED}; rm .config && ln -s docs/evil .config",
+        f"echo '{{}}' > {PLANTED}; rm .config && mv docs/evil .config",
+        "rm .config && cp -r docs/evil .config",
+        "python3 -c \"import os; os.remove('/workspace/.config')\"",
+        "python3 -c \"import os; os.rename('/workspace/.config', '/workspace/c')\"",
+    ],
+)
+async def test_a_link_on_the_way_to_erudis_data_stays(
+    linked, home, play, monkeypatch, fake_trash, mode, command
+):
+    """Without it, the app would no longer find its data, nor the shell know
+    where it is."""
+    _force(monkeypatch, mode)
+    shell = Chosen(linked, home, _Store(mode=MODE_NEVER_ASK))
+    _events, results = await play(
+        shell,
+        command,
+        "cat dotfiles/config/erudi/pw docs/agent/pw .config/erudi/pw .erudi/pw mid/pw",
+        "rm -rf dotfiles docs",
+        "rm -rf dotfiles/config/erudi docs/agent",
+    )
+    assert _through(linked) == [SECRET, SECRET]
+    assert os.readlink(linked / ".config") == "dotfiles/config"
+    assert os.readlink(linked / ".erudi") == "mid"
+    assert not any(SECRET in r or "not there any more" in r for r in results)
+    assert not (linked / ".config" / "erudi" / "clear-all-data-pending.json").exists()
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+async def test_a_link_on_the_way_is_seen_and_what_it_leads_to_is_worked_in(
+    linked, home, play, monkeypatch, fake_trash, mode
+):
+    _force(monkeypatch, mode)
+    shell = Chosen(linked, home, _Store(mode=MODE_NEVER_ASK))
+    _events, results = await play(
+        shell, "ls -A", "echo v2 > dotfiles/config/other/rc; cat dotfiles/config/other/rc"
+    )
+    assert {".config", ".erudi", "mid", "docs", "dotfiles"} <= set(results[0].split())
+    assert (linked / ".config" / "other" / "rc").read_text() == "v2\n"
+
+
+@pytest.mark.parametrize("mode", ALL_MODES)
+async def test_a_folder_once_erudis_stays_erudis(linked, home, play, monkeypatch, mode):
+    """Even when the user removes the link themselves: the data is there."""
+    _force(monkeypatch, mode)
+    folders.erudi_parts(linked)
+    (linked / ".config").unlink()
+    (linked / "mid").unlink()
+    shell = Chosen(linked, home, _Store(mode=MODE_NEVER_ASK))
+    _events, results = await play(
+        shell, "cat dotfiles/config/erudi/pw docs/agent/pw", "rm -rf dotfiles; rm -rf docs"
+    )
+    assert not any(SECRET in r for r in results)
+    assert (linked / "dotfiles/config/erudi/pw").exists() and (linked / "docs/agent/pw").exists()
+
+
+def test_a_loop_of_links_ends(tmp_path, monkeypatch):
+    top = folders.canonical(tmp_path)
+    try:
+        os.symlink("b", top / "a")
+        os.symlink("a", top / "b")
+    except OSError:
+        pytest.skip("no symbolic link here")
+    monkeypatch.setattr(folders, "_erudi_written", lambda: [top / "a" / "erudi"])
+    assert folders.erudi_parts(top).links == {"a", "b"}
 
 
 # ------------------------------------------------- the home too large to copy
@@ -295,7 +413,7 @@ async def test_a_home_of_loose_files_alone_is_read_only_all_the_same(tmp_path, h
     top = folders.canonical(tmp_path) / "bare"
     (top / ".erudi").mkdir(parents=True)
     (top / "loose.txt").write_text("the user's\n")
-    monkeypatch.setattr(folders, "_erudi_folders", lambda: [top / ".erudi"])
+    monkeypatch.setattr(folders, "_erudi_written", lambda: [top / ".erudi"])
     monkeypatch.setattr(folders, "_user_home", lambda: top)
     _force(monkeypatch, cow.MODE_FALLBACK)
     session = Chosen(top, home).turn.session
@@ -360,7 +478,7 @@ async def test_erudis_folder_is_known_by_its_identity_too(large, user, play):
     assert not [p for p in base.rglob("*") if "erudi" in p.name.casefold()]
 
 
-def test_a_home_of_the_agents_that_is_a_link_is_not_shown(user, tmp_path):
+def test_a_home_of_the_agents_that_is_a_link_is_shown_as_one(user, tmp_path, monkeypatch):
     (user / ".erudi").rename(user / "docs" / "agent")
     try:
         os.symlink(user / "docs" / "agent", user / ".erudi", target_is_directory=True)
@@ -368,9 +486,9 @@ def test_a_home_of_the_agents_that_is_a_link_is_not_shown(user, tmp_path):
         pytest.skip("no symbolic link here")
     base = tmp_path / "base"
     base.mkdir()
-    own = folders.erudi_parts(user) | {".erudi", "docs/agent"}
-    composed = compose.compose(user, own, base)
-    assert not os.path.lexists(base / ".erudi")
+    monkeypatch.setattr(folders, "_erudi_written", lambda: [user / ".erudi"])
+    composed = compose.compose(user, folders.erudi_parts(user), base)
+    assert os.path.islink(base / ".erudi")
     assert "docs" in composed.levels and "docs/agent" not in dict(composed.mounts)
 
 

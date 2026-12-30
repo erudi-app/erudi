@@ -169,8 +169,8 @@ MISSING_ERROR = (
     "once the folder is back at its place."
 )
 PROTECTED_ERROR = (
-    "Not applied: {name} is or holds the app's own data, so it can be neither created, moved "
-    "nor deleted. Nothing was changed."
+    "Not applied: {name} is, holds or leads to the app's own data, so it can be neither "
+    "created, moved, replaced nor deleted. Nothing was changed."
 )
 TOO_MANY_ERROR = (
     "Not run: the folder holds too many folders for this computer to open at once. Nothing was "
@@ -275,8 +275,8 @@ class ShellSession:
         chosen: Optional[ChosenSpace] = None,
     ):
         self.chosen = chosen
-        # Erudi's own folders in it, read with its presence at each command.
-        self._own: frozenset = frozenset()
+        # What is Erudi's in it, read with its presence at each command.
+        self._parts = folders.ErudiParts()
         self._no_mirror = False
         self._running = None
         # The composed folder of the command that runs in place, if any.
@@ -334,13 +334,13 @@ class ShellSession:
         command needs it: too large, or another volume inside, is the
         fallback mode. One that cannot be read says so at its mirror."""
         try:
-            found = cow.survey(self.workdir, exclude=self._own, limit=mirror_limit(self.mode))
+            found = cow.survey(self.workdir, exclude=self._parts.own, limit=mirror_limit(self.mode))
             self._online = bool(found.online)
         except cow.MirrorUnsupported as exc:
             self._give_up_mirrors(exc)
         except PermissionError:
             limit = mirror_limit(self.mode)
-            if cow.larger_than(self.workdir, limit, self._own):
+            if cow.larger_than(self.workdir, limit, self._parts.own):
                 self._give_up_mirrors(cow.TooLarge(f"more than {limit} entries"))
 
     async def _holds_online(self) -> bool:
@@ -350,7 +350,7 @@ class ShellSession:
         for a command that asks for it."""
         if self._online is None:
             look = partial(cow.holds_online, timeout=ONLINE_LOOK_S)
-            self._online = await asyncio.to_thread(look, self.workdir, self._own)
+            self._online = await asyncio.to_thread(look, self.workdir, self._parts.own)
         return self._online
 
     def _give_up_mirrors(self, reason: Exception) -> None:
@@ -399,10 +399,10 @@ class ShellSession:
         """In a thread: ``(instance, composed)`` on the chosen folder as it
         is now; ``composed`` (into ``base``) when it holds Erudi's own
         folders, else None."""
-        if not self._own:
+        if not self._parts:
             return self._make_bash(self.workdir, writable=writable), None
         base.mkdir()
-        composed = compose.compose(self.workdir, self._own, base)
+        composed = compose.compose(self.workdir, self._parts, base)
         compose.make_room(len(composed.mounts))
         bash = self._make_bash(base, writable=writable, inside=composed.mounts)
         return bash, composed
@@ -507,10 +507,10 @@ class ShellSession:
     async def _missing(self, command: str) -> Optional[Measured]:
         """A chosen folder that is not there; else what is Erudi's in it is
         known, and what a crash left there finished, before anything runs."""
-        own = await asyncio.to_thread(folders.look, self.workdir, self.chosen.volume)
-        if own is None:
+        parts = await asyncio.to_thread(folders.look, self.workdir, self.chosen.volume)
+        if parts is None:
             return self._refused(command, MISSING_ERROR)
-        self._own = own
+        self._parts = parts
         await asyncio.to_thread(applies.finish, self.workdir, _to_trash)
         return None
 
@@ -569,7 +569,7 @@ class ShellSession:
         clone = self.mode == MODE_CLONE
         options = {}
         if self.chosen is not None:
-            options = {"exclude": self._own, "limit": mirror_limit(self.mode)}
+            options = {"exclude": self._parts.own, "limit": mirror_limit(self.mode)}
         try:
             R0, M0 = await asyncio.to_thread(
                 partial(cow.build_mirror, self.workdir, self.mirror, clone=clone, **options)
@@ -599,6 +599,7 @@ class ShellSession:
                 ran=False,
                 error=f"The work folder could not be prepared for the command ({exc}).",
             )
+        R0.links = self._parts.links
         self._R0 = R0
         self._online = bool(R0.online)
         await self._go_to_pwd(self._bash)
@@ -648,9 +649,8 @@ class ShellSession:
         if lost is not None and not trash.keeps(self.workdir, lost):
             measured.error = NO_TRASH_ERROR
             return
-        protected = cow.protected_paths(plan, measured.R0)
-        if protected:
-            measured.error = PROTECTED_ERROR.format(name=protected[0])
+        if plan.protected:
+            measured.error = PROTECTED_ERROR.format(name=plan.protected[0])
             return
         # Before the rules and their card: nothing asks for what cannot be done.
         held = cow.held_paths(self.workdir, plan, measured.R0)

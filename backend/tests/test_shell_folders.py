@@ -56,13 +56,13 @@ def test_a_folder_of_the_users_is_accepted_at_its_one_path(places):
 
 def test_the_whole_home_folder_is_accepted_and_erudis_parts_are_named(places):
     assert folders.check_folder(str(places)).path == places
-    assert folders.erudi_parts(places) == {
+    assert folders.erudi_parts(places).own == {
         ".erudi",
         "Library/App/erudi/data",
         "Library/Logs/erudi",
         "Config/erudi",
     }
-    assert folders.erudi_parts(places / "Documents") == frozenset()
+    assert not folders.erudi_parts(places / "Documents")
 
 
 @pytest.mark.parametrize(
@@ -266,14 +266,14 @@ def test_erudis_parts_are_found_asking_the_folder_once(places, monkeypatch):
         return stat(path, *a, **k)
 
     monkeypatch.setattr(os, "stat", counted)
-    assert len(folders.erudi_parts(places)) == 4
+    assert len(folders.erudi_parts(places).own) == 4
     assert len(asked) <= 1
 
 
 def test_a_folder_looked_at_says_what_is_erudis_in_it(places):
     volume = folders.mount_point(places)
     assert folders.look(places, volume) == folders.erudi_parts(places)
-    assert folders.look(places / "Documents", volume) == frozenset()
+    assert folders.look(places / "Documents", volume) == folders.ErudiParts()
     assert folders.look(places / "gone", volume) is None
 
 
@@ -284,7 +284,7 @@ def test_erudis_parts_have_the_name_the_disk_stores(places):
         pytest.skip("a volume that tells case apart")
     logs = places / "Library" / "Logs"
     (logs / "erudi").rename(logs / "ERUDI")
-    assert "Library/Logs/ERUDI" in folders.erudi_parts(places)
+    assert "Library/Logs/ERUDI" in folders.erudi_parts(places).own
 
 
 def test_a_link_to_erudis_folder_is_erudis_too(places):
@@ -294,7 +294,8 @@ def test_a_link_to_erudis_folder_is_erudis_too(places):
         os.symlink(places / "Documents" / "agent", places / ".erudi", target_is_directory=True)
     except OSError:
         pytest.skip("no symbolic link here")
-    assert {".erudi", "Documents/agent"} <= folders.erudi_parts(places)
+    parts = folders.erudi_parts(places)
+    assert "Documents/agent" in parts.own and parts.links == {".erudi"}
 
 
 def test_the_name_and_the_place_shown(places):

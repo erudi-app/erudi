@@ -6,7 +6,8 @@ ignores case, so a mask over those folders is missed by another spelling,
 and a folder above them can be renamed or deleted with them inside. So the
 chosen folder itself is never mounted: ``compose`` makes a small folder of
 Erudi's, mounted READ-ONLY at ``/workspace``, that holds the *levels* alone
-(the chosen folder and each folder above one of Erudi's), and names, for
+(the chosen folder and each folder above one of Erudi's, or above a link on
+the way to one), and names, for
 each folder of a level that holds nothing of Erudi's, a mount of its own.
 Erudi's folders are nowhere in it: no spelling and no link leads there.
 
@@ -35,6 +36,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from src.shell import cow
+from src.shell.folders import ErudiParts
 
 # Open files kept for the rest of the process when the mounts take theirs
 # (one each), and the limit asked for so it is asked once.
@@ -105,17 +107,18 @@ def _closed(target: str) -> None:
         os.mkdir(target, 0)
 
 
-def compose(folder: Path, own: frozenset, base: Path) -> Composed:
+def compose(folder: Path, parts: ErudiParts, base: Path) -> Composed:
     """Fill the empty folder ``base`` with the levels of ``folder`` above
-    its parts ``own``. Each folder is known by its identity as by its name,
-    so one renamed since ``own`` was read is still what it is."""
+    what is Erudi's in it, ``parts``. Each folder is known by its identity as
+    by its name, so one renamed since ``parts`` was read is still what it is."""
     hidden, above = set(), {""}
     hidden_ids, above_ids = set(), set()
-    for part in own:
+    for part in (*parts.own, *parts.links):
         place = Path(cow._abs(folder, part))
-        hidden_ids.add(_identity(place))
         above_ids.update(_identity(p) for p in place.parents)
-        hidden.add(part)
+        if part in parts.own:
+            hidden_ids.add(_identity(place))
+            hidden.add(part)
         while part := cow._parent(part):
             above.add(part)
     hidden_ids.discard(None)

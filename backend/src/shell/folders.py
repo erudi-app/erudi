@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from src.launcher.runtime_paths import ensure_runtime_paths_initialized, home_dir
+from src.utils.delete_tree import plain_path
 
 REFUSED_INVALID = "invalid"
 REFUSED_NOT_FOUND = "not_found"
@@ -178,14 +179,78 @@ def _stored(path: Path) -> Path:
             path = path.parent
 
 
-def _erudi_folders() -> list[Path]:
-    """The folders that hold Erudi's own data, never worked in, as the volume
-    names them (macOS may keep ``Logs/Erudi`` where the backend writes
-    ``Logs/erudi``); one that is a link, with the link itself."""
+def _erudi_written() -> list[Path]:
+    """Where Erudi keeps its own data, as the app writes the paths."""
     paths = ensure_runtime_paths_initialized()
-    folders = [paths.data_dir, paths.log_dir, home_dir(), *paths.electron_dirs]
-    links = [_stored(f.parent) / f.name for f in folders if f.is_symlink()]
-    return [*(_stored(f) for f in folders), *links]
+    return [paths.data_dir, paths.log_dir, home_dir(), *paths.electron_dirs]
+
+
+def _is_link(path: Path) -> bool:
+    return os.path.islink(path) or os.path.isjunction(path)
+
+
+def _way(path: Path) -> tuple[list[Path], Path]:
+    """The links met on the way of ``path``, one component at a time, each at
+    its real place, and where the path ends, whether or not that is there."""
+    ahead, links = list(reversed(path.parts[1:])), []
+    here = Path(path.anchor)
+    while ahead:
+        name = ahead.pop()
+        if name == "..":
+            here = here.parent
+            continue
+        step = here / name
+        try:
+            target = os.readlink(step) if _is_link(step) else None
+        except OSError:
+            target = None
+        if target is None or step in links:  # no link, or a loop
+            here = step
+            continue
+        links.append(step)
+        to = Path(plain_path(target))
+        ahead += reversed(to.parts[1:] if to.is_absolute() else to.parts)
+        here = Path(to.anchor) if to.is_absolute() else here
+    return links, here
+
+
+# Erudi's folders as they were resolved since the process started, by the
+# paths they come from: what was hidden once stays hidden, whatever becomes
+# of the links that led there.
+_resolved: dict = {}
+
+
+def _erudi_places() -> tuple[list[Path], list[Path]]:
+    """``(folders, links)``: the folders that hold Erudi's own data, never
+    worked in, as the volume names them (macOS may keep ``Logs/Erudi`` where
+    the backend writes ``Logs/erudi``); and every link on the way to one,
+    without which the app would no longer find it."""
+    written = _erudi_written()
+    known = _resolved.setdefault(tuple(written), {})
+    links = {}
+    for path in written:
+        met, end = _way(path)
+        known[_stored(end)] = None
+        links.update((_stored(link.parent) / link.name, None) for link in met)
+    return list(known), list(links)
+
+
+def remember_erudi_folders() -> None:
+    """At the start, before any command runs: see ``_resolved``."""
+    _erudi_places()
+
+
+@dataclass(frozen=True)
+class ErudiParts:
+    """What is Erudi's inside a chosen folder, relative to it: its ``own``
+    folders, which the agent never sees nor touches, and the ``links`` that
+    lead there, which it sees and never moves, deletes nor replaces."""
+
+    own: frozenset = frozenset()
+    links: frozenset = frozenset()
+
+    def __bool__(self) -> bool:
+        return bool(self.own or self.links)
 
 
 def _system_folders() -> tuple[list[Path], list[Path]]:
@@ -247,7 +312,7 @@ def _is_disk_root(path: Path) -> bool:
 def _refusal(path: Path) -> Optional[str]:
     if _is_disk_root(path):
         return REFUSED_ROOT
-    erudi = _erudi_folders()
+    erudi, links = _erudi_places()
     if any(is_inside(path, folder) for folder in erudi):
         return REFUSED_ERUDI
     home = _user_home()
@@ -256,7 +321,7 @@ def _refusal(path: Path) -> Optional[str]:
     whole, alone = _system_folders()
     if any(same_folder(path, folder) for folder in [*whole, *alone]):
         return REFUSED_SYSTEM
-    if any(is_inside(folder, path) for folder in erudi):
+    if any(is_inside(place, path) for place in [*erudi, *(link.parent for link in links)]):
         return REFUSED_HOLDS_ERUDI
     if os.name == "nt" and any(p.casefold() in _VOLUME_SYSTEM_NAMES for p in path.parts):
         return REFUSED_SYSTEM
@@ -291,17 +356,27 @@ def check_folder(raw: str) -> ChosenFolder:
     return ChosenFolder(path, mount_point(path))
 
 
-def erudi_parts(folder: Path) -> frozenset:
-    """Erudi's own folders inside ``folder`` (the user's home folder, chosen
-    whole), relative to it: the agent never sees nor touches them."""
+def erudi_parts(folder: Path) -> ErudiParts:
+    """What is Erudi's inside ``folder`` (the user's home folder, chosen whole)."""
     spelling, identity = _spelling(folder), _identity(folder)
-    parts = set()
-    for own in _erudi_folders():
-        for p in own.parents:
-            if _spelling(p) == spelling or (identity is not None and _identity(p) == identity):
-                parts.add(own.relative_to(p).as_posix())
-                break
-    return frozenset(p for p in parts if not any(p != q and p.startswith(q + "/") for q in parts))
+
+    def inside(places: list) -> set:
+        parts = set()
+        for place in places:
+            for p in place.parents:
+                if _spelling(p) == spelling or (identity is not None and _identity(p) == identity):
+                    parts.add(place.relative_to(p).as_posix())
+                    break
+        return parts
+
+    def under(part: str, tops: set) -> bool:
+        return any(part.startswith(top + "/") for top in tops)
+
+    folders, links = map(inside, _erudi_places())
+    return ErudiParts(
+        frozenset(p for p in folders if not under(p, folders)),
+        frozenset(p for p in links if not under(p, folders)),
+    )
 
 
 # --------------------------------------------------------------------------- state
@@ -334,7 +409,7 @@ def folder_state(path: Path, volume: Optional[str]) -> str:
 
 class _Question:
     """What a folder answers, asked in a thread of its own (a daemon): None
-    when it is missing, else Erudi's own folders in it (``erudi_parts``)."""
+    when it is missing, else what is Erudi's in it (``erudi_parts``)."""
 
     # The one question under way per folder: whoever asks meanwhile waits for
     # its answer, so a folder that never answers holds one thread.
@@ -342,7 +417,7 @@ class _Question:
     _lock = threading.Lock()
 
     def __init__(self):
-        self.parts: Optional[frozenset] = None
+        self.parts: Optional[ErudiParts] = None
         self.done = threading.Event()
 
     @classmethod
@@ -364,15 +439,15 @@ class _Question:
                 del self._asked[(path, volume)]
             self.done.set()
 
-    def answer(self, timeout: float) -> Optional[frozenset]:
+    def answer(self, timeout: float) -> Optional[ErudiParts]:
         return self.parts if self.done.wait(max(0.0, timeout)) else None
 
 
 def look(
     path: Path, volume: Optional[str], timeout: float = REACH_TIMEOUT_S
-) -> Optional[frozenset]:
+) -> Optional[ErudiParts]:
     """The folder, if ``folder_state`` is ``ok`` within ``timeout`` seconds:
-    Erudi's own folders in it (``erudi_parts``); else None. A network folder
+    what is Erudi's in it (``erudi_parts``); else None. A network folder
     whose server is gone can hold a system call for minutes: it counts as
     missing."""
     return _Question.of(path, volume).answer(timeout)

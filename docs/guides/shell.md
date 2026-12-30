@@ -132,7 +132,9 @@ its interface's storage, the other conversations' work folders. No command, in a
 changes, moves or deletes any of these folders:
 
 - **The copy leaves it out**, and a command that would move or delete a folder that holds some
-  of it, or put something at its place, is not applied (`cow.protected_paths`).
+  of it, or put something at its place, is not applied (`Plan.protected`). Nor is one that would
+  move, delete or replace a link on the way to them (`~/.config` leading to `dotfiles/config`): the
+  agent sees it, and works in what else it leads to.
 - **The home folder itself is never opened.** A command that runs without a copy (one that only
   reads, and every command when the folder cannot be copied) sees a folder composed for it
   (`src/shell/compose.py`). The *levels*, the home folder and each folder above one of Erudi's
@@ -140,6 +142,9 @@ changes, moves or deletes any of these folders:
   anew for each command: their loose files (a clone or a hard link of each), their symbolic
   links, and one mount for each other folder. Erudi's folders are not in it at all, so neither
   another case (`.ERUDI`) nor a link leads there.
+
+Those folders are resolved when the backend starts and at each command, and what was one of them
+stays one until it stops, whatever becomes of the links that led there.
 
 A home folder usually holds more files than a copy is worth, so its commands that write run on
 it directly, each asking first, and there:

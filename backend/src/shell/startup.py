@@ -31,6 +31,7 @@ def recover_at_start() -> dict:
     """Recover every work folder, then sweep the mirrors; returns counts. A
     folder that fails is one WARNING and waits for the next start; the
     others and the mirror sweep run all the same."""
+    folders.remember_erudi_folders()
     recovered = failed = 0
     for folder, _marker in workdirs.own_workdirs():
         try:
