@@ -627,6 +627,8 @@ function QuestionInputBody({
                   role="option"
                   aria-selected={active}
                   data-command={command.name}
+                  // What a skill says of itself reaches no log.
+                  data-private={command.skill ? "" : undefined}
                   // Keep the focus in the textarea while clicking.
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => pick(command)}
