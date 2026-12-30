@@ -92,7 +92,7 @@ from src.shell.effects import (
     FILES_READ,
     ShellEffects,
     destroyed_subtree,
-    folder_file_counts,
+    folders_lost,
     moved_folders,
 )
 from src.shell.fallback import RESERVED, classify
@@ -260,14 +260,16 @@ class Measured:
     # What the output alone would hide from the model.
     notes: list = field(default_factory=list)
 
-    def output(self) -> str:
-        """What the model reads: the output, capped, the notes, then the exit code."""
+    def output(self, *said: str) -> str:
+        """What the model reads: the output, capped, the notes, what is
+        ``said`` of its effects, then the exit code."""
         parts = []
         if self.stdout:
             parts.append(cap_output(self.stdout))
         if self.stderr:
             parts.append("[stderr]\n" + cap_output(self.stderr))
         parts.extend(self.notes)
+        parts.extend(said)
         parts.append(f"[exit code {self.exit_code}]")
         return "\n".join(parts)
 
@@ -694,7 +696,10 @@ class ShellSession:
 
     def _measure_effects(self, measured: Measured, M0: dict, clone: bool) -> None:
         """In a thread: scan the mirror, diff it, and what the card needs."""
-        measured.M1 = cow.scan(self.mirror, skip_reserved=False)
+        after = cow.scan(self.mirror, skip_reserved=False)
+        measured.M1 = cow.without_identical_rewrites(
+            self.mirror, self.workdir, measured.R0, M0, after
+        )
         changed = cow.content_changed_in(self.mirror, self.workdir) if clone else None
         plan = cow.diff(measured.R0, M0, measured.M1, None, changed)
         measured.plan = plan
@@ -726,8 +731,8 @@ class ShellSession:
             measured.error = held_error(held)
         measured.effects = ShellEffects(
             measured=plan.effects,
-            folder_files=folder_file_counts(plan.effects, measured.R0, plan.lost),
             subtree=destroyed_subtree(plan.effects, measured.R0, plan.lost),
+            folders_lost=folders_lost(plan.effects, measured.R0, plan.lost),
             moved_folders=moved_folders(plan.effects, measured.R0),
         )
 

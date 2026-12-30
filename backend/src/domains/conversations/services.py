@@ -68,7 +68,12 @@ from src.domains.conversations.approvals import (
     APPROVAL_REQUEST_EVENT,
 )
 from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
-from src.agents.permissions import RULE_REFUSE, effective_rule, kb_retrieval_refused
+from src.agents.permissions import (
+    RULE_REFUSE,
+    effective_rule,
+    kb_retrieval_refused,
+    shell_refused,
+)
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.store import DbPermissionStore
 from src.domains.user_settings.repository import User_Settings_Repository
@@ -2595,9 +2600,14 @@ class ConversationService:
             # A Refuse rule on the knowledge base also stops its systematic
             # retrieval (#902): the model then reads no excerpt of it.
             kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
-            shell_turn = await run_in_threadpool(
-                self._shell_turn_of, conversation, resumed=resume is not None
-            )
+            # A resumed turn keeps its shell: the command its card waited on is
+            # answered, by the rule if every one now refuses.
+            if resume is not None or not await run_in_threadpool(
+                self._shell_refused, conversation_id
+            ):
+                shell_turn = await run_in_threadpool(
+                    self._shell_turn_of, conversation, resumed=resume is not None
+                )
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -3327,6 +3337,10 @@ class ConversationService:
         repo = PermissionRepository(self.db)
         return kb_retrieval_refused(repo.conversation_rules(conversation_id), repo.global_rules())
 
+    def _shell_refused(self, conversation_id: int) -> bool:
+        repo = PermissionRepository(self.db)
+        return shell_refused(repo.conversation_rules(conversation_id), repo.global_rules())
+
     def _continue_assistant_message(
         self, conversation_id: int, answer_id: int, content: str, trace: Optional[list]
     ) -> Optional[int]:
@@ -3522,7 +3536,9 @@ class ConversationService:
         )
         # Counted as a turn carries it: the tool's schema and the memory's
         # section. ``resumed``: without a look at the folder the user chose.
-        shell = await run_in_threadpool(self._shell_turn_of, conversation, resumed=True)
+        shell = None
+        if not await run_in_threadpool(self._shell_refused, conversation_id):
+            shell = await run_in_threadpool(self._shell_turn_of, conversation, resumed=True)
         plan = await run_in_threadpool(
             plan_turn,
             llm,

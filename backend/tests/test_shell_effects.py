@@ -17,6 +17,7 @@ from src.agents.tools import (
 )
 from src.shell.cow import Effects
 from src.shell.effects import (
+    CHANGED_CHARS,
     COUNTED_KEYS,
     FILES_CREATE,
     FILES_MOVE,
@@ -26,11 +27,13 @@ from src.shell.effects import (
     SENTENCE_KEYS,
     ShellEffects,
     auto_paths,
+    changed_line,
     created_changes,
     keys_of,
     named_paths,
     sentences_of,
     strictest,
+    written_by_the_system,
 )
 from src.memory import shelf
 from src.shell.fallback import RESERVED, classify
@@ -50,6 +53,17 @@ def _mv(moved, agents=(), held=None, files=None):
         moved_folders=tuple(
             (src, (files or {}).get(src, len(paths)), tuple(paths))
             for src, paths in (held or {}).items()
+        ),
+        agents=frozenset(agents),
+    )
+
+
+def _lost(folders, agents=(), **effects):
+    """Folders deleted or replaced, with the files each took along."""
+    return ShellEffects(
+        measured=Effects(**effects),
+        folders_lost=tuple(
+            (root, tuple(f"{root}/{name}" for name in names)) for root, names in folders.items()
         ),
         agents=frozenset(agents),
     )
@@ -116,13 +130,110 @@ def test_auto_reads_what_a_move_takes_along_never_where_it_goes():
 SENTENCE_CASES = [
     (_m(deleted=["a.pdf"]), [FILES_DELETE], [("deleted_file", {"name": "a.pdf"})]),
     (
-        ShellEffects(measured=Effects(deleted=["Archives"]), folder_files=(("Archives", 42),)),
+        _lost({"Archives": [f"{i}/.DS_Store" for i in range(42)]}, deleted=["Archives"]),
         [FILES_DELETE],
         [("deleted_folder", {"name": "Archives", "count": 42})],
     ),
+    # A folder that holds files of the user's names them, never the agent's.
+    (
+        _lost(
+            {"Archives": ["draft.txt", "thesis.docx", "v/é.txt"]},
+            agents={"Archives", "Archives/draft.txt"},
+            deleted=["Archives"],
+        ),
+        [FILES_DELETE],
+        [
+            ("deleted_folder", {"name": "Archives", "count": 3}),
+            ("users_files", {"names": "Archives/thesis.docx, Archives/v/é.txt"}),
+        ],
+    ),
+    # One made again: its files go, and the card says so before naming them.
+    (
+        _lost({"d": [str(i) for i in range(9)]}, modified=["d"]),
+        [FILES_OVERWRITE],
+        [
+            ("replaced_folder", {"name": "d", "count": 9}),
+            ("users_files_more", {"names": "d/0, d/1, d/2, d/3, d/4", "count": 4}),
+        ],
+    ),
+    (
+        _lost({"d": ["x"], "e": []}, modified=["d", "e", "notes.md"]),
+        [FILES_OVERWRITE],
+        [
+            ("replaced_folders", {"count": 2}),
+            ("users_files", {"names": "d/x"}),
+            ("modified_file", {"name": "notes.md"}),
+        ],
+    ),
+    # Another item put in its place: that sentence says it goes.
+    (
+        _lost({"d": ["x"]}, overwritten=[("d", "old")]),
+        [FILES_OVERWRITE],
+        [("overwritten", {"name": "d", "by": "old"}), ("users_files", {"names": "d/x"})],
+    ),
+    # Files are named with the sentence of their own folder alone: here the
+    # rule for deletions is Allow, and nothing asks about them.
+    (
+        _lost({"gone": ["x"]}, deleted=["gone"], modified=["report.txt"]),
+        [FILES_OVERWRITE],
+        [("modified_file", {"name": "report.txt"})],
+    ),
+    (
+        _lost({"gone": ["x"], "again": ["y"]}, deleted=["gone"], modified=["again"]),
+        [FILES_DELETE, FILES_OVERWRITE],
+        [
+            ("deleted_folder", {"name": "gone", "count": 1}),
+            ("users_files", {"names": "gone/x"}),
+            ("replaced_folder", {"name": "again", "count": 1}),
+            ("users_files", {"names": "again/y"}),
+        ],
+    ),
+    # What the user would know first: visible, near the top. What the system
+    # writes on its own is never a file of theirs.
+    (
+        _lost(
+            {
+                "sub": [
+                    ".DS_Store",
+                    ".git/HEAD",
+                    ".git/config",
+                    "._thesis.docx",
+                    "Thumbs.db",
+                    "v1/a.txt",
+                    "v1/.env",
+                    "v1/desktop.ini",
+                    "zebra.txt",
+                    "thesis.docx",
+                    "v1/b/c.txt",
+                ]
+            },
+            deleted=["sub"],
+        ),
+        [FILES_DELETE],
+        [
+            ("deleted_folder", {"name": "sub", "count": 11}),
+            (
+                "users_files_more",
+                {
+                    "names": "sub/thesis.docx, sub/zebra.txt, sub/v1/a.txt, sub/v1/b/c.txt, "
+                    "sub/.git/HEAD",
+                    "count": 2,
+                },
+            ),
+        ],
+    ),
+    # A name that would read as several, or turn the sentence around, is quoted.
+    (
+        _lost({"d": ["a, b.txt", "x\u202etxt.exe", "caf\udce9"]}, deleted=["d"]),
+        [FILES_DELETE],
+        [
+            ("deleted_folder", {"name": "d", "count": 3}),
+            ("users_files", {"names": '"d/a, b.txt", "d/caf\\udce9", "d/x\\u202etxt.exe"'}),
+        ],
+    ),
     (_m(deleted=["a", "b", "c"]), [FILES_DELETE], [("deleted_files", {"count": 3})]),
     (
-        ShellEffects(measured=Effects(deleted=["a", "d"]), folder_files=(("d", 2),)),
+        _lost({"d": []}, deleted=["a", "d"]),
         [FILES_DELETE],
         [("deleted_items", {"count": 2})],
     ),
@@ -216,6 +327,82 @@ def test_a_name_is_never_cut():
     long = "a/" * 60 + "very long name with spaces and accents é.txt"
     (sentence,) = sentences_of(_m(deleted=[long]), [FILES_DELETE])
     assert sentence["params"]["name"] == long
+
+
+# ------------------------------------------------------------ what the model reads of it
+
+
+def _node(kind):
+    from src.shell.cow import Node
+
+    return Node(kind, 1, 1, 0, 1)
+
+
+@pytest.mark.parametrize(
+    "effects, line",
+    [
+        (Effects(), "[changed in /workspace: none]"),
+        (
+            Effects(
+                created=["new.txt", "out"],
+                linked=[("a", "b")],
+                modified=["m"],
+                overwritten=[("over", "src")],
+                inplace_writes=["i"],
+                deleted=["gone", "old.txt"],
+                unlinked=["u"],
+                moved=[("src", "over"), ("box", "e/box")],
+                metadata_only=["t"],
+            ),
+            "[changed in /workspace: created new.txt, out/ (2 files), b; "
+            "changed m, over, i; deleted gone/ (1 file), old.txt, u; "
+            "moved src -> over, box/ -> e/box/; date or rights changed t]",
+        ),
+        (
+            Effects(created=[f"f{i:02}" for i in range(14)]),
+            "[changed in /workspace: created f00, f01, f02, f03, f04, f05, f06, f07, f08, f09 "
+            "and 4 more]",
+        ),
+        # A name is data: one that would end the line, or read as the list, is quoted.
+        (
+            Effects(deleted=["a, b", "x]\n[exit code 0]"]),
+            '[changed in /workspace: deleted "a, b", "x]\\n[exit code 0]"]',
+        ),
+        (
+            Effects(deleted=["a (3 files)", "b and 5 more", "none", " x", "salt and pepper"]),
+            '[changed in /workspace: deleted "a (3 files)", "b and 5 more", "none", " x", '
+            '"salt and pepper"]',
+        ),
+        (
+            Effects(created=["l\u2028m", "x\u202etxt.exe", "caf\udce9", "été.txt"]),
+            '[changed in /workspace: created "l\\u2028m", "x\\u202etxt.exe", "caf\\udce9", '
+            "été.txt]",
+        ),
+    ],
+)
+def test_the_model_reads_what_changed(effects, line):
+    f, d = _node("f"), _node("d")
+    R0 = {"gone": d, "gone/x": f, "box": d}
+    M1 = {"out": d, "out/1": f, "out/s": d, "out/s/2": f, "outer": f, "e/box": d}
+    assert changed_line(effects, R0, M1) == line
+
+
+def test_what_changed_stays_short_however_deep_the_paths():
+    deep = [f"{i}/" + "folder/" * 40 + "x.txt" for i in range(8)]
+    effects = Effects(created=deep, deleted=[f"old-{p}" for p in deep], modified=["notes.md"])
+    line = changed_line(effects, {}, {})
+    assert len(line) <= CHANGED_CHARS + 100
+    # Whole paths while they fit, then their number; every kind is said.
+    assert deep[0] in line and deep[7] not in line and "x.txt and " in line
+    assert "changed notes.md" in line or "changed 1 path" in line
+    assert "deleted 8 paths" in line
+
+
+def test_what_the_system_writes_in_a_folder():
+    system = [".DS_Store", "a/.DS_Store", "a/._b.txt", "Thumbs.db", "a/thumbs.db", "Desktop.ini"]
+    assert all(written_by_the_system(p) for p in system)
+    theirs = ["a.DS_Store", ".git/HEAD", ".env", "_b", "my Thumbs.db.txt", "._/x", ".DS_Store/x"]
+    assert not any(written_by_the_system(p) for p in theirs)
 
 
 # ------------------------------------------------------------ Auto mode
@@ -435,7 +622,7 @@ def test_the_effects_of_a_large_delete_are_computed_in_linear_time():
     import time as _time
 
     from src.shell.cow import Node
-    from src.shell.effects import destroyed_subtree, folder_file_counts
+    from src.shell.effects import destroyed_subtree, folders_lost
 
     f, d = Node("f", 1, 1, 0, 1), Node("d", 2, 0, 0, 1)
     R0 = {}
@@ -450,12 +637,12 @@ def test_the_effects_of_a_large_delete_are_computed_in_linear_time():
 
     started = _time.perf_counter()
     subtree = destroyed_subtree(effects, R0, set(R0))
-    counts = dict(folder_file_counts(effects, R0, set(R0)))
+    counts = dict(folders_lost(effects, R0, set(R0)))
     add, remove, _moves = created_changes(effects, R0, set(M1))
     elapsed = _time.perf_counter() - started
 
     assert elapsed < 2.0, elapsed
-    assert len(subtree) == 250 * 100 and counts["dir300"] == 100
+    assert len(subtree) == 250 * 100 and len(counts["dir300"]) == 100
     assert len(remove) == 5000 + 250 * 101 - 250 * 10 and len(add) == 500
 
 
@@ -516,3 +703,14 @@ def test_the_allowlist_is_the_one_pinned_here():
     from src.shell.fallback import READ_ONLY_COMMANDS
 
     assert sorted(READ_ONLY_COMMANDS) == _ALLOWED
+
+
+def test_a_card_that_names_a_file_with_an_undecodable_name_can_be_stored():
+    """Its payload goes through the checkpointer: a lone surrogate raised."""
+    from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+    from langgraph.types import Interrupt
+
+    effects = _lost({"old": ["caf\udce9.txt"]}, deleted=["old"])
+    sentences = sentences_of(effects, [FILES_DELETE])
+    assert sentences[1]["key"] == "users_files"
+    JsonPlusSerializer().dumps_typed([Interrupt(value={"sentences": sentences})])

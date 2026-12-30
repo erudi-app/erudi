@@ -293,7 +293,7 @@ Every turn runs through one streaming primitive, `AgentRunner`
 - **The permission step** (`permission_middleware.py`) decides every tool call of a
   conversation turn that carries tools; a step that asks pauses the turn on one interrupt,
   and the runner then ends the stream on `approval_request` instead of an answer, skipping the
-  empty-answer fallback and line. A turn resumes from the card's answer (`resume=`, the graph
+  empty-answer line. A turn resumes from the card's answer (`resume=`, the graph
   run with `Command(resume=...)`). LangGraph's recursion limit is computed from the agent each
   turn builds for `MAX_TOOL_HOPS` tool steps (`recursion_limit_for`), and the permission step
   counts the open turn's steps from the thread, which a resume keeps (see

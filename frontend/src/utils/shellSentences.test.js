@@ -23,6 +23,7 @@ const PARAMS = {
   to: "archives/rapport.pdf",
   files: 57,
   title: "Répondre en français, ton direct",
+  names: "archives/thèse.docx, archives/v2/notes.txt",
 };
 
 const card = (key, params) => ({
@@ -78,6 +79,9 @@ describe("a shell command's card sentences", () => {
             if (["remembers", "notes", "forgets_global", "forgets_note"].includes(key)) {
               expect(sentence).toContain(PARAMS.title);
             }
+            if (key.startsWith("users_files")) {
+              expect(sentence).toContain(PARAMS.names);
+            }
             if (count !== undefined) {
               expect(sentence).toContain(String(count));
             }
@@ -101,6 +105,8 @@ describe("a shell command's card sentences", () => {
       "overwritten",
       "modified_file",
       "modified_many",
+      "replaced_folder",
+      "replaced_folders",
       "overwritten_many",
       "unlinked",
       "forgets_global",
