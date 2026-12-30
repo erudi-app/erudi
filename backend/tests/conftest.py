@@ -18,10 +18,13 @@ Architecture:
 # folder, set before anything resolves the runtime paths, so no test ever
 # writes into the installed app's ~/.erudi or the dev backend's home. A test
 # that needs a home of its own sets ERUDI_HOME_DIR or patches the paths.
+import atexit as _atexit
 import os as _os
+import shutil as _shutil
 import tempfile as _tempfile
 
 _os.environ["ERUDI_HOME_DIR"] = _tempfile.mkdtemp(prefix="erudi-test-home-")
+_atexit.register(_shutil.rmtree, _os.environ["ERUDI_HOME_DIR"], ignore_errors=True)
 
 # Force the multiprocessing start method to "spawn" BEFORE any heavy import
 # below loads modules that would interact with multiprocessing internals.
