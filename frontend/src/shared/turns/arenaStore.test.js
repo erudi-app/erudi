@@ -16,6 +16,7 @@ vi.mock("../../services/api/client", () => ({
 import {
   addPanel,
   dismissEngineFailure,
+  forgetSamplingFor,
   getArenaSnapshot,
   getArenaStatus,
   initArena,
@@ -181,6 +182,25 @@ describe("the sides", () => {
     expect(getArenaSnapshot().sentSeq).toBe(null);
   });
 
+  it("forgets the creativity set before another model was picked, unless the change failed", async () => {
+    await openArena();
+    const [first, second] = getArenaSnapshot().panels;
+    for (const { id } of [first, second]) rememberSetting(id, "temperature", 1.4);
+    const saved = forgetSamplingFor(first.id, Promise.resolve({ llm_id: 2 }));
+    // Set while the change is on its way: the user's again.
+    rememberSetting(first.id, "top_p", 0.4);
+    await saved;
+    await forgetSamplingFor(second.id, Promise.resolve(null));
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    const created = backend.calls.filter((call) => call.method === "POST").map((call) => call.body);
+    expect(created).toEqual([
+      { llm_id: 1, ephemeral: true, top_p: 0.4 },
+      { llm_id: 2, ephemeral: true, temperature: 1.4 },
+    ]);
+  });
+
   it("forgets what another model's values replaced", async () => {
     await openArena();
     const [first] = getArenaSnapshot().panels;
@@ -190,7 +210,7 @@ describe("the sides", () => {
     // The new model has an effort saved for it, and no instructions.
     rememberModel(first.id, {
       llm_id: 2,
-      temperature: 1.4,
+      temperature: 0.7,
       reasoning_effort: "low",
       custom_prompt: "Be brief.",
     });

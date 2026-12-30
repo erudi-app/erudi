@@ -15,6 +15,7 @@ import useConversationSettings from "../shared/hooks/useConversationSettings";
 import useFollowBottom from "../shared/hooks/useFollowBottom";
 import {
   forgetReplaced,
+  forgetSamplingFor,
   rememberModel,
   rememberSetting,
   reopenPanel,
@@ -137,6 +138,7 @@ function ArenaSide({ panel, models, modelsLoaded, keptTurns, engineFailure, remo
         rememberSetting(panel.id, field, value);
         own.setField(field, value);
       },
+      changeModel: (llmId) => forgetSamplingFor(panel.id, own.changeModel(llmId)),
     }),
     [own, panel.id]
   );

@@ -316,9 +316,26 @@ export function rememberSetting(panelId, field, value) {
 }
 
 /**
- * The model a panel's conversation has now, with its `values`. A new model
- * brings its own creativity and diversity and the values saved for it: what the
- * user had set and it replaced is no longer theirs.
+ * The user picked another model for a panel: it brings its own creativity and
+ * diversity, and one set after the pick is the user's again. `changing` resolves
+ * null when the change could not be saved: what was set before it stands.
+ */
+export async function forgetSamplingFor(panelId, changing) {
+  const { temperature, top_p: topP } = chosenOf.get(panelId) ?? {};
+  forget(panelId, (field) => SAMPLING_FIELDS.includes(field));
+  const changed = await changing;
+  if (!changed && findPanel(panelId)) {
+    const before = Object.entries({ temperature, top_p: topP }).filter(
+      ([, value]) => value !== undefined
+    );
+    chosenOf.set(panelId, { ...Object.fromEntries(before), ...chosenOf.get(panelId) });
+  }
+  return changed;
+}
+
+/**
+ * The model a panel's conversation has now, with its `values`: what the user
+ * had set and the new model's saved values replaced is no longer theirs.
  */
 export function rememberModel(panelId, { llm_id: llmId, ...values }) {
   const panel = findPanel(panelId);
@@ -326,7 +343,6 @@ export function rememberModel(panelId, { llm_id: llmId, ...values }) {
     return;
   }
   forgetReplaced(panelId, values);
-  forget(panelId, (field) => SAMPLING_FIELDS.includes(field));
   changePanel(panelId, { llmId });
   publish();
 }
