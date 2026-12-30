@@ -46,6 +46,7 @@ import json
 import os
 import secrets
 import signal
+import socketserver
 import subprocess
 import sys
 import threading
@@ -246,7 +247,17 @@ class Authorization:
         }
 
 
-def http_server(server: Server, port: int) -> ThreadingHTTPServer:
+class McpHttpServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self) -> None:
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def http_server(server: Server, port: int) -> McpHttpServer:
     options = server.options
     authorization = Authorization(options.token_seconds)
     sessions: dict[str, bool] = {}  # Whether it already answered a call of the session.
@@ -331,7 +342,7 @@ def http_server(server: Server, port: int) -> ThreadingHTTPServer:
                 return self._send(202)
             return self._send(200, response, Mcp_Session_Id=session)
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return McpHttpServer(("127.0.0.1", port), Handler)
 
 
 def main(argv: list[str] | None = None) -> None:

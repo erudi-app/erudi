@@ -333,6 +333,17 @@ class TestSignIn:
             assert await hub.sign_in(1) is None
             await reach(hub, "ready")
 
+    async def test_a_sign_in_nobody_can_finish_any_more_says_so(self, started):
+        with online("--oauth") as url:
+            hub, store = await started(remote(url))
+            await reach(hub, "sign_in")
+            waiting = asyncio.create_task(hub.sign_in(1))
+            await asyncio.sleep(0)
+            store.on.clear()
+            await hub.apply(1)
+            with pytest.raises(SignInNotStarted):
+                await asyncio.wait_for(waiting, 5)
+
     async def test_a_server_that_cannot_be_reached_gives_no_address(self, started):
         hub, _store = await started(remote("http://127.0.0.1:9/mcp"))
         await reach(hub, "failed")

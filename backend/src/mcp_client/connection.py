@@ -154,6 +154,7 @@ class Connection:
 
     async def stop(self) -> None:
         """End the task, and with it the session and the process."""
+        self._drop_asked_sign_in()
         if self._task is None:
             return
         self._task.cancel()
@@ -370,12 +371,16 @@ class Connection:
         :class:`SignInNotStarted` when the server gives no address."""
         from src.mcp_client.oauth import SignIn
 
-        request = SignIn(self.config.language)
-        dropped, self._asked_sign_in = self._asked_sign_in, request
-        if dropped is not None:
-            dropped.address.set_exception(SignInNotStarted(self.status))
+        self._drop_asked_sign_in()
+        request = self._asked_sign_in = SignIn(self.config.language)
         self.retry()
         return await request.address
+
+    def _drop_asked_sign_in(self) -> None:
+        """One no try has picked up yet: whoever waits for its address is told."""
+        dropped, self._asked_sign_in = self._asked_sign_in, None
+        if dropped is not None:
+            dropped.address.set_exception(SignInNotStarted(self.status))
 
     # ------------------------------------------------------------- the calls
 
