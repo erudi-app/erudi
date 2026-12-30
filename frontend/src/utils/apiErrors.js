@@ -66,8 +66,9 @@ export function apiErrorCodeMessage(body) {
 /**
  * The error a page throws for a failed `fetch` Response: its message is the
  * interface's sentence (`apiErrorMessage`), `status` the HTTP status, `code`
- * the backend's code, `reason` the one its detail carries, if any, and `detail` the backend's English sentence, for the
- * renderer log (support reads it there).
+ * the backend's code, `payload` the object its detail carries, if any, `reason`
+ * the one in it, and `detail` the backend's English sentence, for the renderer
+ * log (support reads it there).
  * @param {Response} response - A non-OK response, body not read yet.
  * @returns {Promise<Error>}
  */
@@ -82,8 +83,9 @@ export async function responseError(response) {
   const error = new Error(apiErrorMessage(response.status, body));
   error.status = response.status;
   error.code = apiErrorCode(body);
+  error.payload = body?.error?.detail ?? null;
   // Why a chosen folder is refused (utils/folders.js).
-  error.reason = body?.error?.detail?.reason ?? null;
+  error.reason = error.payload?.reason ?? null;
   error.detail = body !== null ? (apiErrorDetail(body) ?? text) : text.trim() || null;
   return error;
 }
