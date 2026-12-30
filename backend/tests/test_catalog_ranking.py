@@ -441,6 +441,24 @@ def test_the_snapshot_build_keeps_the_previous_snapshot_when_the_guard_blocks(sn
     assert snapshot_dir.read_bytes() == before
 
 
+# ---------------------------------------------------------------- the shipped snapshots
+
+
+@pytest.mark.parametrize("fmt", ["mlx", "gguf"])
+def test_the_shipped_snapshots_carry_the_ranking_of_their_base_rows(fmt):
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
+    base = [r["catalog_facts"] for r in rows if r.get("is_base") and r.get("catalog_facts")]
+    assert base and all("benchmarks" in f and "ranking" in f for f in base)
+    ranked = [f for f in base if f["ranking"]]
+    assert ranked, "no ranked model"
+    assert sorted(f["ranking"]["position"] for f in ranked) == list(range(1, len(ranked) + 1))
+    for f in base:
+        if not cr.ranked_scope(f):
+            assert f["benchmarks"] is None and f["ranking"] is None
+        if f["ranking"]:
+            assert cr.is_eligible(f["benchmarks"]["values"])
+
+
 # ---------------------------------------------------------------- the Hub source
 
 
