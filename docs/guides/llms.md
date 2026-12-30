@@ -90,6 +90,11 @@ them go through the same rules:
 - **One row per model**, the repository whose name states no format whatever the downloads:
   `Ministral-3-8B-Instruct-2512`, not its `-BF16`.
 
+The catalog is built whole or not at all. The build's Hub client retries a timeout, a lost
+connection, a `429` and a server error, on every request (`config.catalog_hf_api`); a listing
+that still fails, fails the build (`CatalogListingError`), which would else lack the publisher's
+releases.
+
 ### Catalog facts
 
 Each catalog row carries `catalog_facts`, a JSON object built with the catalog

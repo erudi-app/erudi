@@ -223,6 +223,11 @@ MISSED_VISION_TOP_N: int = 12
 ALL_LISTING: int = 500
 
 
+class CatalogListingError(RuntimeError):
+    """A publisher's repositories could not be listed: a catalog built without them would
+    lack its releases, so none is built."""
+
+
 # ============ Model Seeding Service ============
 
 
@@ -341,6 +346,9 @@ class Model_Seeder:
         dedup by normalized slug: of two repositories of one model, the row is the one
         whose name states no format, whatever the downloads. Anything without an
         engine-format quant self-corrects later (the resolver returns None).
+
+        Raises:
+            CatalogListingError: a listing failed (the client has already retried it).
         """
         rows: Dict[str, Model_Config] = {}
 
@@ -366,8 +374,9 @@ class Model_Seeder:
                     )
                 )
             except Exception as e:
-                logger.warning(f"Org discovery failed for {org}/{pipeline} (sort={sort}): {e}")
-                return []
+                raise CatalogListingError(
+                    f"Could not list the models of {org} (pipeline {pipeline}, by {sort}): {e}"
+                ) from e
 
         def take(
             repos: Iterable, floor: int, room: Dict[bool, int], pipeline: Optional[str]

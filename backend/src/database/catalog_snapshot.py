@@ -230,7 +230,7 @@ def generate_snapshot(
 
     config.LLM_Engine = _engine_of(tag)
     seeder = Database_Seeder()
-    model_seeder = Model_Seeder(db=None, hf_api=config.get_hf_api(), offline_mode=False)
+    model_seeder = Model_Seeder(db=None, hf_api=config.catalog_hf_api(), offline_mode=False)
     rows = seeder.build_fresh_catalog(model_seeder)
     path = snapshot_path(tag)
     run = rank_catalog(rows, HubCardSource(config.anonymous_hf_api()))

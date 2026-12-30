@@ -146,6 +146,7 @@ The job summary and an error annotation say why. Nothing is published by a run t
 | Message | What to do |
 |---|---|
 | `Publication guard: BLOCKED` | Read the reasons in the build's summary, each with its code. A regression of the reader is a bug to fix, a Hub outage is waited out. When a loss is right (a corrected reader drops wrong values), dispatch the workflow with `accept_regression`: see below |
+| `CatalogListingError: Could not list the models of <publisher>` (the build's log) | Hugging Face did not answer, after the client's retries: dispatch a new run once it does |
 | `no public key is committed`, `has no secret CATALOG_SIGNING_KEY`, `the maintainer creates it once` | The publication is not [set up](#setting-it-up) |
 | `do not go together` | The secret holds another key than the committed ones: `catalog_key.py public` tells which |
 | `a newer catalog is published`, `another catalog is published with the sequence`, `first started more than a day ago` | An old run, or one of its jobs, was run again: dispatch a new run |

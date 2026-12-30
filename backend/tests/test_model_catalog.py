@@ -100,13 +100,17 @@ class TestOrgDiscovery:
         seeder = self._seeder([(f"Org/Model-{i}-Instruct", 100000 - i) for i in range(20)])
         assert len(seeder.discover_instruct_models("Org", "x", top_n=5, min_downloads=1)) == 5
 
-    def test_search_failure_returns_empty(self):
+    @pytest.mark.parametrize("failing", [1, 2, 7])
+    def test_a_listing_that_fails_fails_the_discovery(self, failing):
+        """A catalog without a publisher's recent releases is never built: the first
+        listings, or the one of all its repositories (the seventh)."""
         from unittest.mock import MagicMock
-        from src.database.seed import Model_Seeder
+        from src.database.seed import CatalogListingError, Model_Seeder
 
         api = MagicMock()
-        api.list_models.side_effect = RuntimeError("boom")
-        assert Model_Seeder(db=None, hf_api=api).discover_instruct_models("Org", "x") == []
+        api.list_models.side_effect = [[]] * (failing - 1) + [TimeoutError("slow")]
+        with pytest.raises(CatalogListingError, match="Org.*slow"):
+            Model_Seeder(db=None, hf_api=api).discover_instruct_models("Org", "x")
 
     def _seeder_by_pipeline(self, mapping):
         """Mock list_models to return a different list per pipeline_tag (text/vision)."""
