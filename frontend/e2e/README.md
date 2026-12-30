@@ -102,7 +102,7 @@ job summary has one section per launch (`End-to-end: relaunch (launch 2 of
 | `downloads`     | `download.spec.js`, `memory.spec.js`                                                                                          | installs models and checks the models folder, which another spec's downloads would change: `memory.spec.js` runs after it                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `conversations` | `chat.spec.js`, `queue.spec.js`, `slipped.spec.js`                                                                            | all three start from a model installed through the download path and write conversations of their own; short, so they share one launch                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `errors`        | `errors.spec.js`                                                                                                              | fails turns on purpose and allows the ERROR records they leave: alone, no other spec's record can fall in its tests' windows; and its 90 s hold timeout is counted in a budget of its own                                                                                                                                                                                                                                                                                                                                                            |
-| `gestures`      | `gestures.spec.js`, `images.spec.js`                                                                                          | install the vision fixture (a message carries an image), lower a conversation's compaction threshold until it compacts or compact it by hand, and take conversations apart from the end                                                                                                                                                                                                                                                                                                                                                              |
+| `gestures`      | `gestures.spec.js`, `images.spec.js`, `mcp.spec.js`                                                                           | install the vision fixture (a message carries an image), lower a conversation's compaction threshold until it compacts or compact it by hand, and take conversations apart from the end; `mcp.spec.js` makes an assistant and servers of its own, which neither reads, and is here for the room in the budget                                                                                                                                                                                                                                        |
 | `relaunch`      | `approvals.spec.js`, `catalog.spec.js`, `model-update.spec.js`, `persistence.spec.js`, `settings.spec.js`, `shutdown.spec.js` | two launches on one data root: what the first writes (a model, a conversation, the settings, an approval card left waiting) is what the second must find. On the second launch Settings restarts the backend (the inference engine switch) after what reads it. `shutdown.spec.js` sorts last: the first launch ends on its held answer, and its second-launch test reads the app log only. Playwright runs a group's files in the order of their paths, so a spec added to this group must sort before it (`test_run_e2e_suite.py` fails otherwise) |
 | `assistants`    | `arena.spec.js`, `kb.spec.js`                                                                                                 | each installs its own models and writes nothing the other reads: the Arena runs first, on the two models it installs, before the knowledge-base assistant joins the model list; `kb.spec.js` ends on the Settings' embedding model card, which on macOS deletes the model and downloads it again                                                                                                                                                                                                                                                     |
 
@@ -130,19 +130,20 @@ fails the launch, with its result. The close checks that the backend the app
 named last no longer answers: a backend restarted during the suite may answer
 on another port than the one the launch checked.
 
-| Variable                    | Value                                                                                                                        |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `ERUDI_MOCK_INFERENCE_ARGV` | Windows, Linux: `[<python>, <repo>/tools/inference-mock/mock_server.py]`: the chat mock in llama mode                        |
-| `ERUDI_MOCK_EMBEDDER_ARGV`  | Windows, Linux: `[<python>, <repo>/backend/tests/fixtures/fake_llama_embedding_server.py]`: the embedding double             |
-| `ERUDI_MOCK_MLX_SERVER`     | macOS: `<repo>/tools/inference-mock/mock_server.py`, run in the MLX child in place of `mlx_vlm.server` (its mlx mode)        |
-| `ERUDI_MOCK_MLX_EMBEDDER`   | macOS: the same mock, run in the knowledge base's MLX child (its mlx-embeddings mode)                                        |
-| `ERUDI_FORCE_CPU`           | macOS: empty, so the app runs the MLX engine, the one a Mac user gets                                                        |
-| `ERUDI_E2E_ENGINE`          | `llama` (Windows, Linux) or `mlx` (macOS): the engine the specs drive, whose fixtures they install (`helpers/hfFixtures.js`) |
-| `ERUDI_MOCK_CATALOG_URL`    | the Hugging Face mock's `/catalog`: the published model catalog, a 404 until a spec publishes one                            |
-| `ERUDI_MOCK_KEYRING`        | `<data root>/mock-keyring.json`: the secrets, in place of the credential store of the computer                               |
-| `ERUDI_MOCK_CONTROL_DIR`    | `<data root>/mock-control`: holds and journal                                                                                |
-| `HF_ENDPOINT`               | the Hugging Face mock the launcher started (below): every Hub request of the app goes there                                  |
-| `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                                                        |
+| Variable                    | Value                                                                                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ERUDI_MOCK_INFERENCE_ARGV` | Windows, Linux: `[<python>, <repo>/tools/inference-mock/mock_server.py]`: the chat mock in llama mode                                      |
+| `ERUDI_MOCK_EMBEDDER_ARGV`  | Windows, Linux: `[<python>, <repo>/backend/tests/fixtures/fake_llama_embedding_server.py]`: the embedding double                           |
+| `ERUDI_MOCK_MLX_SERVER`     | macOS: `<repo>/tools/inference-mock/mock_server.py`, run in the MLX child in place of `mlx_vlm.server` (its mlx mode)                      |
+| `ERUDI_MOCK_MLX_EMBEDDER`   | macOS: the same mock, run in the knowledge base's MLX child (its mlx-embeddings mode)                                                      |
+| `ERUDI_FORCE_CPU`           | macOS: empty, so the app runs the MLX engine, the one a Mac user gets                                                                      |
+| `ERUDI_E2E_ENGINE`          | `llama` (Windows, Linux) or `mlx` (macOS): the engine the specs drive, whose fixtures they install (`helpers/hfFixtures.js`)               |
+| `ERUDI_E2E_MCP_SERVER`      | the command, word by word (JSON), of the MCP server double (`tools/inference-mock/mcp_server.py`), which `mcp.spec.js` types into the form |
+| `ERUDI_MOCK_CATALOG_URL`    | the Hugging Face mock's `/catalog`: the published model catalog, a 404 until a spec publishes one                                          |
+| `ERUDI_MOCK_KEYRING`        | `<data root>/mock-keyring.json`: the secrets, in place of the credential store of the computer                                             |
+| `ERUDI_MOCK_CONTROL_DIR`    | `<data root>/mock-control`: holds and journal                                                                                              |
+| `HF_ENDPOINT`               | the Hugging Face mock the launcher started (below): every Hub request of the app goes there                                                |
+| `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                                                                      |
 
 Before the app, `--e2e` starts the Hugging Face mock
 (`tools/inference-mock/hf_mock_server.py`, its README's "The Hugging Face
@@ -408,7 +409,8 @@ included, before `arena.spec.js` asked three prompts of two panels and compacted
 swap for each answer, estimated at 25 s more, and before the Settings test of `kb.spec.js`, a few
 seconds, not measured;
 `gestures` before `images.spec.js` joined it, which is estimated at 20 s
-more), to revisit from their first Windows job summaries. `relaunch` took 2.7 s
+more, and before `mcp.spec.js`, estimated at 35 s more: an assistant made, four servers
+started, about ten short turns; not measured), to revisit from their first Windows job summaries. `relaunch` took 2.7 s
 then 4.0 s on a development machine before `approvals.spec.js` joined its first
 launch; with it, that launch is estimated at about 40 s from the per-test times
 of a partial Windows run (13.4 s for the seven tests it ran, the approval spec's
