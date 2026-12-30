@@ -30,6 +30,10 @@ one per engine format:
 - `backend/src/database/catalog_snapshot_mlx.json`
 - `backend/src/database/catalog_snapshot_gguf.json`
 
+A weekly workflow builds the catalog of both formats and publishes it, signed; the maintainer
+refreshes these files from it when preparing a release (see
+[Catalog publication](../dev/catalog-publication.md)).
+
 At every boot, `startup_populate_database` reconciles the catalog against the snapshot for the active
 engine. This is a zero-network operation: the catalog follows app releases, and there is no live
 Hugging Face resync. A fresh install therefore has a full browsable catalog on its first boot,
@@ -151,15 +155,21 @@ the rating is `1000 + 400 log10(strength)` and the position orders the strengths
 a position (1, 2, 2, 4). The league runs over one catalog, so the MLX and GGUF snapshots each carry
 their own positions.
 
-**The publication guard.** The build compares the new ranking with the snapshot it replaces (the
-bundled file on disk) and, on a regression, writes nothing and fails (`RankingGuardBlocked`):
+**The publication guard.** The build compares the new catalog with the snapshot it replaces, the
+file on disk, and, on a regression, writes nothing and fails (`RankingGuardBlocked`). In the weekly
+workflow that file is the last published catalog, or the bundled one before the first publication,
+and a build that fails publishes nothing:
 
 - a card whose sha256 and publisher context did not change gives another value, or loses one: the
   reader is deterministic, so the reader regressed;
 - among the models ranked before and still in the catalog, the ranked values fall below 90 %, or
   more than 10 % or more than 3 lose their rank, newly ranked models hiding none of them;
 - a family keeps no ranked model while the card of one that lost its rank did not change;
-- the snapshot on disk cannot be read. Only a snapshot without any ranking has nothing to compare.
+- the base rows or the community rows fall below 85 % of what they were, or a publisher of five base
+  rows or more has none left: a request the Hub does not answer leaves its row out, so a Hub outage
+  gives a shorter catalog, not an error;
+- the snapshot on disk cannot be read. A snapshot without any ranking has none to compare, only its
+  rows.
 
 A model that left the catalog is its normal rotation, and a value an unchanged card gains comes from
 a grown vocabulary: both are noted, neither blocks. A card the Hub did not serve is a hole for the
@@ -167,17 +177,18 @@ run, weighed by those thresholds.
 
 A correction of the reader removes values from unchanged cards, which blocks by design. The
 maintainer reads the reasons, then publishes that one run with a reason, which is logged and written
-in the run summary:
+in the run summary: the workflow's `accept_regression` input, or by hand:
 
 ```bash
 cd backend
-python -m src.database.catalog_snapshot --accept-regression "DeepSeek-V3 loses its base scores"
+python -m src.database.catalog_snapshot --format gguf --accept-regression "DeepSeek-V3 loses its base scores"
 ```
 
 Every build logs a summary: the cards not read and why, the publishers that could not be listed, the
 cards read without a ranked value, the unknown benchmark names by frequency, the aliases refused,
 the benchmark tables where no column names the model, the ambiguous ones (two columns naming it),
-the `.eval_results` disagreements and the guard's verdict.
+the `.eval_results` disagreements and the guard's verdict. `--summary <file>` also appends it to a
+file as markdown, blocked or not: the workflow gives it the job summary.
 
 **Ranking again without rebuilding.** After a change of the reader, the vocabulary or the league,
 the cards are read and the league played over the snapshot on disk, whose rows stay as they are (a
@@ -185,8 +196,8 @@ few minutes, for either format on any computer):
 
 ```bash
 cd backend
-python -m src.database.catalog_snapshot --ranking-only mlx
-python -m src.database.catalog_snapshot --ranking-only gguf
+python -m src.database.catalog_snapshot --format mlx --ranking-only
+python -m src.database.catalog_snapshot --format gguf --ranking-only
 ```
 
 The cards are read without a token, even when one is configured, so every machine reads the same. A
