@@ -26,7 +26,8 @@ could lead anywhere, and the empty mount point a volume leaves behind
 Nothing here creates, changes or deletes the user's folder.
 
 Blocking (file system, and a network folder may answer late): call it from a
-thread; ``reachable`` bounds the wait.
+thread; ``look``, ``reachable`` and ``missing_among`` bound the wait, and
+leave at most one stuck thread per folder.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import os
 import stat
 import sys
 import threading
+import time
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -163,11 +165,27 @@ def _user_home() -> Path:
     return Path.home()
 
 
+def _stored(path: Path) -> Path:
+    """``canonical`` of what exists of ``path``, then the rest as written."""
+    rest: list[str] = []
+    while True:
+        try:
+            return canonical(path).joinpath(*reversed(rest))
+        except OSError:
+            if path.parent == path:
+                return path.joinpath(*reversed(rest))
+            rest.append(path.name)
+            path = path.parent
+
+
 def _erudi_folders() -> list[Path]:
-    """The folders that hold Erudi's own data: never worked in."""
+    """The folders that hold Erudi's own data, never worked in, as the volume
+    names them (macOS may keep ``Logs/Erudi`` where the backend writes
+    ``Logs/erudi``); one that is a link, with the link itself."""
     paths = ensure_runtime_paths_initialized()
     folders = [paths.data_dir, paths.log_dir, home_dir(), *paths.electron_dirs]
-    return [Path(os.path.realpath(f)) for f in folders]
+    links = [_stored(f.parent) / f.name for f in folders if f.is_symlink()]
+    return [*(_stored(f) for f in folders), *links]
 
 
 def _system_folders() -> tuple[list[Path], list[Path]]:
@@ -276,10 +294,11 @@ def check_folder(raw: str) -> ChosenFolder:
 def erudi_parts(folder: Path) -> frozenset:
     """Erudi's own folders inside ``folder`` (the user's home folder, chosen
     whole), relative to it: the agent never sees nor touches them."""
+    spelling, identity = _spelling(folder), _identity(folder)
     parts = set()
     for own in _erudi_folders():
-        for p in (own, *own.parents):
-            if p != own and same_folder(p, folder):
+        for p in own.parents:
+            if _spelling(p) == spelling or (identity is not None and _identity(p) == identity):
                 parts.add(own.relative_to(p).as_posix())
                 break
     return frozenset(p for p in parts if not any(p != q and p.startswith(q + "/") for q in parts))
@@ -313,11 +332,55 @@ def folder_state(path: Path, volume: Optional[str]) -> str:
     )
 
 
+class _Question:
+    """What a folder answers, asked in a thread of its own (a daemon): None
+    when it is missing, else Erudi's own folders in it (``erudi_parts``)."""
+
+    # The one question under way per folder: whoever asks meanwhile waits for
+    # its answer, so a folder that never answers holds one thread.
+    _asked: dict = {}
+    _lock = threading.Lock()
+
+    def __init__(self):
+        self.parts: Optional[frozenset] = None
+        self.done = threading.Event()
+
+    @classmethod
+    def of(cls, path: Path, volume: Optional[str]) -> "_Question":
+        key = (str(path), volume)
+        with cls._lock:
+            question = cls._asked.get(key)
+            if question is None:
+                question = cls._asked[key] = cls()
+                threading.Thread(target=question._ask, args=key, daemon=True).start()
+        return question
+
+    def _ask(self, path: str, volume: Optional[str]) -> None:
+        try:
+            if folder_state(Path(path), volume) == STATE_OK:
+                self.parts = erudi_parts(Path(path))
+        finally:
+            with self._lock:
+                del self._asked[(path, volume)]
+            self.done.set()
+
+    def answer(self, timeout: float) -> Optional[frozenset]:
+        return self.parts if self.done.wait(max(0.0, timeout)) else None
+
+
+def look(
+    path: Path, volume: Optional[str], timeout: float = REACH_TIMEOUT_S
+) -> Optional[frozenset]:
+    """The folder, if ``folder_state`` is ``ok`` within ``timeout`` seconds:
+    Erudi's own folders in it (``erudi_parts``); else None. A network folder
+    whose server is gone can hold a system call for minutes: it counts as
+    missing."""
+    return _Question.of(path, volume).answer(timeout)
+
+
 def reachable(path: Path, volume: Optional[str], timeout: float = REACH_TIMEOUT_S) -> bool:
-    """``folder_state`` is ``ok`` within ``timeout`` seconds. A network
-    folder whose server is gone can hold a system call for minutes: that
-    thread is left behind (a daemon) and the folder counts as missing."""
-    return missing_among([(path, volume)], timeout) == []
+    """Whether ``look`` finds the folder."""
+    return look(path, volume, timeout) is not None
 
 
 def missing_among(
@@ -325,24 +388,10 @@ def missing_among(
 ) -> list[int]:
     """The indexes of the folders that are missing, all asked at once and
     waited for ``timeout`` seconds together."""
-    import time
-
-    items = list(folders)
-    states: dict[int, str] = {}
-
-    def ask(index: int, path: Path, volume: Optional[str]) -> None:
-        states[index] = folder_state(path, volume)
-
-    threads = [
-        threading.Thread(target=ask, args=(i, Path(p), v), daemon=True)
-        for i, (p, v) in enumerate(items)
-    ]
-    for thread in threads:
-        thread.start()
+    questions = [_Question.of(path, volume) for path, volume in folders]
     deadline = time.monotonic() + timeout
-    for thread in threads:
-        thread.join(max(0.0, deadline - time.monotonic()))
-    return [i for i in range(len(items)) if states.get(i) != STATE_OK]
+    answers = [q.answer(deadline - time.monotonic()) for q in questions]
+    return [i for i, parts in enumerate(answers) if parts is None]
 
 
 # --------------------------------------------------------------------------- display

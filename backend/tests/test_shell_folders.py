@@ -236,6 +236,67 @@ def test_a_folder_that_does_not_answer_counts_as_missing(places, monkeypatch):
     stuck.set()
 
 
+def test_a_folder_that_does_not_answer_is_asked_once_at_a_time(places, monkeypatch):
+    """The interface asks every few seconds: the stuck threads do not pile up."""
+    import threading
+
+    answer, asked = threading.Event(), []
+
+    def state(*a):
+        asked.append(a)
+        answer.wait(5)
+        return folders.STATE_OK
+
+    monkeypatch.setattr(folders, "folder_state", state)
+    for _ in range(5):
+        assert not folders.reachable(places, None, timeout=0.02)
+    assert len(asked) == 1
+    assert folders.missing_among([(places, None), (places / "Documents", None)], 0.02) == [0, 1]
+    assert len(asked) == 2
+    answer.set()
+    assert folders.reachable(places, None)
+
+
+def test_erudis_parts_are_found_asking_the_folder_once(places, monkeypatch):
+    stat, asked = os.stat, []
+
+    def counted(path, *a, **k):
+        if str(path) == str(places):
+            asked.append(path)
+        return stat(path, *a, **k)
+
+    monkeypatch.setattr(os, "stat", counted)
+    assert len(folders.erudi_parts(places)) == 4
+    assert len(asked) <= 1
+
+
+def test_a_folder_looked_at_says_what_is_erudis_in_it(places):
+    volume = folders.mount_point(places)
+    assert folders.look(places, volume) == folders.erudi_parts(places)
+    assert folders.look(places / "Documents", volume) == frozenset()
+    assert folders.look(places / "gone", volume) is None
+
+
+def test_erudis_parts_have_the_name_the_disk_stores(places):
+    """macOS keeps ``Library/Logs/Erudi`` where the backend writes
+    ``Library/Logs/erudi``: a name nobody uses would hide nothing."""
+    if not _ignores_case(places):
+        pytest.skip("a volume that tells case apart")
+    logs = places / "Library" / "Logs"
+    (logs / "erudi").rename(logs / "ERUDI")
+    assert "Library/Logs/ERUDI" in folders.erudi_parts(places)
+
+
+def test_a_link_to_erudis_folder_is_erudis_too(places):
+    """The agent's home may be a link: removing it would lose the home."""
+    (places / ".erudi").rename(places / "Documents" / "agent")
+    try:
+        os.symlink(places / "Documents" / "agent", places / ".erudi", target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic link here")
+    assert {".erudi", "Documents/agent"} <= folders.erudi_parts(places)
+
+
 def test_the_name_and_the_place_shown(places):
     sep = os.sep
     assert folders.display(places / "Documents" / "Rapport-Q4") == {
