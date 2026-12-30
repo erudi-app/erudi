@@ -617,3 +617,26 @@ def test_recover_never_follows_a_symlink_inside_the_folder(tmp_path):
     cow.recover(real, lambda p: None)
 
     assert not (outside / "planted").exists()
+
+
+# ------------------------------------------------------------ round 2
+
+
+def test_the_conflict_check_of_many_deleted_folders_is_not_quadratic(tmp_path):
+    # S7 (round 2): one pass over the sorted paths, not one per folder.
+    import time as _time
+
+    real = tmp_path / "real"
+    R0 = {}
+    for i in range(500):
+        (real / f"d{i:03d}").mkdir(parents=True)
+        R0[f"d{i:03d}"] = None
+    R0 = cow.scan(real)
+    for i in range(100_000):
+        R0[f"zz/{i:06d}"] = R0["d000"]  # paths outside every deleted folder
+    plan = cow.Plan(
+        "0" * 12, cow.Effects(), [], [], {}, sorted(f"d{i:03d}" for i in range(500)), []
+    )
+    started = _time.perf_counter()
+    cow._check_conflicts(real, plan, R0)
+    assert _time.perf_counter() - started < 1.0

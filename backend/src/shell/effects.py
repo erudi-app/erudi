@@ -25,12 +25,11 @@ overwrite and delete, and the card says Erudi cannot foresee them.
 
 from __future__ import annotations
 
-import bisect
 import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
-from src.shell.cow import Effects
+from src.shell.cow import Effects, _descendants
 
 FILES_READ = "files.read"
 FILES_CREATE = "files.create"
@@ -107,14 +106,6 @@ def auto_paths(effects: ShellEffects, asking_keys: Iterable[str]) -> Optional[fr
     if asking & {FILES_OVERWRITE, FILES_DELETE}:
         paths |= set(effects.subtree)
     return frozenset(paths) or None
-
-
-def _descendants(sorted_paths: list, root: str) -> list:
-    """The paths of ``sorted_paths`` strictly under ``root``: one range of the
-    sorted list ('/' sorts just before '0')."""
-    lo = bisect.bisect_left(sorted_paths, root + "/")
-    hi = bisect.bisect_left(sorted_paths, root + "0")
-    return sorted_paths[lo:hi]
 
 
 def destroyed_subtree(effects: Effects, R0: dict) -> tuple:

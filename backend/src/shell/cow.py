@@ -55,6 +55,7 @@ crash and rollback sweeps are ``backend/tests/test_shell_cow*.py``.
 
 from __future__ import annotations
 
+import bisect
 import ctypes
 import ctypes.util
 import json
@@ -177,6 +178,14 @@ def _depth(p: str) -> int:
 
 def _under(p: str, anc: str) -> bool:
     return p.startswith(anc + "/")
+
+
+def _descendants(sorted_paths: list, root: str) -> list:
+    """The paths of ``sorted_paths`` strictly under ``root``: one range of the
+    sorted list ('/' sorts just before '0')."""
+    lo = bisect.bisect_left(sorted_paths, root + "/")
+    hi = bisect.bisect_left(sorted_paths, root + "0")
+    return sorted_paths[lo:hi]
 
 
 # An apply folder's name: the prefix and a 12-hex token (what ``diff`` makes).
@@ -793,8 +802,9 @@ def _check_conflicts(real: Path, plan: Plan, R0: dict[str, Node]) -> None:
         st = _lstat(_abs(real, p))
         if st is None or st.st_ino != n.ino or _kind(st.st_mode) != n.kind:
             raise Conflict(f"{p} changed in the folder during the command")
+    paths = sorted(R0) if plan.destroyed_dirs else []
     for d in plan.destroyed_dirs:  # the Trash must receive exactly what the command destroyed
-        want = {p: n.ino for p, n in R0.items() if _under(p, d)}
+        want = {p: R0[p].ino for p in _descendants(paths, d)}
         got = {f"{d}/{p}": n.ino for p, n in scan(_abs(real, d)).items()}
         if want != got:
             raise Conflict(f"{d}/ changed in the folder during the command")
