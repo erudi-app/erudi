@@ -161,6 +161,35 @@ gh workflow run catalog-publish.yml --ref main \
   -f accept_regression="gguf/ranked-lost: the reader no longer takes base scores; mlx/publisher-yi: Yi deleted its quants"
 ```
 
+### Judging a change before it is merged
+
+A change of the discovery, the resolver or the ranking is judged on a real build. The workflow
+refuses any ref but `main`, and the build step needs no key, so the build runs from a throwaway
+branch that is never merged, with two edits of `catalog-publish.yml`:
+
+- in the job `build`, delete `needs: ready` and its `if:`;
+- delete its step `Take the last published catalog as the reference`. The guard then compares with
+  the snapshots the branch carries.
+
+```bash
+gh workflow run catalog-publish.yml --ref <throwaway branch>
+gh run download <run id> --pattern 'catalog-built-*' --dir built
+```
+
+The job `ready` is red, both catalogs are built and uploaded as `catalog-built-mlx` and
+`catalog-built-gguf`, and nothing is signed or published: `sign` runs on `main` only, and `publish`
+needs it. A build the guard blocks uploads nothing; its summary names the codes to pass as
+`accept_regression`. Then compare the models each format gains and loses, and give every loss a
+reason:
+
+```bash
+for format in mlx gguf; do
+  models() { jq -r '.[] | [.catalog_facts.base_repo // .link, .name, .link] | @tsv' "$1" | sort; }
+  diff <(models "backend/src/database/catalog_snapshot_$format.json") \
+    <(models "built/catalog-built-$format/catalog_snapshot_$format.json")
+done
+```
+
 ### Starting over
 
 Deleting the catalog's assets makes the next run a first publication, held to the bundled snapshots.
