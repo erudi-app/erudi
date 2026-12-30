@@ -103,6 +103,31 @@ describe("the approval card", () => {
 });
 
 describe("the card's title", () => {
+  it("names every rule a command asks under, since Always allow answers for all", () => {
+    const command = {
+      ...calc,
+      kind: "command",
+      tool: "bash",
+      tool_key: "files.delete",
+      explanation: {
+        key: "shell",
+        params: { where: "conversation" },
+        sentences: [],
+        tool_keys: ["files.delete", "memory.global"],
+      },
+    };
+    render(
+      <PermissionEvents
+        trace={[request("a1", [command])]}
+        pendingApprovalId="a1"
+        onDecide={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId("approval-card").textContent).toContain(
+      "Delete files · Global memory"
+    );
+  });
+
   it("asks for a command when any call is one, for a tool otherwise", () => {
     const command = { ...calc, tool_call_id: "c3", kind: "command" };
     const { rerender } = render(

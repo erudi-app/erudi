@@ -1,0 +1,66 @@
+{
+  "title": "Memory",
+  "card": {
+    "description": "What Erudi remembers from one conversation to the next. Click a memory to correct or forget it. Each conversation also has its own notes, in its folder: you find them in its settings.",
+    "switch": "Remember things between conversations",
+    "switchHint": "Never in an ephemeral conversation. Off, Erudi reads and writes no memory, conversation notes included; the ones you have stay here.",
+    "openFolder": "Open the folder",
+    "folderFailed": "The folder could not be opened.",
+    "forgetAll": "Forget everything",
+    "forgetAllTitle": "Forget everything?",
+    "forgetAllBody": "Every memory listed here goes to the Trash of this computer, where you can still take it back. The conversations' notes are not touched.",
+    "left_one": "{{count}} memory could not go to the Trash and is still here.",
+    "left_other": "{{count}} memories could not go to the Trash and are still here."
+  },
+  "list": {
+    "search": "Search the memories…",
+    "edit": "Edit",
+    "empty": "Nothing remembered yet. Ask Erudi to remember something: it asks you before it keeps it.",
+    "emptyNotes": "No notes in this conversation.",
+    "notFound": "No memory matches your search.",
+    "failed": "The memories could not be read.",
+    "total_one": "{{count}} memory",
+    "total_other": "{{count}} memories",
+    "totalNotes_one": "{{count}} note",
+    "totalNotes_other": "{{count}} notes",
+    "page": "{{page}} / {{pages}}",
+    "previous": "Previous page",
+    "next": "Next page"
+  },
+  "editor": {
+    "title": "Title",
+    "detail": "Content",
+    "changedOn": "Changed on {{date}}",
+    "forget": "Forget",
+    "forgetHint": "Goes to the Trash",
+    "save": "Save",
+    "saveFirst": "Save or cancel this change first.",
+    "changed": "This memory was changed elsewhere while you were editing it. Nothing was saved. Here is the version now in the file:",
+    "takeTheirs": "Take this version",
+    "keepMine": "Save mine instead"
+  },
+  "window": {
+    "here": "This conversation",
+    "everywhere": "Global",
+    "ephemeral": "An ephemeral conversation has no memory: it keeps nothing, and does not read what Erudi remembers."
+  },
+  "conversation": {
+    "help": "What Erudi remembers from every conversation, and the notes it keeps for this one only.",
+    "global": "Global memory",
+    "globalOn": "read and added to here",
+    "globalOff": "neither read nor added to here",
+    "generalOff": "Memory is off in the Settings.",
+    "notes": "Conversation notes",
+    "noNotes": "no notes yet",
+    "notesCount_one": "{{count}} note, in its folder",
+    "notesCount_other": "{{count}} notes, in its folder",
+    "see": "See"
+  },
+  "errors": {
+    "gone": "This memory is not there any more: it was forgotten, renamed or deleted.",
+    "not_editable": "This file cannot be edited here: it is too large, or it is not text. Open it from its folder.",
+    "no_trash": "The Trash of this disk is turned off: nothing was deleted. You can delete the file yourself from its folder.",
+    "in_use": "The file could not be changed: it may be open in another program, or read-only.",
+    "failed": "Your change could not be made. Try again."
+  }
+}

@@ -6,11 +6,14 @@ import ConfigGlobalPopup from "./modals/ConfigGlobalPopup";
 import ConfirmDialog from "./modals/ConfirmDialog";
 import EffortPopup from "./modals/EffortPopup";
 import ModelPopup from "./modals/ModelPopup";
+import MemoryWindow from "./memory/MemoryWindow";
 import { CONVERSATIONS_SHAPE } from "./permissions/ConversationPermissions";
 import PermissionsWindow from "./permissions/PermissionsWindow";
 
-// /config global, which the settings window's Save as defaults button runs.
+// /config global, which the settings window's Save as defaults button runs,
+// and /memory, which its Memory section's See button runs.
 const CONFIG_GLOBAL = { name: "config", arg: "global" };
+const MEMORY = { name: "memory", arg: null };
 
 /**
  * The popups the slash commands open (#585), one at a time: `command` is the
@@ -29,6 +32,10 @@ const CONFIG_GLOBAL = { name: "config", arg: "global" };
  * global through `onCommand` (the page's own command runner), unless
  * `saveDefaultsDisabled` (an answer is being written, a compaction runs);
  * without `onCommand` there is none.
+ *
+ * /memory opens the memory window of the page's one conversation. An
+ * `ephemeral` conversation has no memory: the window says so, and the settings
+ * window has no Memory section.
  *
  * The Arena's composer opens the same popups for every panel at once:
  * `settings` is then `useEveryPanelSettings`, and `conversations` theirs.
@@ -49,6 +56,7 @@ export default function CommandPopups({
   conversations = null,
   onPermissionsSettled,
   onModePicked,
+  ephemeral = false,
 }) {
   const { t } = useTranslation();
   const isOpen = (name, arg = null) => command?.name === name && (command.arg ?? null) === arg;
@@ -59,6 +67,7 @@ export default function CommandPopups({
     model: isOpen("model"),
     compact: isOpen("compact"),
     permissions: isOpen("permissions"),
+    memory: isOpen("memory"),
   };
   return (
     <>
@@ -77,6 +86,8 @@ export default function CommandPopups({
         conversations={conversations}
         onPermissionsSettled={onPermissionsSettled}
         onModePicked={onModePicked}
+        hasMemory={!ephemeral && !settings.everyPanel}
+        onSeeNotes={onCommand && (() => onCommand(MEMORY))}
       />
       <ConfigGlobalPopup
         isOpen={open.configGlobal}
@@ -100,6 +111,14 @@ export default function CommandPopups({
           conversations={conversations}
           onSettled={onPermissionsSettled}
           onModePicked={onModePicked}
+        />
+      )}
+      {conversations !== null && !settings.everyPanel && (
+        <MemoryWindow
+          isOpen={open.memory}
+          onClose={onClose}
+          conversationId={conversations[0].id}
+          ephemeral={ephemeral}
         />
       )}
       {onCompact && (
@@ -136,4 +155,5 @@ CommandPopups.propTypes = {
   conversations: CONVERSATIONS_SHAPE,
   onPermissionsSettled: PropTypes.func,
   onModePicked: PropTypes.func,
+  ephemeral: PropTypes.bool,
 };

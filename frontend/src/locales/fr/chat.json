@@ -70,6 +70,9 @@
     "context": {
       "description": "Voir quelle part du contexte du modèle cette conversation occupe"
     },
+    "memory": {
+      "description": "Voir et corriger ce qu'Erudi retient"
+    },
     "permissions": {
       "description": "Régler les autorisations de cette conversation"
     },

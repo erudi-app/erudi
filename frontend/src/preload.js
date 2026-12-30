@@ -85,6 +85,11 @@ contextBridge.exposeInMainWorld("workdirAPI", {
   open: (conversationId) => ipcRenderer.invoke("workdir:open", conversationId),
 });
 
+// The global memory's folder (#578) in the OS file manager; whether it opened.
+contextBridge.exposeInMainWorld("memoryAPI", {
+  openFolder: () => ipcRenderer.invoke("memory:openFolder"),
+});
+
 // Renderer log bridge: fire-and-forget forwarding of renderer logger entries
 // ({ts, level, ns, msg, data}) to the main process, which persists them in the
 // same log file QA already reads (see main.js "renderer-log" handler).

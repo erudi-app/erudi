@@ -52,7 +52,14 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
   const [reasonOpen, setReasonOpen] = useState(false);
   const [reason, setReason] = useState("");
   const calls = Array.isArray(request.calls) ? request.calls : [];
-  const tools = [...new Set(calls.map((call) => toolLabel(call.tool_key ?? call.tool)))];
+  // Every rule the card asks under: "Always allow" answers for all of them.
+  const tools = [
+    ...new Set(
+      calls.flatMap((call) =>
+        (call.explanation?.tool_keys ?? [call.tool_key ?? call.tool]).map(toolLabel)
+      )
+    ),
+  ];
   const decide = (answer, withReason = null) => {
     if (!disabled) onDecide(answer, withReason);
   };

@@ -44,8 +44,12 @@ describe("the launch's session token", () => {
     expect(source).toMatch(
       /conversations\/\$\{id\}\/workdir`,\s*\{\s*headers: backendRequestHeaders,?\s*\}/
     );
+    // The Memory card's "Open the folder" asks it to make the folder.
+    expect(source).toMatch(
+      /\/erudi\/memory\/folder`,\s*\{\s*method: "POST",\s*headers: backendRequestHeaders,?\s*\}/
+    );
     // No other request to the backend from main.
-    expect(source.match(/\bfetch\(/g)).toHaveLength(3);
+    expect(source.match(/\bfetch\(/g)).toHaveLength(4);
   });
 
   it("is given to the app window only, over IPC, while it shows the app's page", () => {

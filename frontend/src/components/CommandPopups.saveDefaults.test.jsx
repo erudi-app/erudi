@@ -53,6 +53,7 @@ function Harness({ initial, saveDefaultsDisabled = false }) {
 beforeEach(() => {
   putMock.mockReset();
   putMock.mockResolvedValue({});
+  getMock.mockResolvedValue({});
 });
 afterEach(cleanup);
 

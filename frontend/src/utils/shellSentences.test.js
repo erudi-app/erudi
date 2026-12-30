@@ -22,6 +22,7 @@ const PARAMS = {
   by: "brouillon.txt",
   to: "archives/rapport.pdf",
   files: 57,
+  title: "Répondre en français, ton direct",
 };
 
 const card = (key, params) => ({
@@ -74,6 +75,9 @@ describe("a shell command's card sentences", () => {
             ) {
               expect(sentence).toContain(PARAMS.name);
             }
+            if (["remembers", "notes", "forgets_global", "forgets_note"].includes(key)) {
+              expect(sentence).toContain(PARAMS.title);
+            }
             if (count !== undefined) {
               expect(sentence).toContain(String(count));
             }
@@ -99,6 +103,10 @@ describe("a shell command's card sentences", () => {
       "modified_many",
       "overwritten_many",
       "unlinked",
+      "forgets_global",
+      "forgets_global_many",
+      "forgets_note",
+      "forgets_note_many",
     ];
     for (const language of LANGUAGES) {
       await i18n.changeLanguage(language);

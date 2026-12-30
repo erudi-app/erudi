@@ -70,6 +70,9 @@
     "context": {
       "description": "Show how much of the model's context this conversation uses"
     },
+    "memory": {
+      "description": "See and correct what Erudi remembers"
+    },
     "permissions": {
       "description": "Set this conversation's permissions"
     },

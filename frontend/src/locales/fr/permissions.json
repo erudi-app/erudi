@@ -21,7 +21,6 @@
   "groups": {
     "files": "Fichiers (shell)",
     "search": "Recherche et mémoire",
-    "memory": "Mémoire",
     "mcp": "MCP",
     "other": "Autres outils"
   },
@@ -33,6 +32,16 @@
     "knowledge_base": {
       "label": "Base de connaissances",
       "hint": "chercher dans les documents d'un assistant"
+    },
+    "memory": {
+      "conversation": {
+        "label": "Notes de la conversation",
+        "hint": "ce que l'agent note ou oublie pour cette conversation seulement"
+      },
+      "global": {
+        "label": "Mémoire globale",
+        "hint": "ce qu'il retient ou oublie pour toutes les conversations ; sa lecture se règle dans la carte Mémoire"
+      }
     },
     "calculator": {
       "label": "Calculatrice",
@@ -110,6 +119,18 @@
       "read": "Lit des fichiers {{where}} sans les modifier.",
       "unknown": "Exécute une commande dont Erudi ne peut pas prévoir les effets : elle pourrait modifier ou supprimer des fichiers {{where}}, qui n'iraient pas dans la Corbeille.",
       "may_download": "Certains fichiers {{where}} ne sont peut-être qu'en ligne : la commande pourrait les télécharger.",
+      "forgets_global": "Oublie « {{title}} », pour toutes les conversations ; ce souvenir ira dans la Corbeille.",
+      "forgets_global_many_one": "Oublie {{count}} souvenir, pour toutes les conversations ; il ira dans la Corbeille.",
+      "forgets_global_many_other": "Oublie {{count}} souvenirs, pour toutes les conversations ; ils iront dans la Corbeille.",
+      "forgets_note": "Oublie la note « {{title}} » de cette conversation ; elle ira dans la Corbeille.",
+      "forgets_note_many_one": "Oublie {{count}} note de cette conversation ; elle ira dans la Corbeille.",
+      "forgets_note_many_other": "Oublie {{count}} notes de cette conversation ; elles iront dans la Corbeille.",
+      "remembers": "Retient « {{title}} » : l'agent le lira dans toutes les conversations, jusqu'à ce que vous l'oubliiez.",
+      "remembers_many_one": "Retient {{count}} élément : l'agent le lira dans toutes les conversations, jusqu'à ce que vous l'oubliiez.",
+      "remembers_many_other": "Retient {{count}} éléments : l'agent les lira dans toutes les conversations, jusqu'à ce que vous les oubliiez.",
+      "notes": "Note « {{title}} », pour cette conversation seulement.",
+      "notes_many_one": "Note {{count}} élément, pour cette conversation seulement.",
+      "notes_many_other": "Note {{count}} éléments, pour cette conversation seulement.",
       "changes": "Modifie des fichiers {{where}}."
     }
   },

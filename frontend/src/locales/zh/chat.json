@@ -70,6 +70,9 @@
     "context": {
       "description": "查看此对话占用了模型上下文的多少"
     },
+    "memory": {
+      "description": "查看并修改 Erudi 记住的内容"
+    },
     "permissions": {
       "description": "设置此对话的权限"
     },

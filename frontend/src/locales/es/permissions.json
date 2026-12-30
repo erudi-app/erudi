@@ -21,7 +21,6 @@
   "groups": {
     "files": "Archivos (shell)",
     "search": "Búsqueda y memoria",
-    "memory": "Memoria",
     "mcp": "MCP",
     "other": "Otras herramientas"
   },
@@ -33,6 +32,16 @@
     "knowledge_base": {
       "label": "Base de conocimiento",
       "hint": "buscar en los documentos de un asistente"
+    },
+    "memory": {
+      "conversation": {
+        "label": "Notas de la conversación",
+        "hint": "lo que el agente anota u olvida solo para esta conversación"
+      },
+      "global": {
+        "label": "Memoria global",
+        "hint": "lo que recuerda u olvida para todas las conversaciones; su lectura se ajusta en la tarjeta Memoria"
+      }
     },
     "calculator": {
       "label": "Calculadora",
@@ -110,6 +119,18 @@
       "read": "Lee archivos {{where}} sin modificarlos.",
       "unknown": "Ejecuta un comando cuyos efectos Erudi no puede prever: podría modificar o eliminar archivos {{where}}, que no irían a la Papelera.",
       "may_download": "Puede que algunos archivos {{where}} estén solo en línea: el comando podría descargarlos.",
+      "forgets_global": "Olvida «{{title}}», para todas las conversaciones; irá a la Papelera.",
+      "forgets_global_many_one": "Olvida {{count}} recuerdo, para todas las conversaciones; irá a la Papelera.",
+      "forgets_global_many_other": "Olvida {{count}} recuerdos, para todas las conversaciones; irán a la Papelera.",
+      "forgets_note": "Olvida la nota «{{title}}» de esta conversación; irá a la Papelera.",
+      "forgets_note_many_one": "Olvida {{count}} nota de esta conversación; irá a la Papelera.",
+      "forgets_note_many_other": "Olvida {{count}} notas de esta conversación; irán a la Papelera.",
+      "remembers": "Recuerda «{{title}}»: el agente lo leerá en todas las conversaciones, hasta que usted lo olvide.",
+      "remembers_many_one": "Recuerda {{count}} cosa: el agente la leerá en todas las conversaciones, hasta que usted la olvide.",
+      "remembers_many_other": "Recuerda {{count}} cosas: el agente las leerá en todas las conversaciones, hasta que usted las olvide.",
+      "notes": "Anota «{{title}}», solo para esta conversación.",
+      "notes_many_one": "Anota {{count}} cosa, solo para esta conversación.",
+      "notes_many_other": "Anota {{count}} cosas, solo para esta conversación.",
       "changes": "Modifica archivos {{where}}."
     }
   },

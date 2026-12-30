@@ -36,6 +36,7 @@ const EMPTY = Object.freeze({
   compaction_threshold: null,
   web_search_enabled: null,
   custom_prompt: null,
+  global_memory_enabled: null,
 });
 
 // What the draft shows when the picked model's defaults cannot be read: its
@@ -62,6 +63,7 @@ const fromConversation = (conversation) => ({
   compaction_threshold: conversation.compaction_threshold ?? DEFAULT_COMPACTION_THRESHOLD,
   web_search_enabled: Boolean(conversation.web_search_enabled),
   custom_prompt: conversation.custom_prompt ?? "",
+  global_memory_enabled: conversation.global_memory_enabled !== false,
 });
 
 const notLoaded = (fields) => new Error(`Conversation values not loaded yet: ${fields.join(", ")}`);
@@ -108,7 +110,9 @@ const newBook = () => ({ saved: {}, latest: {}, inFlight: {}, changes: 0 });
  * mode (`draftPermissionMode`, null until the user picks one with
  * `setDraftPermissionMode`) joins it as `permission_mode` once picked; left
  * out, the conversation follows the global mode. It is the conversation's,
- * never the model's: `saveAsDefaults()` leaves it out.
+ * never the model's: `saveAsDefaults()` leaves it out. So is the use of the
+ * global memory (`global_memory_enabled`, a value like the others; null on a
+ * draft, which starts with it on, until the user sets it).
  *
  * `saveAsDefaults()` (/config global) saves the six current values for the
  * current model; empty instructions clear the instructions saved for it. It

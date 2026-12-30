@@ -70,6 +70,9 @@
     "context": {
       "description": "Ver cuánto del contexto del modelo ocupa esta conversación"
     },
+    "memory": {
+      "description": "Ver y corregir lo que Erudi recuerda"
+    },
     "permissions": {
       "description": "Ajustar los permisos de esta conversación"
     },
