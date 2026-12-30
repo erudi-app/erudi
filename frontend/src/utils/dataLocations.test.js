@@ -40,7 +40,6 @@ function locate(platform, env, extra = {}) {
     platform,
     env,
     home: homeFor(platform),
-    tmpdir: platform === "win32" ? "C:\\Temp" : "/tmp",
     cwd: platform === "win32" ? "C:\\work" : "/work",
     isPackaged: true,
     devBackendRoot: null,
@@ -78,6 +77,8 @@ describe("resolveDataLocations: the backend's layout", () => {
     expect(relative(locations.dataDir)).toBe(c.data_dir);
     expect(relative(locations.backendLogDir)).toBe(c.log_dir);
     expect(relative(locations.erudiHome)).toBe(c.home_dir);
+    // The app log sits beside the backend's, on every platform.
+    expect(relative(locations.appLogFile)).toBe(`${c.log_dir}/${TABLE.app_log_file}`);
   });
 
   it("uses the home folder names the backend uses", () => {
@@ -93,18 +94,21 @@ describe("resolveDataLocations: the backend's layout", () => {
     expect(locations.erudiHome).toBe("/src/backend/data/home");
   });
 
-  it("names the Electron folder of an ERUDI_DATA_ROOT instance and keeps its app log there", () => {
+  it("keeps the app log of a run from source beside the repository's backend.log", () => {
+    const locations = locate("darwin", {}, { isPackaged: false, devBackendRoot: "/src/backend" });
+    expect(locations.appLogFile).toBe(`/src/backend/logs/${TABLE.app_log_file}`);
+  });
+
+  it("names the Electron folder of an ERUDI_DATA_ROOT instance", () => {
     const locations = locate("linux", { ERUDI_DATA_ROOT: "/srv/qa" });
     expect(locations.instanceRoot).toBe("/srv/qa");
     expect(locations.electronDir).toBe("/srv/qa/electron");
-    expect(locations.appLogDir).toBe("/srv/qa/logs");
   });
 
-  it("has no instance root by default, and keeps the app log in the temporary folder", () => {
+  it("has no instance root by default", () => {
     const locations = locate("darwin", {});
     expect(locations.instanceRoot).toBeNull();
     expect(locations.electronDir).toBeNull();
-    expect(locations.appLogDir).toBe("/tmp");
   });
 });
 
@@ -138,11 +142,7 @@ describe("instanceRootFrom: ~ and relative roots, as the backend reads them", ()
 });
 
 describe("listClearTargets", () => {
-  const electron = (userData, electronLogsDir) => ({
-    userData,
-    electronLogsDir,
-    appLogFiles: ["/tmp/erudi-backend.log", "/tmp/erudi-backend.old.log"],
-  });
+  const electron = (userData, electronLogsDir) => ({ userData, electronLogsDir });
 
   it("macOS: Erudi's own folders, each guarded by its ownership file, never the shared root", () => {
     const targets = listClearTargets(
@@ -158,8 +158,6 @@ describe("listClearTargets", () => {
       { path: "/home/me/Library/Logs/Erudi", owner: "/home/me/Library/Logs/Erudi" },
       { path: "/home/me/Library/Application Support/Erudi/last-seen-version", owner: null },
       { path: "/home/me/Library/Application Support/Erudi/update-notes.json", owner: null },
-      { path: "/tmp/erudi-backend.log", owner: null },
-      { path: "/tmp/erudi-backend.old.log", owner: null },
     ]);
   });
 
@@ -169,7 +167,6 @@ describe("listClearTargets", () => {
       {
         userData: "C:\\Users\\me\\AppData\\Roaming\\Erudi",
         electronLogsDir: "C:\\Users\\me\\AppData\\Roaming\\Erudi\\logs",
-        appLogFiles: ["C:\\Temp\\erudi-backend.log"],
       }
     );
     expect(targets.map((t) => t.path)).toEqual([
@@ -180,7 +177,6 @@ describe("listClearTargets", () => {
       "C:\\Users\\me\\AppData\\Roaming\\Erudi\\logs",
       "C:\\Users\\me\\AppData\\Roaming\\Erudi\\last-seen-version",
       "C:\\Users\\me\\AppData\\Roaming\\Erudi\\update-notes.json",
-      "C:\\Temp\\erudi-backend.log",
     ]);
   });
 
@@ -202,7 +198,6 @@ describe("listClearTargets", () => {
     const targets = listClearTargets(locate("linux", { ERUDI_DATA_ROOT: "/srv/qa" }), {
       userData: "/srv/qa/electron",
       electronLogsDir: "/srv/qa/electron/logs",
-      appLogFiles: ["/srv/qa/logs/erudi-backend.log"],
     });
     expect(targets).toEqual([
       { path: "/srv/qa/data", owner: "/srv/qa/data" },
@@ -210,7 +205,6 @@ describe("listClearTargets", () => {
       { path: "/srv/qa/electron/logs", owner: "/srv/qa/electron/logs" },
       { path: "/srv/qa/electron/last-seen-version", owner: "/srv/qa/electron" },
       { path: "/srv/qa/electron/update-notes.json", owner: "/srv/qa/electron" },
-      { path: "/srv/qa/logs/erudi-backend.log", owner: "/srv/qa/logs" },
     ]);
   });
 
@@ -220,7 +214,6 @@ describe("listClearTargets", () => {
       {
         userData: "/srv/qa/electron",
         electronLogsDir: null,
-        appLogFiles: [],
       }
     );
     expect(targets.slice(0, 3)).toEqual([

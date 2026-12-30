@@ -40,10 +40,18 @@ describe("main.js delegates Erudi's folders", () => {
   });
 
   it("writes the app log and the pasted images where dataLocations puts them", () => {
-    expect(source).toMatch(
-      /const logFile = path\.join\(dataLocations\.appLogDir, "erudi-backend\.log"\);/
-    );
+    expect(source).toMatch(/const logFile = dataLocations\.appLogFile;/);
+    expect(source).not.toMatch(/os\.tmpdir\(\)/);
     expect(source).toMatch(/savePastedImage\(dataUrl, dataLocations\.pastedImagesDir\)/);
+  });
+
+  it("creates and marks the log folder before its first line, through utils/appLog.js", () => {
+    const prepare = source.indexOf("appLog.prepare()");
+    expect(prepare).toBeGreaterThan(-1);
+    expect(prepare).toBeLessThan(source.indexOf("switchAppLogForVersion({"));
+    expect(prepare).toBeLessThan(source.indexOf("log(`Starting app"));
+    expect(source).toMatch(/appLog\.append\(logMessage\)/);
+    expect(source).not.toMatch(/appendFileSync/);
   });
 
   it("opens the backend's data folder", () => {

@@ -83,23 +83,11 @@ describe("switchAppLogForVersion", () => {
     expect(readFileSync(paths.versionFile, "utf8")).toBe("1.3.0");
   });
 
-  it("keeps the log of the same version, and rewrites the version file so it lives as long as the log", () => {
-    // Temp cleaners delete files by age: a version file written only on a
-    // switch would go first, and the next launch would then roll the running
-    // version's own log away.
+  it("keeps the log of the same version", () => {
     writeFileSync(paths.logFile, OLD_LINE);
     writeFileSync(paths.versionFile, "1.3.0");
-    const writes = [];
-    const recordingFs = {
-      ...fs,
-      writeFileSync: (file, data) => {
-        writes.push([file, data]);
-        fs.writeFileSync(file, data);
-      },
-    };
 
-    expect(switchAppLogForVersion({ fs: recordingFs, ...paths, version: "1.3.0" })).toBeNull();
-    expect(writes).toEqual([[paths.versionFile, "1.3.0"]]);
+    expect(switchAppLogForVersion({ fs, ...paths, version: "1.3.0" })).toBeNull();
     expect(readFileSync(paths.logFile, "utf8")).toBe(OLD_LINE);
     expect(existsSync(paths.oldLogFile)).toBe(false);
   });
@@ -110,8 +98,7 @@ describe("appLogSwitchAllowed", () => {
     expect(appLogSwitchAllowed({ isPackaged: true, hasSingleInstanceLock: true })).toBe(true);
     // A second instance hands over and quits.
     expect(appLogSwitchAllowed({ isPackaged: true, hasSingleInstanceLock: false })).toBe(false);
-    // `npm start` reports the package.json version and takes no lock; it
-    // must not roll the installed app's log away.
+    // `npm start` reports the package.json version and takes no lock.
     expect(appLogSwitchAllowed({ isPackaged: false, hasSingleInstanceLock: true })).toBe(false);
   });
 });

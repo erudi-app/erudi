@@ -16,7 +16,7 @@ Verified against the source at upstream `main` c8ca417 (2026-09-15), release lin
 | ├ `data/postgres/` | embedded Postgres cluster (`log` file inside = postmaster log) | same | same |
 | └ `db-backups/` | pre-migration `pg_dump` files (`erudi-<label>.dump`, 3 kept) | same | same |
 | Backend log dir | `~/Library/Logs/erudi/` (`backend.log`, `mlx-child-<port>.log`) | `%LOCALAPPDATA%\erudi\logs\` | `$XDG_STATE_HOME/erudi/logs/` |
-| Electron stdout capture (lifecycle events) | `$TMPDIR/erudi-backend.log` | `%TEMP%\erudi-backend.log` | `/tmp/erudi-backend.log` |
+| Electron stdout capture (lifecycle events) | `~/Library/Logs/erudi/erudi-backend.log` | `%LOCALAPPDATA%\erudi\logs\erudi-backend.log` | `~/.local/state/erudi/logs/erudi-backend.log` |
 | Electron logs / profile | `~/Library/Logs/Erudi/`, `~/Library/Application Support/Erudi/` (same dir as data on case-insensitive APFS) | `%APPDATA%\Erudi\logs\`, `%APPDATA%\Erudi\` | `~/.config/Erudi/logs/`, `~/.config/Erudi/` |
 
 Logs survive reinstalls: always filter by the run's start timestamp.
