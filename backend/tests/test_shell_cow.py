@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import stat
 import unicodedata
 from pathlib import Path
 
@@ -687,3 +688,61 @@ def test_the_conflict_check_of_many_deleted_folders_is_not_quadratic(tmp_path):
     started = _time.perf_counter()
     cow._check_conflicts(real, plan, R0)
     assert _time.perf_counter() - started < 1.0
+
+
+def _journal(real, ops):
+    import json
+
+    T = real / ".erudi-apply-0123456789ab"
+    for sub in ("s", "n", "t"):
+        (T / sub).mkdir(parents=True)
+    (T / "journal.json").write_text(json.dumps({"version": 1, "token": "0123456789ab", "ops": ops}))
+    return T
+
+
+@pytest.mark.parametrize(
+    "ops",
+    [
+        [{"op": "rename", "src": "a", "dst": "b", "phase": 2}],  # no ino
+        [{"op": "rename", "src": "a", "dst": "b", "ino": "1", "phase": 2}],
+        [{"op": "meta", "dst": "a", "ino": 1, "phase": 2}],  # no mode, no date
+        [{"op": "mkdir", "dst": "d"}],  # no phase
+        [{"op": "mkdir", "dst": "d", "phase": 7}],
+        [
+            {
+                "op": "trash",
+                "at": ".erudi-apply-0123456789ab/t/0/x",
+                "origin": "x",
+                "ino": 1,
+                "phase": 3,
+            }
+        ],
+    ],
+)
+def test_recover_refuses_a_journal_op_of_the_wrong_shape(tmp_path, ops):
+    # N1 (round 2): every key and type an op is read with is checked first.
+    real = tmp_path / "w"
+    real.mkdir()
+    (real / "a").write_text("a")
+    _journal(real, ops)
+    (line,) = cow.recover(real, lambda p: pytest.fail("no Trash"))
+    assert "journal not valid" in line
+    assert (real / "a").read_text() == "a" and not (real / "b").exists()
+
+
+def test_a_meta_op_never_follows_a_final_symlink(tmp_path):
+    # N2 (round 2): chmod and utime act on a regular file only.
+    real = tmp_path / "w"
+    real.mkdir()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x")
+    os.chmod(outside, 0o644)
+    (real / "a").symlink_to(outside)
+    ino = os.lstat(real / "a").st_ino
+    op = {
+        "op": "meta", "dst": "a", "ino": ino, "mtime_ns": 1, "mode": 0o777,
+        "old_mtime_ns": 1, "old_mode": 0o644, "phase": 2,
+    }  # fmt: skip
+    _journal(real, [op])
+    cow.recover(real, lambda p: None)
+    assert stat.S_IMODE(os.stat(outside).st_mode) == 0o644

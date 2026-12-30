@@ -237,6 +237,32 @@ def _staging(rel: str, folder: str, sub: str) -> bool:
     )
 
 
+_INT = (int,)
+_INT_OR_NONE = (int, type(None))
+# The keys each op is read with, and their types (``bool`` is never an int here).
+_SHAPES = {
+    "rename": {"src": (str,), "dst": (str,), "ino": _INT_OR_NONE, "phase": _INT},
+    "mkdir": {"dst": (str,), "phase": _INT},
+    "link": {"src": (str,), "dst": (str,), "ino": _INT_OR_NONE, "phase": _INT},
+    "meta": {
+        "dst": (str,), "ino": _INT, "mtime_ns": _INT, "mode": _INT, "old_mtime_ns": _INT,
+        "old_mode": _INT, "phase": _INT,
+    },
+    "trash": {"at": (str,), "origin": (str,), "ino": _INT, "destroyed": (bool,), "phase": _INT},
+}  # fmt: skip
+
+
+def _check_shape(op: dict) -> None:
+    for key, types in _SHAPES[op["op"]].items():
+        if key not in op:
+            raise InvalidJournal(f"{op['op']} op without {key}")
+        value = op[key]
+        if not isinstance(value, types) or (bool not in types and isinstance(value, bool)):
+            raise InvalidJournal(f"{op['op']} op with a {type(value).__name__} {key}")
+    if op["phase"] not in (1, 2, 3):
+        raise InvalidJournal(f"{op['op']} op in phase {op['phase']!r}")
+
+
 def validate_ops(ops, token: str) -> None:
     """Raise ``InvalidJournal`` unless every op is one ``diff`` makes, on
     paths inside the folder: final paths outside Erudi's names, staging
@@ -247,6 +273,7 @@ def validate_ops(ops, token: str) -> None:
     for op in ops:
         if not isinstance(op, dict) or op.get("op") not in _OPS:
             raise InvalidJournal(f"unknown op {op!r}")
+        _check_shape(op)
         names = [op.get(k) for k in ("src", "dst", "at", "origin") if k in op]
         for rel in names:
             if not _valid_rel(rel):
@@ -967,8 +994,8 @@ def _do(
     if op["op"] == "meta":
         dst = _abs(real, op["dst"])
         st = os.lstat(dst)
-        if st.st_ino != op["ino"]:
-            raise ApplyError(f"{op['dst']} is not the expected object")
+        if st.st_ino != op["ino"] or not stat.S_ISREG(st.st_mode):
+            raise ApplyError(f"{op['dst']} is not the expected file")
         if (st.st_mtime_ns, stat.S_IMODE(st.st_mode)) == (op["mtime_ns"], op["mode"]):
             return False
         os.chmod(dst, op["mode"])
