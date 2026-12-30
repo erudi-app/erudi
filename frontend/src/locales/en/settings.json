@@ -43,7 +43,7 @@
   },
   "updatePreferences": {
     "title": "Updates",
-    "description": "What Erudi does on its own when a new version is published. The Update Erudi card below checks, downloads and installs on demand, whatever you choose here.",
+    "description": "What Erudi does on its own when a new version, or a newer model catalog, is published. The Update Erudi card below checks, downloads and installs on demand, whatever you choose here.",
     "check": {
       "label": "Check for updates",
       "help": "Asks this project's GitHub releases for a new version at launch, then every 4 hours, and shows a banner when there is one. The request carries nothing but your version and platform."
@@ -56,7 +56,11 @@
       "label": "Install downloaded updates when I quit",
       "help": "A downloaded version replaces the app when you quit Erudi, without a dialog. When off, it waits for Install now."
     },
-    "checkOffNote": "Turn on Check for updates to use the two other switches.",
+    "catalog": {
+      "label": "Refresh the model catalog",
+      "help": "Asks this project's GitHub releases for a newer model catalog at launch, then once a day. The request carries nothing about you or your computer. When off, Erudi keeps the catalog it has."
+    },
+    "checkOffNote": "Turn on Check for updates to use the two switches above.",
     "handedOffNote": "This update may still install when you quit: macOS has already received it."
   },
   "updates": {

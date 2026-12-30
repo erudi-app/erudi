@@ -21,6 +21,7 @@ import { homeWithModelPath, knowledgeBaseWithModelPath } from "../utils/routes";
 import { splitByBase, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
 import { searchCatalog } from "../utils/catalogSearch";
 import { rankByFit, pickFlagships, applyCatalogFilters } from "../utils/hardwareFit";
+import { useCatalogUpdate } from "../shared/hooks/useCatalogUpdate";
 import useDebouncedValue from "../shared/hooks/useDebouncedValue";
 import { isTestedModel } from "../utils/testedModels";
 import { paramCountLabel } from "../utils/paramCount";
@@ -211,6 +212,7 @@ export default function LandingPage() {
     if (!modelsShownRef.current) setModelsLoading(true);
     return loadCatalog();
   }, [loadCatalog]);
+  useCatalogUpdate(refreshCatalog);
 
   useEffect(() => {
     const fetchHardwareEvaluation = async () => {
