@@ -561,8 +561,8 @@ class ShellSession:
             measured.error = held_error(held)
         measured.effects = ShellEffects(
             measured=plan.effects,
-            folder_files=folder_file_counts(plan.effects, measured.R0),
-            subtree=destroyed_subtree(plan.effects, measured.R0),
+            folder_files=folder_file_counts(plan.effects, measured.R0, plan.lost),
+            subtree=destroyed_subtree(plan.effects, measured.R0, plan.lost),
             moved_folders=moved_folders(plan.effects, measured.R0),
         )
 
@@ -766,9 +766,7 @@ def _trashed_bytes(plan: cow.Plan, R0: dict) -> Optional[int]:
     """How much a command sends to the Trash; None when nothing goes there."""
     if not plan.effects.trashed:
         return None
-    paths = sorted(R0)
-    held = {p for top in plan.effects.trashed for p in (top, *cow._descendants(paths, top))}
-    return sum(R0[p].size for p in held)
+    return sum(R0[p].size for p in plan.lost)
 
 
 def _chmod_online(M0: dict, M1: dict) -> Optional[str]:

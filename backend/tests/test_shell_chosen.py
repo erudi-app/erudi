@@ -262,6 +262,37 @@ async def test_a_write_is_applied_and_leaves_nothing_of_erudis(
     assert applies.pending() == []
 
 
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_folder_emptied_then_removed_counts_what_is_lost_alone(
+    folder, home, play, monkeypatch, mode
+):
+    """The card adds up: the files that moved out are not deleted."""
+    _force(monkeypatch, mode)
+    for i in range(3):
+        (folder / "sub" / f"c{i}.txt").write_text("x")
+    command = "mkdir new && mv sub/c*.txt new/ && rm -r sub"
+    events, _ = await play(Chosen(folder, home), command)
+    assert events[-1]["calls"][0]["explanation"]["sentences"] == [
+        {"key": "deleted_folder", "params": {"name": "sub", "count": 1}},
+        {"key": "moved_many", "params": {"count": 3}},
+    ]
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_only_what_is_lost_needs_room_in_the_trash(
+    folder, home, play, monkeypatch, fake_trash, mode
+):
+    from src.utils import trash
+
+    _force(monkeypatch, mode)
+    (folder / "sub" / "big.bin").write_bytes(b"x" * 5000)
+    monkeypatch.setattr(trash, "keeps", lambda place, size: size < 100)
+    shell = Chosen(folder, home, _Store(mode=MODE_NEVER_ASK))
+    await play(shell, "mv sub/big.bin . && rm -r sub")
+    assert (folder / "big.bin").stat().st_size == 5000
+    assert not (folder / "sub").exists()
+
+
 async def test_a_name_erudi_reserves_is_refused(folder, home, play):
     _events, results = await play(Chosen(folder, home), "mkdir .erudi-apply-0123456789ab")
     assert "reserved" in results[0]

@@ -976,6 +976,8 @@ class Plan:
     # whose date or mode the apply sets: still the version the command read, or
     # nothing is applied (``_check_conflicts``)
     versions: frozenset = frozenset()
+    # S0 paths that go to the Trash, each path under a trashed folder included
+    lost: frozenset = frozenset()
 
 
 def kept_mode(node: Node, before: Node | None = None) -> int:
@@ -1234,7 +1236,7 @@ def diff(
     new_paths = frozenset(q for q, k in key1.items() if k[0].startswith("n"))
     return Plan(
         token, eff, new_content, ops, touched0, destroyed_dirs, targets, new_paths,
-        frozenset(versions),
+        frozenset(versions), frozenset(trash_set),
     )  # fmt: skip
 
 

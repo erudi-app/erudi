@@ -443,8 +443,8 @@ def test_the_effects_of_a_large_delete_are_computed_in_linear_time():
     M1 = {f"new{i}": f for i in range(500)}
 
     started = _time.perf_counter()
-    subtree = destroyed_subtree(effects, R0)
-    counts = dict(folder_file_counts(effects, R0))
+    subtree = destroyed_subtree(effects, R0, set(R0))
+    counts = dict(folder_file_counts(effects, R0, set(R0)))
     add, remove, _moves = created_changes(effects, R0, set(M1))
     elapsed = _time.perf_counter() - started
 

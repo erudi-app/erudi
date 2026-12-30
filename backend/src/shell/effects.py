@@ -57,10 +57,10 @@ class ShellEffects:
     measured: Optional[Effects] = None
     unknown: bool = False
     safe: Optional[str] = None
-    # Files inside each destroyed folder, for the card ("and its 42 files").
+    # Files lost with each destroyed folder, for the card ("and its 42 files").
     folder_files: tuple = ()
-    # Every path the folder held under a destroyed or replaced folder: what
-    # Auto mode must find in its scope too.
+    # Every path lost with a destroyed or replaced folder: what Auto mode
+    # must find in its scope too.
     subtree: tuple = ()
     # Each folder the command moved: its former path, the files it held and
     # every path under it (``moved_folders``).
@@ -134,22 +134,25 @@ def auto_paths(effects: ShellEffects, asking_keys: Iterable[str]) -> Optional[fr
     return frozenset(paths) or None
 
 
-def destroyed_subtree(effects: Effects, R0: dict) -> tuple:
-    """Every path the folder held under what the command destroyed or
-    replaced (Auto mode checks each one). O(n log n)."""
+def destroyed_subtree(effects: Effects, R0: dict, lost) -> tuple:
+    """Every path lost with a folder the command destroyed or replaced (Auto
+    mode checks each one). ``lost`` (``Plan.lost``) leaves out what the
+    command moved elsewhere first. O(n log n)."""
     paths = sorted(R0)
     roots = [*effects.deleted, *effects.modified, *(p for p, _by in effects.overwritten)]
-    return tuple(sorted({q for root in roots for q in _descendants(paths, root)}))
+    return tuple(sorted({q for root in roots for q in _descendants(paths, root) if q in lost}))
 
 
-def folder_file_counts(effects: Effects, R0: dict) -> tuple:
-    """For each destroyed folder, the files it held (the card counts them)."""
+def folder_file_counts(effects: Effects, R0: dict, lost) -> tuple:
+    """For each destroyed folder, the files lost with it (the card counts
+    them): ``lost`` as in ``destroyed_subtree``."""
     paths = sorted(R0)
     out = []
     for path in effects.deleted:
         node = R0.get(path)
         if node is not None and node.kind == "d":
-            out.append((path, sum(1 for q in _descendants(paths, path) if R0[q].kind == "f")))
+            under = _descendants(paths, path)
+            out.append((path, sum(1 for q in under if q in lost and R0[q].kind == "f")))
     return tuple(out)
 
 
