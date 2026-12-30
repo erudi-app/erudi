@@ -306,15 +306,20 @@ class ShellSession:
         folder, which a Stop cannot hold back)."""
         mirror = self.mirror
         pending = self._pending_restore(self._R0)
+        # The command's own reference: gone with it, before its mirror goes
+        # (Windows deletes no folder an instance still has open).
+        running, self._bash = [self._bash], None
 
         async def wait_then_delete() -> None:
             try:
                 await asyncio.wait_for(asyncio.shield(future), DETACHED_WAIT_S)
             except BaseException:  # noqa: BLE001 -- the outcome is dropped either way
                 pass
+            running.clear()
             if pending is not None and mirrors.take_restore(pending):
                 await asyncio.to_thread(pending.run)
-            await asyncio.to_thread(_delete, mirror)
+            if mirror is not None:
+                await asyncio.to_thread(mirrors.delete_tree, mirror)
 
         task = asyncio.get_running_loop().create_task(wait_then_delete())
         mirrors.track(task)
@@ -408,18 +413,13 @@ class ShellSession:
         mirrors.discard(aside)
 
     def close(self) -> None:
-        """The run is over: its mirror folder goes (after a detached
-        command, once it returns). Called on the event loop."""
+        """The run is over: its instance, which keeps the folder it mounts
+        open (Windows deletes no open folder), then its mirror folder go (a
+        detached command's, once it returns). Called on the event loop."""
+        self._bash = None
         if self.mirror is not None:
             mirrors.discard(self.mirror)
             self.mirror = None
-
-
-def _delete(path: Optional[Path]) -> None:
-    import shutil
-
-    if path is not None:
-        shutil.rmtree(path, ignore_errors=True)
 
 
 def _reserved_names(folder: Path) -> set:

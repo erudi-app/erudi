@@ -1261,3 +1261,47 @@ async def test_a_quit_restores_a_stopped_command_s_metadata_at_once(monkeypatch,
 
     assert _metadata(os.stat(path)) == _metadata(before)
     await mirrors.drain(timeout=10)
+
+
+@pytest.mark.parametrize("mode", ["clone", "hardlinks"])
+async def test_a_finished_answer_leaves_no_mirror(monkeypatch, home, mode):
+    # bashkit keeps the folder it mounts open; Windows then refuses to delete
+    # it: the run lets its instance go before its mirror.
+    from src.shell import cow
+    from src.shell import session as session_module
+
+    if mode == "clone" and not cow.clone_supported():
+        mode = "hardlinks"
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: mode)
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("ls", "c1")]),
+        AIMessage(content="", tool_calls=[_bash("mkdir d && echo x > d/n.txt", "c2")]),
+        AIMessage("Done."),
+    )
+    shell = Shell(home, _Store())
+    # A read-only file of the user's: Windows refuses to unlink any name of it.
+    kept = shell.user_file("sub/read-only.txt", "mine")
+    os.chmod(kept, 0o444)
+    before = os.stat(kept)
+
+    await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+    await mirrors.drain(timeout=10)
+
+    assert list(mirrors.mirrors_root().iterdir()) == []
+    assert (shell.folder / "d" / "n.txt").read_text() == "x\n"
+    # The mirror's name of the file went, never the file nor its attributes.
+    after = os.stat(kept)
+    assert kept.read_text() == "mine" and _metadata(after) == _metadata(before)
+    assert after.st_nlink == 1
+
+
+async def test_the_start_sweep_deletes_a_mirror_that_holds_a_read_only_file(home):
+    left = mirrors.new_mirror_dir()
+    (left / "d").mkdir()
+    (left / "d" / "f.txt").write_text("x")
+    os.chmod(left / "d" / "f.txt", 0o444)
+
+    assert mirrors.sweep_at_start() == 1
+
+    assert not left.exists()
