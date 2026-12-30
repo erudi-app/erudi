@@ -1391,6 +1391,9 @@ def test_dropping_is_base_and_the_next_reconcile_keep_what_is_the_users(fresh_cl
     finally:
         engine.dispose()
 
+    # The columns the database had before: later migrations add their own.
+    kept: dict = {}
+
     def users_data():
         queries = (
             "SELECT id, name, local, link, is_attached_to_kb, model_metadata FROM llms "
@@ -1402,7 +1405,12 @@ def test_dropping_is_base_and_the_next_reconcile_keep_what_is_the_users(fresh_cl
         engine = create_engine(url)
         try:
             with engine.connect() as conn:
-                return [conn.execute(text(q)).all() for q in queries]
+                read = []
+                for query in queries:
+                    result = conn.execute(text(query))
+                    columns = kept.setdefault(query, list(result.keys()))
+                    read.append([tuple(row[c] for c in columns) for row in result.mappings()])
+                return read
         finally:
             engine.dispose()
 
