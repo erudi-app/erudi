@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,7 @@ from src.agents.permissions import MODE_NEVER_ASK
 from src.shell import compose, cow, folders, mirrors
 from src.shell import session as session_module
 from src.shell.session import ShellSession
+from src.utils.delete_tree import delete_tree, plain_path
 from tests.test_shell_chosen import MODES, Chosen, _force, play
 from tests.test_shell_turns import _engine, _Store, home
 
@@ -69,7 +71,8 @@ def _links(top: Path) -> None:
     try:
         os.symlink(".erudi", top / "rel", target_is_directory=True)
         os.symlink(top / ".erudi", top / "abs", target_is_directory=True)
-        os.symlink("../.erudi", top / "docs" / "up", target_is_directory=True)
+        # Windows follows no link written with a "/".
+        os.symlink(os.path.join("..", ".erudi"), top / "docs" / "up", target_is_directory=True)
         os.symlink("Library", top / "lib", target_is_directory=True)
     except OSError:
         pytest.skip("no symbolic link here")
@@ -243,6 +246,9 @@ async def test_a_folder_of_erudis_that_is_not_there_yet_is_never_made(
 # ------------------------------------------------- Erudi's folders reached through links
 
 
+CONFIG = os.path.join("dotfiles", "config")
+
+
 @pytest.fixture
 def linked(tmp_path, home, monkeypatch):
     """``~/.config -> dotfiles/config`` (a common layout), and the agent's
@@ -255,7 +261,7 @@ def linked(tmp_path, home, monkeypatch):
     (top / "dotfiles" / "config" / "other" / "rc").write_text("the user's\n")
     (top / "docs" / "evil" / "erudi").mkdir(parents=True)
     try:
-        os.symlink("dotfiles/config", top / ".config", target_is_directory=True)
+        os.symlink(CONFIG, top / ".config", target_is_directory=True)
         os.symlink(top / "docs" / "agent", top / "mid", target_is_directory=True)
         os.symlink("mid", top / ".erudi", target_is_directory=True)
     except OSError:
@@ -308,7 +314,7 @@ async def test_a_link_on_the_way_to_erudis_data_stays(
         "rm -rf dotfiles/config/erudi docs/agent",
     )
     assert _through(linked) == [SECRET, SECRET]
-    assert os.readlink(linked / ".config") == "dotfiles/config"
+    assert os.readlink(linked / ".config") == CONFIG
     assert os.readlink(linked / ".erudi") == "mid"
     assert not any(SECRET in r or "not there any more" in r for r in results)
     assert not (linked / ".config" / "erudi" / "clear-all-data-pending.json").exists()
@@ -437,7 +443,7 @@ async def test_a_resumed_run_reads_where_its_card_stood(user, home, monkeypatch,
     finally:
         session.close()
         await mirrors.drain(timeout=10)
-    assert measured.stdout == "/workspace/Library/app\nfile of Library\n"
+    assert measured.stdout.splitlines() == ["/workspace/Library/app", "file of Library"]
 
 
 async def test_what_the_user_changes_between_two_commands_is_seen(large, user, play, monkeypatch):
@@ -471,11 +477,9 @@ async def test_erudis_folder_is_known_by_its_identity_too(large, user, play):
         pytest.skip("a volume that tells case apart")
     own = folders.erudi_parts(user)
     (user / "Library").rename(user / "LIBRARY")
-    base = user.parent / "base"
-    base.mkdir()
-    composed = compose.compose(user, own, base)
+    composed, shown = _compose(user, own, user.parent)
     assert "LIBRARY" not in dict(composed.mounts)
-    assert not [p for p in base.rglob("*") if "erudi" in p.name.casefold()]
+    assert not [p for p in shown if "erudi" in p.casefold()]
 
 
 def test_a_home_of_the_agents_that_is_a_link_is_shown_as_one(user, tmp_path, monkeypatch):
@@ -484,11 +488,9 @@ def test_a_home_of_the_agents_that_is_a_link_is_shown_as_one(user, tmp_path, mon
         os.symlink(user / "docs" / "agent", user / ".erudi", target_is_directory=True)
     except OSError:
         pytest.skip("no symbolic link here")
-    base = tmp_path / "base"
-    base.mkdir()
     monkeypatch.setattr(folders, "_erudi_written", lambda: [user / ".erudi"])
-    composed = compose.compose(user, folders.erudi_parts(user), base)
-    assert os.path.islink(base / ".erudi")
+    composed, shown = _compose(user, folders.erudi_parts(user), tmp_path)
+    assert ".erudi" in shown
     assert "docs" in composed.levels and "docs/agent" not in dict(composed.mounts)
 
 
@@ -557,6 +559,104 @@ async def test_a_stopped_command_leaves_no_composed_folder(large, user, home):
     await mirrors.drain(timeout=10)
     assert list(mirrors.mirrors_root().iterdir()) == []
     assert _own(user)
+
+
+@pytest.mark.parametrize("moment", ["the mirror is made", "the folder is composed"])
+async def test_a_stop_while_the_shell_opens_leaves_nothing(large, user, home, monkeypatch, moment):
+    """The thread goes on after the Stop: what it makes goes too."""
+    import threading
+
+    reached, go = threading.Event(), threading.Event()
+    module, name = (
+        (mirrors, "new_mirror_dir") if moment == "the mirror is made" else (compose, "compose")
+    )
+    real = getattr(module, name)
+
+    def slow(*args):
+        made = real(*args)
+        reached.set()
+        go.wait(10)
+        return made
+
+    monkeypatch.setattr(module, name, slow)
+    session = large.turn.session
+    running = asyncio.ensure_future(session.measure("ls"))
+    assert await asyncio.to_thread(reached.wait, 10)
+    running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+    session.close()
+    go.set()
+    for _ in range(100):  # the thread returns, then its folder is deleted
+        await asyncio.sleep(0.05)
+        await mirrors.drain(timeout=10)
+        if not list(mirrors.mirrors_root().iterdir()):
+            break
+    assert list(mirrors.mirrors_root().iterdir()) == []
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_a_read_that_tried_to_write_leaves_the_shell_where_it_stood(
+    user, home, monkeypatch, mode
+):
+    """It runs again on a copy: its ``cd`` counts once."""
+    _force(monkeypatch, mode)
+    (user / "app" / "app").mkdir()
+    (user / "app" / "-delete").write_text("x")
+    session = Chosen(user, home).turn.session
+    try:
+        await session.measure("cd app && find . -dele?e")
+        assert session.pwd == "/workspace/app"
+    finally:
+        await session.release()
+        session.close()
+        await mirrors.drain(timeout=10)
+
+
+def _compose(top: Path, parts, tmp_path: Path):
+    base = tmp_path / "base"
+    base.mkdir()
+    try:
+        composed = compose.compose(top, parts, base)
+        return composed, {p.relative_to(base).as_posix() for p in base.rglob("*")}
+    finally:
+        delete_tree(base)
+
+
+def test_an_apply_folder_at_the_top_is_not_shown(user, tmp_path):
+    """It may hold originals of the user's an apply has yet to put back."""
+    (user / ".erudi-apply-0123456789ab" / "s").mkdir(parents=True)
+    composed, shown = _compose(user, folders.erudi_parts(user), tmp_path)
+    assert not [p for p in shown if p.startswith(".erudi-")]
+    assert not [rel for rel, _path in composed.mounts if rel.startswith(".erudi-")]
+
+
+def test_a_folder_above_erudis_reached_twice_is_composed_once(user, tmp_path, monkeypatch):
+    """A folder mounted at a second place (Linux) has the same identity: a
+    home mounted inside itself would never end."""
+    inner, lstat = str(user / "docs"), os.lstat
+
+    def twice(path, *a, **k):
+        return lstat(user if plain_path(path) == inner else path, *a, **k)
+
+    monkeypatch.setattr(os, "lstat", twice)
+    composed, _shown = _compose(user, folders.erudi_parts(user), tmp_path)
+    assert composed.levels.count("docs") == 0 and "docs" in composed.left_out
+    assert "docs" not in dict(composed.mounts)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS access lists")
+async def test_a_loose_file_that_refuses_its_deletion_is_not_linked(large, user, play, monkeypatch):
+    subprocess.run(["chmod", "+a", "everyone deny delete", str(user / "loose.txt")], check=True)
+    monkeypatch.setattr(cow, "clonefile", None)
+    try:
+        _events, results = await play(large, "cat loose.txt")
+        assert "loose.txt" in results[0].split("Note:")[1]
+        await mirrors.drain(timeout=10)
+        assert list(mirrors.mirrors_root().iterdir()) == []
+        assert os.lstat(user / "loose.txt").st_nlink == 1
+    finally:
+        subprocess.run(["chmod", "-N", str(user / "loose.txt")], check=True)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no such limit")

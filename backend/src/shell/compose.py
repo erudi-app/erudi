@@ -32,10 +32,11 @@ Blocking (file system): call it from a thread.
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from src.shell import cow
+from src.shell import attributes, cow
 from src.shell.folders import ErudiParts
 
 # Open files kept for the rest of the process when the mounts take theirs
@@ -71,10 +72,12 @@ def _of(st) -> tuple | None:
 
 
 def _copy(source: str, target: str) -> bool:
-    """A clone of a file, else a hard link."""
-    for make in (cow.clonefile, os.link):
-        if make is None:
-            continue
+    """A clone of a file, else a hard link. On macOS an access list may deny
+    the deletion of every name of a file: none is linked."""
+    makers = [cow.clonefile] if cow.clonefile is not None else []
+    if sys.platform != "darwin" or not attributes.may_have_access_list(source):
+        makers.append(os.link)
+    for make in makers:
         try:
             make(source, target)
             return True

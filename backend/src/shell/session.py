@@ -312,7 +312,14 @@ class ShellSession:
     async def _start(self) -> None:
         if self._bash is not None:
             return
-        self.mirror = await asyncio.to_thread(mirrors.new_mirror_dir)
+        making = asyncio.ensure_future(asyncio.to_thread(mirrors.new_mirror_dir))
+        try:
+            self.mirror = await asyncio.shield(making)
+        except asyncio.CancelledError:  # the thread makes it all the same
+            making.add_done_callback(
+                lambda made: made.exception() or mirrors.discard(made.result())
+            )
+            raise
         if self.chosen is None:
             self.workdir.parent.mkdir(parents=True, exist_ok=True)
         place = self.workdir if self.chosen is not None else self.workdir.parent
