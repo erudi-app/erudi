@@ -13,7 +13,8 @@
  *   what the model wrote before its command (`[MOCK:narrate]`) streams as the
  *   answer, then moves into the reasoning strip: never in the stored answer;
  * - a delete stops on a card that names the command and says what goes to
- *   the Trash; refused, the file stays (CH-S2);
+ *   the Trash; refused, the file stays (CH-S2); a folder's card names the
+ *   files in it that are the user's, not the agent's;
  * - with creation set to Ask in the conversation, a card for a new file,
  *   allowed once, writes it: what an approval applies (CH-S3; nothing goes to
  *   the runner's Trash);
@@ -178,6 +179,21 @@ test("a delete waits on a card saying it goes to the Trash; refused, the file st
 
   await answered(api, conversationId, question);
   expect(fs.readFileSync(path.join(folder, "out", "a.txt"), "utf8")).toBe("first\n");
+});
+
+test("the card of a folder names the user's files in it (CH-S2)", async ({ appPage, api }) => {
+  fs.writeFileSync(path.join(folder, "out", "mine.txt"), "the user's\n");
+  const question = "rm -r out [MOCK:tool=bash][MOCK:tokens=2]";
+  await sendFromComposer(appPage, question);
+
+  await expect(card(appPage)).toBeVisible({ timeout: 30_000 });
+  await expect(appPage.getByTestId("approval-card-explanation")).toHaveText(
+    "Deletes the folder out and its 3 files, which will go to the Trash. Your files inside: out/mine.txt."
+  );
+  await appPage.getByTestId("approval-refuse").click();
+
+  await answered(api, conversationId, question);
+  expect(fs.existsSync(path.join(folder, "out", "mine.txt"))).toBe(true);
 });
 
 test("what a card allows is applied: a new file once creation asks (CH-S3)", async ({

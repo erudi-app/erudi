@@ -125,13 +125,13 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "{seconds} seconds, so the turn was stopped. Anything it had "
         "already written is kept above. Please try asking your question again."
     ),
-    # A runaway agent hit its tool-step limit with nothing to fall back to (#277).
+    # A runaway agent hit its tool-step limit without writing an answer (#277).
     "loop_limit": CuratedKind(
         "I couldn't reach a final answer for this request "
         "(the model kept retrying without making progress). Please try rephrasing "
         "your question."
     ),
-    # No answer text and nothing to fall back to (#554). Normal answers, not
+    # No answer text (#554). Normal answers, not
     # failures: a failed turn is persisted without its reasoning, which is
     # exactly what explains these. ``length``: cut mid-reasoning (the line
     # never names the removed Max Tokens control); ``stop``: the model closed
@@ -144,6 +144,20 @@ CURATED_KINDS: dict[str, CuratedKind] = {
     "empty_answer_stop": CuratedKind(
         "The model finished its turn without writing an answer. "
         "Send a follow-up asking it to continue.",
+        error=False,
+    ),
+    # The same after a tool was called, asked for once more in vain (#90): the
+    # files the shell changed stay changed, if any.
+    "empty_answer_after_tools": CuratedKind(
+        "The model called its tools, then finished its turn without writing an answer. "
+        "Anything they changed is kept. Send a follow-up asking what it did or found.",
+        error=False,
+    ),
+    # A tool call that never came whole, told once and written again so: not
+    # run. A normal line, its trace kept: earlier steps may have run.
+    "tool_call_cut": CuratedKind(
+        "The model's last tool call was cut before its end or could not be read, so it was not "
+        "run. Anything done before it is kept. Ask for the rest in smaller steps.",
         error=False,
     ),
 }

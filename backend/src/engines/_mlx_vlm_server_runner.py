@@ -21,7 +21,7 @@ unit tests that run on Linux CI where `mlx-vlm` is not installed.
 
 In-child patches (pinned mlx-vlm 0.6.17)
 ----------------------------------------
-Five monkeypatches are applied before the server starts (`_IN_CHILD_PATCHES`),
+Seven monkeypatches are applied before the server starts (`_IN_CHILD_PATCHES`),
 each with the upstream version that makes it unnecessary:
 
   - `_patch_gemma3_tied_lm_head_quant`: quantized tied-embedding Gemma3
@@ -32,6 +32,10 @@ each with the upstream version that makes it unnecessary:
     (Neywa-Labs/mlx-vlm PR #2112); the named tokens are still needed on 0.8.0.
   - `_patch_json_tool_call_tolerance`: a tool call written with the doubled
     braces the Qwen2.5 template shows parses (#721). Still needed on 0.8.0.
+  - `_patch_tool_call_escapes`: a tool call whose only fault is a backslash JSON
+    does not know (a shell command's `\\(` or `\\$`) parses. Not checked on 0.8.0.
+  - `_patch_unread_tool_calls`: a tool call cut before its end, or not readable,
+    reaches the client as one it refuses, never as nothing. Not checked on 0.8.0.
   - `_patch_granite_decode_embedding_multiplier`: Granite (dense and MoE)
     multiplies its embeddings while decoding too (#721). Still needed on 0.8.0.
   - `_patch_internlm2_output_head_sanitize`: InternLM2 checkpoints load their
@@ -116,11 +120,18 @@ import importlib
 import inspect
 import json
 import os
+import re
 import sys
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 from src.core.build_flags import smoke_build_enabled
+from src.core.json_escapes import (
+    loads_with_shell_escapes,
+    shell_quotes_read,
+    with_shell_escapes,
+)
 from src.core.logutils import install_data_url_record_factory
 from src.engines.mlx_child_log import child_warning, redirect_stdio_to, write_child_record
 
@@ -419,6 +430,149 @@ def _patch_json_tool_call_tolerance() -> bool:
     return True
 
 
+#: The tool parsers that read a call's arguments with a strict ``json.loads``
+#: (mlx-vlm 0.6.17): Qwen and Hermes, Mistral, Command. The others read them as
+#: raw text between tags, or fall back to the text themselves.
+_JSON_TOOL_PARSERS = ("json_tools", "mistral", "cohere2_moe")
+
+
+def _reading_shell_escapes(strict):
+    """Wrap ``parse_tool_call``: on a failure, once more with the backslashes
+    taken as a shell's."""
+
+    @functools.wraps(strict)
+    def parse_tool_call(text, tools=None):
+        try:
+            return strict(text, tools)
+        except ValueError:  # json.JSONDecodeError
+            repaired = with_shell_escapes(text)
+            if repaired == text:
+                raise
+            return shell_quotes_read(strict(repaired, tools))
+
+    return parse_tool_call
+
+
+def _reading_command_actions(module, strict):
+    """The same for Command, whose parser drops the backslash of every ``\\|``
+    before it reads the JSON: ``grep 'a\\|b'`` would search another pattern,
+    and a well-escaped one would be lost. The JSON is read first here, and
+    upstream's reading is kept for what is no JSON."""
+
+    @functools.wraps(strict)
+    def parse_tool_call(text, tools=None):
+        try:
+            action = loads_with_shell_escapes(text.strip())
+        except ValueError:
+            return strict(text, tools)
+        if isinstance(action, dict):
+            return module._convert_call(action)
+        if isinstance(action, list):
+            return [module._convert_call(call) for call in action]
+        return strict(text, tools)
+
+    return parse_tool_call
+
+
+def _patch_tool_call_escapes() -> bool:
+    """Read a tool call whose only fault is a backslash JSON does not know.
+
+    A shell command holds backslashes (``find . \\( -name x \\)``, ``\\$``), and
+    a small model writes them as they are where JSON wants them doubled. The
+    parsers of mlx-vlm 0.6.17 are strict, so ``process_tool_calls`` logs
+    "Invalid tool call" and drops the call; its text is already suppressed
+    from the stream, so the turn ends empty. Seen on Qwen3 4B, whose call was
+    a correct ``find``. No upstream issue found.
+
+    The strict parse runs first, so a valid call is parsed exactly as before
+    (``src.core.json_escapes``); any other fault still raises, and the call is
+    dropped. Applied after ``_patch_json_tool_call_tolerance``, whose doubled
+    braces it then forgives too. Idempotent.
+
+    Returns:
+        True if every parser is patched (or already was), False if one is not
+        where 0.6.17 has it (the others are still patched).
+    """
+    applied = True
+    for name in _JSON_TOOL_PARSERS:
+        try:
+            module = importlib.import_module(f"mlx_vlm.tool_parsers.{name}")
+        except Exception:
+            applied = False
+            continue
+        strict = getattr(module, "parse_tool_call", None)
+        command = name == "cohere2_moe"
+        if strict is None or (command and not hasattr(module, "_convert_call")):
+            applied = False
+            continue
+        if getattr(module, "_erudi_escapes_patch", False):
+            continue
+        module.parse_tool_call = (
+            _reading_command_actions(module, strict) if command else _reading_shell_escapes(strict)
+        )
+        module._erudi_escapes_patch = True
+    return applied
+
+
+#: The name a tool call gives before its arguments, in the formats that have
+#: one tag for the call: JSON, Mistral's and Qwen3-Coder's.
+_CALLED_NAME = re.compile(
+    r'"(?:tool_)?name"\s*:\s*"([\w.-]+)"|^\s*([\w.-]+)\[ARGS\]|<function=([\w.-]+)>'
+)
+
+
+def _patch_unread_tool_calls() -> bool:
+    """Tell the client of a tool call the server could not read.
+
+    A call cut by the token cap or the window has no closing tag, and one that
+    does not parse is logged ("Invalid tool call"); mlx-vlm 0.6.17's
+    ``process_tool_calls`` returns no call for either. Its text is suppressed
+    from the stream, so the client gets an empty answer and cannot tell why.
+
+    The wrapper adds one call when the output holds the opening tag and no
+    call was read: its name if it can be told, and ``{`` as its arguments,
+    which no client parses. Erudi's never runs a call that is not whole
+    (``src.agents.tool_call_bound``): it tells the model and asks again.
+    Whole calls, and an output without a call, are upstream's own. Idempotent.
+
+    Returns:
+        True if the patch was applied (or already present), False if the
+        function is not where 0.6.17 has it, or the chat route's import of it.
+    """
+    try:
+        from mlx_vlm.server import openai as _openai
+        from mlx_vlm.server import responses_state as _state
+    except Exception:
+        return False
+    original = getattr(_state, "process_tool_calls", None)
+    if original is None or not hasattr(_openai, "process_tool_calls"):
+        return False
+    if getattr(_state, "_erudi_unread_calls_patch", False):
+        return True
+
+    @functools.wraps(original)
+    def process_tool_calls(model_output, tool_module, tools):
+        read = original(model_output, tool_module, tools)
+        if read["calls"] or tool_module.tool_call_start not in model_output:
+            return read
+        written = model_output.split(tool_module.tool_call_start, 1)[1]
+        name = _CALLED_NAME.search(written)
+        call = {
+            "type": "function",
+            "index": 0,
+            "id": str(uuid.uuid4()),
+            "function": {
+                "name": next(filter(None, name.groups())) if name else "",
+                "arguments": "{",
+            },
+        }
+        return {**read, "calls": [call]}
+
+    _state.process_tool_calls = _openai.process_tool_calls = process_tool_calls
+    _state._erudi_unread_calls_patch = True
+    return True
+
+
 #: The Granite decoder classes whose ``__call__`` multiplies the embeddings on
 #: the ``inputs_embeds`` path only (mlx-vlm 0.6.17, unchanged in 0.8.0).
 _GRANITE_DECODE_TARGETS = (
@@ -532,6 +686,10 @@ _IN_CHILD_PATCHES = (
     "_patch_turn_end_stop_tokens",
     # A tool call written with the Qwen2.5 template's doubled braces parses (#721).
     "_patch_json_tool_call_tolerance",
+    # A tool call whose only fault is a shell command's backslash parses.
+    "_patch_tool_call_escapes",
+    # A tool call left unread is reported, so the model can be told.
+    "_patch_unread_tool_calls",
     # Granite keeps its embedding multiplier while decoding (#721).
     "_patch_granite_decode_embedding_multiplier",
     # InternLM2 checkpoints load their `output.*` head (#721).
