@@ -41,6 +41,7 @@ from src.core.build_flags import smoke_build_enabled
 from src.core.child_stop import (
     CHILD_KILLED,
     CHILD_STOP_TIMEOUT_S,
+    CHILD_TREE_KILLED,
     start_child,
     stop_child_tree,
 )
@@ -490,14 +491,23 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
         if not proc:
             return
         try:
-            if stop_child_tree(proc) == CHILD_KILLED:
+            outcome = stop_child_tree(proc)
+            pid = getattr(proc, "pid", "?")
+            if outcome == CHILD_KILLED:
                 # It ignored the polite signal for 5s: a server stuck in a
                 # native call. Killed, and said so -- a child that has to
                 # be killed on every swap is a symptom worth a record.
                 logger.warning(
-                    f"[{cls.__name__}] llama-server pid {getattr(proc, 'pid', '?')} "
+                    f"[{cls.__name__}] llama-server pid {pid} "
                     f"did not exit within {CHILD_STOP_TIMEOUT_S:g}s of the stop signal; "
                     f"killed it"
+                )
+            elif outcome == CHILD_TREE_KILLED:
+                # llama-server left; a process it started (Windows) did not.
+                logger.warning(
+                    f"[{cls.__name__}] the processes llama-server pid {pid} started "
+                    f"did not all exit within {CHILD_STOP_TIMEOUT_S:g}s of the stop "
+                    f"signal; killed them"
                 )
         except Exception as exc:
             # poll/signal/kill raising means the handle is already gone (the

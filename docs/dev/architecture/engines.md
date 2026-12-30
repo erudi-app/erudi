@@ -121,7 +121,11 @@ stop reaches each one's whole process tree: `child_stop.start_child` starts a
 until every member is gone. A process the child started (a venv's `python.exe` runs the
 base interpreter as its own child, which is how the end-to-end doubles start) cannot
 outlive the stop holding the child's log or pipe (#910). A job Windows refuses costs only
-that (one `WARNING`): the child runs, and its stop reaches it alone. On Linux a
+that (one `WARNING` per process): the child runs, and its stop reaches it alone; a job
+Windows refuses to terminate makes that one stop reach the child alone (one `WARNING`).
+Anything that fails between the start and the resume kills the child, so none is left
+suspended. A test that replaces `subprocess.Popen` gets no job for its double's pid
+(`backend/tests/conftest.py`), so only real children meet kernel32. On Linux a
 backend killed outright leaves them running until Electron's process-group kill or
 their own idle exit; `PR_SET_PDEATHSIG` is no fix, because it fires on the death of the
 thread that spawned the child, and the spawn runs on a threadpool worker that expires

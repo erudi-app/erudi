@@ -147,6 +147,25 @@ class TestProcessHelpers:
             CPU_Engine._terminate_process(proc)
         proc.kill.assert_called_once()
 
+    def test_a_tree_that_outlives_the_stop_is_named_as_such(self, monkeypatch, caplog):
+        """The child left; a process it started did not. The record blames
+        the tree, never llama-server itself."""
+        monkeypatch.setattr(base_mod, "stop_child_tree", lambda proc: child_stop.CHILD_TREE_KILLED)
+        with caplog.at_level(logging.WARNING):
+            CPU_Engine._terminate_process(SimpleNamespace(pid=77))
+        messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(messages) == 1
+        assert "processes llama-server pid 77 started" in messages[0]
+        assert "did not exit within" not in messages[0]
+
+    def test_a_child_deaf_to_the_stop_is_named(self, monkeypatch, caplog):
+        monkeypatch.setattr(base_mod, "stop_child_tree", lambda proc: child_stop.CHILD_KILLED)
+        with caplog.at_level(logging.WARNING):
+            CPU_Engine._terminate_process(SimpleNamespace(pid=77))
+        assert any(
+            "llama-server pid 77 did not exit within" in r.getMessage() for r in caplog.records
+        )
+
     def test_terminate_swallows_poll_failure(self):
         proc = MagicMock()
         proc.poll.side_effect = OSError("gone")

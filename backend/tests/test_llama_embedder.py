@@ -276,6 +276,17 @@ class TestLifecycle:
             llama_embedder.terminate(proc)
 
         assert started == [proc] and stopped == [proc]
+
+        # A tree that outlived the stop is degraded too.
+        caplog.clear()
+        monkeypatch.setattr(
+            llama_embedder, "stop_child_tree", lambda proc: llama_embedder.CHILD_TREE_KILLED
+        )
+        with caplog.at_level(logging.INFO):
+            llama_embedder.terminate(proc)
+        assert [r.levelname for r in caplog.records if "terminated" in r.getMessage()] == [
+            "WARNING"
+        ]
         # A child that had to be killed is a degraded stop, said at WARNING.
         assert any(r.levelname == "WARNING" and "killed" in r.getMessage() for r in caplog.records)
 

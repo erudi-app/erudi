@@ -64,6 +64,7 @@ from src.core.build_flags import smoke_build_enabled
 from src.core.child_stop import (
     CHILD_ALREADY_EXITED,
     CHILD_KILLED,
+    CHILD_TREE_KILLED,
     start_child,
     stop_child_tree,
 )
@@ -294,7 +295,7 @@ def terminate(proc: Any) -> None:
             code = exit_code(proc)
             degraded = isinstance(code, int) and code != 0
         else:
-            degraded = outcome == CHILD_KILLED
+            degraded = outcome in (CHILD_KILLED, CHILD_TREE_KILLED)
         record = logger.warning if degraded else logger.info
         record(
             f"[llama_embedder] Embedding child terminated: {outcome}, "

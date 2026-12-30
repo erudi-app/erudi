@@ -16,6 +16,7 @@ import sys
 import textwrap
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -160,6 +161,8 @@ class FakeKernel32:
         self.active = list(active)
         self.hung = set(hung)
         self.refuse = set()
+        self.raises = {}
+        self.last_error = 0
         self.calls = []
         self.closed = []
         self._next = 1000
@@ -188,6 +191,8 @@ class FakeKernel32:
     def AssignProcessToJobObject(self, job, process):
         pid = self._opened[_value(process)][1]
         self.calls.append(("AssignProcessToJobObject", _value(job), pid))
+        if "AssignProcessToJobObject" in self.raises:
+            raise self.raises["AssignProcessToJobObject"]
         return 0 if "AssignProcessToJobObject" in self.refuse else 1
 
     def CloseHandle(self, handle):
@@ -200,6 +205,7 @@ class FakeKernel32:
 
     def _fill_thread(self, entry):
         if self._cursor >= len(self.threads):
+            self.last_error = 18  # ERROR_NO_MORE_FILES, as Thread32Next leaves it
             return 0
         entry.th32ThreadID, entry.th32OwnerProcessID = self.threads[self._cursor]
         self._cursor += 1
@@ -216,6 +222,9 @@ class FakeKernel32:
 
     def ResumeThread(self, thread):
         self.calls.append(("ResumeThread", self._opened[_value(thread)][1]))
+        if "ResumeThread" in self.refuse:
+            self.last_error = 5  # ERROR_ACCESS_DENIED
+            return 0xFFFFFFFF
         return 1
 
     def QueryInformationJobObject(self, job, info_class, info, size, returned):
@@ -236,7 +245,7 @@ class FakeKernel32:
 
     def TerminateJobObject(self, job, exit_code):
         self.calls.append(("TerminateJobObject", _value(job), exit_code))
-        return 1
+        return 0 if "TerminateJobObject" in self.refuse else 1
 
     def WaitForSingleObject(self, process, timeout_ms):
         pid = self._opened[_value(process)][1]
@@ -245,6 +254,20 @@ class FakeKernel32:
 
     def named(self, name):
         return [c for c in self.calls if c[0] == name]
+
+
+@pytest.fixture
+def kernel32(monkeypatch):
+    """Install a FakeKernel32 (returned by a factory taking its settings)."""
+
+    def install(**settings):
+        fake = FakeKernel32(**settings)
+        monkeypatch.setattr(windows_job, "_kernel32", lambda: fake)
+        monkeypatch.setattr(windows_job, "_last_error", lambda: fake.last_error)
+        monkeypatch.setattr(windows_job, "_job_refusal_logged", False)
+        return fake
+
+    return install
 
 
 @pytest.mark.unit
@@ -282,6 +305,61 @@ class TestContainSuspendedChild:
         assert fake.named("ResumeThread") == [("ResumeThread", 2)]
         assert any("without a job of its own" in r.getMessage() for r in caplog.records)
 
+    def test_a_refused_job_is_said_once_per_process(self, kernel32, caplog):
+        import logging
+
+        fake = kernel32(threads=[(2, 4242), (3, 4343)])
+        fake.refuse.add("AssignProcessToJobObject")
+
+        with caplog.at_level(logging.WARNING):
+            windows_job.contain_suspended_child(4242)
+            windows_job.contain_suspended_child(4343)
+
+        warnings = [r for r in caplog.records if "without a job" in r.getMessage()]
+        assert len(warnings) == 1
+        assert fake.named("ResumeThread") == [("ResumeThread", 2), ("ResumeThread", 3)]
+
+    def test_any_failure_making_the_job_still_resumes_the_child(self, kernel32, caplog):
+        import logging
+
+        fake = kernel32(threads=[(2, 4242)])
+        fake.raises["AssignProcessToJobObject"] = ValueError("argument 2: wrong type")
+
+        with caplog.at_level(logging.WARNING):
+            assert windows_job.contain_suspended_child(4242) is None
+
+        assert fake.named("ResumeThread") == [("ResumeThread", 2)]
+        assert any("ValueError" in r.getMessage() for r in caplog.records)
+
+    def test_a_refused_resume_reports_its_own_error_code(self, kernel32):
+        """The code is read at the failing call, not after the thread walk
+        ended on ERROR_NO_MORE_FILES (18)."""
+        fake = kernel32(threads=[(2, 4242)])
+        fake.refuse.add("ResumeThread")
+
+        with pytest.raises(OSError, match=r"error=5\b"):
+            windows_job.contain_suspended_child(4242)
+
+    def test_kernel32_is_loaded_once(self, monkeypatch):
+        loads = []
+
+        class FakeDLL:
+            def __init__(self, name, use_last_error=False):
+                loads.append(name)
+
+            def __getattr__(self, name):
+                function = SimpleNamespace(restype=None)
+                setattr(self, name, function)
+                return function
+
+        windows_job._kernel32.cache_clear()
+        monkeypatch.setattr(windows_job.ctypes, "WinDLL", FakeDLL, raising=False)
+        try:
+            assert windows_job._kernel32() is windows_job._kernel32()
+            assert loads == ["kernel32"]
+        finally:
+            windows_job._kernel32.cache_clear()
+
     def test_a_child_that_cannot_resume_raises_and_its_job_is_closed(self, monkeypatch):
         fake = FakeKernel32(threads=[(1, 99)])  # no thread of 4242
         monkeypatch.setattr(windows_job, "_kernel32", lambda: fake)
@@ -312,6 +390,21 @@ class TestChildJob:
         names = [c[0] for c in fake.calls]
         # Members are opened while they are still members, before the kill.
         assert names.index("OpenProcess") < names.index("TerminateJobObject")
+
+    def test_a_refused_termination_waits_for_nothing_and_keeps_no_handle(self):
+        fake = FakeKernel32(members=[10, 11])
+        fake.refuse.add("TerminateJobObject")
+        job = self._job(fake)
+
+        with pytest.raises(OSError, match="TerminateJobObject"):
+            job.terminate()
+
+        opened = [c[2] for c in fake.named("OpenProcess")]
+        assert opened == [10, 11]
+        member_handles = [h for h, (kind, _) in fake._opened.items() if kind == "process"]
+        assert set(member_handles) <= set(fake.closed)
+        assert job.wait_gone(5.0) is True  # never waits on a member
+        assert fake.named("WaitForSingleObject") == []
 
     def test_a_member_that_outlives_the_bound_is_reported(self):
         fake = FakeKernel32(members=[10], hung=[10])
@@ -398,7 +491,12 @@ def test_a_child_s_stop_ends_the_process_it_started_and_frees_its_log(tmp_path):
         assert stop_child_tree(proc) == CHILD_TERMINATED
 
         assert not grandchild.is_running(), "the stop left the child's own child running"
-        log.unlink()  # raised WinError 32 while the grandchild held it
+        # Raised WinError 32 while the grandchild held it. Deleted the way the
+        # backend deletes it, so a scanner's brief read is waited out too.
+        from src.engines.mlx_child_log import discard_child_log
+
+        discard_child_log(log)
+        assert not log.exists()
     finally:
         if grandchild is not None and grandchild.is_running():
             try:

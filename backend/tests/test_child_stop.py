@@ -24,6 +24,13 @@ from src.launcher import windows_job
 pytestmark = pytest.mark.unit
 
 
+class FakeStream:
+    closed = False
+
+    def close(self):
+        self.closed = True
+
+
 class FakeProc:
     """The `Popen` surface the stop reads; `wait` times out while `alive`."""
 
@@ -33,6 +40,7 @@ class FakeProc:
         self.exits_on_signal = exits_on_signal
         self.returncode = None if alive else 0
         self.calls = []
+        self.stdout = FakeStream()
 
     def poll(self):
         return None if self.alive else self.returncode
@@ -65,17 +73,19 @@ class FakeProc:
 class FakeJob(windows_job.ChildJob):
     """A job whose members end when it is terminated, unless `stuck`."""
 
-    def __init__(self, proc, *, stuck=False, refuses=False):
+    def __init__(self, proc, *, stuck=False, refuses=False, child_survives=False):
         self.proc = proc
         self.stuck = stuck
         self.refuses = refuses
+        self.child_survives = child_survives
         self.calls = []
 
     def terminate(self, exit_code=1):
         self.calls.append(("terminate", exit_code))
         if self.refuses:
             raise OSError("TerminateJobObject failed (error=5)")
-        self.proc._end(exit_code)
+        if not self.child_survives:
+            self.proc._end(exit_code)
 
     def wait_gone(self, timeout):
         self.calls.append(("wait_gone", timeout))
@@ -147,6 +157,18 @@ class TestStartChild:
         assert seen["contained"] == proc.pid
         assert getattr(started, child_stop.CHILD_JOB_ATTR) is job
 
+    def test_a_popen_double_never_meets_kernel32(self, monkeypatch, on):
+        """A test that replaces `subprocess.Popen` gets its double back, never
+        containment of a pid no process carries (tests/conftest.py)."""
+        on("Windows")
+        double = SimpleNamespace(pid=4242)
+        monkeypatch.setattr(child_stop.subprocess, "Popen", lambda argv, **kw: double)
+        monkeypatch.setattr(
+            windows_job, "_kernel32", lambda: pytest.fail("kernel32 reached by a double")
+        )
+
+        assert child_stop.start_child(["srv"]) is double
+
     def test_windows_without_a_job_still_runs_the_child(self, monkeypatch, on):
         on("Windows")
         proc = FakeProc()
@@ -169,6 +191,64 @@ class TestStartChild:
         with pytest.raises(OSError, match="ResumeThread"):
             child_stop.start_child(["srv"])
         assert ("kill",) in proc.calls
+        assert proc.stdout.closed
+
+    def test_any_other_failure_before_the_resume_kills_the_child_too(self, monkeypatch, on):
+        """Not only an OSError: whatever fails between Popen and the resume
+        must not leave a suspended child holding its log, and reaches the
+        callers as the OSError they map to EngineException."""
+        on("Windows")
+        proc = FakeProc()
+        monkeypatch.setattr(child_stop.subprocess, "Popen", lambda argv, **kw: proc)
+
+        def broken(pid):
+            raise ValueError("argument 2: wrong type")
+
+        monkeypatch.setattr(windows_job, "contain_suspended_child", broken)
+
+        with pytest.raises(OSError, match="ValueError: argument 2: wrong type"):
+            child_stop.start_child(["srv"])
+        assert ("kill",) in proc.calls
+        assert proc.stdout.closed
+
+    def test_an_interrupt_before_the_resume_kills_the_child_and_goes_on(self, monkeypatch, on):
+        on("Windows")
+        proc = FakeProc()
+        monkeypatch.setattr(child_stop.subprocess, "Popen", lambda argv, **kw: proc)
+
+        def interrupted(pid):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(windows_job, "contain_suspended_child", interrupted)
+
+        with pytest.raises(KeyboardInterrupt):
+            child_stop.start_child(["srv"])
+        assert ("kill",) in proc.calls
+
+    def test_the_job_closes_with_the_handle_never_at_interpreter_exit(self, monkeypatch, on):
+        """The engines' own exit handlers stop their children and record how;
+        a job closed first at exit would leave them a child already dead."""
+        import weakref
+
+        on("Windows")
+        proc = FakeProc()
+        monkeypatch.setattr(child_stop.subprocess, "Popen", lambda argv, **kw: proc)
+        monkeypatch.setattr(windows_job, "contain_suspended_child", lambda pid: FakeJob(proc))
+        finalizers = []
+        real_finalize = weakref.finalize
+
+        def record(obj, func, *args):
+            finalizer = real_finalize(obj, func, *args)
+            finalizers.append(finalizer)
+            return finalizer
+
+        monkeypatch.setattr(child_stop.weakref, "finalize", record)
+
+        child_stop.start_child(["srv"])
+
+        assert len(finalizers) == 1
+        assert finalizers[0].atexit is False
+        finalizers[0].detach()
 
 
 # ====================== stop_child_tree ======================
@@ -214,12 +294,23 @@ class TestStopOnWindows:
         assert 0 <= job.calls[1][1] <= child_stop.CHILD_STOP_TIMEOUT_S
         assert job.calls[-1] == ("close",)
 
+    def test_a_child_still_running_after_the_stop_bound_is_killed(self, on):
+        on("Windows")
+        proc = FakeProc()
+        job = _with_job(proc, stuck=True, child_survives=True)
+
+        assert child_stop.stop_child_tree(proc) == child_stop.CHILD_KILLED
+        assert ("kill",) in proc.calls
+        assert job.calls[-1] == ("close",)
+
     def test_a_tree_still_there_after_the_stop_bound_is_killed(self, on):
+        """The child left at once; a process it started did not. The outcome
+        says so, never that the child itself ignored the stop."""
         on("Windows")
         proc = FakeProc()
         job = _with_job(proc, stuck=True)
 
-        assert child_stop.stop_child_tree(proc) == child_stop.CHILD_KILLED
+        assert child_stop.stop_child_tree(proc) == child_stop.CHILD_TREE_KILLED
         assert [c for c in job.calls if c[0] == "terminate"] == [("terminate", 1)] * 2
         assert ("kill",) in proc.calls
         waits = [c[1] for c in job.calls if c[0] == "wait_gone"]
@@ -243,12 +334,19 @@ class TestStopOnWindows:
         proc = FakeProc()
         _with_job(proc, refuses=True)
 
+        job = getattr(proc, child_stop.CHILD_JOB_ATTR)
+        job.stuck = True  # members nothing ended: never waited for
+
         with caplog.at_level(logging.WARNING):
             outcome = child_stop.stop_child_tree(proc)
 
         assert outcome == child_stop.CHILD_TERMINATED
         assert ("terminate",) in proc.calls
-        assert any("stopping the child alone" in r.getMessage() for r in caplog.records)
+        assert ("kill",) not in proc.calls
+        assert not [c for c in job.calls if c[0] == "wait_gone"]
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert "stopping the child alone" in warnings[0].getMessage()
 
     def test_a_child_without_a_job_is_terminated_alone(self, on):
         on("Windows")

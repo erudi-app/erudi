@@ -44,6 +44,7 @@ section comment there and `src.core.child_stop`.
 from __future__ import annotations
 
 import ctypes
+import functools
 import platform
 import threading
 import time
@@ -246,9 +247,11 @@ class _THREADENTRY32(ctypes.Structure):
     ]
 
 
+@functools.cache
 def _kernel32():
     """kernel32 with the return types of the calls below declared: a handle
-    is pointer-wide, and ctypes' default `int` result would truncate it."""
+    is pointer-wide, and ctypes' default `int` result would truncate it.
+    Loaded once per process."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     for name in ("CreateJobObjectW", "OpenProcess", "OpenThread", "CreateToolhelp32Snapshot"):
         getattr(kernel32, name).restype = wintypes.HANDLE
@@ -257,10 +260,21 @@ def _kernel32():
     return kernel32
 
 
-def _os_error(what: str) -> OSError:
-    """The failed call, with the Windows error code it left."""
-    get_last_error = getattr(ctypes, "get_last_error", lambda: 0)
-    return OSError(f"{what} failed (error={get_last_error()})")
+def _last_error() -> int:
+    """The Windows error code the last kernel32 call left (0 elsewhere)."""
+    return getattr(ctypes, "get_last_error", lambda: 0)()
+
+
+def _os_error(what: str, code: int | None = None) -> OSError:
+    """The failed call, with the Windows error code it left: ``code`` when
+    the caller read it at the failing call, else read now (right after it)."""
+    return OSError(f"{what} failed (error={_last_error() if code is None else code})")
+
+
+#: Whether a job Windows refused has been said this process: the refusal is
+#: the machine's (a sandbox, a parent job with UI limits), so it repeats at
+#: every spawn and is said once.
+_job_refusal_logged = False
 
 
 class ChildJob:
@@ -286,9 +300,14 @@ class ChildJob:
         with self._lock:
             if self._handle is None:
                 return
-            self._dying.extend(self._open_members())
+            opened = self._open_members()
             if not self._kernel32.TerminateJobObject(wintypes.HANDLE(self._handle), exit_code):
-                raise _os_error("TerminateJobObject")
+                error = _os_error("TerminateJobObject")
+                # Nothing was killed, so nothing is to be waited for.
+                for process in opened:
+                    self._kernel32.CloseHandle(wintypes.HANDLE(process))
+                raise error
+            self._dying.extend(opened)
 
     def wait_gone(self, timeout: float) -> bool:
         """Wait until every member is gone, at most ``timeout`` seconds.
@@ -414,43 +433,60 @@ def _resume(kernel32, pid: int) -> None:
     if not snapshot or snapshot == _INVALID_HANDLE_VALUE:
         raise _os_error("CreateToolhelp32Snapshot")
     resumed = 0
+    # The code of the call that failed, read right after it: by the end of
+    # the walk the last error is Thread32Next's ERROR_NO_MORE_FILES (18).
+    failure = ("Thread32First of the threads of", None)
     try:
         entry = _THREADENTRY32()
         entry.dwSize = ctypes.sizeof(entry)
         more = kernel32.Thread32First(wintypes.HANDLE(snapshot), ctypes.byref(entry))
+        if not more:
+            failure = ("Thread32First of the threads of", _last_error())
         while more:
             if entry.th32OwnerProcessID == pid:
                 thread = kernel32.OpenThread(THREAD_SUSPEND_RESUME, False, entry.th32ThreadID)
-                if thread:
+                if not thread:
+                    failure = ("OpenThread of", _last_error())
+                else:
                     if kernel32.ResumeThread(wintypes.HANDLE(thread)) != _RESUME_FAILED:
                         resumed += 1
+                    else:
+                        failure = ("ResumeThread of", _last_error())
                     kernel32.CloseHandle(wintypes.HANDLE(thread))
             more = kernel32.Thread32Next(wintypes.HANDLE(snapshot), ctypes.byref(entry))
     finally:
         kernel32.CloseHandle(wintypes.HANDLE(snapshot))
     if not resumed:
-        raise _os_error(f"ResumeThread of pid {pid}")
+        what, code = failure
+        if code is None:
+            raise OSError(f"ResumeThread of pid {pid} failed: no thread of that process listed")
+        raise _os_error(f"{what} pid {pid}", code)
 
 
 def contain_suspended_child(pid: int) -> ChildJob | None:
     """Give a child started with ``CREATE_SUSPENDED`` a job of its own, then
     resume it.
 
-    Returns the job, or None when it could not be made (one WARNING): the
-    child then runs outside it, and its stop reaches it alone.
+    Returns the job, or None when it could not be made, whatever the
+    failure (a WARNING, once per process): the child then runs outside it,
+    and its stop reaches it alone.
 
     Raises:
         OSError: The child could not be resumed. It is still suspended, and
-            the caller kills it.
+            the caller kills it (as for any other exception raised here).
     """
+    global _job_refusal_logged
     kernel32 = _kernel32()
     job = None
     try:
         job = _new_child_job(kernel32)
         _assign(kernel32, job, pid)
-    except OSError as exc:
-        logger.warning(
-            f"Child pid {pid} runs without a job of its own ({exc}): its stop "
+    except Exception as exc:
+        reason = exc if isinstance(exc, OSError) else f"{type(exc).__name__}: {exc}"
+        record = logger.debug if _job_refusal_logged else logger.warning
+        _job_refusal_logged = True
+        record(
+            f"Child pid {pid} runs without a job of its own ({reason}): its stop "
             "reaches it alone, not the processes it starts"
         )
         if job:
@@ -459,7 +495,7 @@ def contain_suspended_child(pid: int) -> ChildJob | None:
         job = None
     try:
         _resume(kernel32, pid)
-    except OSError:
+    except BaseException:
         if job:
             # Kill-on-close: the suspended child goes with its job.
             kernel32.CloseHandle(wintypes.HANDLE(job))

@@ -44,6 +44,7 @@ CHILD_KILL_TIMEOUT_S = 2.0
 CHILD_ALREADY_EXITED = "already exited"
 CHILD_TERMINATED = "terminated"
 CHILD_KILLED = "killed (after the stop signal timed out)"
+CHILD_TREE_KILLED = "killed (processes it started outlived the stop signal)"
 
 #: Where :func:`start_child` keeps a Windows child's job, on its ``Popen``:
 #: the job lives exactly as long as the child's handle, with no registry.
@@ -64,8 +65,11 @@ def start_child(argv: List[str], **popen_kwargs: Any) -> subprocess.Popen:
     spawn. Elsewhere this is ``Popen`` unchanged.
 
     Raises:
-        OSError: What ``Popen`` raises, or, on Windows, a child that could not
-            be resumed (it is killed first).
+        OSError: What ``Popen`` raises, or, on Windows, anything that failed
+            between the start and the resume (the child is killed first; a
+            failure that is not an OSError is carried in one, so the callers
+            report it as a failed start). An interrupt (``KeyboardInterrupt``,
+            ``SystemExit``) also kills the child, and goes on as it is.
     """
     if not _windows():
         return subprocess.Popen(argv, **popen_kwargs)
@@ -75,21 +79,38 @@ def start_child(argv: List[str], **popen_kwargs: Any) -> subprocess.Popen:
     proc = subprocess.Popen(argv, creationflags=flags, **popen_kwargs)
     try:
         job = windows_job.contain_suspended_child(proc.pid)
-    except OSError:
+    except BaseException as exc:
         # A child left suspended would hold its port and its files forever.
-        try:
-            proc.kill()
-            proc.wait(timeout=CHILD_KILL_TIMEOUT_S)
-        except Exception:
-            # Best effort: the resume failure is what the caller reports.
-            pass
-        raise
+        _discard_unstarted(proc)
+        if isinstance(exc, OSError) or not isinstance(exc, Exception):
+            raise
+        raise OSError(f"{type(exc).__name__}: {exc}") from exc
     if job is not None:
         setattr(proc, CHILD_JOB_ATTR, job)
         # A child whose handle is dropped without a stop takes its job's
-        # handle with it (kill-on-close ends what is left in it).
-        weakref.finalize(proc, job.close)
+        # handle with it (kill-on-close ends what is left in it). Never at
+        # interpreter exit: the engines' own exit handlers stop their
+        # children and record how, and the process's end closes the handle
+        # anyway.
+        weakref.finalize(proc, job.close).atexit = False
     return proc
+
+
+def _discard_unstarted(proc: Any) -> None:
+    """Kill a child that never ran and close its pipes (best effort)."""
+    try:
+        proc.kill()
+        proc.wait(timeout=CHILD_KILL_TIMEOUT_S)
+    except Exception:
+        # Best effort: the failure that got here is what the caller reports.
+        pass
+    for stream in (getattr(proc, "stdin", None), getattr(proc, "stdout", None)):
+        try:
+            if stream is not None:
+                stream.close()
+        except Exception:
+            # Closing a pipe of a dead child: nothing left to report.
+            pass
 
 
 def _job_of(proc: Any):
@@ -100,17 +121,21 @@ def _job_of(proc: Any):
     return job if isinstance(job, ChildJob) else None
 
 
-def _wait_tree(proc: Any, job: Any, timeout: float) -> bool:
-    """Whether the child, and every member of its job, ended within ``timeout``."""
+def _still_running(proc: Any, job: Any, timeout: float) -> str | None:
+    """Wait at most ``timeout`` for the child and, given its job, every member.
+
+    Returns None when all of them ended, ``"child"`` when the child itself
+    still runs, ``"tree"`` when only processes it started do.
+    """
     deadline = time.monotonic() + timeout
     try:
         proc.wait(timeout=timeout)
     except Exception:
         # TimeoutExpired: still running (a test double raises TimeoutError).
-        return False
-    if job is None:
-        return True
-    return job.wait_gone(max(0.0, deadline - time.monotonic()))
+        return "child"
+    if job is None or job.wait_gone(max(0.0, deadline - time.monotonic())):
+        return None
+    return "tree"
 
 
 def _terminate_job(proc: Any, job: Any) -> bool:
@@ -130,9 +155,13 @@ def stop_child_tree(proc: Any) -> str:
     """Stop a child from :func:`start_child`, and on Windows every process it
     started, then wait for them (bounded, see the module docstring).
 
-    Returns :data:`CHILD_ALREADY_EXITED`, :data:`CHILD_TERMINATED` or
-    :data:`CHILD_KILLED`. A child that had already exited still has what is
-    left of its tree ended. The child's job is closed on the way out.
+    Returns :data:`CHILD_ALREADY_EXITED`, :data:`CHILD_TERMINATED`,
+    :data:`CHILD_KILLED` (the child itself outlived the stop signal) or
+    :data:`CHILD_TREE_KILLED` (the child ended, a process it started did
+    not). A child that had already exited still has what is left of its tree
+    ended. When Windows refuses to terminate the job (one WARNING) the child
+    is stopped alone, and only the child is waited for. The child's job is
+    closed on the way out.
 
     Raises:
         Exception: What ``poll``, the signal or the kill raise when the
@@ -144,17 +173,22 @@ def stop_child_tree(proc: Any) -> str:
             if job is not None and _terminate_job(proc, job):
                 job.wait_gone(CHILD_KILL_TIMEOUT_S)
             return CHILD_ALREADY_EXITED
+        # The job whose termination worked: the one the waits cover.
+        tree = None
         if not _windows():
             proc.send_signal(signal.SIGINT)
-        elif job is None or not _terminate_job(proc, job):
+        elif job is not None and _terminate_job(proc, job):
+            tree = job
+        else:
             proc.terminate()
-        if _wait_tree(proc, job, CHILD_STOP_TIMEOUT_S):
+        running = _still_running(proc, tree, CHILD_STOP_TIMEOUT_S)
+        if running is None:
             return CHILD_TERMINATED
-        if job is not None:
-            _terminate_job(proc, job)
+        if tree is not None:
+            _terminate_job(proc, tree)
         proc.kill()
-        _wait_tree(proc, job, CHILD_KILL_TIMEOUT_S)
-        return CHILD_KILLED
+        _still_running(proc, tree, CHILD_KILL_TIMEOUT_S)
+        return CHILD_KILLED if running == "child" else CHILD_TREE_KILLED
     finally:
         if job is not None:
             job.close()
