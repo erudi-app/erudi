@@ -509,8 +509,40 @@ request runs).
 
 ## Running it locally
 
-Build a smoke app first (BUILD.md, "Smoke builds and release builds"), from the
-repository root:
+On a Mac (Apple Silicon), one command builds the test app and runs the suite:
+
+```bash
+bash scripts/dev/mac_e2e.sh                      # every group
+bash scripts/dev/mac_e2e.sh assistants errors    # the groups named
+bash scripts/dev/mac_e2e.sh --logs /some/folder  # where the logs go (--keep keeps the build)
+```
+
+**Before a pull request that changes the app is queued**, the maintainer runs
+every group on a Mac, on the commit to be queued, and notes the result with that
+commit in a comment on the pull request (CONTRIBUTING.md, "Submitting a pull
+request"). A change to documentation only, or to CI only, is exempt.
+
+The script does what the release's macOS job does (below), on the checkout as it
+is: the backend frozen as a smoke build from the hash-checked macOS lock, its
+build flags and `--bashkit-probe` checked, the app packaged unsigned and
+unpublished, then the suite, and it ends with one table (group, tests, suite
+time, result). The logs, the Playwright traces and the job summary's rows go to
+`--logs` (by default a new folder under `$TMPDIR/erudi-mac-e2e-logs`). It needs
+Python 3.12 and Node, 18 GiB free on the disk, and Erudi windows open and close
+on the screen while the suite runs.
+
+It builds on a copy of the sources in a temporary folder, so nothing is written
+in the checkout, and runs in an environment without the shell's tokens, signing
+identity or `ERUDI_*` variables. The app runs on throwaway data roots, with
+Chromium's mock keychain and a bundle identifier of its own
+(`com.erudi.app.e2e`), so it reads and writes nothing of an installed Erudi,
+`~/.erudi` or the login keychain. Nothing goes to the Trash: the probe skips its
+Trash check and no spec applies a delete. The backend's venv stays in
+`~/Library/Caches/erudi-mac-e2e`, keyed by the lock's hash, so a later run does
+not install it again. A second run started while one is in progress is refused.
+
+The build by hand, for the other OSes or one step at a time (BUILD.md, "Smoke
+builds and release builds"), from the repository root:
 
 ```bash
 # the backend, frozen as a smoke build (backend-cpu.spec on Windows and Linux)
@@ -551,6 +583,8 @@ A group of two launches runs that way twice on the same data root: the second
 command with `--relaunch` and `ERUDI_E2E_LAUNCH=2 ERUDI_E2E_LAUNCHES=2` (the
 first with `ERUDI_E2E_LAUNCH=1 ERUDI_E2E_LAUNCHES=2`).
 
+The budgets on a Mac are the macOS factor's ([Budgets](#budgets)).
+
 On a Mac the run is the release's macOS job's: the MLX engine with the mock in
 its MLX child and in the knowledge base's, the MLX fixtures, and Chromium's
 mock keychain, so an installed Erudi's `Erudi Safe Storage` item never brings
@@ -575,7 +609,8 @@ lack of time, did not come up, timed out, failed, closed badly), and the
 `e2e-failure-<OS>` artifact keeps each group's app and backend logs, the mock
 journal, the results and the Playwright traces for 7 days.
 
-On macOS the suite runs at a release tag, in each `Release quality <tag>`
+On macOS CI runs the suite at a release tag only; before that, the maintainer
+runs it on a Mac ([Running it locally](#running-it-locally)). At the tag it runs in each `Release quality <tag>`
 run that follows `release.yml` (again when a Release run is re-run) (`.github/workflows/e2e-mac.yml`;
 `docs/dev/quality-gates.md`, "The macOS end-to-end job"): a test app built from
 the tag's commit (the signed installer has no seam), every group on the MLX
