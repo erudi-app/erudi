@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, act } from "@testing-library/react";
+import { render, screen, cleanup, act, fireEvent } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 // Deep links into the chat page carry a `?model=` parameter (issue #223).
@@ -19,8 +19,9 @@ vi.mock("../services/api/client", () => ({
 
 // ChatPage reads completionCount from the download context (#303); this suite
 // exercises only the ?model= preselection, so an inert context is enough.
+const { ctx } = vi.hoisted(() => ({ ctx: { completionCount: 0 } }));
 vi.mock("../contexts/DownloadModalContext", () => ({
-  useDownloadModal: () => ({ open: vi.fn(), completionCount: 0 }),
+  useDownloadModal: () => ({ open: vi.fn(), completionCount: ctx.completionCount }),
 }));
 
 // Stub the heavy children; the header naming the model stays real.
@@ -29,6 +30,7 @@ vi.mock("../components/modals/ErrorModal", () => ({ default: () => null }));
 
 import apiClient from "../services/api/client";
 import ChatPage from "./ChatPage.jsx";
+import { rememberSuccessor } from "../shared/modelSuccessors";
 
 const MODELS = [
   { id: 7, name: "Alpha Model" },
@@ -73,6 +75,34 @@ describe("ChatPage ?model= preselection (#223)", () => {
 
     const selected = await selectedModelNode("Alpha Model");
     expect(selected.textContent).toBe("Alpha Model");
+  });
+
+  it("applies the reference once: a pick made since outlives a new models list", async () => {
+    const page = () => (
+      <MemoryRouter initialEntries={["/erudi/chat?model=42"]}>
+        <ChatPage />
+      </MemoryRouter>
+    );
+    const { rerender } = render(page());
+    await selectedModelNode("Beta Model");
+    fireEvent.click(screen.getByTestId("home-model-picker"));
+    fireEvent.click(screen.getByRole("option", { name: /Alpha Model/ }));
+    await selectedModelNode("Alpha Model");
+
+    apiClient.get.mockImplementation(async (path) =>
+      path === "/llms/local" ? [...MODELS, { id: 43, name: "Gamma Model" }] : []
+    );
+    ctx.completionCount = 1;
+    rerender(page());
+    await act(async () => {});
+    ctx.completionCount = 0;
+    expect((await selectedModelNode("Alpha Model")).textContent).toBe("Alpha Model");
+  });
+
+  it.each(["Old Model", "12"])("follows a replaced model to its successor (%s)", async (ref) => {
+    rememberSuccessor({ id: 12, name: "Old Model" }, 42);
+    renderAt(`?model=${encodeURIComponent(ref)}`);
+    expect((await selectedModelNode("Beta Model")).textContent).toBe("Beta Model");
   });
 
   it("applies the selection when the models list arrives after mount", async () => {
