@@ -125,3 +125,43 @@ async def test_what_the_user_typed_is_read_from_the_stored_questions(test_db_ses
     test_db_session.commit()
 
     assert PermissionRepository(test_db_session).user_texts(conversation.id) == ["rm a.txt"]
+
+
+@pytest.mark.parametrize(
+    "cause", ["stop", "model_change", "mode_change", "compaction", "new_message", "quit"]
+)
+async def test_a_settled_shell_card_closes_its_step_and_never_runs_it(
+    test_db_session, mock_llm, monkeypatch, fake_trash, cause
+):
+    # S6: the shell's card pauses in the tools node; every gesture that
+    # settles a card, and the startup's closure, closes it the same way.
+    from src.domains.conversations import approvals
+
+    checkpointer = InMemorySaver()
+    service = ConversationService(test_db_session, checkpointer)
+    conversation = service.create_conversation(llm_id=mock_llm.id)
+    folder = workdirs.ensure_workdir(conversation.workdir_id, ephemeral=False)
+    (folder / "keep.txt").write_text("the user's")
+    _model(monkeypatch, [AIMessage("", tool_calls=[_call("rm keep.txt", "callshell1")])])
+    events = await _send(service, conversation.id)
+    assert any(e["t"] == "approval_request" for e in events)
+
+    if cause == "quit":
+        monkeypatch.setattr(approvals, "AgentRunner", lambda cp: service.runner)
+        from tests.test_workdirs import _Unclosed
+
+        closed = await approvals.close_interrupted_at_start(
+            checkpointer, lambda: _Unclosed(test_db_session)
+        )
+        assert closed == 1
+    else:
+        assert await approvals.settle(test_db_session, service.runner, conversation.id, cause)
+
+    row = test_db_session.query(ToolApproval).filter_by(conversation_id=conversation.id).one()
+    assert row.status == ("interrupted" if cause == "quit" else "refused")
+    assert (folder / "keep.txt").read_text() == "the user's"
+    assert fake_trash.items == []
+    tup = await checkpointer.aget_tuple({"configurable": {"thread_id": str(conversation.id)}})
+    messages = tup.checkpoint["channel_values"]["messages"]
+    assert [m.type for m in messages][-2:] == ["tool", "ai"]
+    assert messages[-2].tool_call_id == "callshell1"
