@@ -201,6 +201,22 @@ describe("the sides", () => {
     ]);
   });
 
+  it("drops the creativity set for a model deleted before a new comparison, and keeps the rest", async () => {
+    await openArena();
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    rememberSetting(first.id, "web_search_enabled", true);
+    initArena([MODELS[1]]);
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    expect(backend.calls.find((call) => call.method === "POST").body).toEqual({
+      llm_id: 2,
+      ephemeral: true,
+      web_search_enabled: true,
+    });
+  });
+
   it("forgets what another model's values replaced", async () => {
     await openArena();
     const [first] = getArenaSnapshot().panels;
