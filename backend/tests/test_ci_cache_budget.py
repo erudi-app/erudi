@@ -1,9 +1,9 @@
 """The Actions cache budget: one writer per cache on `main`, readers everywhere else.
 
 - `cache-warmer.yml` runs on every push to `main` and writes every cache but
-  one: pip and npm per runner (the macOS leg only when its keys moved or its
-  entry is gone), the e5 GGUF (Linux, Windows) and the contract's
-  `llama-server` (Linux, with its sha256). In the same run it purges `main`'s
+  one: pip and npm (Linux, Windows), the e5 GGUF (Linux, Windows) and the
+  contract's `llama-server` (Linux, with its sha256). It has no macOS leg, so
+  no macOS job reads a cache: each downloads. In the same run it purges `main`'s
   superseded entries (the CUDA compile cache's included) and every
   merge-queue and tag entry.
 - `cuda-compile-cache.yml` writes the CUDA compile cache (ccache, Windows and
@@ -204,6 +204,31 @@ def test_every_restored_cache_has_its_writer():
     assert restored == set(CACHES)
 
 
+def test_no_macos_runner_reads_a_cache():
+    # The warmer writes no macOS entry: a job that only runs on macOS has no
+    # cache step, and a step shared with other runners skips itself there.
+    # catalog-snapshot.yml keeps its restore (a miss) until its macOS leg goes.
+    for job_name in (("e2e-mac.yml", "e2e-mac"), ("quality.yml", "mlx-integration")):
+        steps = _load(job_name[0])["jobs"][job_name[1]]["steps"]
+        for step in steps:
+            assert step.get("id") != "cache-keys", job_name
+            assert not _uses(step).startswith("actions/cache"), job_name
+    shared = {
+        "backend-ci.yml": _load("backend-ci.yml")["jobs"]["backend-ci"]["steps"],
+        "app-build-smoke.yml": _load("app-build-smoke.yml")["jobs"]["app-smoke"]["steps"],
+        "quality.yml": _load("quality.yml")["jobs"]["n1"]["steps"],
+        RELEASE_BUILD: _release_steps(),
+    }
+    guarded = ("cache-keys", "pip-cache", "npm-cache")
+    for name, steps in shared.items():
+        for step in steps:
+            uses_pip_or_npm = _uses(step).startswith("actions/cache/restore@") and _key_name(
+                step["with"]["key"]
+            ) in ("pip", "npm")
+            if step.get("id") in guarded or uses_pip_or_npm:
+                assert "runner.os != 'macOS'" in str(step.get("if")), (name, step.get("name"))
+
+
 # ------------------------------------------------- one key, one path, per cache
 
 
@@ -286,7 +311,7 @@ def test_the_warmer_jobs_ask_for_what_they_use_only():
                 assert step["with"]["persist-credentials"] is False
 
 
-def test_the_plan_decides_the_legs_the_macos_one_included():
+def test_the_plan_decides_the_legs():
     jobs = _load(WARMER)["jobs"]
     plan = jobs["plan"]
     (run,) = [s for s in plan["steps"] if "actions_cache.py plan" in s.get("run", "")]
@@ -296,8 +321,7 @@ def test_the_plan_decides_the_legs_the_macos_one_included():
     warm = jobs["warm"]
     assert warm["needs"] == "plan"
     assert warm["if"] == "needs.plan.outputs.legs != '[]'"
-    # No static leg: macOS runs only when the plan names it (its pip or npm
-    # key moved, or its entry is gone).
+    # No static leg: a runner starts only when the plan names it.
     assert warm["strategy"]["matrix"] == {"include": "${{ fromJSON(needs.plan.outputs.legs) }}"}
     assert warm["runs-on"] == "${{ matrix.os }}"
     assert warm["strategy"]["fail-fast"] is False

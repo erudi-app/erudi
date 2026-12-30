@@ -351,16 +351,11 @@ def test_the_suite_runs_offline_on_the_fetched_model():
     assert suite["env"]["HF_HUB_OFFLINE"] == "1"
 
 
-def test_the_job_never_writes_a_cache_entry():
-    steps = _steps("mlx-integration")
-    uses = [s.get("uses", "") for s in steps]
-    assert not any(u.startswith(("actions/cache@", "actions/cache/save@")) for u in uses)
-    for step in steps:
+def test_the_job_reads_and_writes_no_cache():
+    # The warmer writes no macOS entry: the job downloads.
+    for step in _steps("mlx-integration"):
+        assert not step.get("uses", "").startswith("actions/cache"), step.get("name")
         assert "cache" not in step.get("with", {}), step.get("name")
-    (restore,) = [s for s in steps if s.get("uses", "").startswith("actions/cache/restore@")]
-    # main's pip entry of this runner, written by cache-warmer.yml under the
-    # key scripts/ci/actions_cache.py names (test_ci_cache_budget.py).
-    assert restore["with"]["key"] == "${{ steps.cache-keys.outputs.pip }}"
 
 
 def test_the_tool_call_step_keeps_its_evidence():

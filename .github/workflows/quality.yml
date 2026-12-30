@@ -269,24 +269,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      # Restore only: this job never writes a cache entry. cache-warmer.yml
-      # writes main's, with the keys scripts/ci/actions_cache.py names for
-      # this runner.
-      - name: Cache keys
-        id: cache-keys
-        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
-
-      - name: Find the pip cache folder
-        id: pip-cache
-        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the pip cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ steps.pip-cache.outputs.dir }}
-          key: ${{ steps.cache-keys.outputs.pip }}
-          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
-
+      # No Actions cache: the warmer writes no macOS entry, so the requirements
+      # are downloaded.
       - name: Install pip, wheel, setuptools
         run: python -m pip install --upgrade pip wheel setuptools
 
@@ -555,21 +539,22 @@ jobs:
       # cache-warmer.yml writes main's, with the keys
       # scripts/ci/actions_cache.py names for this runner (the same on the
       # Windows leg's windows-2022 as on the warmer's windows-latest). A
-      # frozen leg reads no cache at all.
+      # frozen leg reads no cache at all, and neither does the macOS leg (the
+      # warmer writes no macOS entry: it downloads).
       - name: Cache keys
         id: cache-keys
-        if: inputs.frozen_from == ''
+        if: inputs.frozen_from == '' && runner.os != 'macOS'
         timeout-minutes: 2
         run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Find the pip cache folder
         id: pip-cache
-        if: inputs.frozen_from == ''
+        if: inputs.frozen_from == '' && runner.os != 'macOS'
         timeout-minutes: 2
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the pip cache
-        if: inputs.frozen_from == ''
+        if: inputs.frozen_from == '' && runner.os != 'macOS'
         timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:

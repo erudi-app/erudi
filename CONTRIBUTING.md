@@ -477,7 +477,8 @@ that very tree); `main` runs the cache warmer.
 
 Your runs restore the Actions cache (pip, npm, the e5 GGUF, the contract's
 `llama-server`) and never write it: `cache-warmer.yml` writes `main`'s entries
-after each merge. A pull request that changes `backend/requirements/` or
+after each merge (Linux and Windows; the macOS jobs, of releases and
+dispatches, download). A pull request that changes `backend/requirements/` or
 `frontend/package-lock.json` restores `main`'s previous entry and downloads the
 rest; one that bumps the llama.cpp submodule compiles the contract's server.
 Once merged, a bump of the submodule (or a change to a CUDA build script) also

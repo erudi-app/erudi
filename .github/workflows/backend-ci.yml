@@ -88,16 +88,20 @@ jobs:
 
       # Restore only: cache-warmer.yml writes main's entries, with the keys
       # scripts/ci/actions_cache.py names for this runner. A pull request
-      # whose requirements moved falls back to main's previous entry.
+      # whose requirements moved falls back to main's previous entry. The
+      # warmer writes none for macOS: the macOS leg downloads.
       - name: Cache keys
+        if: runner.os != 'macOS'
         id: cache-keys
         run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Find the pip cache folder
+        if: runner.os != 'macOS'
         id: pip-cache
         run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the pip cache
+        if: runner.os != 'macOS'
         uses: actions/cache/restore@v6
         with:
           path: ${{ steps.pip-cache.outputs.dir }}

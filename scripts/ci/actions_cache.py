@@ -31,8 +31,9 @@ looked for: it would write entries the plan never finds.
 with a key missing on ``main``; an evicted entry is missing too, so it is
 warmed, never skipped). The CUDA compile cache's keys are in ``keys``, so the
 purge knows the current ones, and never start a leg: the warmer does not
-compile CUDA. The macOS leg is in it only when its pip or npm key
-moved (a requirement or ``package-lock.json`` change) or its entry is gone.
+compile CUDA. There is no macOS leg: no push to ``main`` takes a macOS
+runner, so ``main``'s code writes no macOS entry and the macOS jobs download;
+a macOS entry left on ``main`` has no current key and is purged.
 
 ``purge`` lists every entry of the repository (``actions: write``) and
 deletes four kinds:
@@ -109,15 +110,6 @@ TARGETS: List[dict] = [
         "reqs": "win-cpu.txt",
         "lock": "win-cpu-prod.txt",
         "caches": ["pip", "npm", "e5_gguf"],
-    },
-    {
-        "runner_os": "macOS",
-        "arch": "ARM64",
-        "os": "macos-15",
-        "venv_bin": "bin",
-        "reqs": "mac-silicon.txt",
-        "lock": "mac-silicon-prod.txt",
-        "caches": ["pip", "npm"],
     },
 ]
 

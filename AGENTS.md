@@ -205,10 +205,11 @@ script blob>` (exact only), and `ccache-cuda-<OS>-<submodule commit>-<hash>`
 (Windows, Linux; by prefix too). The warmer's `plan` job lists `main`'s entries and starts
 a `warm` leg only on a runner with a key missing (an evicted entry is missing too:
 it is warmed, never skipped): Linux (pip, npm, the e5 GGUF, the contract's
-`llama-server` with its sha256), Windows (pip, npm, the e5 GGUF) and macOS (pip,
-npm), so the macOS leg runs only when the requirements or `package-lock.json` moved
-or its entry is gone: the one macOS job a push to `main` starts, kept because the
-release tags restore its entries. The warmer compiles the server with the dev venv's cmake
+`llama-server` with its sha256) and Windows (pip, npm, the e5 GGUF). There is no
+macOS leg (a push to `main` takes no macOS runner), so no macOS entry is written
+and the macOS jobs (release tags, release stages, dispatches) download, their
+restore steps skipped; `catalog-snapshot.yml` still looks its pip entry up and
+misses. The warmer compiles the server with the dev venv's cmake
 (`meta/dev.txt`), as backend-ci and N1 do on their own misses. Its `purge` job then
 deletes, on `main`, the superseded entries of the keys the script names (matched on
 their whole shape, `MANAGED`; a pip, npm or CUDA compile one once its successor exists), every

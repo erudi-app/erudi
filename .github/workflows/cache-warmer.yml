@@ -19,13 +19,10 @@ name: Cache warmer
 #   first and built and saved only on a miss: pip (the dev entrypoint within
 #   the prod lock, as backend-ci and N1 install it, and the prod lock, as the
 #   smoke gate and the release install it), npm, the e5 GGUF (Linux, Windows)
-#   and the real contract's llama-server (Linux, saved with its sha256). The
-#   macOS leg runs only when its pip or npm key moved (a requirement or
-#   package-lock.json change) or its entry is gone, so a merge costs no macOS
-#   minute otherwise. It is the one macOS job a push to main starts: the
-#   release tags (release.yml's mac leg, backend-ci's, mlx-integration,
-#   e2e-mac) and the macOS dispatches restore its entries, and no other run of
-#   main's code writes them.
+#   and the real contract's llama-server (Linux, saved with its sha256).
+#   There is no macOS leg: hosted macOS runners are scarce, and a push to main
+#   takes none. No macOS entry is written, so the macOS jobs (release tags,
+#   release stages, dispatches) download.
 # - `purge`, after the legs (even when none ran): main's superseded entries
 #   (a pip, npm or CUDA compile one once its successor exists: until then it
 #   is the readers' fallback), every merge-queue and tag entry (those runs restore,
