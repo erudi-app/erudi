@@ -114,8 +114,7 @@ APPLY_FAILED = (
 )
 APPLIED_TRASH_PENDING = (
     "Applied, except that {count} item(s) the command removed could not go to the Trash "
-    "({reason}): {paths}. Erudi sends them to the Trash at the next start; until then "
-    "they stay in the work folder, at their place or in {folder}."
+    "({reason}); Erudi sends them there at the next start. Until then: {where}."
 )
 APPLY_UNFINISHED = (
     "Not applied whole: the command's changes could not be written to the folder, nor "
@@ -354,8 +353,7 @@ class ShellTurn:
             note = "\n" + APPLIED_TRASH_PENDING.format(
                 count=len(exc.pending),
                 reason=type(exc.__cause__ or exc).__name__,
-                paths=", ".join(exc.pending),
-                folder=exc.folder,
+                where=_trash_pending_where(exc, measured.effects.measured),
             )
         except cow.RollbackIncomplete as exc:
             # Part of it reached the folder, and recover finishes it.
@@ -416,6 +414,20 @@ def _identities(folder: Path, paths) -> dict:
         except OSError:
             continue
     return out
+
+
+def _trash_pending_where(exc, effects) -> str:
+    """Where what the Trash refused waits: a deleted path at its place or in
+    the apply folder, a replaced file's previous version in the apply
+    folder (the new version is at its place)."""
+    replaced = set(effects.modified) | {p for p, _by in effects.overwritten} if effects else set()
+    parts = [
+        f"the previous version of {p} is in {exc.folder}"
+        if p in replaced
+        else f"{p} is at its place or in {exc.folder}"
+        for p in exc.pending
+    ]
+    return "; ".join(parts)
 
 
 def _still_the_agents(created: dict, R0: dict) -> frozenset:

@@ -1152,3 +1152,31 @@ async def test_a_file_the_agent_created_and_rewrote_stays_the_agent_s(monkeypatc
 
     assert "approval_request" not in [e["t"] for e in events]
     assert "notes.txt" in store.created
+
+
+async def test_a_trash_failure_says_where_a_replaced_file_s_previous_version_waits(
+    monkeypatch, home
+):
+    # N1 (round 3): what waits for a replaced file is its previous version,
+    # in the apply folder; a deleted one waits at its place or there.
+    from src.utils import trash as trash_mod
+
+    def refusing(path):
+        raise OSError(5, "the Trash refused (simulated)")
+
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("rm -r photos && echo y > a.txt", "c1")]),
+        AIMessage("Done."),
+    )
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    shell.user_file("photos/p1.jpg", "holiday")
+    shell.user_file("a.txt", "old a")
+    trash_mod.set_trash_override(refusing)
+
+    await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    (result,) = await _tool_results(checkpointer)
+    assert "the previous version of a.txt" in result.content
+    assert "photos" in result.content and "at its place or in .erudi-apply-" in result.content
