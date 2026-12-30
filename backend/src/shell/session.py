@@ -305,15 +305,15 @@ class ShellSession:
         and nothing of it is applied (the fallback mode: it acts on the
         folder, which a Stop cannot hold back)."""
         mirror = self.mirror
-        R0 = self._R0 if self.mode == MODE_HARDLINKS else {}
+        pending = self._pending_restore(self._R0)
 
         async def wait_then_delete() -> None:
             try:
                 await asyncio.wait_for(asyncio.shield(future), DETACHED_WAIT_S)
             except BaseException:  # noqa: BLE001 -- the outcome is dropped either way
                 pass
-            if R0:
-                await asyncio.to_thread(_restore_metadata, self.workdir, R0)
+            if pending is not None and mirrors.take_restore(pending):
+                await asyncio.to_thread(pending.run)
             await asyncio.to_thread(_delete, mirror)
 
         task = asyncio.get_running_loop().create_task(wait_then_delete())
@@ -345,13 +345,25 @@ class ShellSession:
             return
         await asyncio.to_thread(_restore_metadata, self.workdir, measured.R0)
 
-    def _restore_later(self, R0: dict) -> None:
+    def _pending_restore(self, R0: dict):
+        """A hard-link mirror's stopped command: the restore of the real
+        files' metadata it owes, registered until it runs."""
         if self.mode != MODE_HARDLINKS or not R0:
+            return None
+        pending = mirrors.PendingRestore(self.workdir, R0, _restore_metadata)
+        mirrors.add_restore(pending)
+        return pending
+
+    def _restore_later(self, R0: dict) -> None:
+        pending = self._pending_restore(R0)
+        if pending is None:
             return
-        task = asyncio.get_running_loop().create_task(
-            asyncio.to_thread(_restore_metadata, self.workdir, R0)
-        )
-        mirrors.track(task)
+
+        async def restore() -> None:
+            if mirrors.take_restore(pending):
+                await asyncio.to_thread(pending.run)
+
+        mirrors.track(asyncio.get_running_loop().create_task(restore()))
 
     async def run_on_folder(self, measured: Measured, trash) -> Measured:
         """The fallback mode: run the classified command on the folder. A
@@ -424,12 +436,13 @@ def _reserved_names(folder: Path) -> set:
     }
 
 
-def _restore_metadata(folder: Path, R0: dict) -> None:
+def _restore_metadata(folder: Path, R0: dict, skip=frozenset()) -> None:
     """Every original file of ``R0`` still at its place gets its mode and
     date back where they differ (one ``lstat`` each; a file the command
-    moved or deleted is at its place in the real folder all the same)."""
+    moved or deleted is at its place in the real folder all the same),
+    except the ``skip`` paths, which a later command changed."""
     for rel, node in R0.items():
-        if node.kind != "f":
+        if node.kind != "f" or rel in skip:
             continue
         target = cow._abs(folder, rel)
         st = cow._lstat(target)

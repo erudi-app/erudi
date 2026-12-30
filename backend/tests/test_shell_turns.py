@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 import time
 import uuid
 from pathlib import Path
@@ -1191,3 +1192,54 @@ def test_a_shell_turn_cannot_pause_until_a_run_says_it_can(home):
     assert shell.turn.pausable is True
     shell.turn.begin_run({})
     assert shell.turn.pausable is False
+
+
+async def _stop_a_chmod(monkeypatch, shell, *, mode="000"):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash(f"chmod {mode} a.txt; sleep 2", "c1")]),
+    )
+    task = asyncio.ensure_future(_turn(AgentRunner(checkpointer=InMemorySaver()), shell))
+    await asyncio.sleep(1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_a_stopped_command_s_restore_never_undoes_a_later_applied_change(monkeypatch, home):
+    # N2 (round 3): the restore runs when the stopped command returns; a
+    # change a later answer applied meanwhile stays.
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    path = shell.user_file("a.txt")
+    os.chmod(path, 0o644)
+    await _stop_a_chmod(monkeypatch, shell, mode="444")
+
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("chmod 600 a.txt", "c2")]),
+        AIMessage("Done."),
+    )
+    await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+    await mirrors.drain(timeout=10)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+async def test_a_quit_restores_a_stopped_command_s_metadata_at_once(monkeypatch, home):
+    # N2 (round 3): the shutdown's drain restores before the command returns.
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
+    shell = Shell(home, _Store())
+    path = shell.user_file("a.txt")
+    os.chmod(path, 0o644)
+    await _stop_a_chmod(monkeypatch, shell)
+
+    await mirrors.drain(timeout=0.1)
+
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o644
+    await mirrors.drain(timeout=10)

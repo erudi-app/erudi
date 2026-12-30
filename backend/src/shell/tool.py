@@ -69,7 +69,7 @@ from src.agents.tools import TurnToolContext
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
-from src.shell import cow
+from src.shell import cow, mirrors
 from src.shell.effects import (
     WHERE_CONVERSATION,
     ShellEffects,
@@ -372,6 +372,8 @@ class ShellTurn:
             return f"{measured.output()}\n{APPLY_FAILED.format(reason=type(exc).__name__)}"
         measured.applied = True
         effects = measured.effects.measured
+        if effects is not None:
+            mirrors.note_applied(self.workdir, _touched_paths(effects))
         if effects is not None and effects.any:
             self._changed_steps.add(message_id)
             agents = _still_the_agents(
@@ -414,6 +416,21 @@ def _identities(folder: Path, paths) -> dict:
         except OSError:
             continue
     return out
+
+
+def _touched_paths(effects) -> set:
+    """Every path an applied command changed (its metadata included)."""
+    paths = {
+        *effects.created,
+        *effects.deleted,
+        *effects.unlinked,
+        *effects.modified,
+        *effects.metadata_only,
+        *effects.inplace_writes,
+    }
+    for pair in (*effects.moved, *effects.overwritten, *effects.linked):
+        paths.update(pair)
+    return paths
 
 
 def _trash_pending_where(exc, effects) -> str:

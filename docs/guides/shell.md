@@ -80,9 +80,12 @@ is the real file: bashkit replaces the file on every content write (pinned by th
 so no content reaches it before the apply, but a `touch` or a `chmod` does, and so does a
 write that keeps the file (embedded Python opening it for update): the card then says the
 file's earlier content cannot be recovered, and it never goes to the Trash. When the
-command is not applied (a card that waits or is refused, a change, a conflict, a Stop once
-the command returns), every original file gets its mode and date back, one the command
-also deleted or moved included.
+command is not applied (a card that waits or is refused, a change, a conflict, a Stop), every
+original file gets its mode and date back, one the command also deleted or moved included.
+After a Stop this happens once the stopped command returns, or at the quit if that comes
+first, and never for a file a later command changed meanwhile. A crash of the backend loses
+it: the stopped command's `chmod` or `touch` then stays, because putting the dates back at
+the next start could undo what you changed since.
 
 What can stop an apply:
 

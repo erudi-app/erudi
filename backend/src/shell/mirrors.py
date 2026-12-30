@@ -34,6 +34,46 @@ SHELL_MIRROR_DRAIN_SECONDS = 2.0
 _deletions: set = set()
 
 
+class PendingRestore:
+    """The metadata a stopped command on a hard-link mirror may have changed
+    on the real files (``touch``, ``chmod``): restored once it returns, or
+    by the shutdown's drain, whichever comes first (``take``), never for a
+    path a later command applied a change to meanwhile (``skip``)."""
+
+    def __init__(self, workdir: Path, R0: dict, restore):
+        self.workdir = workdir
+        self.R0 = R0
+        self.skip: set = set()
+        self._restore = restore
+
+    def run(self) -> None:
+        self._restore(self.workdir, self.R0, frozenset(self.skip))
+
+
+_restores: list = []
+
+
+def add_restore(pending: PendingRestore) -> None:
+    _restores.append(pending)
+
+
+def take_restore(pending: PendingRestore) -> bool:
+    """Whether ``pending`` is still to run (and from now on the caller's)."""
+    try:
+        _restores.remove(pending)
+    except ValueError:
+        return False
+    return True
+
+
+def note_applied(workdir: Path, paths) -> None:
+    """A command applied changes to ``paths`` of ``workdir``: no pending
+    restore puts their metadata back."""
+    for pending in _restores:
+        if pending.workdir == workdir:
+            pending.skip.update(paths)
+
+
 def mirrors_root() -> Path:
     """This instance's mirror folder, whether or not it exists."""
     return home_dir() / MIRRORS_FOLDER / instance_id()
@@ -68,7 +108,15 @@ def track(task: asyncio.Task) -> None:
 
 
 async def drain(timeout: float = SHELL_MIRROR_DRAIN_SECONDS) -> None:
-    """Wait for the deletions in flight, at most ``timeout`` seconds."""
+    """Restore what stopped commands left (the process is ending: none of
+    them changes anything after it), then wait for the deletions in flight,
+    at most ``timeout`` seconds."""
+    while _restores:
+        pending = _restores.pop()
+        try:
+            await asyncio.to_thread(pending.run)
+        except OSError as exc:
+            logger.warning(f"Shell metadata restore at shutdown failed: {exc}")
     if not _deletions:
         return
     done, left = await asyncio.wait(set(_deletions), timeout=timeout)
