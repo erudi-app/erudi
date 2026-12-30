@@ -148,19 +148,20 @@ export const isChatReady = (model) => {
  * Order models best-fit first: what fits this computer (ideal and good) leads,
  * conversational (chat) models first within each half, then ideal → good →
  * tight → heavy, then the largest first within what fits and the smallest first
- * above it: the closest to what runs comfortably.
+ * above it: the closest to what runs comfortably. The size is the one the tier
+ * is judged on (`modelFootprintGb`).
  */
 const TIER_RANK = { ideal: 0, good: 1, tight: 2, heavy: 3, unknown: 4 };
 export function rankByFit(models, range) {
   const fits = ({ tier }) => tier === "ideal" || tier === "good";
   return [...models]
-    .map((m) => ({ m, fit: fitForCatalogModel(m, range) }))
+    .map((m) => ({ m, fit: fitForCatalogModel(m, range), gb: modelFootprintGb(m)?.gb ?? 0 }))
     .sort(
       (a, b) =>
         Number(fits(b.fit)) - Number(fits(a.fit)) ||
         Number(isChatReady(b.m)) - Number(isChatReady(a.m)) ||
         TIER_RANK[a.fit.tier] - TIER_RANK[b.fit.tier] ||
-        ((b.m.param_size || 0) - (a.m.param_size || 0)) * (fits(a.fit) ? 1 : -1)
+        (b.gb - a.gb) * (fits(a.fit) ? 1 : -1)
     )
     .map((x) => x.m);
 }

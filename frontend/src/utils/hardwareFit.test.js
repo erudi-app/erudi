@@ -130,6 +130,14 @@ describe("rankByFit", () => {
     ]);
   });
 
+  it("sorts on the measured size, parameters known or not", () => {
+    const models = [
+      { name: "big", artifact_size_bytes: 12e9 },
+      { name: "small", artifact_size_bytes: 6e9, param_size: 40 },
+    ];
+    expect(rankByFit(models, range).map((m) => m.name)).toEqual(["small", "big"]);
+  });
+
   it("puts what fits first, then chat models before non-chat ones (#182)", () => {
     const models = [
       { name: "chat-tight", param_size: 12, conversational: true },

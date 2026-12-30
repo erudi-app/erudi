@@ -67,6 +67,10 @@ FitGauge.propTypes = {
   quantized: PropTypes.bool,
   /** Measured download size (`artifact_size_bytes`); null/absent = use the estimate. */
   sizeBytes: PropTypes.number,
-  range: PropTypes.shape({ min: PropTypes.number, max: PropTypes.number }),
+  range: PropTypes.shape({
+    min: PropTypes.number,
+    max: PropTypes.number,
+    heaviestGb: PropTypes.number,
+  }),
   showLabel: PropTypes.bool,
 };
