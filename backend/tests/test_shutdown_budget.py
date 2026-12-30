@@ -77,11 +77,18 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
             run.GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS + CHECKPOINT_PRUNE_CANCEL_SECONDS,
         )
         + SHUTDOWN_PURGE_SECONDS
-        + SHELL_MIRROR_DRAIN_SECONDS
         + _CHILD_JOINS_S
         + _BACKEND["postgres_stop_seconds"]
     )
     assert clean < run.SHUTDOWN_HARD_LIMIT_SECONDS
+
+
+def test_the_shell_mirror_drain_never_lengthens_a_clean_shutdown():
+    """It is waited for beside the KB embedder's stop, whose bound (the stop
+    signal, the kill, the log deletion) is longer: it adds nothing."""
+    assert SHELL_MIRROR_DRAIN_SECONDS <= (
+        CHILD_STOP_TIMEOUT_S + CHILD_KILL_TIMEOUT_S + DISCARD_RETRY_S
+    )
 
 
 def test_the_load_stop_never_lengthens_a_clean_shutdown():

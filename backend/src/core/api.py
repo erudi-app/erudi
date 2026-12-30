@@ -684,8 +684,8 @@ async def lifespan(app: FastAPI):
             load in progress stopped (bounded) → engine → the cancelled
             checkpoint prune awaited (bounded from its cancel) → ephemeral
             conversations purged
-            (bounded) → the shell's mirror deletions awaited (bounded) →
-            checkpointer → embedded
+            (bounded) → the KB embedder stopped, the shell's mirror
+            deletions awaited beside it (bounded) → checkpointer → embedded
             PostgreSQL cluster last; finally
             ``app.state.services_stopped`` (a ``threading.Event`` run.py
             injects) is set, so the launcher bounds the process exit from
@@ -803,11 +803,13 @@ async def _stop_services(app: FastAPI) -> None:
     # the checkpointer is still open to delete their threads.
     await step("purge_ephemeral_conversations", lambda: purge_at_shutdown(app.state.checkpointer))
     # The shell's mirrors still being deleted (bounded; the next start
-    # deletes what is left).
-    await step("drain_shell_mirrors", drain_shell_mirrors)
+    # deletes what is left), waited for beside the KB embedder's stop, whose
+    # bound is longer: the drain adds nothing to a clean shutdown.
+    mirror_drain = asyncio.create_task(drain_shell_mirrors())
     # The KB embedding child is not an engine: it has its own stop. In a
     # thread because the terminate joins the child (bounded, up to ~7 s).
     await step("stop_kb_embedder", lambda: asyncio.to_thread(shutdown_embedder))
+    await step("drain_shell_mirrors", lambda: mirror_drain)
     # The e5 tokenizer's idle reaper (src/ingestion/chunking.py). In a thread
     # because it joins the reaper (bounded, 5 s).
     await step("stop_e5_tokenizer", lambda: asyncio.to_thread(shutdown_tokenizer))
