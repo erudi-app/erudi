@@ -179,11 +179,10 @@ def moe_from_local_artifact(path: Path) -> Optional[bool]:
             # An unreadable config is an unknown architecture, which the
             # caller reports by leaving the row's architecture unknown.
             return None
-    from src.domains.llms.services import pick_best_gguf
+    from src.engines.gguf_files import pick_model_gguf
     from src.engines.gguf_header import read_header
 
-    names = [p.name for p in path.iterdir() if p.suffix.lower() == ".gguf"]
-    chosen = pick_best_gguf(names, log=False) if names else None
+    chosen = pick_model_gguf(g.relative_to(path).as_posix() for g in path.rglob("*.gguf"))
     if not chosen:
         return None
     try:

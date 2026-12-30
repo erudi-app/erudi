@@ -8,6 +8,9 @@ without mocking HuggingFace.
 All HuggingFace API calls are mocked; no network access occurs.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 from unittest.mock import patch, MagicMock
 
@@ -266,3 +269,80 @@ class TestDownloadLlmNoGgufError:
                     job_id=None,
                 )
         fs.get_file.assert_not_called()
+
+
+# Recorded Hub listings of quant repos that ship draft models (MTP, DFlash,
+# DSpark), an imatrix and quants in a sub-folder per quant (#922).
+_LISTINGS = json.loads(
+    (Path(__file__).parent / "fixtures" / "gguf_repo_listings.json").read_text()
+)["listings"]
+
+
+def _selection(repo):
+    sizes = {name: size for name, size in _LISTINGS[repo].items() if size}
+    return _select_download_files(list(_LISTINGS[repo]), sizes, uses_gguf=True, log=False)
+
+
+@pytest.mark.parametrize(
+    "repo, model_files",
+    [
+        # The top-level q4_k_m file is a 240 MB DFlash draft of the model.
+        (
+            "unsloth/Qwen4-35B-A3B-GGUF",
+            [
+                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
+            ],
+        ),
+        # The top-level q8_0 file is a DSpark draft; no quant carries a preferred
+        # name, so the first quant in name order stands, all its parts.
+        (
+            "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+            [
+                f"UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-0000{i}-of-00005.gguf"
+                for i in range(1, 6)
+            ],
+        ),
+        # A top-level mtp-*-Q8_0.gguf draft beside the Q8_0 quant's folder.
+        (
+            "unsloth/Qwen3.8-Flash-Next-GGUF",
+            [f"Q8_0/Qwen3.8-Flash-Next-Q8_0-0000{i}-of-00006.gguf" for i in range(1, 7)],
+        ),
+        (
+            "unsloth/MiniMax-M3.1-Flash-GGUF",
+            [f"UD-IQ1_M/MiniMax-M3.1-Flash-UD-IQ1_M-0000{i}-of-00004.gguf" for i in range(1, 5)],
+        ),
+        # A DFlash draft and the vision projectors beside one MXFP4 model.
+        ("kernelpool/MiMo-V2.6-Flash-MOPD-MXFP4-GGUF", ["MiMo-V2.6-Flash-MOPD-MXFP4.gguf"]),
+        (
+            "ggml-org/MiMo-V2.6-Flash-RL-GGUF",
+            [f"MiMo-V2.6-Flash-RL-MXFP4-0000{i}-of-00002.gguf" for i in range(1, 3)],
+        ),
+        ("unsloth/gemma-4-26B-A4B-it-qat-GGUF", ["gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"]),
+    ],
+)
+def test_a_draft_model_is_never_downloaded_as_the_model(repo, model_files):
+    selection = _selection(repo)
+    gguf = [f for f in selection.files if f.endswith(".gguf") and "mmproj" not in f.lower()]
+    assert gguf == model_files
+    assert selection.best_gguf == model_files[0]
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        # Every quant is raw byte pieces: only the imatrix is a .gguf file.
+        "mradermacher/Kimi-K2-Base-i1-GGUF",
+        # Byte pieces and a DFlash draft.
+        "kernelpool/MiMo-V2.6-Pro-MOPD-MXFP4-GGUF",
+    ],
+)
+def test_a_repo_with_only_auxiliary_ggufs_offers_nothing(repo):
+    assert _selection(repo).best_gguf is None
+
+
+def test_the_measured_size_is_the_model_not_a_draft():
+    selection = _selection("unsloth/DeepSeek-V4.1-Flash-1017-GGUF")
+    sizes = _LISTINGS["unsloth/DeepSeek-V4.1-Flash-1017-GGUF"]
+    total = sum(sizes[f] for f in selection.files)
+    assert total > 250e9  # five IQ1_M parts, not the 8 GB DSpark draft

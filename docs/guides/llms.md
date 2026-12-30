@@ -200,9 +200,17 @@ a repo that ships nothing this engine can run:
 Otherwise the request fails with an `InvalidInputException` explaining that Erudi only downloads
 pre-built artefacts and does not convert weights locally.
 
-On llama.cpp engines the download takes one quant: `pick_best_gguf` picks it, and every part comes
+On llama.cpp engines the download takes one quant: `pick_best_gguf` picks it
+(`backend/src/engines/gguf_files.py`, the rule the engine also loads by), and every part comes
 along when it ships as a llama.cpp split (`<name>-00001-of-00003.gguf`, each part a complete GGUF
-file). A split whose listing misses a part is refused before any transfer. Weights cut into raw
+file). The pick reads every path of the repository, a quant in a sub-folder of its own included
+(`UD-Q4_K_M/<name>-00001-of-00002.gguf`; the download keeps that layout), by quant priority
+(`q4_k_m` > `q4_0` > `q5_k_m` > `q8_0` > `f16`) on the file name, then name order, so a split is
+named by its first part. It never takes a projector (`mmproj-*.gguf`, `<name>-Vision-<precision>.gguf`)
+nor a draft or helper model shipped beside the weights (a file or folder named `mtp`, `dflash`,
+`dspark`, `draft`, or an `imatrix`): those carry the preferred quant names, and a 240 MB draft
+used to win over a 35 GB model. The size a catalog row or a search hit shows is the bytes of that
+same selection. A split whose listing misses a part is refused before any transfer. Weights cut into raw
 byte pieces (`<name>-chunk-001-of-018.gguf`, `<name>.gguf.part1of2`, `<name>.gguf.a`,
 `<name>.gguf-split-a`) are never selected: only the first piece carries a GGUF header, and nothing
 loads them until they are joined into one file, which Erudi does not do. A repo whose only GGUF

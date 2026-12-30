@@ -88,10 +88,25 @@ class TestSelectGgufEdgeCases:
         _touch(tmp_path / "mmproj-model-q4_k_m.gguf")
         assert CPU_Engine._select_gguf(tmp_path) == model
 
-    def test_unknown_quants_pick_smallest(self, tmp_path):
-        _touch(tmp_path / "model-alpha.gguf", size=4096)
-        small = _touch(tmp_path / "model-beta.gguf", size=64)
-        assert CPU_Engine._select_gguf(tmp_path) == small
+    def test_unknown_quants_pick_the_first_by_name(self, tmp_path):
+        # The download's own rule (pick_model_gguf): one picker for both sides.
+        first = _touch(tmp_path / "model-alpha.gguf", size=4096)
+        _touch(tmp_path / "model-beta.gguf", size=64)
+        assert CPU_Engine._select_gguf(tmp_path) == first
+
+    def test_a_split_quant_in_a_sub_folder_loads_from_its_first_part(self, tmp_path):
+        # The download keeps the repo's layout: a quant in a sub-folder, a draft
+        # beside it carrying the preferred quant name, the projector on top.
+        sub = tmp_path / "UD-Q4_K_M"
+        sub.mkdir()
+        _touch(sub / "M-UD-Q4_K_M-00002-of-00002.gguf")
+        first = _touch(sub / "M-UD-Q4_K_M-00001-of-00002.gguf")
+        mtp = tmp_path / "MTP"
+        mtp.mkdir()
+        _touch(mtp / "dflash-M-Q4_K_M.gguf")
+        projector = _touch(tmp_path / "mmproj-F16.gguf")
+        assert CPU_Engine._select_gguf(tmp_path) == first
+        assert CPU_Engine._find_mmproj(first) == projector
 
 
 # =====================================================================

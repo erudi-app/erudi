@@ -71,6 +71,7 @@ from src.core.config import HF_TOKEN
 from src.core import config
 from src.core.hf_http import is_offline_error
 from src.core.logging import logger
+from src.engines.gguf_files import is_byte_split_gguf, pick_model_gguf
 from src.core.exceptions import (
     DownloadJobNotFoundException,
     ModelNotFoundException,
@@ -208,36 +209,12 @@ async def stop_active_downloads(timeout: float) -> None:
         await asyncio.sleep(0.05)
 
 
-GGUF_QUANT_PRIORITY = ["q4_k_m", "q4_0", "q5_k_m", "q8_0", "f16"]
-
-# GGUF weights cut into raw byte pieces instead of llama.cpp splits:
-#   <name>-chunk-001-of-018.gguf   <name>.gguf.part1of2
-#   <name>.gguf.a / .b             <name>.gguf-split-a / -b
-# Each piece is a byte range of ONE file: only the first carries a GGUF header,
-# so llama.cpp cannot load any of them until they are concatenated, and Erudi
-# does not concatenate downloads. llama.cpp's own splits
-# (<name>-00001-of-00003.gguf) are different: every part is a complete GGUF file
-# the loader stitches itself. The one ambiguous shape is a llama.cpp split whose
-# name before the part numbers ends in "chunk" (<name>-chunk-00001-of-00003.gguf):
-# it is read as raw chunks on purpose. Refusing that rare name costs a clear
-# message; accepting it would let five-digit raw chunks through as a split, and
-# a download of every piece would only fail once the loader opens them.
-_BYTE_SPLIT_GGUF_RE = re.compile(
-    r"(?:-chunk-\d+-of-\d+\.gguf|\.gguf\.part\d+of\d+|\.gguf\.[a-z]|\.gguf-split-[a-z])$",
-    re.IGNORECASE,
-)
-
-
-def is_byte_split_gguf(filename: str) -> bool:
-    """True when ``filename`` is one raw byte piece of a GGUF file (see _BYTE_SPLIT_GGUF_RE)."""
-    return _BYTE_SPLIT_GGUF_RE.search(filename) is not None
-
-
 def pick_best_gguf(filenames: list[str], log: bool = True) -> str | None:
-    """From a list of filenames in a GGUF repo, return the best quantization.
-
-    Uses the same priority order as CUDA_Engine._select_gguf so behavior is
-    consistent between download-time selection and load-time selection.
+    """From a GGUF repo's listing, the file that is the model
+    (``src.engines.gguf_files.pick_model_gguf``: never a projector, a draft or
+    a byte piece; quant priority, then name order, so a split quant is named by
+    its first part). The engine picks from the downloaded folder by the same
+    rule.
 
     Args:
         filenames: All filenames returned by HfApi.list_repo_files().
@@ -248,28 +225,9 @@ def pick_best_gguf(filenames: list[str], log: bool = True) -> str | None:
     Returns:
         Filename of the chosen GGUF, or None if no loadable .gguf file is listed.
     """
-    # Exclude multimodal projection files (mmproj-*.gguf) — these are vision
-    # encoder weights, not the main text model, and must not be loaded as LLM —
-    # and raw byte pieces of a GGUF file, which nothing loads without joining them.
-    ggufs = [
-        f
-        for f in filenames
-        if f.lower().endswith(".gguf")
-        and not f.lower().startswith("mmproj")
-        and not is_byte_split_gguf(f)
-    ]
-    if not ggufs:
-        return None
-    for quant in GGUF_QUANT_PRIORITY:
-        for name in ggufs:
-            if quant in name.lower():
-                if log:
-                    logger.info(f"Selected GGUF: {name} (quant={quant})")
-                return name
-    # Fall back to the first one alphabetically
-    chosen = sorted(ggufs)[0]
-    if log:
-        logger.warning(f"No preferred quant found; falling back to {chosen}")
+    chosen = pick_model_gguf(filenames)
+    if chosen is not None and log:
+        logger.info(f"Selected GGUF: {chosen}")
     return chosen
 
 
