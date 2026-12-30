@@ -156,32 +156,41 @@ a position (1, 2, 2, 4). The league runs over one catalog, so the MLX and GGUF s
 their own positions.
 
 **The publication guard.** The build compares the new catalog with the snapshot it replaces, the
-file on disk, and, on a regression, writes nothing and fails (`RankingGuardBlocked`). In the weekly
+file on disk, and, on a regression, writes nothing and fails (`CatalogGuardBlocked`). In the weekly
 workflow that file is the last published catalog, or the bundled one before the first publication,
-and a build that fails publishes nothing:
+and a build that fails publishes nothing. Each reason has a code:
 
-- a card whose sha256 and publisher context did not change gives another value, or loses one: the
-  reader is deterministic, so the reader regressed;
-- among the models ranked before and still in the catalog, the ranked values fall below 90 %, or
-  more than 10 % or more than 3 lose their rank, newly ranked models hiding none of them;
-- a family keeps no ranked model while the card of one that lost its rank did not change;
-- the base rows or the community rows fall below 85 % of what they were, or a publisher of five base
-  rows or more has none left: a request the Hub does not answer leaves its row out, so a Hub outage
-  gives a shorter catalog, not an error;
-- the snapshot on disk cannot be read. A snapshot without any ranking has none to compare, only its
-  rows.
+| Code | Blocks when |
+|---|---|
+| `card-values` | A card whose sha256 and publisher context did not change gives another value, or loses one: the reader is deterministic, so the reader regressed |
+| `ranked-values` | Among the models ranked before and still in the catalog, the ranked values fall below 90 % |
+| `ranked-lost` | More than 10 % or more than 3 of those models lose their rank, newly ranked models hiding none of them. A model whose row is there but is no longer read as one to rank counts |
+| `ranked-gone` | More than 20 % of the ranked models left the catalog |
+| `family-<name>` | A family keeps no ranked model while the card of one that lost its rank did not change |
+| `base-rows`, `community-rows` | These rows fall below 85 % of what they were |
+| `publisher-<type>` | A publisher that had five base rows or more keeps less than 40 % of them |
+| `base-size`, `base-date`, `base-hints`, `base-sampling`, `base-lineup`, and the same for `community-` | The share of the rows that carry a download size, a publication date or facts read from the repository falls below 95 % of what it was; sampling settings or a lineup, below 80 % |
+| `repeated-links` | Two rows have the same link |
+| `unreadable-reference` | The snapshot on disk cannot be read. A snapshot without any ranking has none to compare, only its rows |
 
-A model that left the catalog is its normal rotation, and a value an unchanged card gains comes from
-a grown vocabulary: both are noted, neither blocks. A card the Hub did not serve is a hole for the
-run, weighed by those thresholds.
+The floors come from the snapshots committed from June to December 2026, whose worst steps are beside
+them in `backend/src/database/catalog_guard.py` and `catalog_ranking.py`. The rows and their content
+are checked because the build never fails on a Hub that answers badly: a listing that fails leaves
+its rows out, a file that cannot be read leaves its field empty.
+
+A few models leaving the catalog are its normal rotation, and a value an unchanged card gains comes
+from a grown vocabulary: both are noted, neither blocks. A card the Hub did not serve is a hole for
+the run, weighed by those thresholds.
 
 A correction of the reader removes values from unchanged cards, which blocks by design. The
-maintainer reads the reasons, then publishes that one run with a reason, which is logged and written
-in the run summary: the workflow's `accept_regression` input, or by hand:
+maintainer reads the reasons, then lifts those that are right by naming their codes, each with why,
+which is logged and written in the run summary. Any other reason still blocks. In the workflow it is
+the `accept_regression` input, or by hand:
 
 ```bash
 cd backend
-python -m src.database.catalog_snapshot --format gguf --accept-regression "DeepSeek-V3 loses its base scores"
+python -m src.database.catalog_snapshot --format gguf \
+  --accept-regression "gguf/card-values: DeepSeek-V3 loses its base scores"
 ```
 
 Every build logs a summary: the cards not read and why, the publishers that could not be listed, the

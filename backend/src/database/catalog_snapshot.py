@@ -16,7 +16,7 @@ background refresh.
 CLI, once per engine format, either one on any OS (the build only calls the Hub):
   python -m src.database.catalog_snapshot --format mlx   # or gguf
   ... --ranking-only              rank the snapshot on disk again, without rebuilding it
-  ... --accept-regression "why"   publish a ranking its guard blocks, once
+  ... --accept-regression "mlx/ranked-lost: why"   lift one reason of the guard, once
   ... --summary FILE              append the run's summary to FILE, as markdown
 
 The weekly workflow (.github/workflows/catalog-publish.yml) runs it for both formats
@@ -26,21 +26,25 @@ and publishes the result, signed (docs/dev/catalog-publication.md).
 import argparse
 import json
 import re
-from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Type
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Type
 
 from src.core import config
 from src.core.logging import logger
+from src.database.catalog_guard import (
+    FORMATS,
+    GuardVerdict,
+    Reason,
+    emptied_rows,
+    missing_rows,
+    parse_acceptances,
+)
 from src.entities.Llm import Llm
 
 if TYPE_CHECKING:
     from src.database.catalog_ranking import RankingRun
     from src.engines.base_engine import BaseEngine
-
-# The catalog's formats (``BaseEngine.FORMAT_TAG``).
-FORMATS = ("mlx", "gguf")
 
 # Fields persisted per entry. ``local`` is always 0 (a remote suggestion).
 _SNAPSHOT_FIELDS = (
@@ -125,9 +129,8 @@ def load_catalog_snapshot(format_tag: str) -> List[Dict[str, Any]]:
         return []
 
 
-class RankingGuardBlocked(RuntimeError):
-    """The ranking, or the catalog's size, regressed against the snapshot on disk: nothing is
-    written."""
+class CatalogGuardBlocked(RuntimeError):
+    """The catalog regressed against the snapshot on disk: nothing is written."""
 
 
 def _read_entries(path: Path) -> List[Dict[str, Any]]:
@@ -147,34 +150,6 @@ def summary_markdown(tag: str, lines: Sequence[str]) -> str:
     return "\n".join([f"### Catalog ranking ({tag})", "", fence, *lines, fence, ""])
 
 
-# What the build may lose against the previous run. A Hub request that fails is a row left
-# out, never an error, so a Hub that answers badly gives a shorter catalog, and nobody reads
-# it before it is published. Measured on the snapshots of June to December 2026: at most
-# 10 % fewer rows from one build to the next, and only a publisher of a few rows vanished.
-MIN_ROWS_KEPT = 0.85
-MIN_ROWS_OF_A_PUBLISHER = 5
-
-
-def missing_rows(previous: List[Dict[str, Any]], entries: List[Dict[str, Any]]) -> List[str]:
-    """How ``entries`` is too short to replace ``previous``: base or community rows below
-    ``MIN_ROWS_KEPT`` of theirs, or a publisher (``type``) of ``MIN_ROWS_OF_A_PUBLISHER``
-    base rows or more left with none."""
-    reasons = []
-    for is_base, name in ((True, "base"), (False, "community")):
-        before = sum(1 for e in previous if bool(e.get("is_base")) is is_base)
-        after = sum(1 for e in entries if bool(e.get("is_base")) is is_base)
-        if after < MIN_ROWS_KEPT * before:
-            reasons.append(
-                f"the {name} rows fell from {before} to {after} (floor {MIN_ROWS_KEPT:.0%})"
-            )
-    before_of = Counter(e.get("type") for e in previous if e.get("is_base"))
-    now = {e.get("type") for e in entries if e.get("is_base")}
-    for publisher, rows in sorted(before_of.items(), key=lambda item: str(item[0])):
-        if rows >= MIN_ROWS_OF_A_PUBLISHER and publisher not in now:
-            reasons.append(f"the {rows} base rows of {publisher} are all gone")
-    return reasons
-
-
 def _base_facts(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [e["catalog_facts"] for e in entries if e.get("is_base") and e.get("catalog_facts")]
 
@@ -183,26 +158,25 @@ def _check_run(
     tag: str,
     entries: List[Dict[str, Any]],
     run: "RankingRun",
-    accept: Optional[str],
+    accept: Optional[Mapping[str, str]],
     summary: Optional[Path],
 ) -> None:
     """Hold the run to the snapshot on disk, the previous run, then log its summary and
-    append it to ``summary``. Raises ``RankingGuardBlocked`` on a regression no ``accept``
-    reason lifts."""
-    from src.database.catalog_ranking import GuardVerdict, guard
+    append it to ``summary``. Raises ``CatalogGuardBlocked`` on a regression whose code
+    ``accept`` does not name."""
+    from src.database.catalog_ranking import guard
 
     path = snapshot_path(tag)
     try:
         previous = _read_entries(path) if path.exists() else []
     except (OSError, ValueError) as e:
         # Nothing to compare with is not "no previous ranking": the guard would be off.
-        run.guard = GuardVerdict(True, [f"the previous snapshot {path.name} is unreadable: {e}"])
+        text = f"the previous snapshot {path.name} is unreadable: {e}"
+        run.guard = GuardVerdict([Reason("unreadable-reference", text)])
     else:
         run.guard = guard(_base_facts(previous), _base_facts(entries))
-        run.guard.reasons.extend(missing_rows(previous, entries))
-        run.guard.blocked = bool(run.guard.reasons)
-    if accept is not None:
-        run.guard.accept(accept)
+        run.guard.reasons += missing_rows(previous, entries) + emptied_rows(previous, entries)
+    run.guard.accept(accept or {})
     lines = run.summary_lines()
     for line in lines:
         logger.info(_ascii(line))
@@ -210,12 +184,12 @@ def _check_run(
         with open(summary, "a", encoding="utf-8") as f:
             f.write(summary_markdown(tag, lines))
     if run.guard.blocked:
-        raise RankingGuardBlocked(
+        raise CatalogGuardBlocked(
             f"The catalog regressed against {path.name}, which is left as it was: "
-            + "; ".join(run.guard.reasons)
+            + "; ".join(f"[{r.code}] {r.text}" for r in run.guard.blocking)
         )
-    if run.guard.accepted is not None:
-        logger.warning(f"Catalog regression accepted: {_ascii(run.guard.accepted)}")
+    for code, why in run.guard.accepted.items():
+        logger.warning(f"Catalog regression accepted: {code}: {_ascii(why)}")
 
 
 def _ascii(text: str) -> str:
@@ -243,16 +217,16 @@ def _engine_of(tag: str) -> Type["BaseEngine"]:
 
 
 def generate_snapshot(
-    tag: str, accept_regression: Optional[str] = None, summary: Optional[Path] = None
+    tag: str, accept: Optional[Mapping[str, str]] = None, summary: Optional[Path] = None
 ) -> Path:
     """Resolve the full remote catalog of a format (``mlx`` or ``gguf``) and write its
     snapshot JSON.
 
     The base rows of the retained families are ranked (``catalog_ranking``) and the
     result is compared with the snapshot on disk, the previous run: on a regression of the
-    ranking (``catalog_ranking.guard``) or of the catalog's size (``missing_rows``)
-    ``RankingGuardBlocked`` is raised and the snapshot on disk stays as it was, unless
-    ``accept_regression`` gives the maintainer's reason to publish it. ``summary`` is a
+    ranking (``catalog_ranking.guard``), of the rows or of their content (``catalog_guard``)
+    ``CatalogGuardBlocked`` is raised and the snapshot on disk stays as it was. ``accept``
+    lifts the reasons whose code it names, each with the maintainer's why. ``summary`` is a
     file the run's summary is appended to, blocked or not."""
     from src.database.catalog_ranking import HubCardSource, rank_catalog
     from src.database.seed import Database_Seeder, Model_Seeder
@@ -264,7 +238,7 @@ def generate_snapshot(
     path = snapshot_path(tag)
     run = rank_catalog(base, HubCardSource(config.anonymous_hf_api()))
     entries = [llm_to_dict(m) for m in (base + derived)]
-    _check_run(tag, entries, run, accept_regression, summary)
+    _check_run(tag, entries, run, accept, summary)
     _write_entries(path, entries)
     logger.info(
         f"Wrote {len(entries)} catalog entries ({len(base)} base + {len(derived)} derived) to {path}"
@@ -273,7 +247,7 @@ def generate_snapshot(
 
 
 def rerank_snapshot(
-    tag: str, accept_regression: Optional[str] = None, summary: Optional[Path] = None
+    tag: str, accept: Optional[Mapping[str, str]] = None, summary: Optional[Path] = None
 ) -> Path:
     """Read the cards and play the league again over the snapshot on disk, and write it with
     the new ``benchmarks`` and ``ranking``: after a change of the reader, the vocabulary or
@@ -291,7 +265,7 @@ def rerank_snapshot(
     for entry in entries:
         if entry.get("is_base"):
             entry["catalog_facts"] = next(ranked).catalog_facts
-    _check_run(tag, entries, run, accept_regression, summary)
+    _check_run(tag, entries, run, accept, summary)
     _write_entries(path, entries)
     logger.info(f"Ranked the {len(rows)} base rows of {path} again")
     return path
@@ -304,9 +278,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     )
     parser.add_argument(
         "--accept-regression",
-        metavar="REASON",
-        help="publish although the ranking guard blocks, for this run only; the reason is "
-        "logged and written in the run summary",
+        metavar="FORMAT/CODE: WHY",
+        help="lift the guard's reason of that code, for that format and this run only; several "
+        "are separated by ';'. The codes are in the run summary, where each why is written",
     )
     parser.add_argument(
         "--ranking-only",
@@ -321,10 +295,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         help="append the run's summary to FILE, as markdown",
     )
     args = parser.parse_args(argv)
-    if args.accept_regression is not None and not args.accept_regression.strip():
-        parser.error("--accept-regression needs a reason")
+    accept: Dict[str, Dict[str, str]] = {}
+    if args.accept_regression is not None:
+        try:
+            accept = parse_acceptances(args.accept_regression)
+        except ValueError as e:
+            parser.error(f"--accept-regression: {e}")
     build = rerank_snapshot if args.ranking_only else generate_snapshot
-    print(f"snapshot: {build(args.format, args.accept_regression, args.summary)}")
+    print(f"snapshot: {build(args.format, accept.get(args.format), args.summary)}")
 
 
 if __name__ == "__main__":

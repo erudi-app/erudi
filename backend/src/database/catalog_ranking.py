@@ -45,6 +45,7 @@ from src.database.benchmark_reader import (
 from src.database.benchmark_vocab import CAP_OF, CAPABILITIES
 from src.core.logging import logger
 from src.database.catalog_facts import KIND_GENERAL
+from src.database.catalog_guard import GuardVerdict, Reason, slug
 
 # ============ Eligibility ============
 
@@ -453,31 +454,10 @@ class HubCardSource:
 MIN_VALUES_KEPT = 0.90  # their ranked values may not fall below 90 %
 MAX_MODELS_LOST_SHARE = 0.10  # nor may more than 10 % of them...
 MAX_MODELS_LOST = 3  # ...or more than 3 lose their rank
-
-
-@dataclass
-class GuardVerdict:
-    blocked: bool
-    reasons: List[str] = field(default_factory=list)
-    notes: List[str] = field(default_factory=list)
-    # The maintainer's reason for publishing a blocked run, or None.
-    accepted: Optional[str] = None
-
-    def accept(self, reason: str) -> None:
-        """Lift the block for this run. The reasons stay in the summary, with this one."""
-        if not reason.strip():
-            raise ValueError("Accepting a ranking regression needs a reason")
-        if self.blocked:
-            self.blocked, self.accepted = False, reason.strip()
-
-    def lines(self) -> List[str]:
-        head = "Ranking guard: BLOCKED" if self.blocked else "Ranking guard: passed"
-        if self.accepted is not None:
-            head = f"Ranking guard: regression ACCEPTED by the maintainer: {self.accepted}"
-        verb = "accepted" if self.accepted is not None else "blocks"
-        return (
-            [head] + [f"  {verb}: {r}" for r in self.reasons] + [f"  note: {n}" for n in self.notes]
-        )
+# Ranked models that may leave the catalog between two runs. Over the snapshots of June to
+# December 2026, the general models of the retained families that left: at most 3.7 % from
+# one week to the next, 17.3 % at worst over nine weeks without a build.
+MAX_MODELS_GONE_SHARE = 0.20
 
 
 def _facts_by_repo(rows: Iterable[Mapping[str, Any]]) -> Dict[str, Mapping[str, Any]]:
@@ -517,7 +497,9 @@ def _compare_cards(
         same_context = old.get("context") == new.get("context")
         for difference in _differences(_values(prev[repo]), _values(cur[repo])):
             if same_context:
-                verdict.reasons.append(f"{repo}: unchanged card, {difference}")
+                verdict.reasons.append(
+                    Reason("card-values", f"{repo}: unchanged card, {difference}")
+                )
             else:
                 verdict.notes.append(
                     f"{repo}: unchanged card, another publisher context, {difference}"
@@ -534,54 +516,74 @@ def guard(
     ``catalog_facts`` of base rows).
 
     Blocks when a card whose sha256 and publisher context did not change gives a different
-    value, or loses one. Then, over the models ranked before that are still in the catalog:
-    when their ranked values fall below ``MIN_VALUES_KEPT``; when more than
-    ``MAX_MODELS_LOST_SHARE`` or more than ``MAX_MODELS_LOST`` of them lose their rank,
-    newly ranked models counting for nothing; or when a family keeps none, unless every one
-    of their cards changed. A model that left the catalog is its normal rotation: noted. A
+    value, or loses one (``card-values``). Over the models ranked before that are still in the
+    catalog: when their ranked values fall below ``MIN_VALUES_KEPT`` (``ranked-values``); when
+    more than ``MAX_MODELS_LOST_SHARE`` or more than ``MAX_MODELS_LOST`` of them lose their
+    rank, newly ranked models counting for nothing (``ranked-lost``); or when a family keeps
+    none, unless every one of their cards changed (``family-<name>``). A model whose row is
+    there but is no longer read as one to rank lost its rank. A model that left the catalog is
+    its normal rotation, noted, up to ``MAX_MODELS_GONE_SHARE`` of them (``ranked-gone``). A
     value an unchanged card gains (a vocabulary grown since) is noted too.
     """
+    current = [f for f in current if isinstance(f, Mapping)]
     prev, cur = _facts_by_repo(previous), _facts_by_repo(current)
-    verdict = GuardVerdict(blocked=False)
+    verdict = GuardVerdict()
     if not any(f.get("benchmarks") for f in prev.values()):
         verdict.notes.append("no previous ranking to compare with")
         return verdict
     _compare_cards(prev, cur, verdict)
+    rows = {f.get("base_repo") for f in current}
     was_ranked = sorted(r for r, f in prev.items() if f.get("ranking"))
-    gone = [r for r in was_ranked if r not in cur]
-    if gone:
+    gone = [r for r in was_ranked if r not in rows]
+    if len(gone) > MAX_MODELS_GONE_SHARE * len(was_ranked):
+        verdict.reasons.append(
+            Reason(
+                "ranked-gone",
+                f"{len(gone)} of {len(was_ranked)} ranked models left the catalog "
+                f"(at most {MAX_MODELS_GONE_SHARE:.0%}): {', '.join(gone)}",
+            )
+        )
+    elif gone:
         verdict.notes.append(f"left the catalog: {', '.join(gone)}")
-    stayed = [r for r in was_ranked if r in cur]
-    lost = [r for r in stayed if not cur[r].get("ranking")]
+    stayed = [r for r in was_ranked if r in rows]
+    lost = [r for r in stayed if not cur.get(r, {}).get("ranking")]
     before = sum(len(_values(prev[r])) for r in stayed)
     after = sum(len(_values(cur[r])) for r in stayed if r not in lost)
     if after < MIN_VALUES_KEPT * before:
         verdict.reasons.append(
-            f"the ranked values of the {len(stayed)} models still in the catalog fell from "
-            f"{before} to {after} (floor {MIN_VALUES_KEPT:.0%})"
+            Reason(
+                "ranked-values",
+                f"the ranked values of the {len(stayed)} models still in the catalog fell from "
+                f"{before} to {after} (floor {MIN_VALUES_KEPT:.0%})",
+            )
         )
     if len(lost) > MAX_MODELS_LOST or len(lost) > MAX_MODELS_LOST_SHARE * len(stayed):
         verdict.reasons.append(
-            f"{len(lost)} of {len(stayed)} ranked models lost their rank "
-            f"(at most {MAX_MODELS_LOST_SHARE:.0%} and {MAX_MODELS_LOST}): {', '.join(lost)}"
+            Reason(
+                "ranked-lost",
+                f"{len(lost)} of {len(stayed)} ranked models lost their rank "
+                f"(at most {MAX_MODELS_LOST_SHARE:.0%} and {MAX_MODELS_LOST}): {', '.join(lost)}",
+            )
         )
     elif lost:
         verdict.notes.append(f"no longer ranked: {', '.join(lost)}")
+
+    def card(facts: Mapping[str, Any]) -> Any:
+        return (facts.get("benchmarks") or {}).get("card_sha256")
+
     still_ranked = {f["family"] for f in cur.values() if f.get("ranking")}
     for family in sorted({prev[r]["family"] for r in lost} - still_ranked):
         same = [
-            r
-            for r in lost
-            if prev[r]["family"] == family
-            and (cur[r].get("benchmarks") or {}).get("card_sha256")
-            == (prev[r].get("benchmarks") or {}).get("card_sha256")
+            r for r in lost if prev[r]["family"] == family and card(cur.get(r, {})) == card(prev[r])
         ]
         if same:
             verdict.reasons.append(
-                f"family {family} has no ranked model any more, "
-                f"though the card of {', '.join(same)} did not change"
+                Reason(
+                    f"family-{slug(family)}",
+                    f"family {family} has no ranked model any more, "
+                    f"though the card of {', '.join(same)} did not change",
+                )
             )
         else:
             verdict.notes.append(f"family {family} has no ranked model any more; its cards changed")
-    verdict.blocked = bool(verdict.reasons)
     return verdict
