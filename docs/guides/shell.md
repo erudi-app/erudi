@@ -113,8 +113,9 @@ refused. A folder too large to be copied is looked through for them first, for 5
 
 **What Erudi leaves in it: nothing.** An apply works in `.erudi-apply-<token>/` inside the
 folder, for a few milliseconds. Its token is recorded in the agent's home first
-(`applies/`, `src/shell/applies.py`), so after a crash the next start, or the next command
-there, finishes it and removes it; a folder of that name Erudi did not record came with your
+(`applies/`, `src/shell/applies.py`), so after a crash, or a disk unplugged during the apply,
+the next start, or the next command there or in a folder above it, finishes it and removes it
+(the record stays until the folder, its disk included, is back); a folder of that name Erudi did not record came with your
 files and is left alone. Deleting the conversation, leaving an ephemeral one and Clear All
 Data never touch the folder.
 

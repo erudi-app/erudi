@@ -410,6 +410,69 @@ async def test_an_apply_cut_short_is_finished_and_no_other(
     assert [n for n in os.listdir(folder) if n.startswith(".erudi")] == [foreign.name]
 
 
+async def _apply_and_unplug(session, command, monkeypatch, folder) -> None:
+    """Apply ``command``; the folder goes away (its disk is unplugged) right
+    after the apply's first step."""
+    real_execute = cow.execute
+
+    def unplugged(real, ops, trash, token, **kwargs):
+        def go(n, op):
+            if folder.exists():
+                folder.rename(folder.parent / "away")
+
+        return real_execute(real, ops, trash, token, **{**kwargs, "on_op": go})
+
+    monkeypatch.setattr(cow, "execute", unplugged)
+    measured = await session.measure(command)
+    with pytest.raises(cow.ApplyError):
+        session._apply(measured, lambda p: None)
+    session.close()
+    monkeypatch.setattr(cow, "execute", real_execute)
+
+
+@pytest.mark.parametrize("mode", MODES)
+async def test_an_apply_cut_by_an_unplugged_disk_is_finished_when_it_is_back(
+    folder, home, play, monkeypatch, fake_trash, mode
+):
+    _force(monkeypatch, mode)
+    session = Chosen(folder, home).turn.session
+    command = "mv report.txt sub/ && echo x > new.txt"
+    await _apply_and_unplug(session, command, monkeypatch, folder)
+    assert len(applies.pending()) == 1
+    applies.finish(folder, lambda p: None)  # still not there
+    recover_at_start()
+    assert len(applies.pending()) == 1 and not folder.exists()
+
+    (folder.parent / "away").rename(folder)
+    _events, results = await play(Chosen(folder, home), "ls")
+    assert applies.pending() == []
+    assert (folder / "sub" / "report.txt").read_text() == "the user's report\n"
+    assert (folder / "new.txt").read_text() == "x\n"
+    assert not [n for n in os.listdir(folder) if n.startswith(".erudi")]
+
+
+def test_the_empty_mount_point_of_an_unplugged_disk_forgets_no_apply(folder, home):
+    """The folder's path is there, its disk is not."""
+    applies.record(folder, str(folder), "0123456789ab")
+    applies.settle(folder, str(folder), "0123456789ab")
+    assert len(applies.pending()) == 1
+
+
+async def test_an_apply_left_in_a_folder_inside_is_finished_first(
+    folder, home, play, monkeypatch, fake_trash
+):
+    """A conversation on the folder above never works on what another left
+    half done below."""
+    inner = folder / "sub"
+    session = Chosen(inner, home).turn.session
+    await _apply_and_unplug(session, "mkdir d && mv notes.txt d/", monkeypatch, inner)
+    (folder / "away").rename(inner)
+    assert [n for n in os.listdir(inner) if n.startswith(cow.APPLY_PREFIX)]
+    _events, results = await play(Chosen(folder, home), "find . -name '.erudi*'; cat sub/d/notes.txt")
+    assert ".erudi" not in results[0] and "notes" in results[0]
+    assert applies.pending() == []
+
+
 # ------------------------------------------------- large, elsewhere, partly Erudi's
 
 

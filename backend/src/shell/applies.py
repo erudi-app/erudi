@@ -9,9 +9,9 @@ the apply left nothing behind. ``finish`` completes what is recorded:
 * only what THIS instance recorded is ever acted on: an apply folder that
   came with the user's files (an archive, a copy of another computer's
   folder) is theirs;
-* a folder that is not there (a drive unplugged during the apply) keeps its
-  record, and is completed when it is back: at the next start, or at the
-  first command that runs in it.
+* a folder that is not there, its volume included (a drive unplugged during
+  the apply), keeps its record, and is completed when it is back: at the next
+  start, or at the first command that runs in it or in a folder above it.
 
 Blocking (file system): call from a thread.
 """
@@ -26,7 +26,7 @@ from typing import Optional
 from src.core.logging import logger
 from src.domains.conversations.workdirs import instance_id
 from src.launcher.runtime_paths import ensure_home_dir, home_dir
-from src.shell import cow
+from src.shell import cow, folders
 
 APPLIES_FOLDER = "applies"
 
@@ -50,9 +50,13 @@ def record(folder: Path, volume: Optional[str], token: str) -> None:
     os.replace(draft, target)
 
 
-def settle(folder: Path, token: str) -> None:
-    """After the apply: forget it unless it left its folder behind."""
-    if not os.path.lexists(folder / f"{cow.APPLY_PREFIX}{token}"):
+def settle(folder: Path, volume: Optional[str], token: str) -> None:
+    """After the apply: forget it once it left nothing behind, which only a
+    folder that is there can say (asked after its apply folder: a disk
+    unplugged between the two keeps the record)."""
+    if os.path.lexists(folder / f"{cow.APPLY_PREFIX}{token}"):
+        return
+    if folders.reachable(folder, volume):
         (_root() / f"{token}.json").unlink(missing_ok=True)
 
 
@@ -74,15 +78,22 @@ def pending() -> list[tuple[Path, Optional[str], str]]:
 
 
 def finish(folder: Path, trash) -> int:
-    """Complete the applies recorded in ``folder``, which is there; returns
-    how many were completed."""
-    tokens = {token for f, _volume, token in pending() if f == folder}
-    if not tokens:
-        return 0
+    """Complete the applies recorded in ``folder`` and in the folders inside
+    it; returns how many were completed. One inside that cannot be read
+    keeps its record, and never holds a command back."""
     done = 0
-    for line in cow.recover(folder, trash, tokens=tokens):
-        (logger.warning if "left" in line else logger.info)(f"Folder {folder.name}: {line}")
-    for token in tokens:
-        settle(folder, token)
+    for place, volume, token in pending():
+        if not folders.names_inside(place, folder):
+            continue
+        try:
+            lines = cow.recover(place, trash, tokens={token})
+        except OSError as exc:
+            if place == folder:
+                raise
+            logger.warning(f"Folder {place.name}: apply {token} not finished: {type(exc).__name__}")
+            continue
+        for line in lines:
+            (logger.warning if "left" in line else logger.info)(f"Folder {place.name}: {line}")
+        settle(place, volume, token)
         done += not (_root() / f"{token}.json").exists()
     return done

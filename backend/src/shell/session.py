@@ -651,7 +651,7 @@ class ShellSession:
             )
         finally:
             if self.chosen is not None:
-                applies.settle(self.workdir, token)
+                applies.settle(self.workdir, self.chosen.volume, token)
 
     async def undo_metadata(self, measured: Measured) -> None:
         """A command not applied on a hard-link mirror: its ``touch`` and

@@ -133,6 +133,16 @@ def same_folder(a: Path, b: Path) -> bool:
     return ia is not None and ia == ib
 
 
+def _holds(folder: str, path: str) -> bool:
+    """Whether ``path`` is ``folder`` or in it, both as ``_spelling`` writes them."""
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def names_inside(path: Path, folder: Path) -> bool:
+    """``is_inside`` by the paths alone, whether or not they are there."""
+    return _holds(_spelling(folder), _spelling(path))
+
+
 def is_inside(path: Path, folder: Path) -> bool:
     """Whether ``path`` is ``folder`` or anything in it."""
     return any(same_folder(p, folder) for p in (path, *path.parents))
@@ -372,10 +382,7 @@ class FolderTurn:
         self._after = None
 
     def _free(self) -> bool:
-        def holds(a: str, b: str) -> bool:
-            return a == b or b.startswith(a.rstrip(os.sep) + os.sep)
-
-        return not any(holds(k, self._key) or holds(self._key, k) for k in self._held)
+        return not any(_holds(k, self._key) or _holds(self._key, k) for k in self._held)
 
     async def __aenter__(self) -> "FolderTurn":
         import asyncio
