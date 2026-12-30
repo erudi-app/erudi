@@ -30,6 +30,10 @@ def test_the_global_permissions_list_every_registered_tool_with_its_default(clie
     assert body == {
         "mode": "ask",
         "rules": [
+            {"tool_key": "files.read", "group": "files", "decision": "allow"},
+            {"tool_key": "files.create", "group": "files", "decision": "allow"},
+            {"tool_key": "files.overwrite", "group": "files", "decision": "ask"},
+            {"tool_key": "files.delete", "group": "files", "decision": "ask"},
             {"tool_key": "web_search", "group": "search", "decision": "allow"},
             {"tool_key": "knowledge_base", "group": "search", "decision": "allow"},
             {"tool_key": "calculator", "group": "other", "decision": "allow"},

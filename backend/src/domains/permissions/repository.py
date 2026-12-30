@@ -25,6 +25,7 @@ from src.agents.permissions import (
     is_tool_key,
 )
 from src.core.exceptions import InvalidInputException
+from src.entities.AgentCreatedPath import AgentCreatedPath
 from src.entities.Conversation import Conversation
 from src.entities.PermissionRule import PermissionRule
 from src.entities.ToolApproval import APPROVAL_PENDING, ToolApproval
@@ -39,6 +40,9 @@ class FlippedApproval:
     tool_call_id: str
     tool_key: str
     assistant_message_id: Optional[int]
+    # The keys an "allow" answer writes a rule for: the row's key, or every
+    # key a shell command's effects asked under.
+    rule_keys: tuple = ()
 
 
 class PermissionRepository:
@@ -157,6 +161,7 @@ class PermissionRepository:
                     args=call.args,
                     status=call.status,
                     decided_by=call.decided_by,
+                    effects=call.effects,
                     decided_at=None if call.status == APPROVAL_PENDING else func.now(),
                 )
             )
@@ -224,13 +229,58 @@ class PermissionRepository:
                 ToolApproval.tool_call_id,
                 ToolApproval.tool_key,
                 ToolApproval.assistant_message_id,
+                ToolApproval.effects,
             )
             .execution_options(synchronize_session=False)
         )
         if approval_id is not None:
             statement = statement.where(ToolApproval.approval_id == approval_id)
         rows = self.db.execute(statement).all()
-        return [FlippedApproval(r[0], r[1], r[2], r[3]) for r in rows]
+        return [FlippedApproval(r[0], r[1], r[2], r[3], _rule_keys(r[2], r[4])) for r in rows]
+
+    def call_row(self, conversation_id: int, message_id: str, tool_call_id: str):
+        """The row of one call, or None."""
+        return (
+            self.db.query(ToolApproval)
+            .filter(
+                ToolApproval.conversation_id == conversation_id,
+                ToolApproval.message_id == message_id,
+                ToolApproval.tool_call_id == tool_call_id,
+            )
+            .one_or_none()
+        )
+
+    # ---------------------------------------------------- agent-created paths
+
+    def created_paths(self, conversation_id: int) -> frozenset:
+        """The paths the agent created in the conversation's work folder."""
+        rows = self.db.query(AgentCreatedPath.path).filter(
+            AgentCreatedPath.conversation_id == conversation_id
+        )
+        return frozenset(row[0] for row in rows)
+
+    def update_created_paths(
+        self, conversation_id: int, add: Iterable[str], remove: Iterable[str], moves
+    ) -> None:
+        """Keep the set in step with an applied command: ``remove`` first
+        (with what each held), then every created path under a moved one
+        follows it, then ``add``."""
+        current = set(self.created_paths(conversation_id))
+        after = {p for p in current if not any(_under_or_is(p, r) for r in remove)}
+        for src, dst in moves:
+            moved = {p for p in after if _under_or_is(p, src)}
+            after -= moved
+            after |= {dst + p[len(src) :] for p in moved}
+        after |= set(add)
+        gone = current - after
+        if gone:
+            self.db.query(AgentCreatedPath).filter(
+                AgentCreatedPath.conversation_id == conversation_id,
+                AgentCreatedPath.path.in_(sorted(gone)),
+            ).delete(synchronize_session=False)
+        for path in sorted(after - current):
+            self.db.add(AgentCreatedPath(conversation_id=conversation_id, path=path))
+        self.db.flush()
 
     def attach_answer(self, conversation_id: int, approval_id: str, answer_id: int) -> None:
         """Name the paused turn's answer row on the card's rows."""
@@ -243,3 +293,13 @@ class PermissionRepository:
             .values(assistant_message_id=answer_id)
             .execution_options(synchronize_session=False)
         )
+
+
+def _rule_keys(tool_key: str, effects) -> tuple:
+    if isinstance(effects, dict) and effects.get("asked_keys"):
+        return tuple(effects["asked_keys"])
+    return (tool_key,)
+
+
+def _under_or_is(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + "/")

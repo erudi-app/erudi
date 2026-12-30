@@ -653,6 +653,12 @@ class ConversationService:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
             await run_in_threadpool(self._dispose_workdir, conversation_id, *workdir)
 
+    def workdir_of(self, conversation_id: int) -> dict:
+        """The conversation's work folder: its path and whether it exists."""
+        conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
+        folder = workdirs.workdir_path(conversation.workdir_id)
+        return {"path": str(folder), "exists": folder.is_dir()}
+
     def _workdir_of(self, conversation_id: int) -> tuple[str, bool]:
         conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
         return conversation.workdir_id, bool(conversation.ephemeral)
@@ -2245,6 +2251,9 @@ class ConversationService:
 
         question = payload.question
         images = payload.images
+        # The turn's shell, once its plan carries one; its run's mirror goes
+        # when the turn ends, however it ends.
+        shell_turn = None
         try:
             if resume is not None:
                 # No question is written: the paused turn's is adopted.
@@ -2446,6 +2455,7 @@ class ConversationService:
                 if payload.custom_prompt is not None
                 else conversation.custom_prompt or ""
             )
+            shell_turn = _shell_turn_for(conversation)
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -2457,6 +2467,8 @@ class ConversationService:
                 # the model's saved defaults or the global default, #609).
                 web_search_enabled=bool(conversation.web_search_enabled),
                 effort_section=effort_plan.prompt_section,
+                # #541: the shell on the conversation's work folder.
+                shell=shell_turn,
             )
             if resume is not None and not plan.tools:
                 # The conversation no longer offers a tool (its web search was
@@ -2656,6 +2668,8 @@ class ConversationService:
             await _persist_assistant_once()
             yield _ndjson(_done_event(user_message_id, assistant_message_id))
         finally:
+            if shell_turn is not None:
+                shell_turn.end_run()
             duration_ms = (time.perf_counter() - start_s) * 1000
             logger.info(
                 f"Query completed for conversation {conversation_id}: "
@@ -3245,6 +3259,8 @@ class ConversationService:
             web_search_enabled=bool(conversation.web_search_enabled),
             effort_section=effort_plan.prompt_section,
             context_count=True,
+            # Counted as a turn carries it (the schema only).
+            shell=True,
         )
         usage = await self.runner.acontext_usage(
             llm=llm,
@@ -3325,3 +3341,22 @@ class _ConversationCompactionStore:
             await run_in_threadpool(self._service._append_to_answer_trace, self._answer_id, event)
         except Exception as exc:
             raise CompactionSeparatorException() from exc
+
+
+def _shell_turn_for(conversation):
+    """The shell of a conversation's turn: its work folder in the agent's
+    home (created at the first write), the permissions it reads."""
+    from functools import partial
+
+    from src.launcher.runtime_paths import home_dir
+    from src.shell.tool import ShellTurn
+
+    return ShellTurn(
+        conversation.id,
+        workdirs.workdir_path(conversation.workdir_id),
+        ensure_workdir=partial(
+            workdirs.ensure_workdir, conversation.workdir_id, ephemeral=bool(conversation.ephemeral)
+        ),
+        home=home_dir(),
+        store=DbPermissionStore(),
+    )

@@ -70,6 +70,42 @@ def test_auto_asks_for_a_call_touching_any_other_file():
     assert verdict.action == "ask"
 
 
+def test_a_folder_the_agent_created_does_not_cover_a_users_file_moved_into_it():
+    # Exact paths: the agent made out/, the user's report was moved there.
+    scope = AutoScope(created=frozenset({"out"}))
+    verdict = decide(
+        RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset({"out", "out/report.pdf"})), scope=scope
+    )
+    assert verdict.action == "ask"
+
+
+@pytest.mark.parametrize(
+    "named, path",
+    [
+        ({"Archives"}, "Archives/2024/a.txt"),  # a folder the user named
+        ({"notes.md"}, "drafts/notes.md"),  # a file name alone
+        ({"drafts/notes.md"}, "drafts/notes.md"),  # the path
+    ],
+)
+def test_auto_runs_on_what_the_user_named(named, path):
+    scope = AutoScope(named=frozenset(named))
+    verdict = decide(RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset({path})), scope=scope)
+    assert (verdict.action, verdict.by) == ("run", "auto")
+
+
+def test_auto_asks_when_the_effects_touch_no_path():
+    # A read under an ask rule: nothing in the scope to judge it by.
+    verdict = decide(RULE_ASK, MODE_AUTO, effects=FileEffects(frozenset()), scope=AutoScope())
+    assert verdict.action == "ask"
+
+
+def test_the_shells_calls_are_commands_it_decides_itself():
+    from src.agents.permissions import SELF_DECIDING_TOOLS, call_kind
+
+    assert "bash" in SELF_DECIDING_TOOLS
+    assert call_kind("bash") == "command"
+
+
 def test_auto_never_overrides_a_refuse_rule_even_on_created_files():
     scope = AutoScope(created=frozenset({"/w/a.txt"}))
     verdict = decide(
@@ -94,7 +130,13 @@ def test_the_mode_and_the_rule_of_the_conversation_win_in_both_directions():
 
 
 def test_the_decided_defaults_of_todays_tools():
+    # The shell's four keys (#541): reading and creating run, overwriting and
+    # deleting ask -- a card only when something goes to the Trash.
     assert {e.key: e.default for e in PERMISSION_TOOLS} == {
+        "files.read": RULE_ALLOW,
+        "files.create": RULE_ALLOW,
+        "files.overwrite": RULE_ASK,
+        "files.delete": RULE_ASK,
         "web_search": RULE_ALLOW,
         "knowledge_base": RULE_ALLOW,
         "calculator": RULE_ALLOW,
@@ -141,12 +183,20 @@ def test_the_explanation_names_the_tool_and_its_argument(tool, args, expected):
 def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
     listing = rules_listing({"zeta": RULE_REFUSE, "calculator": RULE_ASK}, include_defaults=True)
     assert [r["tool_key"] for r in listing] == [
+        "files.read",
+        "files.create",
+        "files.overwrite",
+        "files.delete",
         "web_search",
         "knowledge_base",
         "calculator",
         "zeta",
     ]
     assert {r["tool_key"]: r["decision"] for r in listing} == {
+        "files.read": RULE_ALLOW,
+        "files.create": RULE_ALLOW,
+        "files.overwrite": RULE_ASK,
+        "files.delete": RULE_ASK,
         "web_search": RULE_ALLOW,
         "knowledge_base": RULE_ALLOW,
         "calculator": RULE_ASK,

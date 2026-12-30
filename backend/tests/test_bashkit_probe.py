@@ -94,6 +94,7 @@ def test_the_launcher_mode_probes_and_exits_before_anything_starts(tmp_path):
         env=env,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    # Only probe lines: no launcher event on stdout, and no data folder.
-    assert _results(result.stdout) == {name: "PASS" for name in _CHECKS}
+    # Only probe lines: no launcher event on stdout, and no data folder. The
+    # launcher registers the shell's copy-on-write check (src/shell/probe.py).
+    assert _results(result.stdout) == {name: "PASS" for name in [*_CHECKS, "copy_on_write"]}
     assert not (tmp_path / "root").exists()

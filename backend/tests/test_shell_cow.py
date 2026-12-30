@@ -136,9 +136,7 @@ def _s_hl_name_swap(m: Path):
 
 def _s_nfd_dir(m: Path):
     os.rename(m / "dirB", m / unicodedata.normalize("NFD", "dossé"))
-    os.rename(
-        m / unicodedata.normalize("NFD", "dossé"), m / unicodedata.normalize("NFC", "dossé")
-    )
+    os.rename(m / unicodedata.normalize("NFD", "dossé"), m / unicodedata.normalize("NFC", "dossé"))
 
 
 # (id, script or callable, asks under the default rules with hard links)
@@ -343,9 +341,7 @@ async def test_a_crash_at_any_point_loses_nothing_and_recover_finishes(case, mod
         originals = {n.ino for n in run.R0.values() if n.kind == "f"}
         lost = originals - (oracle.all_inodes(run.real) | set(run.trash.file_inodes()))
         cow.recover(run.real, run.trash)
-        problems = (
-            oracle.same_as_before(run.real, run.R0) if k == "before-commit" else run.verify()
-        )
+        problems = oracle.same_as_before(run.real, run.R0) if k == "before-commit" else run.verify()
         if lost or problems:
             failures.append((k, len(lost), problems[:3]))
     assert failures == []
@@ -407,9 +403,7 @@ CONFLICTS = [
 
 @pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("conflict", CONFLICTS, ids=[c[0] for c in CONFLICTS])
-async def test_a_folder_changed_during_the_command_gets_nothing_applied(
-    conflict, mode, tmp_path
-):
+async def test_a_folder_changed_during_the_command_gets_nothing_applied(conflict, mode, tmp_path):
     cid, script, meddle = conflict
     run = Run(tmp_path, mode)
     await run.measure(script, meddle=meddle)

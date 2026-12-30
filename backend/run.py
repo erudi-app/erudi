@@ -967,6 +967,7 @@ def main() -> None:
     if args.bashkit_probe:
         # Like --build-flags, a CI mode: no event, nothing starts (src/core/bashkit_probe.py).
         from src.core.bashkit_probe import run_bashkit_probe
+        import src.shell.probe  # noqa: F401 -- registers the copy-on-write check
 
         sys.exit(run_bashkit_probe())
     requested_port = args.port

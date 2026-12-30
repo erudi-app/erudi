@@ -123,8 +123,7 @@ def verify(real: Path, trash: LocalTrash, R0, M0, expected: dict, plan, r0sha=No
     spurious = [
         in_trash[i]
         for i in in_trash
-        if i not in destroyed
-        and not (i in orig_files and names1.get(i, 0) < names0.get(i, 0))
+        if i not in destroyed and not (i in orig_files and names1.get(i, 0) < names0.get(i, 0))
     ]
     if spurious:
         problems.append(f"trash holds files the command did not destroy: {spurious[:5]}")

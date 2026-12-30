@@ -1,0 +1,361 @@
+"""The ``bash`` tool and its permission step (#541, #902).
+
+One tool, ``bash(command)``, on the conversation's work folder mounted at
+``/workspace`` (``src.shell.session``). A call is decided from what the
+command DOES, so it runs first, on a mirror, and only then:
+
+* its effects fall under the file rule keys (``src.shell.effects.keys_of``);
+  the strictest rule wins: a ``refuse`` refuses the call, ``allow`` on
+  every key runs it, and an ``ask`` follows the mode (``permissions.decide``:
+  ``never_ask`` runs, ``auto`` runs when the asking effects touch only what
+  the agent created in this conversation or what the user named, ``ask``
+  asks);
+* a call that runs is applied to the folder (copy-on-write: moves are
+  renames, what is destroyed or replaced goes to the Trash), and Auto mode's
+  set of agent-created paths follows (``created_changes``);
+* a call that asks records its row (``tool_approvals``, with its effects
+  and the card's sentences) and pauses the turn on ONE ``interrupt()``, the
+  card the interface shows like any other. The answer resumes the tools
+  node: the call runs again from its start, on a fresh mirror, and is
+  applied only if what it does is still within what the user approved;
+  otherwise nothing is applied and the model is told.
+
+The permission step (``permission_middleware``) leaves the shell's calls to
+this tool (``SELF_DECIDING_TOOLS``). The calls of one step run one at a time,
+in order (``ShellTurn``'s lock); a card is only ever asked for by the first
+shell call of its step that needs one, before any other shell call of that
+step changed the folder: a later call that would ask is not run, and the
+model is told to call it again on its own. So a settled card (Stop, a new
+message) never hides a change another call of its step already applied.
+
+What the model reads is addressed to it, ASCII.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any, Optional
+
+from langchain.tools import ToolRuntime
+from langchain_core.tools import tool
+
+from src.agents.permission_middleware import (
+    PERMISSION_REFUSED_BY_RULE,
+    REFUSED_BY_RULE,
+    CallVerdict,
+    _refusal_text,
+)
+from src.agents.permissions import (
+    KIND_COMMAND,
+    RULE_ASK,
+    RULE_REFUSE,
+    SHELL_TOOL,
+    VERDICT_ASK,
+    VERDICT_REFUSE,
+    VERDICT_RUN,
+    AutoScope,
+    FileEffects,
+    PermissionSettings,
+    RecordedCall,
+    decide,
+    effective_rule,
+    explanation,
+)
+from src.core.logging import logger
+from src.core.logutils import truncate_for_log
+from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
+from src.shell import cow
+from src.shell.effects import (
+    WHERE_CONVERSATION,
+    ShellEffects,
+    auto_paths,
+    created_changes,
+    keys_of,
+    named_paths,
+    sentences_of,
+    strictest,
+)
+from src.shell.session import Measured, ShellSession
+
+BASH_DESCRIPTION = (
+    "Run a bash command in this conversation's work folder, mounted at /workspace "
+    "(each run of yours starts there). It is a sandboxed bash: the usual commands "
+    "(ls, cat, grep, find, sed, awk, sort, mkdir, cp, mv, rm, tar...) and python3 "
+    "without packages; no network. Files you write stay in this folder, which the "
+    "user can open. Deleting or overwriting a file may need the user's approval: "
+    "the command then waits for it. Run one command per call (chain steps with && "
+    "in one command). Each call stops after 30 seconds; a long output is cut in the "
+    "middle."
+)
+
+NOT_RUN_AFTER_CARD = (
+    "Not run: an earlier shell command of this step waits for the user's approval. "
+    "Run it again once that one is answered."
+)
+NEEDS_OWN_STEP = (
+    "Not run: this command needs the user's approval, which only the first shell "
+    "command of a step can ask for. Call it again on its own."
+)
+NOT_APPLIED_CHANGED = (
+    "Not applied: what the command does now differs from what the user approved "
+    "(the folder changed meanwhile). Nothing was changed; run it again to ask again."
+)
+NOT_APPLIED_CONFLICT = (
+    "Not applied: the folder changed while the command ran. Nothing was changed; " "run it again."
+)
+APPLY_FAILED = (
+    "Not applied: the command's changes could not be written to the folder "
+    "({reason}). Nothing that was there is lost."
+)
+
+
+def _message_of(state: Any, call_id: str) -> str:
+    """The id of the AI message that holds the call ``call_id``."""
+    for message in reversed(list((state or {}).get("messages") or [])):
+        if getattr(message, "type", None) != "ai":
+            continue
+        if any((c.get("id") or "") == call_id for c in getattr(message, "tool_calls", []) or []):
+            return str(getattr(message, "id", "") or "")
+    return ""
+
+
+def _human_texts(state: Any) -> list:
+    texts = []
+    for message in (state or {}).get("messages") or []:
+        if getattr(message, "type", None) != "human":
+            continue
+        content = message.content
+        if isinstance(content, str):
+            texts.append(content)
+        elif isinstance(content, list):
+            texts.extend(
+                part.get("text", "")
+                for part in content
+                if isinstance(part, dict) and part.get("type") == "text"
+            )
+    return texts
+
+
+def _payload(effects: ShellEffects, keys: dict, asking: list) -> dict:
+    """What a card's row records of a command (``ToolApproval.effects``)."""
+    return {
+        "effects": effects.measured.to_dict() if effects.measured is not None else None,
+        "unknown": effects.unknown,
+        "safe": effects.safe,
+        "keys": {key: list(paths) for key, paths in keys.items()},
+        "asked_keys": list(asking),
+        "sentences": sentences_of(effects, asking),
+        "where": WHERE_CONVERSATION,
+    }
+
+
+def _within_approval(keys: dict, asking: list, effects: ShellEffects, approved: dict) -> bool:
+    """Whether what a command does now is within what its card approved."""
+    if effects.unknown != bool(approved.get("unknown")):
+        return False
+    granted = approved.get("keys") or {}
+    for key in asking:
+        if key not in granted or not set(keys.get(key, [])) <= set(granted[key]):
+            return False
+    return True
+
+
+class ShellTurn:
+    """The shell of one conversation turn: its work folder and where it
+    reads the permissions. ``begin_run`` (the runner, as it builds the
+    turn's agent: a turn and each of its resumes is a run) gives it the run's
+    verdicts, read when the call's ``tool_call`` event goes out, and a fresh
+    session; ``end_run`` closes it."""
+
+    def __init__(self, conversation_id: int, workdir: Path, *, ensure_workdir, home: Path, store):
+        self.conversation_id = conversation_id
+        self.workdir = workdir
+        self.store = store
+        self._ensure_workdir = ensure_workdir
+        self._home = home
+        self.session = None
+        self.begin_run({})
+
+    def begin_run(self, verdicts: dict) -> None:
+        if getattr(self, "session", None) is not None:
+            self.session.close()
+        self.verdicts = verdicts
+        self.session = ShellSession(
+            self.workdir, ensure_workdir=self._ensure_workdir, allowed_root=self._home
+        )
+        self._lock = asyncio.Lock()
+        self._asked = False
+        self._changed_steps: set = set()
+
+    def end_run(self) -> None:
+        """Close the run's session (its mirror folder goes in the
+        background). On the event loop; safe while an exit is in flight."""
+        self.session.close()
+
+    # ------------------------------------------------------------ a call
+
+    async def call(self, command: str, call_id: str, state: Any) -> str:
+        async with self._lock:
+            if self._asked:
+                return NOT_RUN_AFTER_CARD
+            message_id = _message_of(state, call_id)
+            recorded = await self.store.call_row(self.conversation_id, message_id, call_id)
+            approved = None
+            if recorded is not None:
+                row, payload = recorded
+                if row.status == APPROVAL_PENDING:
+                    # Resumed while the card still waits (the route flips
+                    # first, so never): ask again on the same card.
+                    settings = await self.store.settings(self.conversation_id)
+                    self._asked = True
+                    self._interrupt(row.approval_id, settings.mode, call_id, command, payload)
+                if row.status != APPROVAL_APPROVED:
+                    return _refusal_text(row.reason)
+                approved = payload or {}
+            measured = await self.session.measure(command)
+            try:
+                return await self._decide_and_run(measured, call_id, message_id, approved, state)
+            finally:
+                await self.session.release()
+
+    async def _decide_and_run(
+        self, measured: Measured, call_id: str, message_id: str, approved, state
+    ) -> str:
+        if measured.error:
+            self._log(measured, "not applied")
+            return measured.error
+        settings: PermissionSettings = await self.store.settings(self.conversation_id)
+        keys = keys_of(measured.effects)
+        rules = {
+            key: effective_rule(key, settings.conversation_rules, settings.global_rules)
+            for key in keys
+        }
+        if RULE_REFUSE in rules.values():
+            self.verdicts[call_id] = CallVerdict(
+                VERDICT_REFUSE, PERMISSION_REFUSED_BY_RULE, REFUSED_BY_RULE
+            )
+            self._log(measured, "refused by a rule")
+            return REFUSED_BY_RULE
+        asking = [key for key, rule in rules.items() if rule == RULE_ASK]
+        permission = None
+        if approved is not None:
+            if asking and not _within_approval(keys, asking, measured.effects, approved):
+                self._log(measured, "changed since its approval")
+                return NOT_APPLIED_CHANGED
+        elif asking:
+            verdict = decide(
+                RULE_ASK,
+                settings.mode,
+                effects=_file_effects(measured.effects, asking),
+                scope=AutoScope(
+                    created=await self.store.created_paths(self.conversation_id),
+                    named=named_paths(_human_texts(state)),
+                ),
+            )
+            if verdict.action == VERDICT_ASK:
+                if message_id in self._changed_steps:
+                    self._log(measured, "not run, needs its own step")
+                    return NEEDS_OWN_STEP
+                await self._ask(measured, call_id, message_id, settings, keys, asking)
+            permission = verdict.by if verdict.by in ("never_ask", "auto") else None
+        self.verdicts[call_id] = CallVerdict(VERDICT_RUN, permission)
+        return await self._run(measured, message_id)
+
+    async def _ask(self, measured, call_id, message_id, settings, keys, asking) -> None:
+        payload = _payload(measured.effects, keys, asking)
+        approval_id = await self.store.record_call(
+            self.conversation_id,
+            message_id,
+            RecordedCall(
+                call_id,
+                SHELL_TOOL,
+                strictest(asking),
+                {"command": measured.command},
+                APPROVAL_PENDING,
+                None,
+                payload,
+            ),
+        )
+        self._asked = True
+        self._log(measured, f"asked (approval_id={approval_id})")
+        self._interrupt(approval_id, settings.mode, call_id, measured.command, payload)
+
+    def _interrupt(self, approval_id, mode, call_id, command, payload) -> None:
+        from langgraph.types import interrupt
+
+        args = {"command": command}
+        interrupt(
+            {
+                "approval_id": approval_id,
+                "mode": mode,
+                "calls": [
+                    {
+                        "tool_call_id": call_id,
+                        "tool": SHELL_TOOL,
+                        "tool_key": strictest((payload or {}).get("asked_keys") or []),
+                        "kind": KIND_COMMAND,
+                        "args": args,
+                        "explanation": explanation(SHELL_TOOL, args, payload),
+                    }
+                ],
+            }
+        )
+
+    async def _run(self, measured: Measured, message_id: str) -> str:
+        if not measured.ran:  # the fallback mode: it runs on the folder now
+            measured = await self.session.run_on_folder(measured)
+            self._changed_steps.add(message_id)
+            self._log(measured, "ran on the folder (fallback mode)")
+            return measured.output()
+        try:
+            await self.session.apply(measured, _trash)
+        except cow.Conflict:
+            self._log(measured, "not applied, the folder changed")
+            return f"{measured.output()}\n{NOT_APPLIED_CONFLICT}"
+        except (cow.ApplyError, OSError) as exc:
+            logger.warning(
+                f"Shell command of conversation {self.conversation_id} not applied: {exc}",
+                exc_info=True,
+            )
+            return f"{measured.output()}\n{APPLY_FAILED.format(reason=type(exc).__name__)}"
+        effects = measured.effects.measured
+        if effects is not None and effects.any:
+            self._changed_steps.add(message_id)
+            add, remove, moves = created_changes(effects, measured.R0, measured.M1)
+            await self.store.update_created_paths(self.conversation_id, add, remove, moves)
+        self._log(measured, "applied")
+        return measured.output()
+
+    def _log(self, measured: Measured, outcome: str) -> None:
+        effects = measured.effects
+        summary = (
+            "unknown"
+            if effects.unknown
+            else (effects.measured.summary() if effects.measured is not None else effects.safe)
+        )
+        logger.info(
+            f"Shell command: conversation={self.conversation_id}, "
+            f"command={truncate_for_log(measured.command, 200)!r}, exit={measured.exit_code}, "
+            f"effects={summary}, outcome={outcome}"
+        )
+
+
+def _file_effects(effects: ShellEffects, asking: list) -> Optional[FileEffects]:
+    paths = auto_paths(effects, asking)
+    return FileEffects(paths) if paths is not None else None
+
+
+def _trash(path: str) -> None:
+    from src.utils.trash import send_to_trash
+
+    send_to_trash(Path(path))
+
+
+@tool(SHELL_TOOL, description=BASH_DESCRIPTION)
+async def bash(command: str, runtime: ToolRuntime) -> str:
+    """See ``BASH_DESCRIPTION`` (what the model reads)."""
+    shell: Optional[ShellTurn] = getattr(runtime.context, "shell", None)
+    if shell is None:
+        return "The shell is not available in this conversation."
+    return await shell.call(command, runtime.tool_call_id, runtime.state)

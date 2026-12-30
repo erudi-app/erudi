@@ -7,8 +7,8 @@ The KB mode is DERIVED from the model, never a user toggle:
        model decides when to consult it (no systematic injection).
   - KB attached & tier allows & not verified -> SYSTEMATIC: excerpts retrieved
     up front and merged request-time (unchanged).
-  - otherwise -> PLAIN: zero tools (#129) — plain chat never pays the
-    tool-scaffolding cost, whatever the model's capability.
+  - otherwise -> PLAIN: zero tools (#129), unless the conversation's web
+    toggle (#310) or its shell (#541) adds its tool on a wire-capable model.
 
 Agentic gating (#298): tool-calling reliability is a per-model WIRE property
 (#273 matrix — same server, some templates parse, others leak raw JSON or get
@@ -82,6 +82,7 @@ def plan_turn(
     web_search_enabled: bool = False,
     effort_section: Optional[str] = None,
     context_count: bool = False,
+    shell: Optional[Any] = None,
 ) -> TurnPlan:
     """Decide the turn's mode and build the runner bundle.
 
@@ -114,6 +115,14 @@ def plan_turn(
     debug force-systematic flag deliberately keeps its zero-tool contract.
     The tool is ALWAYS exposed when gated in, online or not: offline turns get
     the tool's honest deterministic failure text instead of a missing tool.
+
+    ``shell`` is the conversation's shell (``src.shell.tool.ShellTurn``; the
+    Arena has none): the ``bash`` tool joins the turn under the same wire
+    gate as the web tool, on the agentic and the plain paths (a plain turn
+    with the shell is a tool turn), never on the systematic path. Its
+    description is all it adds: the prompt is the same as without it. The
+    context count (``context_count``) takes a truthy ``shell`` to count the
+    tool's schema.
     """
     # Deferred (#160): importing the tools module pulls the LangChain ``@tool``
     # machinery, needed on turns only — never at boot. Deterministic tools are
@@ -144,6 +153,12 @@ def plan_turn(
     # still gets no web tool).
     wire_capable = supports_tools and wire is True
     web = web_search_enabled and wire_capable
+    shell_tools = []
+    if shell is not None and wire_capable:
+        from src.shell.tool import bash
+
+        shell_tools = [bash]
+    shell_context = shell if not context_count else None
 
     def _log_web(mode_allows_tools: bool) -> None:
         if not web_search_enabled or context_count:
@@ -174,7 +189,8 @@ def plan_turn(
         if not context_count:
             logger.info(
                 f"Turn mode: agentic KB (kb_id={getattr(llm, 'kb_id', None)}, "
-                f"decided_by={decided_by}, web_search={'on' if web else 'off'})"
+                f"decided_by={decided_by}, web_search={'on' if web else 'off'}, "
+                f"shell={'on' if shell_tools else 'off'})"
             )
         return TurnPlan(
             system_prompt=build_kb_agentic_system_prompt(
@@ -184,13 +200,19 @@ def plan_turn(
                 web_search=web,
                 effort_section=effort_section,
             ),
-            tools=[*base_tools, search_knowledge_base, *([web_search] if web else [])],
+            tools=[
+                *base_tools,
+                search_knowledge_base,
+                *([web_search] if web else []),
+                *shell_tools,
+            ],
             kb_context_block=None,
             kb_language_line="",
             context=TurnToolContext(
                 kb_id=llm.kb_id,
                 kb_token_budget=budget,
                 web_token_budget=budget,
+                shell=shell_context if shell_tools else None,
             ),
         )
 
@@ -254,26 +276,30 @@ def plan_turn(
     _log_web(mode_allows_tools=True)
     if not context_count:
         logger.info(
-            f"Turn mode: plain (reason={plain_reason}, " f"web_search={'on' if web else 'off'})"
+            f"Turn mode: plain (reason={plain_reason}, web_search={'on' if web else 'off'}, "
+            f"shell={'on' if shell_tools else 'off'})"
         )
     # Zero tools in plain mode (#129): the calculator was a demo tool whose
     # scaffolding cost hurt every model (and wrecked small ones) for no product
-    # value outside KB turns. The web toggle is the ONE exception (#310):
-    # a wire-capable model with the toggle on carries web_search alone.
-    if web:
+    # value outside KB turns. Two exceptions, on a wire-capable model: the
+    # web toggle (#310) carries web_search, and a conversation's shell (#541)
+    # carries bash.
+    if web or shell_tools:
         budget = get_prompting_strategy(_param_size(llm))["kb_token_budget"]
         return TurnPlan(
             system_prompt=build_agent_system_prompt(
                 llm,
                 custom_prompt=custom_prompt,
                 starred_messages=starred_messages,
-                web_search=True,
+                web_search=web,
                 effort_section=effort_section,
             ),
-            tools=[web_search],
+            tools=[*([web_search] if web else []), *shell_tools],
             kb_context_block=None,
             kb_language_line="",
-            context=TurnToolContext(web_token_budget=budget),
+            context=TurnToolContext(
+                web_token_budget=budget, shell=shell_context if shell_tools else None
+            ),
         )
     return TurnPlan(
         system_prompt=build_agent_system_prompt(

@@ -18,6 +18,11 @@ before it runs (``src.agents.permissions.decide``), in two places:
   never reaches its tool; it gets an error result in the tools node, so the
   results keep the order of the calls.
 
+A tool that decides its own calls (``SELF_DECIDING_TOOLS``: the shell, whose
+effects exist only once its command ran on a mirror) is left out of both:
+it gets no row here and always reaches its tool, which records its own row
+and pauses on its own card (``src.shell.tool``), in the tools node.
+
 The step also counts the turn's tool steps from the thread state (the
 tool-calling AI messages after the last answer), which a resume keeps while
 LangGraph's recursion budget starts again with every run: past
@@ -39,6 +44,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
 
 from src.agents.permissions import (
+    SELF_DECIDING_TOOLS,
     PermissionSettings,
     RecordedCall,
     StepRow,
@@ -170,6 +176,8 @@ class _PermissionMiddleware(AgentMiddleware):
         recorded = []
         for call in calls:
             name = call.get("name") or ""
+            if name in SELF_DECIDING_TOOLS:
+                continue
             key = tool_key_of(name)
             rule = effective_rule(key, settings.conversation_rules, settings.global_rules)
             verdict = decide(rule, settings.mode)
@@ -209,7 +217,8 @@ class _PermissionMiddleware(AgentMiddleware):
         pending = [
             c
             for c in calls
-            if (by_call.get(c.get("id") or "") or _NO_ROW).status == APPROVAL_PENDING
+            if (c.get("name") or "") not in SELF_DECIDING_TOOLS
+            and (by_call.get(c.get("id") or "") or _NO_ROW).status == APPROVAL_PENDING
         ]
         if pending:
             approval_id = by_call[pending[0].get("id") or ""].approval_id
@@ -221,6 +230,8 @@ class _PermissionMiddleware(AgentMiddleware):
             by_call = {row.tool_call_id: row for row in rows}
         for call in calls:
             call_id = call.get("id") or ""
+            if (call.get("name") or "") in SELF_DECIDING_TOOLS:
+                continue
             row = by_call.get(call_id)
             if row is None:
                 self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
@@ -254,6 +265,8 @@ class _PermissionMiddleware(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
+        if (call.get("name") or "") in SELF_DECIDING_TOOLS:
+            return await handler(request)
         verdict = self.verdicts.get(call.get("id") or "")
         if verdict is not None and verdict.action == VERDICT_RUN:
             return await handler(request)

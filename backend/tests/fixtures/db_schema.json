@@ -4,6 +4,21 @@
     "vector"
   ],
   "tables": {
+    "public.agent_created_paths": {
+      "kind": "table",
+      "columns": {
+        "conversation_id": "integer not null",
+        "path": "text not null"
+      },
+      "constraints": {
+        "agent_created_paths_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
+        "agent_created_paths_pkey": "PRIMARY KEY (conversation_id, path)"
+      },
+      "indexes": {
+        "agent_created_paths_pkey": "CREATE UNIQUE INDEX agent_created_paths_pkey ON public.agent_created_paths USING btree (conversation_id, path)"
+      },
+      "triggers": {}
+    },
     "public.alembic_version": {
       "kind": "table",
       "columns": {
@@ -407,6 +422,7 @@
         "created_at": "timestamp without time zone not null default now()",
         "decided_at": "timestamp without time zone",
         "decided_by": "character varying(16)",
+        "effects": "json",
         "id": "character varying(36) not null",
         "message_id": "character varying(128) not null",
         "reason": "text",

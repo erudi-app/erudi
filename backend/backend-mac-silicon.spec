@@ -119,6 +119,7 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 hiddenimports += [
     # run.py imports it in a function (the --bashkit-probe mode).
     "src.core.bashkit_probe",
+    "src.shell.probe",
     "bashkit._bashkit",
     "send2trash",
     "send2trash.mac.legacy",

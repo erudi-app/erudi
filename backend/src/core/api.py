@@ -114,6 +114,7 @@ from src.domains.conversations.endpoints import router as conversations_router
 from src.domains.conversations.approvals import close_interrupted_at_start
 from src.domains.conversations.ephemeral import purge_at_shutdown, sweep_at_start
 from src.domains.conversations.turns import interrupt_active_turns, stop_conversation_work
+from src.shell.mirrors import drain as drain_shell_mirrors
 from src.domains.hardware.endpoints import router as hardware_router
 from src.domains.knowledge_base.endpoints import router as knowledge_base_router
 from src.domains.startup.endpoints import router as startup_router
@@ -534,6 +535,14 @@ async def _start_services(app: FastAPI, _phase) -> None:
     # checkpointer threads whose conversation is gone (#428), before the
     # first request. A failed sweep does not stop the start: the leftovers
     # stay hidden from the history and the next start tries again.
+    # The shell's applies a crash interrupted are finished, and its mirrors
+    # left over deleted, before the work folders' orphan sweep below (#541).
+    try:
+        from src.shell.startup import recover_at_start
+
+        await asyncio.to_thread(recover_at_start)
+    except Exception as exc:
+        logger.error(f"Startup recovery of the shell's work folders failed: {exc}", exc_info=exc)
     try:
         await sweep_at_start(app.state.checkpointer)
     except Exception as exc:
@@ -654,8 +663,11 @@ async def lifespan(app: FastAPI):
            (apply_inference_backend_preference / apply_idle_unload_preference
            / emit_engine_notice)
         7. Open the LangGraph checkpointer (app.state.checkpointer), then
-           delete the ephemeral conversations a crash left over and the
-           threads whose conversation is gone (sweep_at_start), then close
+           finish the shell's applies a crash interrupted and delete its
+           leftover mirrors (recover_at_start), then
+           delete the ephemeral conversations a crash left over, the
+           threads and the work folders whose conversation is gone
+           (sweep_at_start), then close
            the approval cards left waiting at the last quit
            (close_interrupted_at_start)
         8. Start the cleanup background task (30s interval) and the memory
@@ -672,7 +684,8 @@ async def lifespan(app: FastAPI):
             load in progress stopped (bounded) → engine → the cancelled
             checkpoint prune awaited (bounded from its cancel) → ephemeral
             conversations purged
-            (bounded) → checkpointer → embedded
+            (bounded) → the shell's mirror deletions awaited (bounded) →
+            checkpointer → embedded
             PostgreSQL cluster last; finally
             ``app.state.services_stopped`` (a ``threading.Event`` run.py
             injects) is set, so the launcher bounds the process exit from
@@ -789,6 +802,9 @@ async def _stop_services(app: FastAPI) -> None:
     # The ephemeral conversations still open when the app stops (#428), while
     # the checkpointer is still open to delete their threads.
     await step("purge_ephemeral_conversations", lambda: purge_at_shutdown(app.state.checkpointer))
+    # The shell's mirrors still being deleted (bounded; the next start
+    # deletes what is left).
+    await step("drain_shell_mirrors", drain_shell_mirrors)
     # The KB embedding child is not an engine: it has its own stop. In a
     # thread because the terminate joins the child (bounded, up to ~7 s).
     await step("stop_kb_embedder", lambda: asyncio.to_thread(shutdown_embedder))

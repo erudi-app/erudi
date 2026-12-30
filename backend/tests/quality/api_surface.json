@@ -12,6 +12,7 @@
     "GET /erudi/conversations/{conversation_id}/fetch_messages": "base",
     "GET /erudi/conversations/{conversation_id}/permissions": "tool_permissions",
     "GET /erudi/conversations/{conversation_id}/queue": "base",
+    "GET /erudi/conversations/{conversation_id}/workdir": "shell",
     "GET /erudi/diagnostics/": "base",
     "GET /erudi/hardware/app_startup": "base",
     "GET /erudi/hardware/detailed": "base",
@@ -80,6 +81,7 @@
     "GET /erudi/conversations/{conversation_id}/fetch_messages path:conversation_id": "base",
     "GET /erudi/conversations/{conversation_id}/permissions path:conversation_id": "tool_permissions",
     "GET /erudi/conversations/{conversation_id}/queue path:conversation_id": "base",
+    "GET /erudi/conversations/{conversation_id}/workdir path:conversation_id": "shell",
     "GET /erudi/diagnostics/ query:limit": "base",
     "GET /erudi/knowledge_base/{llm_id}/status path:llm_id": "base",
     "GET /erudi/llms/downloads/{job_id}/status path:job_id": "base",
@@ -120,6 +122,7 @@
     "ApprovalDecision.reason": "tool_permissions",
     "ApprovalExplanation.key": "tool_permissions",
     "ApprovalExplanation.params": "tool_permissions",
+    "ApprovalExplanation.sentences": "shell",
     "ApprovalStopResponse.approval_id": "tool_permissions",
     "ApprovalStopResponse.status": "tool_permissions",
     "ArenaQueryPayload.attachments": "base",
@@ -506,7 +509,9 @@
     "ValidationError.loc": "base",
     "ValidationError.msg": "base",
     "ValidationError.type": "base",
-    "WelcomePopupResponse.has_already_displayed": "base"
+    "WelcomePopupResponse.has_already_displayed": "base",
+    "WorkdirResponse.exists": "shell",
+    "WorkdirResponse.path": "shell"
   },
   "untyped_responses": {
     "DELETE /erudi/conversations/{conversation_id}": "base",

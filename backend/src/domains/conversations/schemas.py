@@ -761,3 +761,10 @@ class ContextUsageResponse(BaseModel):
     window: ContextWindow
     kb_excerpts_excluded: bool
     over_window: bool
+
+
+class WorkdirResponse(BaseModel):
+    """A conversation's work folder in the agent's home (#541)."""
+
+    path: str
+    exists: bool
