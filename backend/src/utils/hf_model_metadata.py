@@ -67,7 +67,7 @@ from datetime import datetime
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Optional, Dict, Union
+from typing import Optional, Dict, Union
 from huggingface_hub import ModelInfo
 
 from src.core.logging import logger
@@ -583,14 +583,10 @@ def get_parameter_count_from_name(model_name: str, link: str) -> str:
         return "Unknown"
 
 
-_OWN_DATE = object()
-
-
 def format_model_info_metadata(
     model_info: ModelInfo,
     size_estimate: Optional[ModelSize] = None,
     quantized: bool = False,
-    created_at: Any = _OWN_DATE,
 ) -> str:
     """Format HuggingFace ModelInfo object into structured string for storage.
 
@@ -610,10 +606,6 @@ def format_model_info_metadata(
             Get from get_disk_size_after_quant.
         quantized: Boolean indicating if model is quantized (default: False).
             Shows "True" or "False" in output.
-        created_at: The date the ``Created:`` line shows (#561). Left out, it is
-            the repo's own ``created_at``; a derived row passes its BASE repo's
-            date (or None: ``Unknown``), because the date a card shows is the
-            publisher's, never a quant's upload date.
 
     Returns:
         Multi-line formatted string with all metadata fields.
@@ -667,11 +659,9 @@ def format_model_info_metadata(
     # Format size estimate
     size_str = size_estimate.to_string() if size_estimate else "Unknown"
 
-    created = model_info.created_at if created_at is _OWN_DATE else created_at
-
     metadata_str = f"""Model ID: {model_info.id}
 Author: {model_info.author or 'Unknown'}
-Created: {created or 'Unknown'}
+Created: {model_info.created_at or 'Unknown'}
 Downloads: {model_info.downloads or 0} 
 Likes: {model_info.likes or 0}
 Library: {model_info.library_name or 'Unknown'}
@@ -703,7 +693,7 @@ def _chosen_artifact_bytes(repo_info) -> int:
     is preserved. Falls back to the whole-repo sum when nothing is selectable
     (e.g. a "gguf" repo with no .gguf, or one whose weights are raw byte chunks)
     rather than reporting zero. No catalog row is built on that fallback for a
-    GGUF engine: the resolver and the derived catalog only keep repos from which
+    GGUF engine: the resolver only keeps repos from which
     the downloader selects an artefact (``has_downloadable_gguf``).
 
     The selection runs with ``log=False``: measuring a size (a catalog row, a
@@ -790,9 +780,8 @@ def published_at_from_metadata(metadata_str: Optional[str]) -> Optional[str]:
     """ISO-8601 publication date read from a stored metadata string (#561).
 
     The ``Created:`` line holds the creation date of the repo the metadata was
-    built from: the BASE repo for a curated row (the quant is resolved after it
-    and is always younger, so it never stands in for the release), the repo
-    itself for a derived/community row. ``Unknown``, a missing line or an
+    built from: the BASE repo for a catalog row (the quant is resolved after it
+    and is always younger, so it never stands in for the release). ``Unknown``, a missing line or an
     unparseable value gives ``None``: a card shows nothing rather than a wrong date.
     """
     if not metadata_str:

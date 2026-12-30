@@ -5,7 +5,7 @@ No I/O, no SQLAlchemy, no huggingface_hub — every function takes plain data
 wires these to live ``ModelInfo`` fields during discovery.
 
 Why this exists: the old discovery marked any top ``text-generation`` repo from a
-foundation org as ``is_base`` and parsed param size from the slug with a 7.0
+foundation org as a base model and parsed param size from the slug with a 7.0
 fallback. That surfaced intermediate artifacts (``-assistant`` distillates,
 ``-qat-unquantized``), quant-of-quant derivatives, and mislabeled sizes as base
 foundation models (#122). These helpers add the missing signals:
@@ -79,47 +79,6 @@ NONCHAT_FAMILIES = frozenset(
     }
 )
 
-# HF pipeline tags whose primary task is not text/chat. Used as a denylist on the
-# community-search path, which (unlike org discovery) is not constrained to a
-# text pipeline. Complements NONCHAT_FAMILIES: it catches task models with a
-# clean name (snowflake-arctic-embed -> sentence-similarity), while the name
-# filter catches the ~26% of repos that report pipeline_tag=None. Chat pipelines
-# (text-generation, image-text-to-text, any-to-any, visual-question-answering)
-# and None are intentionally NOT here. 'image-to-text' (OCR/caption) IS non-chat;
-# 'image-text-to-text' (VLM chat, #122) is not — mind the extra '-text-'.
-NONCHAT_PIPELINES = frozenset(
-    {
-        "automatic-speech-recognition",
-        "audio-to-audio",
-        "audio-classification",
-        "audio-text-to-text",
-        "voice-activity-detection",
-        "text-to-speech",
-        "text-to-audio",
-        "text-to-image",
-        "text-to-video",
-        "image-to-video",
-        "video-to-video",
-        "image-to-image",
-        "image-to-text",
-        "image-classification",
-        "object-detection",
-        "image-segmentation",
-        "depth-estimation",
-        "feature-extraction",
-        "sentence-similarity",
-        "text-ranking",
-        "fill-mask",
-        "token-classification",
-        "text-classification",
-        "zero-shot-classification",
-        "zero-shot-image-classification",
-        "text-to-3d",
-        "image-to-3d",
-        "unconditional-image-generation",
-    }
-)
-
 _REL_RE = re.compile(r"^base_model:(quantized|finetune|merge|adapter):(.+)$")
 
 
@@ -182,18 +141,12 @@ def is_conversational(tags: Optional[List[str]], name: str) -> bool:
     return has_instruct_suffix(name)
 
 
-def is_nonchat_task(name: str, pipeline_tag: Optional[str] = None) -> bool:
-    """True if a repo is a non-chat task model (ASR / embedding / OCR / media-gen).
-
-    Two complementary signals (#242): a NONCHAT_FAMILIES substring in the slug
-    (catches the ~26% of community repos reporting ``pipeline_tag=None``), and a
-    non-chat ``pipeline_tag`` (catches clean-named task models the slug misses,
-    e.g. ``snowflake-arctic-embed`` -> ``sentence-similarity``).
-    """
+def is_nonchat_task(name: str) -> bool:
+    """True if a repo is a non-chat task model (ASR / embedding / OCR / media-gen), by
+    a NONCHAT_FAMILIES substring in its slug (#242): a publisher lists some under a
+    chat pipeline."""
     low = name.lower()
-    if any(fam in low for fam in NONCHAT_FAMILIES):
-        return True
-    return pipeline_tag in NONCHAT_PIPELINES
+    return any(fam in low for fam in NONCHAT_FAMILIES)
 
 
 def _has_word(name_low: str, *words: str) -> bool:

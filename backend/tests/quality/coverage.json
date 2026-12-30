@@ -62,9 +62,9 @@
     "model_recommendations": {
       "description": "The Models page recommends the strongest models that fit this computer, from the catalog's ranking: a league of duels on the benchmarks the official cards of the retained families publish, read when the catalog is built.",
       "release": "1.6.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-8", "PR-11"],
-      "scenarios": []
+      "scenarios": ["CH-C1", "CH-C2"]
     },
     "agent_memory": {
       "description": "The agent keeps memories as files the user can read, correct and delete: what it remembers for every conversation, which asks with a card by default, and each conversation's own notes. The model reads their titles with every question and a detail when it needs it; an ephemeral conversation and the Arena have none.",
@@ -72,6 +72,13 @@
       "status": "active",
       "activated_by": ["PR-15"],
       "scenarios": ["CH-K1", "CH-K2", "CH-K3", "CH-K4", "CH-K5", "CH-K6"]
+    },
+    "model_update": {
+      "description": "An installed model updates to its newer release in one step: the new one is downloaded and checked, the conversations and the assistants move to it, and the old one is deleted unless the user keeps it.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-11"],
+      "scenarios": ["CH-C3", "CH-C4"]
     }
   }
 }

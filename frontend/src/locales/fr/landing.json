@@ -1,37 +1,30 @@
 {
   "installed": {
-    "eyebrow": "Installés",
-    "refreshTitle": "Actualiser les modèles installés",
-    "loading": "chargement des modèles installés…",
-    "empty": "Aucun modèle installé pour l'instant. Choisissez-en un ci-dessous. Votre ordinateur gère confortablement <fit>{{range}}</fit>.",
-    "range": "{{min}}–{{max}}B",
-    "rangeFallback": "les petits modèles"
+    "eyebrow": "Vos modèles",
+    "refreshTitle": "Actualiser vos modèles"
   },
   "machine": {
     "fallbackChip": "Votre matériel"
   },
   "recommended": {
-    "eyebrow": "Recommandés pour votre ordinateur",
-    "description": "Des modèles populaires, prêts à discuter, qui tournent bien sur votre {{chip}}."
+    "eyebrow": "Nos recommandations pour votre ordinateur",
+    "tab": "{{number}}. {{name}}"
   },
-  "browse": {
-    "eyebrow": "Parcourir par capacité",
-    "noMatch": "Aucun modèle ne correspond à ces filtres. Élargissez la plage de taille ou désactivez « Compatible avec mon ordinateur »."
-  },
-  "community": {
-    "title": "Fine-tunes communautaires",
-    "hide": "Masquer",
-    "showAll": "Tout afficher"
+  "moment": {
+    "eyebrow": "Modèles du moment",
+    "description": "Les dernières sorties des grandes familles open-weight : d'abord celles qui tournent sur votre ordinateur, puis les autres."
   },
   "messages": {
     "successTitle": "Succès",
     "modelDeleted": "Le modèle {{name}} a bien été supprimé.",
     "assistantRebound": "{{assistant}} utilise désormais les poids de {{target}}.",
     "fetchLocalModelsFailed": "Impossible de récupérer les modèles locaux. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
-    "fetchModelsFailed": "Impossible de récupérer les modèles disponibles. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
     "deleteModelFailed": "Impossible de supprimer le modèle. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
     "rebindFailed": "Impossible de réassocier l'assistant. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
-    "hardwareEvaluationFailed": "Impossible d'évaluer les capacités de votre matériel. Veuillez contacter l'équipe Erudi pour obtenir de l'aide."
+    "hardwareEvaluationFailed": "Impossible d'évaluer les capacités de votre matériel. Veuillez contacter l'équipe Erudi pour obtenir de l'aide.",
+    "catalogUnavailable": "Le catalogue de modèles n'a pas pu être chargé.",
+    "installedUnavailable": "Vos modèles n'ont pas pu être chargés.",
+    "tryAgain": "Réessayer"
   },
   "welcome": {
     "title": "Bienvenue !",

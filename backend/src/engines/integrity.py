@@ -24,6 +24,8 @@ gate (``get_model_and_tokenizer``), so the two paths can never disagree on what
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Union
 
@@ -135,4 +137,78 @@ def validate_hf_snapshot(model_dir: Union[str, Path]) -> None:
     if not has_weights:
         raise EngineException(
             message=incomplete_message("no model weights were found"), trace=str(path)
+        )
+
+
+# ============ Before a model replaces another (#560) ============
+#
+# Stricter than the gates above, which let the user try a model that looks
+# plausible: these run before the model it replaces is deleted, and still load
+# nothing.
+
+# ``<name>-00001-of-00004.<suffix>``: a part of a split file, GGUF or
+# safetensors, whose name says how many parts there are.
+_PART_RE = re.compile(r"^(?P<stem>.+)-\d{5}-of-(?P<total>\d{5})(?P<suffix>\.\w+)$", re.IGNORECASE)
+
+
+def check_every_part(file: Path) -> None:
+    """Refuse a split file whose folder does not hold every part, each
+    non-empty. A file that is not split passes."""
+    match = _PART_RE.match(file.name)
+    if match is None:
+        return
+    total = int(match["total"])
+    held = sum(
+        _nonempty_file(
+            file.with_name(f"{match['stem']}-{n:05d}-of-{match['total']}{match['suffix']}")
+        )
+        for n in range(1, total + 1)
+    )
+    if held != total:
+        raise EngineException(
+            message=incomplete_message(f"only {held} of {total} parts of the weights are there"),
+            trace=str(file),
+        )
+
+
+def check_every_shard(model_dir: Union[str, Path]) -> None:
+    """Refuse a snapshot missing a weights file its index names, or a part of
+    a split one when it ships no index."""
+    path = Path(model_dir)
+    index = path / "model.safetensors.index.json"
+    if index.exists():
+        try:
+            shards = sorted(
+                set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+            )
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise EngineException(
+                message=incomplete_message("the index of the weights is unreadable"),
+                trace=f"{index}: {exc}",
+            )
+        for name in shards:
+            if not _nonempty_file(path / str(name)):
+                raise EngineException(
+                    message=incomplete_message(f"the weights file {name} is missing or empty"),
+                    trace=str(path),
+                )
+    for file in path.glob("*.safetensors"):
+        check_every_part(file)
+
+
+def check_gguf_header(gguf_path: Path) -> None:
+    """Refuse a GGUF whose header cannot be read or names no architecture."""
+    from src.engines.gguf_header import read_header
+
+    try:
+        architecture = read_header(gguf_path).fields.get("general.architecture")
+    except (OSError, ValueError) as exc:
+        raise EngineException(
+            message=incomplete_message("the GGUF header is unreadable"),
+            trace=f"{gguf_path}: {exc}",
+        )
+    if not isinstance(architecture, str) or not architecture:
+        raise EngineException(
+            message=incomplete_message("the GGUF header names no architecture"),
+            trace=str(gguf_path),
         )

@@ -47,15 +47,6 @@ def bundled_sequence() -> int:
         return 0
 
 
-def rows_of(formats: Dict[str, List[Dict[str, Any]]], format_tag: str) -> List[Dict[str, Any]]:
-    """The rows of one engine format, refused when none is a base model: applied, they would
-    empty the Models page."""
-    rows = formats[format_tag]
-    if not any(row["is_base"] for row in rows):
-        raise trust.CatalogRefused(f"the catalog lists no base model for {format_tag}")
-    return rows
-
-
 def _read_saved(format_tag: str, floor: int) -> Optional[Catalog]:
     try:
         signed = (cache_dir() / trust.MANIFEST_NAME).read_bytes()
@@ -72,7 +63,7 @@ def _read_saved(format_tag: str, floor: int) -> Optional[Catalog]:
         payload = (cache_dir() / manifest.payload).read_bytes()
     except FileNotFoundError as e:
         raise trust.CatalogRefused("its payload is missing") from e
-    return Catalog(rows_of(trust.open_payload(manifest, payload), format_tag), manifest.sequence)
+    return Catalog(trust.open_payload(manifest, payload)[format_tag], manifest.sequence)
 
 
 def cached_catalog(format_tag: str, floor: int = 0) -> Optional[Catalog]:

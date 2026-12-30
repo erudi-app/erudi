@@ -2,9 +2,9 @@
 import React from "react";
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
-import FitGauge, { FitDot } from "./FitGauge";
+import FitGauge from "./FitGauge";
 
-const range = { min: 2, max: 8 };
+const range = { min: 2, max: 8, heaviestGb: 10 };
 
 afterEach(cleanup);
 
@@ -20,7 +20,7 @@ describe("FitGauge", () => {
     rerender(<FitGauge paramSize={1} range={range} />);
     expect(screen.getByText("Runs easily")).toBeTruthy();
     rerender(<FitGauge paramSize={12} range={range} />);
-    expect(screen.getByText("Tight fit")).toBeTruthy();
+    expect(screen.getByText("May be slow")).toBeTruthy();
     rerender(<FitGauge paramSize={20} range={range} />);
     expect(screen.getByText("Needs more memory")).toBeTruthy();
   });
@@ -57,17 +57,8 @@ describe("FitGauge", () => {
     expect(screen.queryByText("~1.8 GB")).toBeNull();
     // 3.1 GB of 4-bit weights is a 5.2B-class model: tight for a 2-4B window,
     // where the 3B parameter count alone would have read "Ideal fit".
-    expect(screen.getByText("Tight fit")).toBeTruthy();
+    expect(screen.getByText("May be slow")).toBeTruthy();
     const fill = container.querySelector(".transition-\\[width\\]");
     expect(fill.style.width).toBe("65%"); // 3.1 / 0.6 / (4 * 2)
-  });
-});
-
-describe("FitDot", () => {
-  it("labels a known fit, and an unknown one with a dimmed dot", () => {
-    const { rerender } = render(<FitDot paramSize={4} range={range} />);
-    expect(screen.getByLabelText("Ideal fit").style.opacity).toBe("1");
-    rerender(<FitDot paramSize={4} range={null} />);
-    expect(screen.getByLabelText("Fit unknown").style.opacity).toBe("0.4");
   });
 });

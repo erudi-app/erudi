@@ -14,38 +14,30 @@
     "labels": {
       "ideal": "Ideal fit",
       "good": "Runs easily",
-      "tight": "Tight fit",
+      "tight": "May be slow",
       "heavy": "Needs more memory",
       "unknown": "Fit unknown"
     },
     "footprint": "~{{size}}"
   },
-  "sizeBuckets": {
-    "any": "Any size",
-    "tiny": "Under 2B",
-    "small": "2–8B",
-    "medium": "8–32B",
-    "large": "32B+"
+  "capabilities": {
+    "text": "Text",
+    "images": "Images",
+    "tools": "Tools",
+    "reasoning": "Reasoning"
   },
-  "filters": {
-    "sizeLabel": "size",
-    "fitsMyMachine": "Fits my computer"
+  "pager": {
+    "previous": "Previous",
+    "next": "Next",
+    "position": "{{page}} / {{count}}"
   },
   "card": {
-    "addTitle": "Add New Model",
-    "addSubtitle": "Browse available models",
     "testedBadge": "Tested by the Erudi team — verified for chat and Knowledge Base",
-    "unavailable": "Unavailable on your hardware",
-    "weightsMissingBadge": "Weights missing",
     "deleteModel": "Delete model",
     "weightsMissing": "Model weights missing",
     "usesWeightsOf": "Uses the weights of {{name}}",
     "itsBaseModel": "its base model",
     "size": "Size: {{size}}",
-    "downloads": "Downloads: {{value}}",
-    "likes": "Likes: {{value}}",
-    "author": "Author: {{author}}",
-    "library": "Library: {{library}}",
     "parameters": "Parameters: {{parameters}}",
     "lastUpdate": "Last update: {{date}}",
     "published": "Published {{date}}",
@@ -53,20 +45,19 @@
     "chatBlocked": "Model weights missing - re-bind to chat",
     "rebindTitle": "Re-bind to another installed model",
     "rebind": "Re-bind",
-    "noRebindTarget": "No installed base model available"
+    "noRebindTarget": "No installed base model available",
+    "actionOn": "{{action}}: {{name}}"
   },
   "explore": {
     "buildingCatalogInline": "building catalog…",
-    "seeAll": "See all",
     "notSupported": "Not supported on your hardware",
     "sizeUnknown": "Size unknown",
     "visionBadge": "Supports image input (vision)",
     "gated": "gated",
     "details": "Details",
     "installed": "Installed",
-    "alreadyInstalled": "Already installed — see the Installed section above",
-    "noBaseModelsFor": "No base models found for “{{query}}”",
-    "noBaseModels": "No base models available"
+    "alreadyInstalled": "Already installed — see Your models above",
+    "runsComfortably": "runs comfortably on your computer"
   },
   "library": {
     "title": "Model Library",
@@ -111,18 +102,21 @@
   },
   "search": {
     "title": "Search Hugging Face",
-    "description": "Look beyond the curated list. We search every model that runs on your engine and rank them by how well they fit your computer.",
+    "description": "Look for any model published on Hugging Face; the results are ranked by what your computer can run.",
     "placeholder": "Try \"qwen coder\", \"a tiny model\", \"vision\"…",
     "searching": "Searching…",
-    "tryLabel": "try",
+    "byDomain": "by domain",
     "searchingFor": "searching hugging face for “{{query}}”…",
     "resultsFor_one": "{{count}} result for “{{term}}”",
-    "resultsFor_other": "{{count}} results for “{{term}}”",
-    "show": "Show",
-    "collapse": "Collapse",
+    "resultsFor_other": "{{count}} results for “{{term}}”, those that run on your computer first",
+    "domainModels_one": "{{count}} model in “{{domain}}”",
+    "domainModels_other": "{{count}} models in “{{domain}}”, those that run on your computer first",
+    "clear": "Clear search",
+    "closeDomain": "Close this domain",
     "noMatch": "Nothing runnable matched “{{term}}”. Try a broader term, or a family name like “qwen” or “llama”.",
     "offline": "No internet connection for the moment.",
     "unreachable": "Search couldn’t reach Hugging Face. Check your connection and try again.",
+    "sortLabel": "Sort the results",
     "sort": {
       "fit": "Best fit",
       "downloads": "Most downloads",
@@ -131,13 +125,80 @@
       "largest": "Largest"
     }
   },
-  "catalogSearch": {
-    "label": "Search the catalog",
-    "placeholder": "Filter the catalog — name, family, capability…",
-    "resultsFor_one": "{{count}} catalog match for “{{term}}”",
-    "resultsFor_other": "{{count}} catalog matches for “{{term}}”",
-    "noMatch": "Nothing in the catalog matches “{{term}}”. Try a shorter term, or a family name like “qwen” or “llama”.",
-    "searchHuggingFaceInstead": "Search Hugging Face for “{{term}}” instead"
+  "update": {
+    "available": "A newer version exists: <model>{{name}}</model>",
+    "availableDate": "A newer version exists: <model>{{name}}</model> ({{date}})",
+    "availableSize": "A newer version exists: <model>{{name}}</model> ({{size}})",
+    "availableDateSize": "A newer version exists: <model>{{name}}</model> ({{date}}, {{size}})",
+    "upToDate": "Up to date",
+    "noFit": "No newer version that fits on this computer",
+    "action": "Update",
+    "waitForDownload": "Another model is being downloaded. Wait for the download to finish, or cancel it.",
+    "progress": "Updating… {{percent}}",
+    "starting": "Updating…",
+    "moving": "Moving your conversations…",
+    "finishing": "Finishing the update…",
+    "deleting": "Deleting {{name}}…",
+    "deletingHint": "An answer in progress with this model ends first. You can keep using Erudi.",
+    "completed": "Update complete",
+    "replaced": "{{target}} has replaced {{name}}.",
+    "installedToo": "{{target}} is installed. {{name}} is still in your models.",
+    "notApplied": "Update not applied",
+    "notFinished": "Update not finished"
+  },
+  "updateDialog": {
+    "title": "Update <model>{{name}}</model>?",
+    "dated": "{{name}} ({{date}})",
+    "replaces": "{{target}} replaces {{name}}.",
+    "replacesSize": "{{target}} replaces {{name}}: {{size}} to download.",
+    "joins": "{{target}} is a newer version of {{name}}.",
+    "joinsSize": "{{target}} is a newer version of {{name}}: {{size}} to download.",
+    "alreadyInstalled": "{{target}} is already installed: there is nothing to download. The last update stopped before it was done; this one finishes it.",
+    "conversations_one": "Your conversation with {{name}} will move to {{target}}.",
+    "conversations_other": "Your {{count}} conversations with {{name}} will move to {{target}}.",
+    "assistants_one": "The Knowledge Base assistant that uses {{name}} will use {{target}}.",
+    "assistants_other": "The {{count}} Knowledge Base assistants that use {{name}} will use {{target}}.",
+    "deleted": "{{name}} will be deleted once the update has succeeded.",
+    "deletedMore": "{{name}} will be deleted once the update has succeeded: the new model takes {{size}} more than the old one.",
+    "deletedLess": "{{name}} will be deleted once the update has succeeded: the new model takes {{size}} less than the old one.",
+    "deletedSame": "{{name}} will be deleted once the update has succeeded: the new model takes about as much space as the old one.",
+    "kept": "{{name}} will stay in your models, next to {{target}}.",
+    "keepOld": "Keep {{name}} too",
+    "noRoom": "There is not enough room on the disk: the update needs {{required}} free, since both models are there until it ends, and {{free}} is free. Free some space, then update again.",
+    "changed": "The update on offer has changed in the meantime. This is what it does now.",
+    "start": "Update"
+  },
+  "updateRefused": {
+    "downloading": "{{name}} is part of an update under way. Wait for it to finish, or cancel its download first.",
+    "finishing": "The update that involves {{name}} is about to finish. Try again in a moment.",
+    "noUpdate": "There is no update for {{name}} any more. The list of your models has been refreshed.",
+    "downloadRunning": "Another model is being downloaded. Wait for the download to finish, or cancel it, then update {{name}}.",
+    "failed": "{{name}} could not be updated: {{detail}}"
+  },
+  "updateEnded": {
+    "unusable": "{{target}} cannot run: its files are incomplete, or Erudi does not support them yet. {{name}} and its conversations have not changed. Delete {{target}} to free its space; you can then try the update again.",
+    "losesImages": "{{target}} does not read images, and {{name}} does. {{name}} and its conversations have not changed. {{target}} is in your models: use it for new conversations, or delete it.",
+    "losesTools": "{{target}} cannot use tools, and {{name}} can. {{name}} and its conversations have not changed. {{target}} is in your models: use it for new conversations, or delete it.",
+    "newModelMissing": "{{target}} was removed before the update ended, so {{name}} was kept. Update {{name}} again to download {{target}}.",
+    "moveFailed": "Your conversations could not be moved to {{target}}. {{name}} and its conversations have not changed. Update {{name}} again: there is nothing left to download.",
+    "deleteFailed": "Your conversations and assistants now use {{target}}, but {{name}} could not be deleted. Delete it from your models, or restart Erudi, which tries again."
+  },
+  "tooBig": {
+    "title": "<model>{{name}}</model> is too big for your computer",
+    "memory": "This model needs about <value>{{needed}}</value> of memory, and your computer has <value>{{available}}</value>. Running it may slow your computer down heavily, or even crash Erudi or other applications.",
+    "graphicsMemory": "This model needs about <value>{{needed}}</value> of memory, and your graphics card has <value>{{available}}</value>. Running it may slow your computer down heavily, or even crash Erudi or other applications.",
+    "memoryUnknown": "This model needs about <value>{{needed}}</value> of memory, more than your computer can comfortably give it. Running it may slow your computer down heavily, or even crash Erudi or other applications.",
+    "alternative": "You can download it anyway. For this computer, we recommend <model>{{name}}</model> instead.",
+    "noAlternative": "You can download it anyway.",
+    "confirm": "Download anyway"
+  },
+  "slow": {
+    "title": "<model>{{name}}</model> may be slow on this computer",
+    "body": "It is above the size that runs comfortably here (up to ~{{max}}B). Answers may be slow, and so may your other applications in the meantime."
+  },
+  "unrated": {
+    "title": "Is <model>{{name}}</model> too big for this computer?",
+    "body": "Erudi has not been able to assess this computer. This model needs about <value>{{needed}}</value> of memory: with less, running it may slow the computer down heavily, or even crash Erudi or other applications."
   },
   "info": {
     "noDescription": "No description available",

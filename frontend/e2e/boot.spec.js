@@ -55,11 +55,13 @@ test("the Models page shows no model installed and the shipped catalog", async (
   await appPage.getByTestId("home-choose-model").click();
   await expect(appPage).toHaveURL(/#\/erudi\/models$/);
   await expect(appPage.getByTestId("models-page")).toBeVisible();
-  const installed = appPage.getByTestId("installed-models");
-  await expect(installed.getByTestId("installed-models-empty")).toBeVisible();
-  await expect(installed.getByTestId("installed-models-list")).toHaveCount(0);
-  const cards = appPage.getByTestId("catalog-browse").getByTestId("catalog-model-card");
-  await expect(cards.first()).toBeVisible();
+  // The shipped catalog fills the models of the moment, four a page, and the
+  // domains. The recommendations depend on the runner's memory: not asserted.
+  const moment = appPage.getByTestId("models-of-the-moment");
+  await expect(moment.getByTestId("catalog-model-card")).toHaveCount(4);
+  await expect(appPage.getByTestId("domain-chip").first()).toBeVisible();
+  // Nothing installed: no "Your models" section at all.
+  await expect(appPage.getByTestId("installed-models")).toHaveCount(0);
 });
 
 // The seams the launcher arms for the engine of the run, in the order the

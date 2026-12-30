@@ -23,7 +23,8 @@
       "hoursMinutes": "{{hours}} h {{minutes}} min",
       "minutesSeconds": "{{minutes}} min {{seconds}} s",
       "seconds": "{{seconds}} s"
-    }
+    },
+    "more": "+{{count}}"
   },
   "errors": {
     "failedUnexpectedly": "Le téléchargement a échoué de manière inattendue",

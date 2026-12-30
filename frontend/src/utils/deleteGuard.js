@@ -5,7 +5,7 @@
 // `?orphan_dependents=true` answers 409 with the dependents payload when KB
 // assistants share the base's weights. The UI mirrors that truth: it
 // pre-checks GET /llms/{id}/dependents to open the guard dialog up front, and
-// parses the 409 payload as the safety net when the pre-check raced or failed.
+// reads the 409 payload as the safety net when the pre-check raced or failed.
 // KB assistants are NEVER guarded — deleting one is a direct 200 that frees
 // nothing (the weights belong to its base).
 
@@ -39,21 +39,16 @@ export async function fetchDeleteDependents(model) {
   return null;
 }
 
-// Extract the dependents payload from a guarded-delete 409 response. The
-// backend shape is { success, error: { type, message, detail } } with detail
-// carrying the same dependents structure as the pre-check. Returns null when
-// the payload is absent or unusable (e.g. a 409 for another reason), so the
-// caller falls through to its error path instead of staying silent.
-export async function parseConflictDependents(response) {
-  let detail = null;
+// The `error.detail` of a 409 answer to a DELETE, or null: the dependents
+// payload of a guarded delete ({assistants, ...}, the pre-check's shape), or
+// `{reason: "updating", ...}` for a model an update needs
+// (`updateRefusalMessage`, utils/modelUpdate.js).
+export async function readDeleteConflict(response) {
   try {
     const body = await response.json();
-    detail = body?.error?.detail ?? body?.detail ?? null;
+    return body?.error?.detail ?? null;
   } catch (parseError) {
     log.error("Could not parse the delete-conflict payload:", parseError);
+    return null;
   }
-  if (detail && Array.isArray(detail.assistants) && detail.assistants.length > 0) {
-    return detail;
-  }
-  return null;
 }

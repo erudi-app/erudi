@@ -2,10 +2,10 @@
 
 Pure and framework-free, like ``catalog_classify``: every function takes plain
 data (repo ids, dicts, numbers), so the rules are unit-tested in isolation.
-``seed.py`` builds a base row's facts when the catalog is built, and
+``seed.py`` builds a row's facts when the catalog is built, and
 ``src.domains.llms.updates`` applies the Update rule on ``GET /llms/local``.
 
-A base catalog row stores two kinds of facts in ``Llm.catalog_facts``:
+A catalog row stores two kinds of facts in ``Llm.catalog_facts``:
 
 * **Hub facts**, read when the catalog is built: the total parameter count
   (``safetensors.total`` of the base repository, never the active count a
@@ -92,6 +92,7 @@ KINDS: Tuple[Tuple[str, str], ...] = (
         r"|ocr|parse|docling",
     ),
     ("diffusion", r"diffusion"),
+    ("lab", r"(^|-)labs(-|$)"),
 )
 
 # ============ Name parsing ============
@@ -423,7 +424,7 @@ _SAME_SIZE_LOG = 0.14
 
 @dataclass(frozen=True)
 class Candidate:
-    """A catalog base row, or an installed model, as the Update rule sees it."""
+    """A catalog row, or an installed model, as the Update rule sees it."""
 
     base_repo: str
     moe: Optional[bool]
@@ -537,7 +538,7 @@ def update_target(
     fits: Callable[[Candidate], bool],
     prefer_thinking: Optional[bool] = None,
 ) -> UpdateVerdict:
-    """The Update state of ``installed`` against the catalog base rows.
+    """The Update state of ``installed`` against the catalog rows.
 
     A target is a newer release (``is_newer``) of the same family, line, kind
     and architecture (a dense model never moves to a mixture of experts, nor

@@ -17,10 +17,12 @@ import QuestionInput from "../components/QuestionInput";
 import QueueNotice from "../components/QueueNotice";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
 import apiClient from "../services/api/client";
+import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { finishCompacting, holdForCompacting } from "../shared/compactingConversations";
 import { ARENA_DRAFT_KEY } from "../shared/composerDrafts";
 import { useBackendReadyCount } from "../shared/hooks/useBackendReadyCount";
 import useEveryPanelSettings from "../shared/hooks/useEveryPanelSettings";
+import { installedModel } from "../shared/modelSuccessors";
 import {
   MAX_PANELS,
   addPanel,
@@ -85,6 +87,7 @@ export default function ArenaPage() {
     cleared,
   } = useArena();
   const backendReadyCount = useBackendReadyCount();
+  const { completionCount } = useDownloadModal();
   // Whether the models were read since the page opened: the store's list may
   // hold one deleted meanwhile.
   const [modelsLoaded, setModelsLoaded] = useState(false);
@@ -139,7 +142,9 @@ export default function ArenaPage() {
         setModelsLoaded(true);
       })
       .catch((err) => log.error("Failed to fetch the local models", err));
-  }, [backendReadyCount]);
+    // Again when the installed models change under the page (a download, a step
+    // of a model update).
+  }, [backendReadyCount, completionCount]);
 
   // The square stops whatever the Arena runs or waits for, on every side.
   const busy = running || waitingForApproval;
@@ -249,7 +254,7 @@ export default function ArenaPage() {
     }, 300);
   };
 
-  const panelModels = panels.map((p) => models.find((m) => m.id === p.llmId));
+  const panelModels = panels.map((p) => installedModel(models, p.llmId));
   const clearedNotice = cleared ? { tone: "error", text: t("arena:cleared") } : null;
 
   return (
@@ -353,7 +358,7 @@ export default function ArenaPage() {
         command={openCommand}
         onClose={() => setOpenCommand(null)}
         settings={everyPanel}
-        model={models.find((model) => model.id === everyPanel.values.llm_id)}
+        model={installedModel(models, everyPanel.values.llm_id)}
         models={models}
         onPickModel={pickForEveryPanel}
         modelLocked={running}

@@ -48,6 +48,7 @@ import {
   send,
 } from "./turnStore";
 import { getSlotHolder } from "./engineSlot";
+import { forgetSuccessors, rememberSuccessor } from "../modelSuccessors";
 import {
   ARENA_DRAFT_KEY,
   mergeRestoredText,
@@ -86,6 +87,7 @@ async function openArena(models = MODELS) {
 beforeEach(() => {
   resetTurnStore();
   resetArenaStore();
+  forgetSuccessors();
   resetComposerDrafts();
   vi.clearAllMocks();
   backend = makeConversationBackend();
@@ -214,6 +216,23 @@ describe("the sides", () => {
       llm_id: 2,
       ephemeral: true,
       web_search_enabled: true,
+    });
+  });
+
+  it("opens a side again on the model an update replaced its own with, as the user set it", async () => {
+    await openArena();
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    // Another model has the panel's place, which a model that is gone takes.
+    initArena([MODELS[1], { id: 9, name: "alpha 2" }]);
+    rememberSuccessor(MODELS[0], 9);
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    expect(backend.calls.find((call) => call.method === "POST").body).toEqual({
+      llm_id: 9,
+      ephemeral: true,
+      temperature: 1.4,
     });
   });
 

@@ -9,20 +9,6 @@
 import i18n from "../i18n";
 
 /**
- * Split the remote catalog into curated base (foundation) vs derived/community
- * models, using the backend `is_base` flag. Anything without a truthy flag is
- * treated as community, so a missing field never empties the page.
- */
-export function splitByBase(models) {
-  const base = [];
-  const community = [];
-  for (const model of models) {
-    (model.is_base ? base : community).push(model);
-  }
-  return { base, community };
-}
-
-/**
  * The Hugging Face repos a model answers to, lowercased.
  *
  * This is what joins an installed model back to its catalog card and to its
@@ -79,9 +65,8 @@ export function isInstalledIn(model, installedKeys) {
 /**
  * Capability categories (#122), mirrored from the backend catalog_classify keys.
  * `labelKey` is the translation key of the section label (resolved at call time
- * so a language switch is reflected on the next render); `order` drives section
- * order; `collapsed` marks sections hidden by default (Safety = moderation
- * classifiers, not chat models).
+ * so a language switch is reflected on the next render); `order` drives the
+ * order of the domains.
  */
 export const CATEGORY_META = {
   general: { labelKey: "models:categories.general", order: 0 },
@@ -91,14 +76,14 @@ export const CATEGORY_META = {
   math: { labelKey: "models:categories.math", order: 4 },
   medical: { labelKey: "models:categories.medical", order: 5 },
   function: { labelKey: "models:categories.function", order: 6 },
-  safety: { labelKey: "models:categories.safety", order: 7, collapsed: true },
+  safety: { labelKey: "models:categories.safety", order: 7 },
 };
 
 const _catMeta = (cat) => CATEGORY_META[cat] || CATEGORY_META.general;
 
 /**
  * Group models by capability category into an ordered array of
- * { category, label, collapsed, models }. Unknown/missing categories fall back
+ * { category, label, models }. Unknown/missing categories fall back
  * to "general", so a stray value never drops a model. Empty categories are
  * omitted (callers render only what exists).
  */
@@ -113,38 +98,6 @@ export function groupByCategory(models) {
     .map((cat) => ({
       category: cat,
       label: i18n.t(_catMeta(cat).labelKey),
-      collapsed: Boolean(_catMeta(cat).collapsed),
       models: groups[cat],
     }));
-}
-
-/**
- * Recommend base models that fit the hardware's param-size window
- * ({ min, max } billions of params, from /hardware/app_startup). Largest that
- * fits first; falls back to the smallest base models when none fit, or the first
- * N when no range is available.
- */
-export function recommendModels(baseModels, range, limit = 3) {
-  if (!range || typeof range.min !== "number" || typeof range.max !== "number") {
-    return baseModels.slice(0, limit);
-  }
-
-  const fits = baseModels
-    .filter(
-      (model) =>
-        typeof model.param_size === "number" &&
-        model.param_size >= range.min &&
-        model.param_size <= range.max
-    )
-    .sort((a, b) => b.param_size - a.param_size);
-
-  if (fits.length > 0) {
-    return fits.slice(0, limit);
-  }
-
-  // Nothing in-window (e.g. very weak hardware): the smallest base models are the
-  // least likely to overwhelm it.
-  return [...baseModels]
-    .sort((a, b) => (a.param_size ?? Infinity) - (b.param_size ?? Infinity))
-    .slice(0, limit);
 }

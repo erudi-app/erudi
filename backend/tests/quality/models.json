@@ -376,8 +376,8 @@
       ],
       "params_b": 1.0,
       "capabilities": [],
-      "catalog_link": "mlx-community/gemma-3-1b-it-qat-4bit",
-      "via": "catalog",
+      "catalog_link": "mlx-community/gemma-3-1b-it-4bit",
+      "via": "link",
       "family": "gemma3",
       "legs": [
         "macos-mlx"

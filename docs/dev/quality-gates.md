@@ -360,7 +360,7 @@ N1 plays small real models through the backend the session starts, on the hosted
 
 ### The N1 matrix (`models.json`)
 
-A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a row of the snapshot its legs' engine reads: `catalog_snapshot_gguf.json` or `catalog_snapshot_mlx.json`), so the app's catalog download fetches what the pin names. A `link` entry is downloaded as a search hit, by its repository, where the catalog's own repository only offers a heavy quant: `qwen3-1.7b` (the catalog's `Qwen/Qwen3-1.7B-GGUF` ships its Q8_0 alone, 1.83 GB); its `catalog_link` is the catalog row of the same base. A GGUF entry pins the one file the app picks (`pick_best_gguf`) over the repository's whole listing, recorded in `fixtures/hub_listings.json`; an MLX entry pins every file of the snapshot but the README, the license and `.gitattributes`.
+A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a row of the snapshot its legs' engine reads: `catalog_snapshot_gguf.json` or `catalog_snapshot_mlx.json`), so the app's catalog download fetches what the pin names. A `link` entry is downloaded as a search hit, by its repository, through the app's live search: where the catalog's own repository only offers a heavy quant, `qwen3-1.7b` (the catalog's `Qwen/Qwen3-1.7B-GGUF` ships its Q8_0 alone, 1.83 GB), and where the pinned build is not the one the catalog lists, `gemma3-1b-mlx` (the QAT quant; the catalog lists `mlx-community/gemma-3-1b-it-4bit`). Its `catalog_link` is the catalog row of the same base. A GGUF entry pins the one file the app picks (`pick_best_gguf`) over the repository's whole listing, recorded in `fixtures/hub_listings.json`; an MLX entry pins every file of the snapshot but the README, the license and `.gitattributes`.
 
 | Key | Repository | Weights | Legs | Capabilities | Family |
 |---|---|---|---|---|---|
@@ -372,7 +372,7 @@ A `catalog` entry is its catalog row's repository (`repo` = `catalog_link`, a ro
 | `qwen2.5-0.5b-mlx` | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | 0.29 GB | macOS | — | qwen2.5 |
 | `qwen3-0.6b-mlx` | `Qwen/Qwen3-0.6B-MLX-4bit` | 0.33 GB | macOS | thinking | qwen3 |
 | `qwen3-1.7b-mlx` | `Qwen/Qwen3-1.7B-MLX-4bit` | 0.93 GB | macOS | thinking, tools | qwen3 |
-| `gemma3-1b-mlx` | `mlx-community/gemma-3-1b-it-qat-4bit` | 0.77 GB | macOS | — | gemma3 |
+| `gemma3-1b-mlx` | `mlx-community/gemma-3-1b-it-qat-4bit` (by link) | 0.77 GB | macOS | — | gemma3 |
 | `llama3.2-1b-mlx` | `mlx-community/Llama-3.2-1B-Instruct-4bit` | 0.71 GB | macOS | — | llama3 |
 | `qwen3.5-0.8b-mlx` | `mlx-community/Qwen3.5-0.8B-4bit` | 0.66 GB | macOS | thinking, vision | qwen3.5 |
 

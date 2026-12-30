@@ -47,7 +47,7 @@ The inference child requires a per-spawn API key held only by the backend: alway
 Every response carries `X-Request-ID`; send your own `X-Request-ID: eval-<run>-<n>` to find the harness's calls in `backend.log`.
 
 - `GET /health/` → `{"status":"ok","message":...,"db":"ok"|"recovering"|"failed"}`
-- `GET /hardware/app_startup` → `{backend_type, global_inference_score, global_inference_label, raw_inference_score, recommended_param_min, recommended_param_max}`
+- `GET /hardware/app_startup` → `{backend_type, global_inference_score, global_inference_label, raw_inference_score, recommended_param_min, recommended_param_max, largest_model_gb}`
 - `GET /hardware/detailed` → `{hardware:{backend_type, cpu_model, total_memory_gb, available_memory_gb, disk_*, ... MLX: mlx_chip_model, mlx_gpu_cores, unified_memory ... CUDA: gpu_name, vram_total_gb, vram_available_gb, compute_capability, cuda_version ...}, performance_breakdown, boosted_inference_score}`
 - `GET /user_settings/`, `PUT /user_settings/` body any of `{web_search_enabled, language, auto_update_enabled, inference_backend}` (at least one field). Set `auto_update_enabled=false` at the start of a run and restore it at the end.
 - `GET /diagnostics/?limit=N` → `{environment:{platform, engine, loaded_model_id, loaded_model, gpu_name, vram_total_gb, db, backend_log_path, frozen, ...}, recent_errors:[{timestamp, level, request_id, message}]}` — `loaded_model_id` tells whether a model is resident.

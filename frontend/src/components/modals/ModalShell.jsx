@@ -1,17 +1,20 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useId, useRef } from "react";
 import PropTypes from "prop-types";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import useDialogKeyboard from "./useDialogKeyboard";
 
-const FOCUSABLE = [
-  "a[href]",
-  "button:not([disabled])",
-  "input:not([disabled])",
-  "select:not([disabled])",
-  "textarea:not([disabled])",
-  '[tabindex]:not([tabindex="-1"])',
-].join(",");
+// The first field, never the close button nor a `?` help button (its tooltip
+// would open over the field it explains), and outside a part the popup marks to
+// be passed over (the settings window's Model section); the first field of that
+// part when nothing else can take it.
+function initialFocus(fields) {
+  const own = fields.filter(
+    (el) => !el.hasAttribute("data-dialog-close") && !el.hasAttribute("data-help-tip")
+  );
+  return own.find((el) => !el.closest("[data-initial-focus-skip]")) ?? own[0] ?? fields[0];
+}
 
 /**
  * The shell the command popups share (#585), in the app's glass modal style.
@@ -37,65 +40,8 @@ export default function ModalShell({
   const titleId = useId();
   const subtitleId = useId();
   const panelRef = useRef(null);
-  const closeRef = useRef(null);
 
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const previous = document.activeElement;
-    const panel = panelRef.current;
-    // The first field, never the close button nor a `?` help button (its
-    // tooltip would open over the field it explains), and outside a part the
-    // popup marks to be passed over (the settings window's Model section);
-    // the first field of that part when nothing else can take it.
-    const fields = Array.from(panel?.querySelectorAll(FOCUSABLE) ?? []).filter(
-      (el) => el !== closeRef.current && !el.hasAttribute("data-help-tip")
-    );
-    const first = fields.find((el) => !el.closest("[data-initial-focus-skip]")) ?? fields[0];
-    (first ?? closeRef.current)?.focus();
-    return () => {
-      // The element that opened the popup may be gone (a re-rendered list).
-      if (previous?.isConnected) previous.focus();
-    };
-  }, [isOpen]);
-
-  // The keys are heard on the document while the popup is open: a click on a
-  // heading, a label or the padding leaves the focus on the panel or on the
-  // page body, and Escape and the Tab trap must still work from there.
-  const onCloseRef = useRef(onClose);
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  });
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    const handleKeyDown = (e) => {
-      // An input method composing (Chinese, Japanese): its Escape cancels the
-      // composition, never the popup.
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        onCloseRef.current();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const panel = panelRef.current;
-      const focusables = Array.from(panel?.querySelectorAll(FOCUSABLE) ?? []);
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      // Focus on the panel itself (after a click) counts as outside its fields.
-      const inside = panel.contains(active) && active !== panel;
-      if (e.shiftKey && (active === first || !inside)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && (active === last || !inside)) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen]);
+  useDialogKeyboard(panelRef, { isOpen, onClose, initialFocus });
 
   return (
     <AnimatePresence>
@@ -157,7 +103,7 @@ export default function ModalShell({
                     )}
                   </div>
                   <button
-                    ref={closeRef}
+                    data-dialog-close=""
                     type="button"
                     onClick={onClose}
                     aria-label={t("common:actions.close")}

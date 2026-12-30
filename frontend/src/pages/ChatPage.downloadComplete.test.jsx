@@ -30,6 +30,7 @@ vi.mock("../components/modals/ErrorModal", () => ({ default: () => null }));
 
 import apiClient from "../services/api/client";
 import ChatPage from "./ChatPage.jsx";
+import { rememberSuccessor } from "../shared/modelSuccessors";
 
 const MODELS = [{ id: 7, name: "Alpha Model" }];
 
@@ -68,6 +69,27 @@ describe("ChatPage refresh on download completion (#303)", () => {
 
     await waitFor(() => expect(queryByText(/No model on this computer/)).toBeNull());
     expect(queryByTestId("home-model-line")).toBeTruthy();
+  });
+
+  it("moves the pick to the model an update replaced it with", async () => {
+    apiClient.get.mockImplementation(async (path) =>
+      path === "/llms/local" ? [MODELS[0], { id: 1, name: "Qwen3 4B" }] : {}
+    );
+    const page = () => (
+      <MemoryRouter initialEntries={["/erudi/chat?model=1"]}>
+        <ChatPage />
+      </MemoryRouter>
+    );
+    const { rerender, getByTestId } = render(page());
+    await waitFor(() => expect(getByTestId("home-model-line").textContent).toContain("Qwen3 4B"));
+
+    rememberSuccessor({ id: 1, name: "Qwen3 4B" }, 71);
+    apiClient.get.mockImplementation(async (path) =>
+      path === "/llms/local" ? [MODELS[0], { id: 71, name: "Qwen3.5 4B" }] : {}
+    );
+    ctx.completionCount = 1;
+    rerender(page());
+    await waitFor(() => expect(getByTestId("home-model-line").textContent).toContain("Qwen3.5 4B"));
   });
 
   it("does not refresh on mount when no download has completed", async () => {

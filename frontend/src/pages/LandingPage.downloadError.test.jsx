@@ -29,14 +29,11 @@ vi.mock("../services/api/client", () => ({
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 
 // Stub the heavy children; keep one prop-receiving child as the download trigger.
-vi.mock("../components/ModelCard", () => ({ default: () => null }));
 vi.mock("../components/ExploreModelCard", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
 vi.mock("../components/HuggingFaceSearchPanel", () => ({
   default: ({ onDownload }) => <button onClick={() => onDownload({ id: 3, name: "x" })}>DL</button>,
 }));
-vi.mock("../components/CategorySections", () => ({ default: () => null }));
-vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
 vi.mock("../components/modals/ModelInfoModal", () => ({ default: () => null }));
 vi.mock("../components/modals/DeleteModelModal", () => ({ default: () => null }));
 vi.mock("../components/modals/MessageModal", () => ({ default: () => null }));

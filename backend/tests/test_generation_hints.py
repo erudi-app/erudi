@@ -537,6 +537,7 @@ class TestBuildGenerationHints:
                 "do_sample": True,
             },
             "supports_thinking": True,
+            "supports_tools": False,
             "context_length": 40960,
             "captured_at": "2026-08-28",
             "source_stage": "base_generation_config",
@@ -569,6 +570,36 @@ class TestBuildGenerationHints:
             captured_at="d",
         )
         assert hints["supports_thinking"] is True
+
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            ("{% if tools %}{{ tools | tojson }}{% endif %}{{ messages[0].content }}", True),
+            # Names the word and renders the same with a tool: no tool call.
+            ("{# tools #}{{ messages[0].content }} tools", False),
+            (
+                [
+                    {"name": "default", "template": "a"},
+                    {"name": "tool_use", "template": "{{ tools }}"},
+                ],
+                True,
+            ),
+            ([{"name": "default", "template": "a"}], False),
+            # Cannot be rendered here, or no template: unknown, never "no".
+            ("{% generation %}{{ tools }}", None),
+            ("{{ raise_exception('no') }}", None),
+            (None, None),
+        ],
+    )
+    def test_tools_are_what_the_template_renders(self, template, expected):
+        hints = build_generation_hints(
+            base_repo="x/y",
+            generation_config=None,
+            config={"max_position_embeddings": 1},
+            chat_template=template,
+            captured_at="d",
+        )
+        assert hints["supports_tools"] is expected
 
 
 class TestContextLengthSources:

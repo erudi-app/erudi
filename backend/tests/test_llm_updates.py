@@ -38,7 +38,6 @@ def _catalog(repo, link, *, moe=False, size=4.0, artifact=None):
         local=0,
         type="qwen",
         link=link,
-        is_base=True,
         param_size=size,
         artifact_size_bytes=artifact,
         model_metadata=f"Model ID: {repo}",
@@ -79,9 +78,6 @@ def test_local_rows_carry_their_update_state(client, test_db_session):
     db.add_all([newer, own])
     db.flush()
     old = _installed("Qwen/Qwen3-4B", "/models/1", {"base_repo": "Qwen/Qwen3-4B", "moe": False})
-    latest = _installed(
-        "Qwen/Qwen3.5-4B", "/models/2", {"base_repo": "Qwen/Qwen3.5-4B", "moe": False}
-    )
     # Downloaded before the facts existed: the catalog row of its base lends them.
     legacy = _installed("Qwen/Qwen3-4B", "/models/3")
     community = _installed("mlx-community/Qwen3-4B-4bit", "/models/4")
@@ -91,7 +87,7 @@ def test_local_rows_carry_their_update_state(client, test_db_session):
         {"base_repo": "Qwen/Qwen3-4B", "moe": False},
         is_attached_to_kb=True,
     )
-    db.add_all([old, latest, legacy, community, assistant])
+    db.add_all([old, legacy, community, assistant])
     db.commit()
 
     rows = _local_by_id(client)
@@ -103,14 +99,40 @@ def test_local_rows_carry_their_update_state(client, test_db_session):
         "release_date": "2026-02-01T00:00:00+00:00",
         "artifact_size_bytes": 3_000_000_000,
         "params_b": 4.0,
-        "installed_llm_id": latest.id,
     }
     assert rows[old.id]["update"] == {"state": "available", "target": target}
     assert rows[legacy.id]["update"] == {"state": "available", "target": target}
-    assert rows[latest.id]["update"] == {"state": "up_to_date", "target": None}
     assert rows[community.id]["update"] == {"state": "none", "target": None}
     assert rows[assistant.id]["update"] == {"state": "none", "target": None}
     assert rows[old.id]["catalog_facts"] == {"base_repo": "Qwen/Qwen3-4B", "moe": False}
+
+
+def test_a_newer_release_already_installed_is_not_offered(client, test_db_session, tmp_path):
+    db = test_db_session
+    db.add(_profile(32.0))
+    db.add_all(
+        [
+            _catalog("Qwen/Qwen3.5-4B", "unsloth/Qwen3.5-4B-GGUF", artifact=3_000_000_000),
+            _catalog("Qwen/Qwen3-4B", "unsloth/Qwen3-4B-GGUF"),
+        ]
+    )
+    old = _installed("Qwen/Qwen3-4B", "/models/1", {"base_repo": "Qwen/Qwen3-4B", "moe": False})
+    weights = tmp_path / "2"
+    weights.mkdir()
+    latest = _installed(
+        "Qwen/Qwen3.5-4B", str(weights), {"base_repo": "Qwen/Qwen3.5-4B", "moe": False}
+    )
+    db.add_all([old, latest])
+    db.commit()
+
+    rows = _local_by_id(client)
+
+    assert rows[old.id]["update"] == {"state": "none", "target": None}
+    assert rows[latest.id]["update"] == {"state": "up_to_date", "target": None}
+
+    # Its folder removed by hand: the row is there, the model is not.
+    weights.rmdir()
+    assert _local_by_id(client)[old.id]["update"]["state"] == "available"
 
 
 def test_a_newer_release_too_big_for_this_computer_reads_no_fit(client, test_db_session):

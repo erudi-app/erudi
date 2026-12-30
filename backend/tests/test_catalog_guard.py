@@ -29,27 +29,23 @@ def codes(previous, current) -> set:
     return {r.code for r in reasons}
 
 
-def rows(publisher, base, community=0):
-    return [
-        {"type": publisher, "is_base": n < base, "link": f"{publisher}/{n}"}
-        for n in range(base + community)
-    ]
+def rows(publisher, count):
+    return [{"type": publisher, "link": f"{publisher}/{n}"} for n in range(count)]
 
 
-PREVIOUS = rows("qwen", 100, 100) + rows("glm", 5) + rows("lucie", 4)
+PREVIOUS = rows("qwen", 100) + rows("glm", 5) + rows("lucie", 4)
 
 
 @pytest.mark.parametrize(
     "current, expected",
     [
         (PREVIOUS, set()),
-        (rows("qwen", 100, 100) + rows("glm", 5), set()),  # a publisher of a few rows left
-        (rows("qwen", 91, 85) + rows("glm", 2), set()),  # the floors themselves
-        (rows("qwen", 109, 84) + rows("glm", 5), {"community-rows"}),
-        (rows("qwen", 85, 100) + rows("glm", 5), {"base-rows"}),
-        (rows("qwen", 100, 100) + rows("glm", 1), {"publisher-glm"}),
-        (rows("glm", 200, 200), {"publisher-qwen"}),
-        ([], {"base-rows", "community-rows", "publisher-glm", "publisher-qwen"}),
+        (rows("qwen", 100) + rows("glm", 5), set()),  # a publisher of a few rows left
+        (rows("qwen", 91) + rows("glm", 2), set()),  # the floors themselves
+        (rows("qwen", 85) + rows("glm", 5), {"rows"}),
+        (rows("qwen", 100) + rows("glm", 1), {"publisher-glm"}),
+        (rows("glm", 200), {"publisher-qwen"}),
+        ([], {"rows", "publisher-glm", "publisher-qwen"}),
     ],
 )
 def test_a_catalog_cut_short_by_the_hub_is_not_a_rotation(current, expected):
@@ -64,8 +60,7 @@ def test_the_bundled_catalogs_pass_against_themselves(bundled):
 def test_every_publisher_of_the_real_catalogs_has_its_floor(bundled):
     publishers = {}
     for row in bundled:
-        if row["is_base"]:
-            publishers.setdefault(row["type"], []).append(row["link"])
+        publishers.setdefault(row["type"], []).append(row["link"])
     held = {name: links for name, links in publishers.items() if len(links) >= 5}
     assert len(held) > 10
     for name, links in held.items():
@@ -79,7 +74,7 @@ def test_the_best_ranked_models_may_not_all_vanish(bundled):
     left = [r for r in bundled if r["link"] not in gone]
 
     def facts(some):
-        return [r["catalog_facts"] for r in some if r["is_base"]]
+        return [r["catalog_facts"] for r in some]
 
     assert "ranked-gone" in {r.code for r in ranking.guard(facts(bundled), facts(left)).reasons}
 
@@ -92,7 +87,6 @@ def _empty(rows, share, change):
 
 
 def _no_date(row):
-    row["model_metadata"] = "Downloads: 3"
     if row["catalog_facts"]:
         row["catalog_facts"]["release_date"] = None
 
@@ -110,16 +104,12 @@ def _no_lineup(row):
 @pytest.mark.parametrize(
     "change, share, expected",
     [
-        (lambda r: r.update(artifact_size_bytes=None), 1.0, {"base-size", "community-size"}),
-        (_no_date, 1.0, {"base-date", "community-date"}),
-        (
-            lambda r: r.update(generation_hints=None),
-            1.0,
-            {"base-hints", "community-hints", "base-sampling", "community-sampling"},
-        ),
-        (_no_settings, 1.0, {"base-sampling", "community-sampling"}),
-        (_no_lineup, 1.0, {"base-lineup"}),
-        (lambda r: r.update(catalog_facts=None), 1.0, {"base-date", "base-lineup"}),
+        (lambda r: r.update(artifact_size_bytes=None), 1.0, {"size"}),
+        (_no_date, 1.0, {"date"}),
+        (lambda r: r.update(generation_hints=None), 1.0, {"hints", "sampling"}),
+        (_no_settings, 1.0, {"sampling"}),
+        (_no_lineup, 1.0, {"lineup"}),
+        (lambda r: r.update(catalog_facts=None), 1.0, {"date", "lineup"}),
         # A few unread files are ordinary: 2 % of the rows, over the worst of the history.
         (lambda r: r.update(artifact_size_bytes=None), 0.02, set()),
         (_no_date, 0.02, set()),
@@ -131,16 +121,14 @@ def test_rows_without_what_they_carried_are_not_a_catalog(bundled, change, share
 
 
 def test_one_row_repeated_does_not_make_a_catalog(bundled):
-    base = [r for r in bundled if r["is_base"]]
-    community = [r for r in bundled if not r["is_base"]]
-    assert "repeated-links" in codes(bundled, base + community[:1] * len(community))
+    assert "repeated-links" in codes(bundled, bundled[:1] * len(bundled))
     assert codes(bundled, bundled + bundled[:1]) == {"repeated-links"}
 
 
 def test_acceptances_are_read_by_format_and_code():
-    text = "gguf/ranked-lost: the reader: fixed ; mlx/publisher-yi: gone;gguf/base-rows:yes;"
+    text = "gguf/ranked-lost: the reader: fixed ; mlx/publisher-yi: gone;gguf/rows:yes;"
     assert guard.parse_acceptances(text) == {
-        "gguf": {"ranked-lost": "the reader: fixed", "base-rows": "yes"},
+        "gguf": {"ranked-lost": "the reader: fixed", "rows": "yes"},
         "mlx": {"publisher-yi": "gone"},
     }
 

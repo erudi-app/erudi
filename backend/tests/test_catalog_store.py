@@ -145,10 +145,6 @@ class TestABrokenCache:
         cache(signer, T0 + 1, schema=2, min_app_schema=2)
         assert store.cached_catalog("gguf") is None
 
-    def test_one_with_no_base_model_is_dropped(self, signer):
-        cache(signer, T0 + 1, rows=[row("org/Community-GGUF", is_base=False)])
-        assert store.cached_catalog("gguf") is None
-
 
 @pytest.mark.unit
 class TestSaving:

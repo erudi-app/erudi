@@ -201,7 +201,7 @@ _NONE = (type(None),)
 # What the app reads of a row (``src.database.catalog_snapshot.dict_to_llm``) and of its facts
 # (``src.database.catalog_facts``), by exact type: a flag is not a number here. The fields
 # of the first table must be there.
-_ROW = {"name": _TEXT, "link": _TEXT, "type": _TEXT, "is_base": _FLAG}
+_ROW = {"name": _TEXT, "link": _TEXT, "type": _TEXT}
 _ROW_OPTIONAL = {
     "quantized": _FLAG,
     "model_metadata": _TEXT + _NONE,
