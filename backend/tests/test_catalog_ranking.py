@@ -13,12 +13,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.core import config
+from src.core import catalog_trust, config
 from src.database import catalog_ranking as cr
 from src.database import catalog_snapshot as snap
 from src.database.benchmark_vocab import CODE, MATHS, REASONING
 from src.database.seed import Database_Seeder
+from src.engines.base_engine import BaseEngine
 from src.entities.Llm import Llm
+from tests._fake_catalog_release import REPO, Key, fake_github, load_script
 
 pytestmark = pytest.mark.unit
 
@@ -468,10 +470,6 @@ def test_a_family_may_not_lose_its_last_ranked_model_while_its_cards_stay_the_sa
 # ---------------------------------------------------------------- the snapshot build
 
 
-class _GGUF:
-    FORMAT_TAG = "gguf"
-
-
 def _base_row(repo, family):
     return Llm(
         name=repo,
@@ -487,7 +485,7 @@ def _base_row(repo, family):
 def snapshot_dir(monkeypatch, tmp_path):
     (tmp_path / "src" / "database").mkdir(parents=True)
     monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
-    monkeypatch.setattr(config, "LLM_Engine", _GGUF)
+    monkeypatch.setattr(config, "LLM_Engine", None)
     monkeypatch.setattr(config, "get_hf_api", lambda: MagicMock(), raising=False)
     monkeypatch.setattr(cr, "HubCardSource", lambda _api: RecordedCards())
     return tmp_path / "src" / "database" / "catalog_snapshot_gguf.json"
@@ -502,7 +500,7 @@ def test_the_snapshot_build_writes_the_ranking_into_the_base_rows(snapshot_dir):
         _base_row(repo, ORACLE_FAMILIES[repo.split("/")[0]]) for repo in ORACLE["repos"].values()
     ]
     with _build(rows):
-        path = snap.generate_snapshot()
+        path = snap.generate_snapshot("gguf")
     entries = json.loads(Path(path).read_text(encoding="utf-8"))
     by_repo = {e["catalog_facts"]["base_repo"]: e["catalog_facts"] for e in entries}
     assert by_repo["Qwen/Qwen3.5-9B"]["ranking"]["position"] == 1
@@ -514,7 +512,7 @@ def test_the_snapshot_build_keeps_the_previous_snapshot_when_the_guard_blocks(sn
         _base_row(repo, ORACLE_FAMILIES[repo.split("/")[0]]) for repo in ORACLE["repos"].values()
     ]
     with _build(rows):
-        snap.generate_snapshot()
+        snap.generate_snapshot("gguf")
     before = snapshot_dir.read_bytes()
     # The next run cannot read five of the cards: the ranked models fall from 7 to 2.
     failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
@@ -523,7 +521,7 @@ def test_the_snapshot_build_keeps_the_previous_snapshot_when_the_guard_blocks(sn
     ]
     with _build(rows), patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)):
         with pytest.raises(snap.RankingGuardBlocked, match="5 of 7 ranked models lost their rank"):
-            snap.generate_snapshot()
+            snap.generate_snapshot("gguf")
     assert snapshot_dir.read_bytes() == before
 
 
@@ -533,21 +531,24 @@ def _oracle_base_rows():
 
 def test_a_blocked_build_is_written_with_the_maintainer_s_reason(snapshot_dir, caplog):
     with _build(_oracle_base_rows()):
-        snap.generate_snapshot()
+        snap.generate_snapshot("gguf")
     failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
     with (
         _build(_oracle_base_rows()),
         patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)),
         caplog.at_level("INFO"),
     ):
-        snap.main(["--accept-regression", "the Hub is down for good"])
+        snap.main(["--format", "gguf", "--accept-regression", "the Hub is down for good"])
     entries = json.loads(snapshot_dir.read_text(encoding="utf-8"))
     assert sum(1 for e in entries if e["catalog_facts"]["ranking"]) == 2
     assert "ACCEPTED by the maintainer: the Hub is down for good" in caplog.text
-    assert "Ranking regression accepted: the Hub is down for good" in caplog.text
+    assert "Catalog regression accepted: the Hub is down for good" in caplog.text
 
 
-@pytest.mark.parametrize("argv", [["--accept-regression"], ["--accept-regression", " "]])
+@pytest.mark.parametrize(
+    "argv",
+    [["--format", "gguf", "--accept-regression"], ["--format", "gguf", "--accept-regression", " "]],
+)
 def test_accepting_a_regression_takes_an_explicit_reason(argv):
     with patch.object(snap, "generate_snapshot") as build, pytest.raises(SystemExit):
         snap.main(argv)
@@ -559,9 +560,9 @@ def test_an_unreadable_previous_snapshot_blocks(snapshot_dir, content):
     snapshot_dir.write_text(content, encoding="utf-8")
     with _build(_oracle_base_rows()):
         with pytest.raises(snap.RankingGuardBlocked, match="is unreadable"):
-            snap.generate_snapshot()
+            snap.generate_snapshot("gguf")
         assert snapshot_dir.read_text(encoding="utf-8") == content
-        snap.generate_snapshot("starting over from a corrupt file")
+        snap.generate_snapshot("gguf", "starting over from a corrupt file")
     assert len(json.loads(snapshot_dir.read_text(encoding="utf-8"))) == 10
 
 
@@ -571,7 +572,7 @@ def test_ranking_only_reads_the_cards_again_and_keeps_the_rows(snapshot_dir):
     entries.insert(3, derived)
     snapshot_dir.write_text(json.dumps(entries), encoding="utf-8")
     with patch.object(Database_Seeder, "build_fresh_catalog") as build:
-        snap.main(["--ranking-only", "gguf"])
+        snap.main(["--format", "gguf", "--ranking-only"])
     build.assert_not_called()
     written = json.loads(snapshot_dir.read_text(encoding="utf-8"))
     assert [e["link"] for e in written] == [e["link"] for e in entries]
@@ -583,12 +584,133 @@ def test_ranking_only_reads_the_cards_again_and_keeps_the_rows(snapshot_dir):
         assert new == old
     # the guard holds here too
     failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
-    snap.main(["--ranking-only", "gguf"])
+    snap.main(["--format", "gguf", "--ranking-only"])
     before = snapshot_dir.read_bytes()
     with patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)):
         with pytest.raises(snap.RankingGuardBlocked):
-            snap.main(["--ranking-only", "gguf"])
+            snap.main(["--format", "gguf", "--ranking-only"])
     assert snapshot_dir.read_bytes() == before
+
+
+def _rows(publisher, base, community=0):
+    return [{"type": publisher, "is_base": n < base} for n in range(base + community)]
+
+
+@pytest.mark.parametrize(
+    "now, reasons",
+    [
+        (_rows("qwen", 100, 100) + _rows("glm", 5) + _rows("lucie", 4), []),
+        (_rows("qwen", 88, 85) + _rows("glm", 5), []),  # the ordinary rotation of a week
+        (_rows("qwen", 109, 84), ["community rows fell from 100 to 84", "5 base rows of glm"]),
+        (_rows("qwen", 80, 100) + _rows("glm", 5), ["base rows fell from 109 to 85"]),
+        (_rows("glm", 200, 200), ["100 base rows of qwen are all gone"]),
+        ([], ["base rows fell", "community rows fell", "of glm", "of qwen"]),
+    ],
+)
+def test_a_catalog_cut_short_by_the_hub_is_not_a_rotation(now, reasons):
+    previous = _rows("qwen", 100, 100) + _rows("glm", 5) + _rows("lucie", 4)
+    found = snap.missing_rows(previous, now)
+    assert len(found) == len(reasons)
+    assert all(expected in reason for expected, reason in zip(reasons, found)), found
+    assert snap.missing_rows([], now) == []
+
+
+def test_a_build_cut_short_blocks_like_a_ranking_regression(snapshot_dir):
+    with _build(_oracle_base_rows()):
+        snap.generate_snapshot("gguf")
+    before = snapshot_dir.read_bytes()
+    with _build(_oracle_base_rows()[:8]):  # two rows of ten the Hub did not give
+        with pytest.raises(snap.RankingGuardBlocked, match="base rows fell from 10 to 8"):
+            snap.generate_snapshot("gguf")
+        assert snapshot_dir.read_bytes() == before
+        snap.generate_snapshot("gguf", "the publisher deleted them")
+    assert len(json.loads(snapshot_dir.read_text(encoding="utf-8"))) == 8
+
+
+@pytest.mark.parametrize("fmt", ["mlx", "gguf"])
+def test_the_build_takes_the_named_format_whatever_the_machine(snapshot_dir, fmt):
+    """Both formats are built on the same Linux runner: no engine is detected."""
+    seen = []
+
+    def build(*_args):
+        seen.append(config.LLM_Engine.FORMAT_TAG)
+        return _oracle_base_rows(), []
+
+    with (
+        patch.object(Database_Seeder, "build_fresh_catalog", side_effect=build),
+        patch.object(BaseEngine, "get_engine", side_effect=AssertionError("detected")),
+    ):
+        snap.main(["--format", fmt])
+    assert seen == [fmt]
+    assert snapshot_dir.with_name(f"catalog_snapshot_{fmt}.json").is_file()
+
+
+def test_the_weekly_build_is_held_to_the_published_catalog(snapshot_dir, tmp_path, monkeypatch):
+    """The workflow's order: the published catalog replaces the bundled one, then the build
+    is held to it, though it is no worse than what the repository holds."""
+    bundled = [snap.llm_to_dict(r) for r in _oracle_base_rows()]  # not ranked: blocks nothing
+    snapshot_dir.write_text(json.dumps(bundled), encoding="utf-8")
+    ranked_rows = _oracle_base_rows()
+    cr.rank_catalog(ranked_rows, RecordedCards())
+    ranked = [snap.llm_to_dict(r) for r in ranked_rows]
+    built = tmp_path / "built"
+    built.mkdir()
+    for fmt in snap.FORMATS:
+        (built / f"catalog_snapshot_{fmt}.json").write_text(json.dumps(ranked), encoding="utf-8")
+        (built / f"built_at_{fmt}").write_text("1800000000", encoding="ascii")
+    key = Key()
+    monkeypatch.setattr(catalog_trust, "CATALOG_PUBLIC_KEYS", (key.public,))
+    release = load_script("ci/catalog_release.py")
+    release.pack(built, tmp_path / "packed")
+    signature = key.sign((tmp_path / "packed" / "to-sign").read_bytes())
+    failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
+    with fake_github() as github:
+        api = release.release_api.ReleaseApi(REPO, api_url=github.url)
+        release.publish(
+            api, tmp_path / "packed", signature, site_url=github.url, now=lambda: 1_800_000_000
+        )
+        load_script("dev/pull_catalog.py").pull(api, snapshot_dir.parent)
+    published = snapshot_dir.read_bytes()
+    with (
+        _build(_oracle_base_rows()),
+        patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)),
+        pytest.raises(snap.RankingGuardBlocked, match="5 of 7 ranked models lost their rank"),
+    ):
+        snap.generate_snapshot("gguf")
+    assert snapshot_dir.read_bytes() == published
+
+
+@pytest.mark.parametrize("argv", [[], ["--ranking-only"], ["--format", "onnx"]])
+def test_the_build_refuses_to_guess_the_format(argv):
+    with patch.object(snap, "generate_snapshot") as build, pytest.raises(SystemExit):
+        snap.main(argv)
+    build.assert_not_called()
+
+
+def test_the_run_summary_is_written_even_when_the_guard_blocks(snapshot_dir, tmp_path):
+    summary = tmp_path / "summary.md"
+    with _build(_oracle_base_rows()):
+        snap.main(["--format", "gguf", "--summary", str(summary)])
+    assert "Ranking guard: passed" in summary.read_text(encoding="utf-8")
+    failing = {repo: cr.CARD_FAILED for repo in list(ORACLE["repos"].values())[:5]}
+    with (
+        _build(_oracle_base_rows()),
+        patch.object(cr, "HubCardSource", lambda _api: RecordedCards(failing)),
+        pytest.raises(snap.RankingGuardBlocked),
+    ):
+        snap.main(["--format", "gguf", "--summary", str(summary)])
+    text = summary.read_text(encoding="utf-8")
+    assert text.count("### Catalog ranking (gguf)") == 2  # appended, never replaced
+    assert "Ranking guard: BLOCKED" in text
+    assert "5 of 7 ranked models lost their rank" in text
+
+
+def test_a_name_read_from_a_card_cannot_leave_the_summary_s_code_block():
+    lines = ["Ambiguity: a/b: ```", "</details> ~~~~ <img src=x>"]
+    text = snap.summary_markdown("mlx", lines)
+    fence = text.splitlines()[2]
+    assert set(fence) == {"`"} and len(fence) == 4
+    assert text.rstrip().endswith("\n" + fence)
 
 
 # ---------------------------------------------------------------- the shipped snapshots
