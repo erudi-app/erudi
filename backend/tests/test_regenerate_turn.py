@@ -1596,7 +1596,7 @@ class TestTheQuestionRebuilt:
             ("user", f"What does it say? [file_path:{copy}]"),
             ("llm", "Revenue grew."),
         ]
-        assert rows[2].attachments["attachments"] == [str(doc)]
+        assert rows[2].attachments["attachments"] == [str(copy)]
         thread = await _thread(checkpointer, conversation.id)
         assert [m.id for m in thread] == [TURN_1, thread[1].id, TURN_2, thread[3].id]
         assert _shape(thread)[2:] == [("human", user_message), ("ai", "Revenue grew.")]
