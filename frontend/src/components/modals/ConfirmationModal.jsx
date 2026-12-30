@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useId } from "react";
 import PropTypes from "prop-types";
 import { Trans, useTranslation } from "react-i18next";
 import { TriangleExclamationPoint } from "lucide-react";
@@ -62,9 +62,8 @@ const warningShape = PropTypes.shape({
 WarningBody.propTypes = { warning: warningShape.isRequired };
 
 /**
- * Asks before a download. With a `warning` (a model above what runs
- * comfortably here), says it instead: Cancel is then the highlighted button
- * and takes the focus, so Enter does not download.
+ * Asks before a download, Cancel holding the focus. With a `warning` (a model above what runs
+ * comfortably here), says it instead: Cancel is then the highlighted button.
  *
  * Props:
  * - text: name of the model
@@ -76,17 +75,15 @@ WarningBody.propTypes = { warning: warningShape.isRequired };
 export default function ConfirmationModal({ text, isOpen, onConfirm, onCancel, warning = null }) {
   const { t } = useTranslation();
   const titleId = useId();
-  const cancelRef = useRef(null);
+  const bodyId = useId();
   const warns = Boolean(warning);
   const look = warning && WARNINGS[warning.kind];
-  useEffect(() => {
-    if (isOpen && warns) cancelRef.current?.focus();
-  }, [isOpen, warns]);
   return (
     <DialogPanel
       isOpen={isOpen}
       onClose={onCancel}
       titleId={titleId}
+      describedBy={bodyId}
       variant={look?.variant ?? "plain"}
     >
       <h2 id={titleId} className="text-xl font-semibold tracking-tight text-[#F2F7F4] mb-2">
@@ -104,15 +101,17 @@ export default function ConfirmationModal({ text, isOpen, onConfirm, onCancel, w
           }}
         />
       </h2>
-      {warns ? (
-        <WarningBody warning={warning} />
-      ) : (
-        <p className="text-sm text-gray-300/80 mb-6">{t("chat:download.confirmBody")}</p>
-      )}
+      <div id={bodyId}>
+        {warns ? (
+          <WarningBody warning={warning} />
+        ) : (
+          <p className="text-sm text-gray-300/80 mb-6">{t("chat:download.confirmBody")}</p>
+        )}
+      </div>
 
       <div className="flex flex-wrap items-center justify-end gap-3">
         <button
-          ref={cancelRef}
+          data-initial-focus=""
           type="button"
           data-testid="confirmation-cancel"
           onClick={onCancel}

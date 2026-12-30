@@ -72,7 +72,7 @@ describe("UpdateModelModal", () => {
     expect(keep.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(keep);
     expect(lines()[0]).toBe(
-      "Qwen3.5 4B (March 2026) is the newer version of Qwen3 4B: 2.6 GB to download."
+      "Qwen3.5 4B (March 2026) is a newer version of Qwen3 4B: 2.6 GB to download."
     );
     expect(lines().at(-1)).toBe("Qwen3 4B will stay in your models, next to Qwen3.5 4B.");
     fireEvent.click(screen.getByTestId("update-confirm"));
@@ -118,9 +118,32 @@ describe("UpdateModelModal", () => {
     expect(screen.getByTestId("update-cancel").textContent).toBe("Close");
   });
 
+  it("never shows as much free as needed when the room is short", () => {
+    const short = {
+      enough_disk: false,
+      disk_required_bytes: 3.74 * GB,
+      disk_free_bytes: 3.69 * GB,
+    };
+    setup(with_(short));
+    expect(screen.getByRole("alert").textContent).toContain("needs 3.8 GB free");
+    expect(screen.getByRole("alert").textContent).toContain("3.6 GB is free");
+  });
+
   it("says that the release changed since the question", () => {
     setup(PREVIEW, { changed: true });
-    expect(screen.getByRole("alert").textContent).toContain("has changed since you were asked");
+    expect(screen.getByRole("alert").textContent).toContain("has changed in the meantime");
+  });
+
+  it("reads its facts to a screen reader, and asks again from Cancel", () => {
+    const props = { onConfirm: vi.fn(), onCancel: vi.fn() };
+    const { rerender } = render(<UpdateModelModal preview={PREVIEW} {...props} />);
+    const described = screen.getByRole("dialog").getAttribute("aria-describedby");
+    expect(document.getElementById(described)).toBe(screen.getByTestId("update-facts"));
+    // The start disables the buttons, which drops the focus.
+    rerender(<UpdateModelModal preview={PREVIEW} starting {...props} />);
+    document.activeElement.blur();
+    rerender(<UpdateModelModal preview={with_({})} changed {...props} />);
+    expect(document.activeElement).toBe(screen.getByTestId("update-cancel"));
   });
 
   it("starts once: the buttons wait for the answer", () => {

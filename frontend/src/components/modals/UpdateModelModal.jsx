@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import { Trans, useTranslation } from "react-i18next";
 import { TriangleExclamationPoint } from "lucide-react";
@@ -9,6 +9,11 @@ import { monthAndYear } from "../../utils/publishedDate";
 import DialogPanel, { BUTTON, PRIMARY, SECONDARY } from "./DialogPanel";
 
 const gigabytes = (bytes) => formatGigabytes(bytes / BYTES_PER_GB);
+// What is needed rounded up, what is free rounded down, at the figure shown:
+// 3.74 needed and 3.69 free never read the same.
+const TENTH = BYTES_PER_GB / 10;
+const atLeast = (bytes) => gigabytes(Math.ceil(bytes / TENTH) * TENTH);
+const atMost = (bytes) => gigabytes(Math.floor(bytes / TENTH) * TENTH);
 // Under this, a difference reads "0 GB": the two take the same room.
 const SAME_SIZE_BYTES = 0.05 * BYTES_PER_GB;
 
@@ -52,11 +57,8 @@ export default function UpdateModelModal({
 }) {
   const { t } = useTranslation();
   const titleId = useId();
-  const cancelRef = useRef(null);
+  const factsId = useId();
   const [keepOld, setKeepOld] = useState(false);
-  useEffect(() => {
-    cancelRef.current?.focus();
-  }, []);
 
   const { name, target, enough_disk: enoughDisk } = preview;
   const names = { name, target: target.name };
@@ -69,6 +71,8 @@ export default function UpdateModelModal({
         if (!starting) onCancel();
       }}
       titleId={titleId}
+      describedBy={factsId}
+      focusKey={preview}
       testId="update-dialog"
     >
       <h2 id={titleId} className="text-xl font-semibold tracking-tight text-[#F2F7F4] mb-2">
@@ -84,6 +88,7 @@ export default function UpdateModelModal({
         </p>
       )}
       <div
+        id={factsId}
         data-testid="update-facts"
         className="space-y-3 text-sm leading-relaxed text-gray-300/80 mb-5"
       >
@@ -118,14 +123,14 @@ export default function UpdateModelModal({
             className="inline w-4 h-4 mr-1.5 align-[-3px] text-[var(--fit-heavy)]"
           />
           {t("models:updateDialog.noRoom", {
-            required: gigabytes(preview.disk_required_bytes),
-            free: gigabytes(preview.disk_free_bytes),
+            required: atLeast(preview.disk_required_bytes),
+            free: atMost(preview.disk_free_bytes),
           })}
         </p>
       )}
       <div className="flex flex-wrap items-center justify-end gap-3">
         <button
-          ref={cancelRef}
+          data-initial-focus=""
           type="button"
           data-testid="update-cancel"
           onClick={onCancel}

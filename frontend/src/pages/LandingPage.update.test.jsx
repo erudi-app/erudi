@@ -52,6 +52,7 @@ const conflict = (detail) => ({
 
 // The answer of each non-list request: "GET /llms/1/update" -> response.
 let answers;
+let installed;
 const calls = (path) =>
   tracedFetchMock.mock.calls.filter(([url]) => String(url).endsWith(path)).length;
 
@@ -66,6 +67,7 @@ const clickUpdate = async () => {
 const message = () => screen.findByText((text) => text.length > 0, { selector: "[role=alert]" });
 
 beforeEach(() => {
+  installed = local;
   answers = { "GET /llms/1/update": ok(PREVIEW) };
   Object.assign(ctx, {
     completionCount: 0,
@@ -76,7 +78,7 @@ beforeEach(() => {
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(async (url, options = {}) => {
     const path = String(url).replace(/^.*\/erudi/, "");
-    if (path === "/llms/local") return ok(local);
+    if (path === "/llms/local") return ok(installed);
     if (path === "/hardware/detailed") return ok({});
     return answers[`${options.method ?? "GET"} ${path}`] ?? ok([]);
   });
@@ -124,7 +126,7 @@ describe("LandingPage update of an installed model", () => {
     ctx.startUpdate.mockRejectedValueOnce(refuse({ reason: "target_changed", preview: newer }));
     await clickUpdate();
     fireEvent.click(await screen.findByTestId("update-confirm"));
-    expect((await message()).textContent).toContain("has changed since you were asked");
+    expect((await message()).textContent).toContain("has changed in the meantime");
     expect(screen.getByTestId("update-facts").textContent).toContain("Qwen4 4B");
     fireEvent.click(screen.getByTestId("update-confirm"));
     await waitFor(() => expect(ctx.startUpdate).toHaveBeenLastCalledWith(newer, false));
@@ -169,6 +171,15 @@ describe("LandingPage update of an installed model", () => {
     ctx.updates = [{ jobId: 5, oldId: 1, oldName: "Qwen3 4B", stage: "notApplied" }];
     render(<LandingPage />);
     expect((await row()).getByRole("button", { name: /^Update/ })).toBeTruthy();
+  });
+
+  it("says why an assistant is not re-bound to a model of an update under way", async () => {
+    installed = [...local, { id: 3, name: "Notes", kb_id: 8, weights_available: false }];
+    answers["POST /llms/3/rebind"] = conflict({ reason: "updating", downloading: false });
+    render(<LandingPage />);
+    fireEvent.click((await row("Notes")).getByRole("button", { name: "Re-bind" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Qwen3 4B" }));
+    expect(await screen.findByText(/involves Qwen3 4B is about to finish/)).toBeTruthy();
   });
 
   it("says why a model of an update under way is not deleted", async () => {
