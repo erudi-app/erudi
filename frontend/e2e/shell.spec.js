@@ -9,6 +9,9 @@
  *
  * - a command that creates runs without a card, the work folder appears, and
  *   the trace shows the command and "Open the folder" (CH-S1);
+ * - on a turn that carries the shell, the answer streams token by token, and
+ *   what the model wrote before its command (`[MOCK:narrate]`) streams as the
+ *   answer, then moves into the reasoning strip: never in the stored answer;
  * - a delete stops on a card that names the command and says what goes to
  *   the Trash; refused, the file stays (CH-S2);
  * - with creation set to Ask in the conversation, a card for a new file,
@@ -33,6 +36,9 @@ const card = (page) => page.getByTestId("approval-card");
 const conversationOf = (api, id) => api.get(`/conversations/${id}`);
 
 const WAITING_FOR_APPROVAL = "[Waiting for the user's approval.]";
+// The mock's answer to `[MOCK:tokens=N]`, and its `[MOCK:narrate]` text.
+const tokens = (n) => Array.from({ length: n }, (_, i) => `tok${i + 1}`).join(" ");
+const MOCK_NARRATION = "Mock narration before the call.";
 
 /** The stored rows of `id` once the last one answers `question` and no card waits. */
 async function answered(api, id, question) {
@@ -89,6 +95,62 @@ test("a command that creates runs without a card, in a folder made then (CH-S1)"
   const row = appPage.locator('[data-testid="trace-row"][data-kind="command"]').last();
   await expect(row).toHaveText("mkdir out && echo first > out/a.txt");
   await expect(appPage.getByTestId("trace-open-folder").last()).toBeVisible();
+});
+
+test("the answer streams live, and the words before a command move into the reasoning", async ({
+  appPage,
+  api,
+}) => {
+  const question =
+    "echo third > out/c.txt [MOCK:tool=bash][MOCK:narrate][MOCK:delay=300ms][MOCK:tokens=8]";
+  await sendFromComposer(appPage, question);
+  // Each read is one look at the window: the last answer's state and text,
+  // polled on a timer (never on animation frames, which stop when the window
+  // is hidden). What the model writes before its command streams as the
+  // answer...
+  const narrating = await appPage.waitForFunction(
+    () => {
+      const all = document.querySelectorAll('[data-testid="message"][data-sender="assistant"]');
+      const last = all[all.length - 1];
+      const text = last?.querySelector('[data-testid="message-bubble"]')?.textContent || "";
+      return last?.dataset.streaming === "true" && text.includes("Mock narration") ? text : null;
+    },
+    null,
+    { timeout: 30_000, polling: 100 }
+  );
+  expect(await narrating.jsonValue()).not.toContain("tok1");
+  // ...then the answer itself streams token by token, without it.
+  const midway = await appPage.waitForFunction(
+    () => {
+      const all = document.querySelectorAll('[data-testid="message"][data-sender="assistant"]');
+      const last = all[all.length - 1];
+      const text = last?.querySelector('[data-testid="message-bubble"]')?.textContent || "";
+      return /\btok3\b/.test(text) ? { streaming: last.dataset.streaming, text } : null;
+    },
+    null,
+    { timeout: 30_000, polling: 100 }
+  );
+  const seen = await midway.jsonValue();
+  expect(seen.streaming).toBe("true");
+  expect(seen.text).not.toContain("tok8");
+  expect(seen.text).not.toContain("Mock narration");
+
+  const all = await answered(api, conversationId, question);
+  const row = all.at(-1);
+  expect(row.content).toBe(tokens(8));
+  const reasoning = (row.trace || []).filter((e) => e.t === "thinking");
+  expect(reasoning.map((e) => e.text).join("")).toBe(MOCK_NARRATION);
+  expect((row.trace || []).some((e) => e.t === "answer_retracted")).toBe(false);
+  expect(fs.readFileSync(path.join(folder, "out", "c.txt"), "utf8")).toBe("third\n");
+
+  const answer = appPage.locator('[data-testid="message"][data-sender="assistant"]').last();
+  await expect(answer).toHaveAttribute("data-streaming", "false", { timeout: 30_000 });
+  await expect(answer.getByTestId("message-bubble")).toHaveText(tokens(8));
+  const strip = answer.getByTestId("trace-strip");
+  await strip.getByTestId("trace-strip-toggle").click();
+  await expect(strip.locator('[data-testid="trace-row"][data-kind="thinking"]')).toHaveText(
+    MOCK_NARRATION
+  );
 });
 
 test("a delete waits on a card saying it goes to the Trash; refused, the file stays (CH-S2)", async ({
