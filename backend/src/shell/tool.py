@@ -43,6 +43,7 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 
 from src.agents.permission_middleware import (
+    NOT_AUTHORIZED,
     PERMISSION_REFUSED_BY_RULE,
     REFUSED_BY_RULE,
     CallVerdict,
@@ -174,10 +175,13 @@ class ShellTurn:
         self.session = None
         self.begin_run({})
 
-    def begin_run(self, verdicts: dict) -> None:
+    def begin_run(self, verdicts: dict, *, pausable: bool = True) -> None:
         if getattr(self, "session", None) is not None:
             self.session.close()
         self.verdicts = verdicts
+        # A turn without a checkpointer cannot show a card: what would ask
+        # is refused, as the permission step does.
+        self.pausable = pausable
         self.session = ShellSession(
             self.workdir, ensure_workdir=self._ensure_workdir, allowed_root=self._home
         )
@@ -256,6 +260,10 @@ class ShellTurn:
                     named=named_paths(await self.store.user_texts(self.conversation_id)),
                 ),
             )
+            if verdict.action == VERDICT_ASK and not self.pausable:
+                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
+                self._log(measured, "refused, the turn cannot pause")
+                return NOT_AUTHORIZED
             if verdict.action == VERDICT_ASK:
                 if message_id in self._changed_steps:
                     self._log(measured, "not run, needs its own step")

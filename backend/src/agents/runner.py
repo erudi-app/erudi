@@ -3541,7 +3541,7 @@ class AgentRunner:
                     # this run's session, and the verdicts its calls go out with.
                     shell = getattr(context, "shell", None)
                     if shell is not None:
-                        shell.begin_run(verdicts)
+                        shell.begin_run(verdicts, pausable=stateful)
                     # Outermost: a refused call never reaches another
                     # tool wrapper (the KB-before-web guard would search).
                     middleware = [

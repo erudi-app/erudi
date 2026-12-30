@@ -204,7 +204,8 @@ to the Arena's models (a refused web search turns the panel's search off).
   one step run one at a time, in order; only the first one that needs a card may ask, before
   any other shell call of its step changed the folder (a later one that would ask is not
   run, and the model is told to call it on its own), so a settled card never hides a change
-  another call of its step applied.
+  another call of its step applied. A turn that cannot pause (no checkpointer) refuses a
+  shell command that would ask, as the permission step does, and records no row.
 - **The pause** ends the turn: the stream sends `approval_request` (the card) then `done`,
   the generation lock is released, and the answer row holds the pending line
   (`[Waiting for the user's approval.]`, never shown; a paragraph of its own after the notices
