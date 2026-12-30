@@ -132,9 +132,19 @@ reaches its 30-second limit; nothing it does is ever applied, and its mirror is 
 when it returns (31 seconds at most). A quit does not wait for it: the next start deletes
 the mirrors this instance left.
 
+**Locked folders.** A folder of yours that nobody may write (mode 0555, or locked in the
+Finder) keeps its lock in the mirror, so a command that writes in it fails there as it would
+on the folder; one that moves it is not applied, and the model reads why. A folder that
+cannot be read (or, on macOS, a file) cannot be mirrored: every command is refused, and the
+model reads which entry it is and that only you can give the right to read it. A folder the
+command itself locks is unlocked in the mirror to be measured. The apply never changes a
+folder's permissions: a `chmod` on a folder has no effect, and the result says so. No lock
+keeps a mirror from being deleted (`backend/src/utils/delete_tree.py`).
+
 **The fallback mode.** On a volume with neither clones nor hard links (FAT, exFAT, some
 network shares: a home that `ERUDI_HOME_DIR` puts on a USB drive or an SMB share, a
-roaming profile), no mirror is possible: the command runs on the folder itself, and Erudi
+roaming profile), or, on Linux, without the extended attributes of a user, no mirror is
+possible: the command runs on the folder itself, and Erudi
 decides from its text before it runs (`backend/src/shell/fallback.py`), by a strict
 allowlist. A command runs under `files.read` only when bashkit's analysis parses it whole
 and every command in it is one that only reads (`ls`, `cat`, `head`, `tail`, `wc`, `grep`,

@@ -71,6 +71,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
+from src.utils.delete_tree import unlock
+
 # Names at a folder's root that belong to Erudi (the work folder's marker,
 # the apply folders); ``src.domains.conversations.workdirs`` uses the same.
 RESERVED_PREFIX = ".erudi-"
@@ -83,6 +85,16 @@ ROOTKEY = ("root",)
 
 class MirrorUnsupported(Exception):
     """The folder cannot be mirrored with hard links (other volume inside, ...)."""
+
+
+class MirrorUnreadable(MirrorUnsupported):
+    """Something in the folder cannot be read, so not mirrored: ``path``
+    names it (``""``: the folder itself), ``kind`` is ``folder`` or ``file``."""
+
+    def __init__(self, path: str, kind: str):
+        super().__init__(f"the {kind} {path!r} cannot be read")
+        self.path = path
+        self.kind = kind
 
 
 class Conflict(Exception):
@@ -389,11 +401,14 @@ def _node(st, path: str) -> Node | None:
 def scan(root: Path | str, *, skip_reserved: bool = True) -> dict[str, Node]:
     """Relative path ('/'-joined, names exactly as stored) -> Node. Skips the
     names Erudi reserves at the root, unless ``skip_reserved`` is False (a
-    mirror after the command, where such a name is the command's, and whose
-    folders' marks are read)."""
+    mirror after the command, where such a name is the command's, whose
+    folders' marks are read, and whose locked folders are unlocked: they are
+    the mirror's own, never the user's; each node keeps the mode it had)."""
     out: dict[str, Node] = {}
     if not os.path.isdir(root):
         return out
+    if not skip_reserved:
+        unlock(str(root))
     stack = [("", str(root))]
     while stack:
         rel, absdir = stack.pop()
@@ -407,6 +422,7 @@ def scan(root: Path | str, *, skip_reserved: bool = True) -> dict[str, Node]:
                 if n is None:
                     continue
                 if n.kind == "d" and not skip_reserved:
+                    unlock(e.path)
                     n = replace(n, marked=_is_marked(e.path))
                 r = f"{rel}/{e.name}" if rel else e.name
                 out[r] = n
@@ -431,14 +447,16 @@ def _check_volume(real: Path, mirror: Path) -> None:
 def build_mirror_hardlinks(real: Path, mirror: Path) -> tuple[dict[str, Node], dict[str, Node]]:
     """Hard-link mirror in one walk, into the empty folder ``mirror``.
     Returns (real snapshot R0, mirror snapshot M0), same keys. Files share
-    their inode; dirs and symlinks get mirror inodes. A folder that does not
-    exist yet mirrors as empty."""
+    their inode; dirs and symlinks get mirror inodes, and a folder its owner
+    cannot write gets that mode too, so the command fails there as it would
+    on the folder. A folder that does not exist yet mirrors as empty."""
     _check_volume(real, mirror)
     R0: dict[str, Node] = {}
     M0: dict[str, Node] = {}
     if not os.path.isdir(real):
         return R0, M0
     root_dev = os.lstat(real).st_dev
+    locked: list[tuple[str, str, int]] = []
     stack = [("", str(real), str(mirror))]
     while stack:
         rel, src_dir, dst_dir = stack.pop()
@@ -465,9 +483,14 @@ def build_mirror_hardlinks(real: Path, mirror: Path) -> tuple[dict[str, Node], d
                     os.mkdir(dst)
                     M0[r] = replace(_node(os.lstat(dst), dst), marked=_mark_folder(dst))
                     stack.append((r, e.path, dst))
+                    if os.name != "nt" and n.mode & 0o700 != 0o700:
+                        locked.append((r, dst, n.mode))
                 else:
                     os.symlink(n.target, dst)
                     M0[r] = _node(os.lstat(dst), dst)
+    for r, dst, mode in reversed(locked):  # once filled, the deepest first
+        os.chmod(dst, mode)
+        M0[r] = replace(M0[r], mode=mode)
     return R0, M0
 
 
@@ -567,19 +590,60 @@ def build_mirror(
     real: Path, mirror: Path, *, clone: bool
 ) -> tuple[dict[str, Node], dict[str, Node]]:
     """Mirror ``real`` into the empty folder ``mirror``; on
-    ``MirrorUnsupported`` the caller empties ``mirror`` (``empty_folder``)."""
-    return (build_mirror_clone if clone else build_mirror_hardlinks)(real, mirror)
+    ``MirrorUnsupported`` the caller empties ``mirror`` (``empty_folder``).
+    ``MirrorUnreadable`` when something in it cannot be read."""
+    try:
+        return (build_mirror_clone if clone else build_mirror_hardlinks)(real, mirror)
+    except (MirrorUnsupported, PermissionError) as exc:
+        unreadable = _first_unreadable(real, files=clone)
+        if unreadable is not None:
+            raise MirrorUnreadable(*unreadable) from exc
+        if isinstance(exc, MirrorUnsupported):
+            raise
+        raise MirrorUnsupported(str(exc)) from exc
+
+
+def _first_unreadable(root: Path, *, files: bool) -> tuple[str, str] | None:
+    """The first folder of ``root`` that cannot be read (its list, or what it
+    lists), or with ``files`` the first such file: ``(path, kind)``."""
+    stack = [("", str(root))]
+    while stack:
+        rel, absdir = stack.pop()
+        try:
+            entries = [
+                (name, os.lstat(os.path.join(absdir, name)).st_mode)
+                for name in sorted(os.listdir(absdir))
+            ]
+        except PermissionError:
+            return rel, "folder"
+        for name, mode in entries:
+            if not rel and name.startswith(RESERVED_PREFIX):
+                continue
+            r, path = f"{rel}/{name}" if rel else name, os.path.join(absdir, name)
+            if stat.S_ISDIR(mode):
+                stack.append((r, path))
+            elif files and stat.S_ISREG(mode) and not os.access(path, os.R_OK):
+                return r, "file"
+    return None
 
 
 def empty_folder(folder: Path, into: Path) -> None:
     """Move every entry of ``folder`` (a mirror: Erudi's) into the new folder
     ``into`` on the same volume, one rename each, so ``folder`` is empty at
-    once and ``into`` can be deleted later, off the critical path."""
+    once and ``into`` can be deleted later, off the critical path. An entry
+    that is locked (a clone keeps the user's modes, a command sets its own)
+    is unlocked first: it is the mirror's."""
     os.mkdir(into)
+    unlock(str(folder))
     with os.scandir(folder) as it:
         names = [e.name for e in it]
     for name in names:
-        os.rename(os.path.join(str(folder), name), os.path.join(str(into), name))
+        src, dst = os.path.join(str(folder), name), os.path.join(str(into), name)
+        try:
+            os.rename(src, dst)
+        except PermissionError:
+            unlock(src)
+            os.rename(src, dst)
 
 
 # --------------------------------------------------------------------------- diff
@@ -1312,8 +1376,17 @@ def file_sha(p: str) -> str:
 
 
 def content_changed_in(mirror: Path, real: Path) -> Callable[[str, str], bool]:
-    """The ``content_changed`` of ``diff`` for a clone mirror."""
-    return lambda q, p: file_sha(_abs(mirror, q)) != file_sha(_abs(real, p))
+    """The ``content_changed`` of ``diff`` for a clone mirror. A file the
+    command made unreadable counts as changed: its previous version goes to
+    the Trash, and the rules ask."""
+
+    def changed(q: str, p: str) -> bool:
+        try:
+            return file_sha(_abs(mirror, q)) != file_sha(_abs(real, p))
+        except PermissionError:
+            return True
+
+    return changed
 
 
 def _discard_quiet(real: Path, token: str) -> None:

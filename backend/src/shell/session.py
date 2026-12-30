@@ -94,6 +94,17 @@ RESERVED_ERROR = (
 )
 
 
+UNREADABLE_ERROR = (
+    "Not run: the {kind} {name} cannot be read (its permissions refuse it), and every "
+    "command first runs on a copy of the work folder. Nothing was changed. Only the user "
+    "can give the right to read it."
+)
+UNMEASURED_ERROR = (
+    "Not applied: the work folder could not be read or written while the command was "
+    "prepared or measured ({reason}). Nothing was changed."
+)
+
+
 @dataclass
 class Measured:
     """A command as it ran on the mirror (or, in the fallback mode, as it
@@ -113,14 +124,17 @@ class Measured:
     M1: dict = field(default_factory=dict)
     # Whether its effects reached the folder (applied, or run there).
     applied: bool = False
+    # What the output alone would hide from the model.
+    notes: list = field(default_factory=list)
 
     def output(self) -> str:
-        """What the model reads: the output, capped, then the exit code."""
+        """What the model reads: the output, capped, the notes, then the exit code."""
         parts = []
         if self.stdout:
             parts.append(cap_output(self.stdout))
         if self.stderr:
             parts.append("[stderr]\n" + cap_output(self.stderr))
+        parts.extend(self.notes)
         parts.append(f"[exit code {self.exit_code}]")
         return "\n".join(parts)
 
@@ -224,7 +238,26 @@ class ShellSession:
     async def measure(self, command: str) -> Measured:
         """Run ``command`` on the mirror and measure it (the fallback mode:
         classify it, without running it). Cancelling it detaches the
-        command (see the module docstring)."""
+        command (see the module docstring). A folder that refuses to be read
+        or written is an ``error`` of the result, never an exception."""
+        self._R0 = {}
+        try:
+            return await self._measure(command)
+        except OSError as exc:
+            logger.warning(
+                f"Shell command not measured in {self.workdir.name}: {type(exc).__name__}",
+                exc_info=True,
+            )
+            return Measured(
+                command,
+                ShellEffects(),
+                exit_code=1,
+                ran=False,
+                error=UNMEASURED_ERROR.format(reason=type(exc).__name__),
+                R0=self._R0,
+            )
+
+    async def _measure(self, command: str) -> Measured:
         await self._start()
         if self.mode == MODE_FALLBACK:
             await self._go_to_pwd()
@@ -245,6 +278,16 @@ class ShellSession:
         try:
             R0, M0 = await asyncio.to_thread(
                 cow.build_mirror, self.workdir, self.mirror, clone=clone
+            )
+        except cow.MirrorUnreadable as exc:
+            await self._release_now()
+            name = f'"{exc.path}"' if exc.path else WORKSPACE
+            return Measured(
+                command,
+                ShellEffects(),
+                exit_code=1,
+                ran=False,
+                error=UNREADABLE_ERROR.format(kind=exc.kind, name=name),
             )
         except cow.MirrorUnsupported as exc:
             await self._release_now()
@@ -282,6 +325,7 @@ class ShellSession:
     def _measure_effects(self, measured: Measured, M0: dict, clone: bool) -> None:
         """In a thread: scan the mirror, diff it, and what the card needs."""
         measured.M1 = cow.scan(self.mirror, skip_reserved=False)
+        measured.notes = _mode_notes(M0, measured.M1)
         changed = cow.content_changed_in(self.mirror, self.workdir) if clone else None
         plan = cow.diff(measured.R0, M0, measured.M1, None, changed)
         measured.plan = plan
@@ -374,8 +418,14 @@ class ShellSession:
         """The fallback mode: run the classified command on the folder. A
         command that is not a read mounts the folder first (creating it)."""
         if not self._on_folder and measured.effects.safe != FILES_READ:
-            await asyncio.to_thread(self._ensure_workdir)
-            self._bash = await asyncio.to_thread(self._make_bash, self.workdir)
+            try:
+                await asyncio.to_thread(self._ensure_workdir)
+                self._bash = await asyncio.to_thread(self._make_bash, self.workdir)
+            except OSError as exc:
+                logger.warning(f"Shell folder not opened: {type(exc).__name__}", exc_info=True)
+                measured.exit_code = 1
+                measured.error = UNMEASURED_ERROR.format(reason=type(exc).__name__)
+                return measured
             self._on_folder = True
             self._restore = self.pwd
             await self._go_to_pwd()
@@ -422,14 +472,35 @@ class ShellSession:
             self.mirror = None
 
 
+def _mode_notes(M0: dict, M1: dict) -> list:
+    """What to tell the model of a ``chmod`` on a folder: the apply never
+    changes a folder's mode."""
+    names = [
+        p
+        for p, n in M0.items()
+        if n.kind == "d" and p in M1 and M1[p].ino == n.ino and M1[p].mode != n.mode
+    ]
+    if not names:
+        return []
+    more = f" and {len(names) - 1} more" if len(names) > 1 else ""
+    return [
+        f"Note: chmod had no effect on the folder {names[0]}{more}: this shell never "
+        "changes a folder's permissions."
+    ]
+
+
 def _reserved_names(folder: Path) -> set:
     """The names at the folder's top that Erudi reserves, the marker and the
-    mount check aside."""
+    mount check aside. None are seen in a folder that cannot be listed."""
     if not folder.is_dir():
+        return set()
+    try:
+        names = os.listdir(folder)
+    except PermissionError:
         return set()
     return {
         name
-        for name in os.listdir(folder)
+        for name in names
         if name.startswith(cow.RESERVED_PREFIX)
         and name != ".erudi-workdir.json"
         and not name.startswith(f"{cow.RESERVED_PREFIX}mount-check-")
