@@ -73,6 +73,7 @@ class TestCategorize:
     @pytest.mark.parametrize(
         "name,pipeline,expected",
         [
+            ("Codestral-22B-v0.1", "text-generation", CAT_CODE),
             ("Qwen2.5-7B-Instruct", "text-generation", CAT_GENERAL),
             ("Qwen2.5-Coder-7B-Instruct", "text-generation", CAT_CODE),
             ("DeepSeek-R1-Distill-Qwen-7B", "text-generation", CAT_REASONING),

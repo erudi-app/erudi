@@ -5,7 +5,9 @@
 on 2026-12-30 (2,000 downloads or more): id, pipeline, downloads, declared relations.
 """
 
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -102,7 +104,17 @@ def _tags(relations):
     return [f"base_model:{relation}" for relation in relations.split()]
 
 
-def _repo(repo, pipeline, downloads, relations="", tags=("conversational",), created=2025):
+def _repo(
+    repo,
+    pipeline,
+    downloads,
+    relations="",
+    tags=("conversational",),
+    created=2025,
+    architecture=None,
+    template=False,
+    files=(),
+):
     # The Hub gives an untagged repository no `conversational` tag either.
     chat = list(tags) if pipeline else []
     return SimpleNamespace(
@@ -111,6 +123,11 @@ def _repo(repo, pipeline, downloads, relations="", tags=("conversational",), cre
         downloads=downloads,
         tags=_tags(relations) + chat,
         created_at=datetime(created, 1, 1, tzinfo=timezone.utc),
+        config={
+            "architectures": [architecture] if architecture else None,
+            **({"chat_template_jinja": "{{ messages }}"} if template else {}),
+        },
+        siblings=[SimpleNamespace(rfilename=f) for f in ("config.json", *files)],
     )
 
 
@@ -228,3 +245,91 @@ def test_the_name_without_a_format_is_the_row_whatever_the_downloads(configs_rea
 def test_a_model_released_under_a_format_name_alone_stays(configs_read):
     found, _hub = _discover([_repo("nvidia/Nemotron-3-Nano-4B-BF16", TEXT, 9000)], "nvidia")
     assert list(found) == ["nvidia/Nemotron-3-Nano-4B-BF16"]
+
+
+# ============ Releases the Hub does not label ============
+
+# Every repository of the publishers' chat pipelines, or without a pipeline, that the Hub
+# tags no `conversational` and whose name has no chat suffix (2,000 downloads or more,
+# 2026-12-30), each with the verdict read from its listing and why.
+UNLABELLED = json.loads(
+    (Path(__file__).parent / "fixtures" / "hub_unlabelled_repos.json").read_text(encoding="utf-8")
+)
+
+
+def _unlabelled(case):
+    return _repo(
+        case["repo"],
+        case["pipeline"],
+        case["downloads"],
+        " ".join(case.get("relations", [])),
+        tags=(),
+        architecture=case.get("architecture"),
+        template=case.get("template", False),
+        files=case.get("files", ()),
+    )
+
+
+def test_every_unlabelled_repository_gets_its_verdict(configs_read):
+    kept, cases = set(), {}
+    for case in UNLABELLED:
+        cases.setdefault(case["repo"].split("/")[0], []).append(case)
+    for org, listed in cases.items():
+        siblings = {c["chat_sibling"] for c in listed if "chat_sibling" in c}
+        repos = [_unlabelled(c) for c in listed] + [_repo(s, TEXT, 1) for s in siblings]
+        kept |= set(_discover(repos, org, top_n=99, vision_top_n=99)[0])
+    assert kept == {c["repo"] for c in UNLABELLED if c["verdict"] == "kept"}
+    # The newest generations of the retained families are among them.
+    assert {
+        "deepseek-ai/DeepSeek-V3.2",
+        "deepseek-ai/DeepSeek-V4-Flash",
+        "deepseek-ai/DeepSeek-V4-Pro",
+        "Qwen/Qwen4-35B-A3B",
+        "mistralai/Mistral-Small-4-119B-2603",
+        "mistralai/Mistral-Medium-3.5-128B",
+        "mistralai/Magistral-Small-2509",
+        "mistralai/Ministral-3-8B-Reasoning-2512",
+        "mistralai/Devstral-Small-2507",
+    } <= kept
+
+
+CAUSAL = {"architecture": "LlamaForCausalLM"}
+
+
+@pytest.mark.parametrize(
+    "facts, kept",
+    [
+        ({"template": True}, True),
+        ({"files": ["chat_template.jinja"]}, True),
+        ({"files": ["tokenizer-compat/chat_template.jinja"]}, True),
+        ({"files": ["encoding/encoding_dsv4.py"]}, True),
+        ({"files": ["SYSTEM_PROMPT.txt"]}, True),
+        ({}, False),
+        ({"files": ["encoding/README.md", "my_encoding_notes.txt"]}, False),
+        ({"template": True, "architecture": "Qwen3DSparkModel"}, False),
+        ({"template": True, "architecture": None}, False),
+    ],
+)
+def test_an_unlabelled_release_ships_a_conversation_format(configs_read, facts, kept):
+    found, _hub = _discover([_repo("org/Model-8B", TEXT, 9000, tags=(), **CAUSAL | facts)], "org")
+    assert bool(found) is kept
+
+
+def test_a_template_does_not_make_a_chat_release_of_a_pretrain(configs_read):
+    """Qwen's pretrains carry their chat sibling's template."""
+    facts = {"tags": (), "template": True, **CAUSAL}
+    pretrain = _repo("org/Model-8B", TEXT, 9000, **facts)
+    named = _repo("org/Other-8B-Base", TEXT, 9000, **facts)
+    # Even a sibling too rare to be a row says which of the two is the pretrain.
+    sibling = _repo("org/Model-8B-Instruct", TEXT, 5)
+    assert _discover([pretrain, named, sibling], "org")[0] == {}
+    assert set(_discover([pretrain, named], "org")[0]) == {"org/Model-8B"}
+
+
+def test_the_unlabelled_releases_displace_nothing_and_cost_no_read(configs_read):
+    labelled = [_repo(f"org/Chat-{i}-Instruct", TEXT, 9000 - i) for i in range(3)]
+    unlabelled = _repo("org/Newest-8B", TEXT, 99_000, tags=(), template=True, **CAUSAL)
+    found, hub = _discover([*labelled, unlabelled], "org", top_n=2, fresh_top_n=0)
+    assert list(found) == ["org/Chat-0-Instruct", "org/Chat-1-Instruct", "org/Newest-8B"]
+    assert hub.listings.count((None, "downloads")) == 1
+    assert configs_read == []

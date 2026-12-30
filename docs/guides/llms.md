@@ -66,15 +66,20 @@ model names. A community quant or fine-tune is not in it; the
 
 For each publisher, `Model_Seeder.discover_instruct_models` lists the repositories of the chat
 pipelines (`text-generation`, `image-text-to-text`, `any-to-any`), the most downloaded then the
-newest, with one quota for text and one for vision. Some publishers state no pipeline: Mistral does
-not on its open releases. One more listing per publisher finds those, with quotas of their own, and
-each release's `config.json` says whether it takes images; without a readable one it stays unknown.
-All of them go through the same rules:
+newest, with one quota for text and one for vision. One more listing, of all the publisher's
+repositories, finds the releases those miss, with quotas of their own: those that state no pipeline
+(Mistral states none on its open releases; their `config.json` then says whether they take images,
+and without a readable one it stays unknown), and those the Hub does not label as chat models. All
+of them go through the same rules:
 
 - **A chat release only**: the Hub's `conversational` tag, or a name that says so (`-Instruct`,
-  `-it`, `-chat`). A pretrain, a draft, an adapter, an OCR or an embedding model is left out. So is
-  a chat release with neither sign (`Mistral-Small-4-119B-2603`, `DeepSeek-V3.2`): nothing in the
-  listing tells it from a pretrain.
+  `-it`, `-chat`). A release with neither (DeepSeek V3.2 and V4, Qwen4, Mistral Small 4) is one when
+  it ships the format of a conversation: a chat template, a Python encoder in its place
+  (`encoding_dsv4.py`) or a `SYSTEM_PROMPT.txt`. The listing says so, no file is read. It must also
+  generate text, be named as a chat model (no guard, no speech model, none of NVIDIA's Cosmos) and
+  not be a pretrain: named as one (`-Base`, `-pt`), or beside a chat release of the same name
+  (`Llama-3.2-1B` beside `Llama-3.2-1B-Instruct`). A template alone proves nothing there: a pretrain
+  may carry its sibling's.
 - **Not a build of another model.** A repository declares what it was quantized, merged or adapted
   from. It stays when each declared parent is its own publisher's pretrain
   (`Ministral-3-8B-Base-2512` for `Ministral-3-8B-Instruct-2512`, which ships in FP8;

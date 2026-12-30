@@ -218,6 +218,39 @@ def test_an_older_dated_checkpoint_is_not_newer():
     assert update_target(autumn, [autumn, winter], lambda _c: True).target == winter
 
 
+def test_the_unlabelled_generations_are_targets_of_their_lines():
+    """DeepSeek V3.2 and V4, Qwen4 and Mistral Small 4 state no chat label on the Hub: once in
+    the catalog, each takes its place in its line."""
+
+    def row(repo, total, created, moe=True):
+        return Candidate(base_repo=repo, moe=moe, params_total_b=total, release_date=created)
+
+    v3 = row("deepseek-ai/DeepSeek-V3", 684.5, "2024-12-25")
+    v32 = row("deepseek-ai/DeepSeek-V3.2", 685.4, "2025-12-01")
+    flash = row("deepseek-ai/DeepSeek-V4-Flash", 290.9, "2026-04-22")
+    pro = row("deepseek-ai/DeepSeek-V4-Pro", 1598.8, "2026-04-22")
+    catalog = [v3, v32, flash, pro]
+
+    def target(installed, among, fits=lambda _c: True):
+        verdict = update_target(installed, among, fits)
+        return verdict.state, verdict.target and verdict.target.base_repo
+
+    # V4 Flash is under three quarters of V3's size, V4 Pro over twice: V3.2 stays the target.
+    assert target(v3, catalog) == (A, v32.base_repo)
+    assert target(v32, catalog) == (N, None)
+    dated = row("deepseek-ai/DeepSeek-V4-Flash-0731", 304.0, "2026-07-31")
+    assert target(flash, [*catalog, dated]) == (A, dated.base_repo)
+
+    qwen4 = row("Qwen/Qwen4-35B-A3B", 57.0, "2026-12-03")
+    assert target(row("Qwen/Qwen3-30B-A3B", 30.5, "2025-04-28"), [qwen4]) == (A, qwen4.base_repo)
+    dense = row("Qwen/Qwen3-32B", 32.8, "2025-04-28", moe=False)
+    assert target(dense, [dense, qwen4]) == (N, None)
+
+    small4 = row("mistralai/Mistral-Small-4-119B-2603", 119.4, "2026-03-16")
+    small32 = row("mistralai/Mistral-Small-3.2-24B-Instruct-2506", 24.0, "2025-06-19", moe=False)
+    assert target(small32, [small32, small4]) == (N, None)
+
+
 def test_outside_the_families_reads_none():
     for repo in ("microsoft/Phi-4", "mlx-community/Qwen3-4B-4bit", "nvidia/Cosmos-Reason1-7B"):
         assert update_target(Candidate(base_repo=repo, moe=False), [], lambda _c: True).state == X
