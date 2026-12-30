@@ -35,6 +35,7 @@ weights locally.
 - [The agent's shell](guides/shell.md) — work folders, copy-on-write, Stop, the fallback mode
 - [The agent's memory](guides/memory.md) — the files, the titles in the prompt, who has one
 - [LLMs](guides/llms.md) — catalog, downloads, model management
+- [Cloud providers](guides/providers.md) — OpenAI- and Anthropic-compatible services, keys, what leaves the computer
 - [Knowledge Base](guides/knowledge_base.md) — ingestion, retrieval, attaching a KB
 - [Hardware Detection](guides/hardware.md) — engine selection and performance scores
 

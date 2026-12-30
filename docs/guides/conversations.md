@@ -868,7 +868,9 @@ accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line sp
 (`readNdjson.js`) and the title stream, and serializes the
 conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
 backend's generation lock: one FIFO by arrival across the conversations and the
-[Arena](#the-arena)'s panels, which are conversations too).
+[Arena](#the-arena)'s panels, which are conversations too). A conversation on a
+[cloud model](providers.md) is outside it: it waits for its own answers only
+(`cloudConversations.js`, from the `provider` of each conversation read).
 The conversation page renders the rows it fetched plus the store's tail (the
 live bubbles, the messages queued behind them (see
 [Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)), and the
@@ -1237,7 +1239,8 @@ The composer is never locked by an answer: a message sent while one is being wri
 conversation or another, is accepted at once and waits its turn in the renderer's queue
 (`frontend/src/shared/turns/turnStore.js`). The engine slot (`engineSlot.js`) answers one message
 at a time, in the order they were sent across the whole app, whether or not their conversation is
-on screen; each is answered with its own conversation's model and settings as they are when its
+on screen (a conversation on a [cloud model](providers.md) answers beside them, and waits for its own
+messages only); each is answered with its own conversation's model and settings as they are when its
 turn comes (a `/model` switch made meanwhile applies to it). Every message that does not start at
 once shows as queued and is mirrored (below).
 
@@ -1918,7 +1921,8 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   it as it does for four panels.
 - **A prompt goes to every panel**, each through its conversation's own turn, in the order of the
   panels. The turns take the engine slot first come, first served, so two local models answer one
-  after the other and only one is in memory at a time. The prompt shows as queued in the panels
+  after the other and only one is in memory at a time. A panel on a [cloud model](providers.md) takes
+  no slot and answers beside them; a panel never opens on one by itself while a local model is there. The prompt shows as queued in the panels
   that wait. A second prompt waits its turn in every panel; a click on a queued one, or Arrow Up in
   the empty composer, takes it out of every panel and back into the composer, once, as long as no
   panel has started it. Several that come back together come back in the order they were sent.

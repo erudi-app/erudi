@@ -42,7 +42,8 @@ While the app runs, a background task looks for a newer published catalog, ten s
 start, then once a day (sooner while GitHub is out of reach), unless **Refresh the model catalog** is off in Settings
 (`user_settings.catalog_refresh_enabled`). A newer one is applied by the same reconcile: rows are
 matched by `link` and keep their ids, new ones are added, those the catalog no longer lists leave.
-Installed models (`local = 1`) and downloads in progress (`local = 2`) are never touched. An open
+Installed models (`local = 1`), downloads in progress (`local = 2`) and the models of a
+[cloud provider](providers.md) (`local = 3`, which no route of this guide lists) are never touched. An open
 Models page reads its lists again when the user looks at another window, never under their pointer.
 See [How the app reads it](../dev/catalog-publication.md#how-the-app-reads-it).
 

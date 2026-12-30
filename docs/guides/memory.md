@@ -97,6 +97,9 @@ Duplicates are not looked for.
 
 - an **ephemeral conversation** has none, and neither has the [Arena](conversations.md#the-arena), whose
   panels are ephemeral;
+- a conversation on a [cloud model](providers.md) has its notes and not the global memory, unless
+  **Use the global memory with cloud models** is on in Settings → Memory (off by default,
+  `user_settings.cloud_memory_enabled`);
 - **Settings → Memory** has the general switch, on by default. Off, no conversation reads or writes
   a memory, notes included; the files stay, and you can still correct and forget them;
 - **a conversation's settings** have a **Global memory** switch, on by default. Off, the agent keeps

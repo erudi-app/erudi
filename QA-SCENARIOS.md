@@ -588,6 +588,29 @@ What Erudi remembers, as files: the global memory (`~/.erudi/memory`, every conv
 - [ ] When I delete a conversation that has notes, then they are in the Trash with its folder. Help → Clear All Data says it deletes what Erudi remembers, and does.
 - [ ] In French, Spanish and Chinese, the Memory card, the `/memory` window, the settings section and the cards read naturally, and the French never says "machine".
 
+## Cloud providers
+
+Models that run elsewhere, with a key of mine (`docs/guides/providers.md`). Type the key in the app yourself. Use one provider of each type when you can, and a server on the local network (Ollama, LM Studio).
+
+- [ ] When I open **Settings → Cloud providers**, then the card says that what I send to these models leaves my computer; when I add a provider with a wrong key and press **Test the connection**, then it says the key is refused; with the right one, it is saved, its five most recent chat models are on, its key shows only by its two ends, and its models have their own heading in the model picker (CH-V1).
+- [ ] When I start a conversation on one of these models, then it answers, its reasoning folds as a local model's does, a line at the top names the provider and says the conversation leaves the computer, notes and memories included, and Recents marks it with a cloud (CH-V2).
+- [ ] When a local model is answering a conversation, then a cloud conversation answers at the same time, and the local model stays loaded (CH-V3).
+- [ ] When I ask a cloud model something a global memory answers, then it does not know it; with **Settings → Memory → Use the global memory with cloud models** on, it does (CH-V4).
+- [ ] When the provider refuses (too many requests, no credit, a key revoked at the provider), then the answer says so in plain words with what to do, and Details holds the provider's sentence, never the key; when it cannot be reached (Wi-Fi off), then the answer says so and its heading in the picker is greyed (CH-V5).
+- [ ] When I delete a provider, then its key leaves the system's credential store, its conversations stay readable and ask for another model (CH-V6).
+- [ ] When I look for the key in Keychain Access or the Windows Credential Manager, then it is there under Erudi; no file of the data folder and no log holds it. On a Linux without a Secret Service, the form says it is kept in a file, and `secrets.json` is readable by my account only.
+- [ ] When I change a provider's address to another server, then the key is asked again; when I change its name only, it is not.
+- [ ] When I type `http://` with a name of the internet, then it is refused and the reason is given; with the address of a server on my network, it is accepted.
+- [ ] When my provider is on this very computer (`localhost`), then the conversation names it and does not say that it leaves the computer.
+- [ ] When I ask a cloud model to read and change files of the working folder, then the same permission cards show as with a local model, and the answer goes on after I allow.
+- [ ] When I switch a conversation that has tool calls and reasoning from a local model to a cloud one, then to a cloud one of the other type, then back, then each answers with the whole history.
+- [ ] When I send an image to a cloud model that reads images, then it describes it; to one that does not, then the answer says so and the next message goes through.
+- [ ] When I press **Stop** in a cloud answer, then it stops at once and what was written stays.
+- [ ] When I compare a local model and a cloud one in the **Arena**, then both answer at the same time; two local ones still answer one after the other.
+- [ ] When I open the page that creates a knowledge-base assistant, then only local models are offered and a line says why.
+- [ ] When I turn a model off in the card, then the picker no longer shows it and the conversations on it go on; when I add a model by its identifier or type its context window, then `/context` counts against that window.
+- [ ] In French, Spanish and Chinese, the card, the form, the line of the conversation and the errors read naturally, and the French never says "machine".
+
 ## Session controls & slash commands — the chat composer
 
 **Header**
@@ -598,7 +621,7 @@ What Erudi remembers, as files: the global memory (`~/.erudi/memory`, every conv
 - [ ] When I open the **home page**, then it carries no header: the model line under the message box carries the model picker and the settings icon, and the settings window (its Model section included) sets the values the conversation will be created with; the composer's **+** menu holds **Add photos and files** alone (Compact, Context and Export need a conversation). The old inline settings block of that page is gone.
 - [ ] When I use the **Arena**, then each panel has the header of a conversation: "You are chatting with <model>", the name being the picker, and the settings icon that opens the same settings window for that panel.
 - [ ] When I pick a model in an Arena panel that has history, then the next question goes to the new model with that history, and the creativity and diversity of its settings window start at the values saved for it with `/config global`, else at its recommended values.
-- [ ] When I click the **model name** in the header, then a list of the installed models opens; picking one switches the conversation exactly as the settings window's Model section and `/model` do (that model's saved or recommended values applied at once). The picker works from the keyboard (focus, Enter or Space to open, arrows, Escape), is disabled while an answer is being written in this conversation or a compaction runs, never lists a Knowledge Base assistant whose base model is gone, and the home page's model line has the same picker.
+- [ ] When I click the **model name** in the header, then a list of the installed models opens, followed by those of each [cloud provider](docs/guides/providers.md) under its own heading; picking one switches the conversation exactly as the settings window's Model section and `/model` do (that model's saved or recommended values applied at once). The picker works from the keyboard (focus, Enter or Space to open, arrows, Escape), is disabled while an answer is being written in this conversation or a compaction runs, never lists a Knowledge Base assistant whose base model is gone, and the home page's model line has the same picker.
 - [ ] When no installed model can be offered (only an orphaned assistant), then the header's picker says how to get one (download a model, or re-bind the assistant) instead of an empty list.
 - [ ] When the model's name is long (e.g. "Qwen3 4B", or a long assistant name), in each of the four interface languages, then the header shows the **full name**, wrapping onto a second line when the room is short, never cut with an ellipsis while space remains beside it; the red "Please select a model" state still shows and opens the picker.
 - [ ] When I press **Tab** through the sidebar, then the logo, the fold button, **New conversation**, **Search**, Models, Knowledge bases, Arena, the **Recents** heading, its **refresh** icon (shown on hover or focus) and each conversation's export, rename and delete icons take the focus with a visible ring; **Enter** or **Space** triggers them, and the refresh icon never folds Recents. While an answer is being written the sidebar stays in the Tab order and usable.
