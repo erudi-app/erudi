@@ -61,7 +61,7 @@ it in one INFO line.
 
 The catalog holds the models of the foundation publishers (`Database_Seeder.FOUNDATION_ORGS`),
 discovered from their Hub listings: there is no hand-maintained list of model names. A community
-quant or fine-tune is not in it; the [Hugging Face search](#live-hugging-face-search) finds it.
+quant or fine-tune is not in it; the [Hugging Face search](#searching) finds it.
 
 ### Catalog facts
 
