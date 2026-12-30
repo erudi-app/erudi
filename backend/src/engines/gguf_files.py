@@ -9,7 +9,9 @@ download keeps that layout.
 
 Not the model, ever:
 
-* a projector: ``mmproj-*.gguf``, or ``<name>-Vision-<precision>.gguf``;
+* a projector: ``mmproj-*.gguf``, or ``<name>-Vision-<precision>.gguf`` beside
+  another model file (alone in a repository, such a name is the model:
+  ``erudi-fixture-vision-f16.gguf``);
 * a draft or helper model shipped beside the weights for speculative decoding
   or quantization: a file or folder named ``mtp``, ``dflash``, ``dspark``,
   ``draft``, or an ``imatrix``. They carry the preferred quant names
@@ -58,9 +60,13 @@ def is_byte_split_gguf(filename: str) -> bool:
 
 
 def is_projector_gguf(path: str) -> bool:
-    """True for a vision projector: ``mmproj-*.gguf`` or ``*-Vision-<precision>.gguf``."""
-    name = PurePosixPath(path).name.lower()
-    return name.startswith("mmproj") or _PROJECTOR_RE.search(name) is not None
+    """True for an ``mmproj-*.gguf`` vision projector."""
+    return PurePosixPath(path).name.lower().startswith("mmproj")
+
+
+def _named_like_a_projector(path: str) -> bool:
+    """``<name>-Vision-<precision>.gguf``: a projector beside a model file."""
+    return _PROJECTOR_RE.search(PurePosixPath(path).name.lower()) is not None
 
 
 def is_auxiliary_gguf(path: str) -> bool:
@@ -72,7 +78,7 @@ def is_auxiliary_gguf(path: str) -> bool:
 
 def model_gguf_candidates(paths: Iterable[str]) -> List[str]:
     """The ``.gguf`` files that may be the model, in name order."""
-    return sorted(
+    loadable = sorted(
         p
         for p in paths
         if p.lower().endswith(".gguf")
@@ -80,6 +86,8 @@ def model_gguf_candidates(paths: Iterable[str]) -> List[str]:
         and not is_auxiliary_gguf(p)
         and not is_byte_split_gguf(p)
     )
+    models = [p for p in loadable if not _named_like_a_projector(p)]
+    return models or loadable
 
 
 def pick_model_gguf(paths: Iterable[str]) -> Optional[str]:

@@ -346,3 +346,15 @@ def test_the_measured_size_is_the_model_not_a_draft():
     sizes = _LISTINGS["unsloth/DeepSeek-V4.1-Flash-1017-GGUF"]
     total = sum(sizes[f] for f in selection.files)
     assert total > 250e9  # five IQ1_M parts, not the 8 GB DSpark draft
+
+
+def test_a_vision_named_file_is_the_model_only_when_it_is_alone():
+    from src.engines.gguf_files import pick_model_gguf
+
+    # Beside a model, <name>-Vision-<precision>.gguf is a projector...
+    assert pick_model_gguf(["M-MXFP4.gguf", "M-Vision-Q8_0.gguf"]) == "M-MXFP4.gguf"
+    # ...alone (with its mmproj), it is the model.
+    assert (
+        pick_model_gguf(["erudi-fixture-vision-f16.gguf", "mmproj-erudi-fixture-vision-f16.gguf"])
+        == "erudi-fixture-vision-f16.gguf"
+    )
