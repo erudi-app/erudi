@@ -66,7 +66,12 @@ def test_it_runs_weekly_or_on_dispatch_one_at_a_time():
     triggers = WORKFLOW.get("on", WORKFLOW.get(True))
     assert set(triggers) == {"schedule", "workflow_dispatch"}
     assert [t["cron"] for t in triggers["schedule"]] == ["0 6 * * 1"]
-    assert WORKFLOW["concurrency"] == {"group": "catalog-publish", "cancel-in-progress": False}
+    # A build that publishes nothing never takes a publication's place in the queue.
+    assert WORKFLOW["concurrency"] == {
+        "group": "${{ inputs.build_only && format('catalog-build-{0}', github.ref) "
+        "|| 'catalog-publish' }}",
+        "cancel-in-progress": False,
+    }
 
 
 def test_both_formats_are_built_on_linux():
@@ -86,11 +91,34 @@ def test_the_jobs_run_in_order_and_each_is_bounded():
     }
     # `needs` skips a job whose dependency failed, unless its `if` says otherwise.
     assert {name: job["if"] for name, job in JOBS.items() if "if" in job} == {
-        "build": "needs.ready.outputs.ready == 'true'",
-        "sign": "github.ref == 'refs/heads/main'",
+        "ready": "${{ !inputs.build_only }}",
+        "build": "${{ !cancelled() && (inputs.build_only || needs.ready.outputs.ready == 'true') }}",
+        "pack": "${{ !inputs.build_only }}",
+        "sign": "github.ref == 'refs/heads/main' && !inputs.build_only",
+        "publish": "${{ !inputs.build_only }}",
     }
     assert all(0 < job["timeout-minutes"] <= 120 for job in JOBS.values())
     assert "continue-on-error" not in TEXT and "always()" not in TEXT
+
+
+def test_a_build_only_run_builds_from_any_branch_and_publishes_nothing():
+    """What judges a change of the discovery: the two catalogs, as artifacts."""
+    triggers = WORKFLOW.get("on", WORKFLOW.get(True))
+    option = triggers["workflow_dispatch"]["inputs"]["build_only"]
+    assert (option["type"], option["default"], option["required"]) == ("boolean", False, False)
+    # Every other job is off, whatever the branch: the one that refuses a branch, and the
+    # three between the build and the release.
+    assert {n for n, job in JOBS.items() if "!inputs.build_only" in job.get("if", "")} == (
+        set(JOBS) - {"build"}
+    )
+    # The job that runs can neither write nor reach the key.
+    assert JOBS["build"]["permissions"] == {"contents": "read"}
+    assert "environment" not in JOBS["build"] and "secrets." not in json.dumps(JOBS["build"])
+    # Its reference is the snapshots of the branch; nothing else of the build changes.
+    skipped = {name: s["if"] for name, s in _steps("build").items() if "if" in s}
+    assert skipped == {
+        "Take the last published catalog as the reference": "${{ !inputs.build_only }}"
+    }
 
 
 def test_each_job_has_the_permissions_it_uses():
