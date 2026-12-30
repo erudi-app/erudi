@@ -20,8 +20,16 @@ Not the model, ever:
 * a raw byte piece of a GGUF file (``.gguf.part1of5``, ``-chunk-001-of-018``),
   which nothing loads before the pieces are joined.
 
-Among the rest, the quant priority picks, in name order, so a split quant is
-named by its first part (llama.cpp opens a split from part 1).
+Among the rest, the quant tiers pick (``QUANT_TIERS``): the 4-bit class first,
+whatever prefix or suffix a quanter adds (``UD-Q4_K_M``, ``UD-Q4_K_XL``,
+``MXFP4``), then 5-, 6- and 8-bit, then 16-bit, and a 3-, 2- or 1-bit quant
+only when nothing heavier is offered; a name no tier reads comes last. Ties go
+by name order, so a split quant is named by its first part (llama.cpp opens a
+split from part 1).
+
+A vision model's projector is one file too (``pick_mmproj``): F16, else BF16,
+else F32, else the first by name. The download fetches that one and the engine
+loads that one.
 """
 
 from __future__ import annotations
@@ -30,7 +38,32 @@ import re
 from pathlib import PurePosixPath
 from typing import Iterable, List, Optional
 
-GGUF_QUANT_PRIORITY = ("q4_k_m", "q4_0", "q5_k_m", "q8_0", "f16")
+# Quant types in order of preference, read from the file name. Within a tier
+# the usual llama.cpp default (K-quant "M") comes first; the dynamic "XL" and
+# "L" variants of a quanter follow it.
+QUANT_TIERS: tuple = (
+    # 4-bit class
+    "q4_k_m", "q4_k_xl", "q4_k_l", "q4_k_s", "q4_k", "q4_0", "q4_1",
+    "iq4_nl", "iq4_xs", "mxfp4",
+    # 5-bit
+    "q5_k_m", "q5_k_xl", "q5_k_l", "q5_k_s", "q5_k", "q5_0", "q5_1",
+    # 6-bit
+    "q6_k", "q6_k_xl", "q6_k_l",
+    # 8-bit
+    "q8_0", "q8_k_xl", "mxfp8",
+    # 16-bit
+    "f16", "bf16",
+    # 3-bit, 2-bit, 1-bit: only when nothing heavier is offered
+    "q3_k_m", "q3_k_xl", "q3_k_l", "q3_k_s", "q3_k", "iq3_m", "iq3_s", "iq3_xs", "iq3_xxs",
+    "q2_k_xl", "q2_k_l", "q2_k", "q2_k_s", "q2_0", "iq2_m", "iq2_s", "iq2_xs", "iq2_xxs",
+    "iq1_m", "iq1_s",
+    "f32",
+)  # fmt: skip
+_TIER_RANK = {quant: rank for rank, quant in enumerate(QUANT_TIERS)}
+_QUANT_RE = re.compile(
+    r"(?<![a-z0-9])(i?q\d_[a-z0-9]+(?:_[a-z]+)?|mxfp\d|bf16|f16|f32)(?![a-z0-9])"
+)
+_MMPROJ_PRECISIONS = ("f16", "bf16", "f32")
 
 # GGUF weights cut into raw byte pieces instead of llama.cpp splits:
 #   <name>-chunk-001-of-018.gguf   <name>.gguf.part1of2
@@ -90,12 +123,36 @@ def model_gguf_candidates(paths: Iterable[str]) -> List[str]:
     return models or loadable
 
 
+def quant_rank(path: str) -> int:
+    """The tier rank of the quant a file name states (lower is preferred);
+    after every tier when the name states none the tiers know."""
+    ranks = [
+        _TIER_RANK[m]
+        for m in _QUANT_RE.findall(PurePosixPath(path).name.lower())
+        if m in _TIER_RANK
+    ]
+    return min(ranks) if ranks else len(QUANT_TIERS)
+
+
 def pick_model_gguf(paths: Iterable[str]) -> Optional[str]:
-    """The model's ``.gguf`` among ``paths``: the first by quant priority on the
-    file name, else the first by name; ``None`` when no file may be the model."""
+    """The model's ``.gguf`` among ``paths`` (see the module docstring);
+    ``None`` when no file may be the model."""
     candidates = model_gguf_candidates(paths)
-    for quant in GGUF_QUANT_PRIORITY:
-        for path in candidates:
-            if quant in PurePosixPath(path).name.lower():
-                return path
-    return candidates[0] if candidates else None
+    return min(candidates, key=lambda p: (quant_rank(p), p)) if candidates else None
+
+
+def pick_mmproj(paths: Iterable[str]) -> Optional[str]:
+    """The one ``mmproj-*.gguf`` among ``paths`` a vision model uses: F16, else
+    BF16, else F32, else the first by name; ``None`` when there is none."""
+    projectors = [
+        p
+        for p in paths
+        if is_projector_gguf(p) and p.lower().endswith(".gguf") and not is_byte_split_gguf(p)
+    ]
+
+    def preference(p: str):
+        words = set(re.split(r"[-_.]", PurePosixPath(p).name.lower()))
+        hits = [i for i, w in enumerate(_MMPROJ_PRECISIONS) if w in words]
+        return (min(hits) if hits else len(_MMPROJ_PRECISIONS), p)
+
+    return min(projectors, key=preference) if projectors else None

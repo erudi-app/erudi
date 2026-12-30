@@ -283,49 +283,61 @@ def _selection(repo):
     return _select_download_files(list(_LISTINGS[repo]), sizes, uses_gguf=True, log=False)
 
 
-@pytest.mark.parametrize(
-    "repo, model_files",
-    [
-        # The top-level q4_k_m file is a 240 MB DFlash draft of the model.
-        (
-            "unsloth/Qwen4-35B-A3B-GGUF",
-            [
-                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
-                "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
-            ],
-        ),
-        # The top-level q8_0 file is a DSpark draft; no quant carries a preferred
-        # name, so the first quant in name order stands, all its parts.
-        (
-            "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
-            [
-                f"UD-IQ1_M/DeepSeek-V4.1-Flash-1017-UD-IQ1_M-0000{i}-of-00005.gguf"
-                for i in range(1, 6)
-            ],
-        ),
-        # A top-level mtp-*-Q8_0.gguf draft beside the Q8_0 quant's folder.
-        (
-            "unsloth/Qwen3.8-Flash-Next-GGUF",
-            [f"Q8_0/Qwen3.8-Flash-Next-Q8_0-0000{i}-of-00006.gguf" for i in range(1, 7)],
-        ),
-        (
-            "unsloth/MiniMax-M3.1-Flash-GGUF",
-            [f"UD-IQ1_M/MiniMax-M3.1-Flash-UD-IQ1_M-0000{i}-of-00004.gguf" for i in range(1, 5)],
-        ),
-        # A DFlash draft and the vision projectors beside one MXFP4 model.
-        ("kernelpool/MiMo-V2.6-Flash-MOPD-MXFP4-GGUF", ["MiMo-V2.6-Flash-MOPD-MXFP4.gguf"]),
-        (
-            "ggml-org/MiMo-V2.6-Flash-RL-GGUF",
-            [f"MiMo-V2.6-Flash-RL-MXFP4-0000{i}-of-00002.gguf" for i in range(1, 3)],
-        ),
-        ("unsloth/gemma-4-26B-A4B-it-qat-GGUF", ["gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"]),
-    ],
-)
-def test_a_draft_model_is_never_downloaded_as_the_model(repo, model_files):
+def _parts(folder, stem, count):
+    return [f"{folder}{stem}-{i:05d}-of-{count:05d}.gguf" for i in range(1, count + 1)]
+
+
+# What the download takes from each recorded listing: the model (every part of a
+# split) and at most one projector, the one the engine loads.
+SELECTIONS = [
+    # A 240 MB DFlash draft named ...-Q4_K_M.gguf sits beside the quants.
+    (
+        "unsloth/Qwen4-35B-A3B-GGUF",
+        _parts("UD-Q4_K_M/", "Qwen4-35B-A3B-UD-Q4_K_M", 2),
+        "mmproj-F16.gguf",
+    ),
+    # No Q4_K_M: the Q4 tier's UD-Q4_K_XL, never the first name (UD-IQ1_M), nor
+    # the DSpark draft named ...-Q8_0.gguf.
+    (
+        "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
+        _parts("UD-Q4_K_XL/", "DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL", 9),
+        "mmproj-F16.gguf",
+    ),
+    (
+        "unsloth/Qwen3.8-Flash-Next-GGUF",
+        _parts("UD-Q4_K_XL/", "Qwen3.8-Flash-Next-UD-Q4_K_XL", 4),
+        "mmproj-F16.gguf",
+    ),
+    # No F16 projector: BF16.
+    (
+        "unsloth/MiniMax-M3.1-Flash-GGUF",
+        _parts("UD-Q4_K_XL/", "MiniMax-M3.1-Flash-UD-Q4_K_XL", 7),
+        "mmproj-BF16.gguf",
+    ),
+    # MXFP4 is the Q4 tier; the Vision-* files are projectors the download
+    # does not know (no mmproj name).
+    ("kernelpool/MiMo-V2.6-Flash-MOPD-MXFP4-GGUF", ["MiMo-V2.6-Flash-MOPD-MXFP4.gguf"], None),
+    # MXFP4 before Q2_K.
+    (
+        "ggml-org/MiMo-V2.6-Flash-RL-GGUF",
+        _parts("", "MiMo-V2.6-Flash-RL-MXFP4", 2),
+        "mmproj-MiMo-V2.6-Flash-RL-BF16.gguf",
+    ),
+    (
+        "unsloth/gemma-4-26B-A4B-it-qat-GGUF",
+        ["gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf"],
+        "mmproj-F16.gguf",
+    ),
+]
+
+
+@pytest.mark.parametrize("repo, model_files, projector", SELECTIONS)
+def test_the_download_takes_the_model_and_one_projector(repo, model_files, projector):
     selection = _selection(repo)
     gguf = [f for f in selection.files if f.endswith(".gguf") and "mmproj" not in f.lower()]
     assert gguf == model_files
     assert selection.best_gguf == model_files[0]
+    assert selection.mmproj_files == ([projector] if projector else [])
 
 
 @pytest.mark.parametrize(
@@ -345,7 +357,7 @@ def test_the_measured_size_is_the_model_not_a_draft():
     selection = _selection("unsloth/DeepSeek-V4.1-Flash-1017-GGUF")
     sizes = _LISTINGS["unsloth/DeepSeek-V4.1-Flash-1017-GGUF"]
     total = sum(sizes[f] for f in selection.files)
-    assert total > 250e9  # five IQ1_M parts, not the 8 GB DSpark draft
+    assert total > 450e9  # nine UD-Q4_K_XL parts, not the 8 GB DSpark draft
 
 
 def test_a_vision_named_file_is_the_model_only_when_it_is_alone():
@@ -358,3 +370,39 @@ def test_a_vision_named_file_is_the_model_only_when_it_is_alone():
         pick_model_gguf(["erudi-fixture-vision-f16.gguf", "mmproj-erudi-fixture-vision-f16.gguf"])
         == "erudi-fixture-vision-f16.gguf"
     )
+
+
+@pytest.mark.parametrize(
+    "names, chosen",
+    [
+        # Q4 class first, whatever the dynamic prefix or suffix says.
+        (
+            ["m-IQ1_M.gguf", "m-Q2_K.gguf", "m-UD-Q4_K_XL.gguf", "m-Q5_K_M.gguf"],
+            "m-UD-Q4_K_XL.gguf",
+        ),
+        (["m-Q4_K_S.gguf", "m-Q4_K_M.gguf"], "m-Q4_K_M.gguf"),
+        (["m-Q4_0.gguf", "m-Q5_K_M.gguf"], "m-Q4_0.gguf"),
+        # No Q4: Q5, then Q6, then Q8, then 16-bit, before any 3-, 2- or 1-bit quant.
+        (["m-IQ2_XXS.gguf", "m-Q3_K_M.gguf", "m-Q5_K_S.gguf"], "m-Q5_K_S.gguf"),
+        (["m-IQ1_S.gguf", "m-Q8_0.gguf", "m-Q6_K.gguf"], "m-Q6_K.gguf"),
+        (["m-Q2_K.gguf", "m-BF16.gguf"], "m-BF16.gguf"),
+        (["m-IQ1_M.gguf", "m-Q2_K_XL.gguf", "m-IQ3_XXS.gguf"], "m-IQ3_XXS.gguf"),
+        # A name no tier reads comes after every known quant.
+        (["m-exotic.gguf", "m-IQ1_M.gguf"], "m-IQ1_M.gguf"),
+    ],
+)
+def test_the_quant_tiers(names, chosen):
+    from src.engines.gguf_files import pick_model_gguf
+
+    assert pick_model_gguf(names) == chosen
+
+
+def test_the_projector_preference():
+    from src.engines.gguf_files import pick_mmproj
+
+    assert (
+        pick_mmproj(["mmproj-F32.gguf", "mmproj-BF16.gguf", "mmproj-F16.gguf"]) == "mmproj-F16.gguf"
+    )
+    assert pick_mmproj(["mmproj-F32.gguf", "mmproj-BF16.gguf"]) == "mmproj-BF16.gguf"
+    assert pick_mmproj(["mmproj-m-Q8_0.gguf", "mmproj-F32.gguf"]) == "mmproj-F32.gguf"
+    assert pick_mmproj(["model-Q4_K_M.gguf"]) is None

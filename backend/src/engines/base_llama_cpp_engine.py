@@ -47,7 +47,7 @@ from src.core.logging import logger
 from src.engines import gguf_memory, memory_brake, memory_pressure
 from src.engines.base_chat_server_engine import BaseChatServerEngine
 from src.engines.child_output import ChildOutputDrainer
-from src.engines.gguf_files import pick_model_gguf
+from src.engines.gguf_files import pick_mmproj, pick_model_gguf
 from src.engines.memory_brake import BrakeOutcome, BrakeState
 from src.core.subprocess_flags import hidden_console_creationflags
 
@@ -318,18 +318,14 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
 
     @classmethod
     def _find_mmproj(cls, model_gguf: Path) -> Optional[Path]:
-        """The ``mmproj-*.gguf`` beside `model_gguf`, else in the folder above it
-        (a quant in a sub-folder of the download, its projector at the top), or
-        None."""
+        """The projector beside `model_gguf`, else in the folder above it (a
+        quant in a sub-folder of the download, its projector at the top): the
+        one ``gguf_files.pick_mmproj`` names, which is the one the download
+        fetched. None when there is none."""
         for folder in (model_gguf.parent, model_gguf.parent.parent):
-            candidates = sorted(folder.glob("mmproj-*.gguf"))
-            if not candidates:
-                continue
-            if len(candidates) > 1:
-                logger.warning(
-                    f"[{cls.__name__}] Multiple mmproj files found, using {candidates[0].name}"
-                )
-            return candidates[0]
+            chosen = pick_mmproj(p.name for p in folder.glob("mmproj-*.gguf"))
+            if chosen:
+                return folder / chosen
         return None
 
     @classmethod

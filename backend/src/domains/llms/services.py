@@ -71,7 +71,7 @@ from src.core.config import HF_TOKEN
 from src.core import config
 from src.core.hf_http import is_offline_error
 from src.core.logging import logger
-from src.engines.gguf_files import is_byte_split_gguf, pick_model_gguf
+from src.engines.gguf_files import is_byte_split_gguf, pick_mmproj, pick_model_gguf
 from src.core.exceptions import (
     DownloadJobNotFoundException,
     ModelNotFoundException,
@@ -327,8 +327,8 @@ def _select_download_files(
 ) -> _DownloadSelection:
     """Pick the exact files to download from a repo listing (pure, no I/O).
 
-    GGUF repos: the single best quantization (pick_best_gguf) + mmproj gguf
-    files + auxiliary non-gguf files with a known size under 10 MB. Raw byte
+    GGUF repos: the single best quantization (pick_best_gguf) + the one mmproj
+    the engine loads (pick_mmproj) + auxiliary non-gguf files with a known size under 10 MB. Raw byte
     pieces of a GGUF file (is_byte_split_gguf) are never selected, in any of the
     three roles. When the repo has no loadable .gguf, best_gguf is None and files
     is empty (the download path never gets here in that case:
@@ -364,11 +364,9 @@ def _select_download_files(
         logger.info(
             f"Split GGUF detected for {best_gguf!r}: downloading all {len(gguf_parts)} parts"
         )
-    mmproj_files = [
-        f
-        for f in all_repo_files
-        if "mmproj" in f.lower() and f.lower().endswith(".gguf") and not is_byte_split_gguf(f)
-    ]
+    # One projector: the one the engine loads (`pick_mmproj`, F16 > BF16 > F32).
+    projector = pick_mmproj(all_repo_files)
+    mmproj_files = [projector] if projector else []
     small_aux = [
         f
         for f in all_repo_files

@@ -104,8 +104,11 @@ class TestSelectGgufEdgeCases:
         mtp = tmp_path / "MTP"
         mtp.mkdir()
         _touch(mtp / "dflash-M-Q4_K_M.gguf")
+        _touch(tmp_path / "mmproj-F32.gguf")
         projector = _touch(tmp_path / "mmproj-F16.gguf")
+        _touch(tmp_path / "mmproj-BF16.gguf")
         assert CPU_Engine._select_gguf(tmp_path) == first
+        # The projector the download kept: F16 before BF16 before F32.
         assert CPU_Engine._find_mmproj(first) == projector
 
 

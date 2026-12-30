@@ -204,9 +204,12 @@ On llama.cpp engines the download takes one quant: `pick_best_gguf` picks it
 (`backend/src/engines/gguf_files.py`, the rule the engine also loads by), and every part comes
 along when it ships as a llama.cpp split (`<name>-00001-of-00003.gguf`, each part a complete GGUF
 file). The pick reads every path of the repository, a quant in a sub-folder of its own included
-(`UD-Q4_K_M/<name>-00001-of-00002.gguf`; the download keeps that layout), by quant priority
-(`q4_k_m` > `q4_0` > `q5_k_m` > `q8_0` > `f16`) on the file name, then name order, so a split is
-named by its first part. It never takes a projector (`mmproj-*.gguf`, `<name>-Vision-<precision>.gguf`)
+(`UD-Q4_K_M/<name>-00001-of-00002.gguf`; the download keeps that layout), by quant tier on
+the file name (`QUANT_TIERS`): the 4-bit class first, whatever a quanter's prefix or suffix
+(`Q4_K_M`, then `UD-Q4_K_XL`, `Q4_K_S`, `Q4_0`, `IQ4_NL`, `MXFP4`...), then 5-, 6- and 8-bit,
+then 16-bit, and a 3-, 2- or 1-bit quant only when nothing heavier is offered; then name order, so
+a split is named by its first part. A vision model's projector is one file, the one the engine
+loads (`pick_mmproj`: `F16`, else `BF16`, else `F32`, else the first by name). It never takes a projector (`mmproj-*.gguf`, `<name>-Vision-<precision>.gguf`)
 nor a draft or helper model shipped beside the weights (a file or folder named `mtp`, `dflash`,
 `dspark`, `draft`, or an `imatrix`): those carry the preferred quant names, and a 240 MB draft
 used to win over a 35 GB model. The size a catalog row or a search hit shows is the bytes of that
