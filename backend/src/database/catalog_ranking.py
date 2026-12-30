@@ -218,6 +218,9 @@ class RankingRun:
     unknown_names: Counter = field(default_factory=Counter)
     refused_aliases: Counter = field(default_factory=Counter)
     ambiguities: List[Tuple[str, str]] = field(default_factory=list)
+    # Benchmark tables where no column names the card's model (a comparison of other
+    # checkpoints, a header variant the reader refuses), per card.
+    unidentified: Counter = field(default_factory=Counter)
     eval_disagreements: List[Tuple[str, str, float, float]] = field(default_factory=list)
     guard: Optional["GuardVerdict"] = None
 
@@ -259,6 +262,11 @@ class RankingRun:
                 "Assumed aliases refused (holes, not values): "
                 + ", ".join(f"{n} ({k})" for n, k in sorted(self.refused_aliases.items()))
             )
+        if self.unidentified:
+            lines.append(
+                "Benchmark tables where no column names the card's model: "
+                + ", ".join(f"{repo} ({n})" for repo, n in sorted(self.unidentified.items()))
+            )
         for repo, note in self.ambiguities:
             lines.append(f"Ambiguity: {repo}: {note}")
         for repo, bench, eval_value, table_value in self.eval_disagreements:
@@ -295,8 +303,10 @@ def _read_one(
         elif r.assumed:
             run.refused_aliases[f"{r.raw_name} -> {r.benchmark}"] += 1
     for note in res.notes:
-        if "ambiguous" in note or "no column identifies" in note:
+        if "ambiguous" in note:
             run.ambiguities.append((repo, note))
+        elif "no column identifies" in note:
+            run.unidentified[repo] += 1
     for r in res.readings:
         if (
             r.source == "eval_results"

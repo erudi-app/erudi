@@ -231,9 +231,30 @@ def test_the_run_summary_lists_unknown_names_refused_aliases_and_ambiguities():
         "Assumed aliases refused (holes, not values): GPQA -> GPQA Diamond (3), "
         "LiveCodeBench -> LiveCodeBench v6 (3)"
     ) in text
-    assert "Ambiguity: Qwen/Qwen3-30B-A3B-Instruct-2507: table 195" in text
+    assert (
+        "Benchmark tables where no column names the card's model: "
+        "Qwen/Qwen3-30B-A3B-Instruct-2507 (1)"
+    ) in text
+    assert run.ambiguities == []
     assert "Cards read without a ranked value" in text and "openai/gpt-oss-20b" in text
     assert "Ranked models per family: Amazon Ergo 0, Gemma 3, IBM Granite 2" in text
+
+
+def test_two_columns_naming_the_model_are_an_ambiguity_and_a_hole():
+    class Ambiguous(RecordedCards):
+        def readme(self, repo):
+            return cr.CardFetch(
+                cr.CARD_READ,
+                "## Evaluation\n\n| Benchmark | Qwen3.5-9B | Qwen3.5-9B |\n|---|---|---|\n"
+                "| MMLU-Pro | 80.0 | 81.0 |\n| IFEval | 90.0 | 91.0 |\n",
+            )
+
+    rows = [row("Qwen/Qwen3.5-9B", "Qwen")]
+    run = cr.rank_catalog(rows, Ambiguous(), PUBLISHERS)
+    assert rows[0].catalog_facts["benchmarks"]["values"] == {}
+    ((repo, note),) = run.ambiguities
+    assert repo == "Qwen/Qwen3.5-9B" and "ambiguous, 2 columns name the model" in note
+    assert "Ambiguity: Qwen/Qwen3.5-9B: table" in "\n".join(run.summary_lines())
 
 
 def test_eval_results_disagreeing_with_the_table_are_reported_never_ranked():
@@ -418,3 +439,57 @@ def test_the_snapshot_build_keeps_the_previous_snapshot_when_the_guard_blocks(sn
         with pytest.raises(snap.RankingGuardBlocked, match="ranked models fell from 7"):
             snap.generate_snapshot()
     assert snapshot_dir.read_bytes() == before
+
+
+# ---------------------------------------------------------------- the Hub source
+
+
+class _FakeHub:
+    def __init__(self, tmp_path, files, fail=None):
+        self.tmp_path, self.files, self.fail = tmp_path, files, fail or {}
+
+    def hf_hub_download(self, repo_id, filename):
+        if (repo_id, filename) in self.fail:
+            raise self.fail[(repo_id, filename)]
+        path = self.tmp_path / f"{repo_id.replace('/', '__')}__{filename.replace('/', '__')}"
+        path.write_bytes(self.files[(repo_id, filename)].encode("utf-8"))
+        return str(path)
+
+    def list_repo_files(self, repo_id):
+        return [f for (r, f) in self.files if r == repo_id]
+
+
+def _gated():
+    import httpx
+    from huggingface_hub.errors import GatedRepoError
+
+    request = httpx.Request("GET", "https://huggingface.co")
+    return GatedRepoError("gated", response=httpx.Response(401, request=request))
+
+
+def test_the_hub_source_tells_a_card_read_gated_missing_or_failed(tmp_path):
+    from huggingface_hub.errors import EntryNotFoundError
+
+    hub = _FakeHub(
+        tmp_path,
+        {
+            ("a/read", "README.md"): "| B | read |\n|---|---|\n| MMLU-Pro | 1 |\n",
+            ("a/read", ".eval_results/hle.yaml"): "- dataset:\n    id: cais/hle\n  value: 5\n",
+            ("a/read", "config.json"): "{}",
+        },
+        fail={
+            ("a/gated", "README.md"): _gated(),
+            ("a/none", "README.md"): EntryNotFoundError("no README"),
+            ("a/down", "README.md"): ConnectionError("reset"),
+        },
+    )
+    source = cr.HubCardSource(hub)
+    assert source.readme("a/read").status == cr.CARD_READ
+    assert source.readme("a/read").text.startswith("| B | read |")
+    assert source.readme("a/gated").status == cr.CARD_GATED
+    assert source.readme("a/none").status == cr.CARD_MISSING
+    assert source.readme("a/down") == cr.CardFetch(cr.CARD_FAILED, error="ConnectionError")
+    assert source.eval_files("a/read") == {
+        ".eval_results/hle.yaml": "- dataset:\n    id: cais/hle\n  value: 5\n"
+    }
+    assert source.eval_files("a/gated") == {}
