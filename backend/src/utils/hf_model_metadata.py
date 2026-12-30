@@ -385,8 +385,9 @@ def extract_parameter_pattern(text: str) -> Optional[ParameterCount]:
     """
     text_lower = text.lower()
 
-    # Pattern for billions: 7b, 7.5b, 70b, etc.
-    billion_pattern = r"(\d+\.?\d*)b(?:illion)?"
+    # Pattern for billions: 7b, 7.5b, 70b, etc. Never the "b" of "4bit" /
+    # "8bit" (a quantization), so a 135M model is not read as 4B.
+    billion_pattern = r"(\d+\.?\d*)b(?:illion)?(?!it)"
     billion_matches = re.findall(billion_pattern, text_lower)
 
     if billion_matches:
