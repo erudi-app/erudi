@@ -1180,3 +1180,14 @@ async def test_a_trash_failure_says_where_a_replaced_file_s_previous_version_wai
     (result,) = await _tool_results(checkpointer)
     assert "the previous version of a.txt" in result.content
     assert "photos" in result.content and "at its place or in .erudi-apply-" in result.content
+
+
+def test_a_shell_turn_cannot_pause_until_a_run_says_it_can(home):
+    # N5 (round 3): fail closed, like the permission step: a path that offers
+    # the shell without beginning a run never calls interrupt().
+    shell = Shell(home, _Store())
+    assert shell.turn.pausable is False
+    shell.turn.begin_run({}, pausable=True)
+    assert shell.turn.pausable is True
+    shell.turn.begin_run({})
+    assert shell.turn.pausable is False

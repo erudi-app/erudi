@@ -174,7 +174,7 @@ class ShellTurn:
         self.session = None
         self.begin_run({})
 
-    def begin_run(self, verdicts: dict, *, pausable: bool = True) -> None:
+    def begin_run(self, verdicts: dict, *, pausable: bool = False) -> None:
         if getattr(self, "session", None) is not None:
             self.session.close()
         self.verdicts = verdicts
