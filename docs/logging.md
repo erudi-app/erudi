@@ -266,8 +266,8 @@ when a memory problem is measured.
 
 ### Inference mocks (smoke builds only)
 
-The end-to-end suite replaces the inference and embedding children with test doubles in a
-smoke build (`docs/dev/architecture/engines.md`, "Inference-mock seams"). At boot the
+The end-to-end suite replaces the inference and embedding children, and the published model
+catalog, with test doubles in a smoke build (`docs/dev/architecture/engines.md`, "Inference-mock seams"). At boot the
 backend writes one line about them, and none when no `ERUDI_MOCK_*` variable is set:
 
 | Line | Level | When |
@@ -278,6 +278,15 @@ backend writes one line about them, and none when no `ERUDI_MOCK_*` variable is 
 
 The lines name the variables, never their values. An MLX child running a double says so in
 its own log (`mlx-child-<port>.log`, `embedder-child-<port>.log`), at `WARNING`.
+
+### The model catalog's refresh
+
+The background refresh of the model catalog writes one `INFO` line when it applies a newer catalog
+(`Model catalog refreshed: <sequence>, <date>`), `DEBUG` when there is none, and one line for a
+failure however many days it lasts: the next identical one is `DEBUG`. Being offline is `INFO`, a
+refused signature is a `WARNING`, a database that failed is an `ERROR`. The table of every case is in
+[Catalog publication](dev/catalog-publication.md#how-the-app-reads-it). No line carries the address
+a transfer was redirected to: GitHub signs it.
 
 ## What the libraries say
 

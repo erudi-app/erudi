@@ -47,6 +47,47 @@ sequence lower than the one its caller already holds, and one more than 48 hours
 reader's clock. The signature covers a fixed prefix (`erudi-catalog-manifest-v1`) and the manifest, so a
 signature this key makes for anything else is worth nothing here.
 
+## How the app reads it
+
+`backend/src/database/catalog_refresh.py` runs one task, started at the end of the boot and only when
+a public key is committed. It checks ten seconds after the start, then once a day, reading the wall
+clock every quarter of an hour, so a computer that slept for a week checks once when it wakes. Before
+each check it reads the Settings switch (`user_settings.catalog_refresh_enabled`).
+
+1. It fetches `catalog-manifest.signed` from the release's public address. Redirects are followed by
+   hand, to `github.com` and `*.githubusercontent.com` over https only; the bytes are counted as they
+   arrive and the transfer dropped past the cap.
+2. `open_manifest` authenticates it, with the highest sequence this app ever applied as the lowest it
+   accepts. A manifest no newer than the catalog in use ends the check there.
+3. It fetches the payload, `open_payload` authenticates it, and one with no base model for the
+   engine's format is refused.
+4. In a thread, one database transaction reconciles the rows
+   (`Database_Seeder.apply_catalog`), records the sequence
+   (`startup_variables.catalog_sequence`) and saves the two files in `<data>/catalog/`. What fails
+   leaves the database and the saved catalog as they were.
+5. `catalog_updated` tells the window ([lifecycle events](../guides/backend-run.md#catalog-updated)).
+
+At the next start, `backend/src/database/catalog_store.py` verifies the saved catalog again and
+compares its sequence with the bundled one (`catalog_snapshot_version.json`; without that file the
+bundled catalog is older than any): the newest is applied. A saved catalog that does not verify, or
+that the database refuses, is deleted and the bundled one applied, so it never keeps the app from
+starting. Its date is not held to the clock again.
+
+| What happens | What the app does | `backend.log`, once while it lasts |
+|---|---|---|
+| Offline, a timeout, GitHub answers an error, nothing is published | keeps the catalog in use, checks again a day later | `INFO` `No newer model catalog could be fetched` |
+| A signature, a size, a sha256 or a content refused; an older sequence; a date in the future; a schema newer than the app; a redirect outside GitHub | the same | `WARNING` `The published model catalog is refused`, with the reason |
+| The saved catalog cannot be written (a full disk) | the same: the database is rolled back | `WARNING` `The newer model catalog could not be saved` |
+| The database refuses the rows, or fails | the same | `ERROR` `The model catalog could not be refreshed`, with the traceback |
+| The saved catalog is cut, altered, or signed by a key no longer trusted | deletes it and starts on the bundled one; the next check fetches it again | `WARNING` `The saved model catalog is not used` |
+| The setting cannot be read | asks nothing | `WARNING` `The model catalog is not refreshed` |
+| The app stops during a check | drops the transfer at once; waits at most 2 s for a write in progress | nothing, or a `WARNING` past the 2 s |
+
+**Tests and the end-to-end suite never reach GitHub.** `ERUDI_MOCK_CATALOG_URL`, an
+[inference-mock seam](architecture/engines.md#inference-mock-seams), replaces the address with one on
+this computer, and the trusted keys with a test key (`backend/src/seams/catalog.py`). A release build
+ignores the variable and does not carry the key.
+
 ## How a run goes
 
 1. **ready** looks for a committed public key. Without one, nothing can be published and nothing is
@@ -183,7 +224,8 @@ backend/venv/bin/python scripts/dev/pull_catalog.py
 ```
 
 It verifies the published catalog, then writes both snapshots and
-`backend/src/database/catalog_snapshot_version.json`, the sequence and the date they are at. It
+`backend/src/database/catalog_snapshot_version.json`, the sequence and the date they are at, which the
+three PyInstaller specs bundle: an installed app compares it with the catalog it saved. It
 writes nothing when anything does not verify, and refuses a catalog older than the one that file
 names. The [release checklist](release-qa-checklist.md#before-tagging) says when to run it.
 

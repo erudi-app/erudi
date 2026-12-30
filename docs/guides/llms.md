@@ -24,8 +24,8 @@ what runs underneath, including the llama.cpp builds.
 
 ## The catalog
 
-The remote catalog (rows with `local = 0`) comes from **build-time snapshots bundled with the app**,
-one per engine format:
+The remote catalog (rows with `local = 0`) starts from **build-time snapshots bundled with the app**,
+one per engine format, and follows the published one:
 
 - `backend/src/database/catalog_snapshot_mlx.json`
 - `backend/src/database/catalog_snapshot_gguf.json`
@@ -34,10 +34,17 @@ A weekly workflow builds the catalog of both formats and publishes it, signed; t
 refreshes these files from it when preparing a release (see
 [Catalog publication](../dev/catalog-publication.md)).
 
-At every boot, `startup_populate_database` reconciles the catalog against the snapshot for the active
-engine. This is a zero-network operation: the catalog follows app releases, and there is no live
-Hugging Face resync. A fresh install therefore has a full browsable catalog on its first boot,
-offline.
+At every boot, `startup_populate_database` reconciles the catalog against the newest one on this
+computer: the snapshot for the active engine, or the last published catalog the app saved. This is a
+zero-network operation, so a fresh install has a full browsable catalog on its first boot, offline.
+
+While the app runs, a background task looks for a newer published catalog, ten seconds after the
+start, then once a day, unless **Refresh the model catalog** is off in Settings
+(`user_settings.catalog_refresh_enabled`). A newer one is applied by the same reconcile: rows are
+matched by `link` and keep their ids, new ones are added, those the catalog no longer lists leave.
+Installed models (`local = 1`) and downloads in progress (`local = 2`) are never touched. An open
+Models page reads its lists again when the user looks at another window, never under their pointer.
+See [How the app reads it](../dev/catalog-publication.md#how-the-app-reads-it).
 
 Every catalog row is a pre-built quant that the active engine can load, so `runnable` is true by
 construction; the only exception is a quant known to crash on load for this engine

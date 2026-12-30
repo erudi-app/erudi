@@ -57,6 +57,9 @@ non-functional behavior.
 - [ ] When I delete a base model that **powers KB assistants**, then the confirmation dialog lists the assistants and conversation count and warns they must be re-bound; **Delete anyway** removes the base while the assistants and conversations are kept.
 - [ ] When an assistant's base model was deleted, then its card shows **"Model weights missing"**, Chat is disabled, and **Re-bind** to another installed model restores it (the card then reads "Uses the weights of <that model>").
 - [ ] When a card shows the **weights missing** badge (in French too, where the label is longer), then the badge sits beside the title without covering it; a long model name is cut with an ellipsis and shows in full on hover.
+- [ ] When a newer model catalog is published (`gh release view catalog` names a sequence above the one of the app's `catalog_snapshot_version.json`) and I launch the app, then about ten seconds later `backend.log` says `Model catalog refreshed` once, the Models page shows the new catalog the next time I open it, my installed models are unchanged, and the next launch, offline, still shows it. *(automated: `catalog.spec.js`)*
+- [ ] When the Models page is open and in use while the catalog is refreshed, then no card moves under my pointer; the lists change once I have looked at another window.
+- [ ] When I launch the app **offline**, then the catalog is the one I had, `backend.log` has one `INFO` line `No newer model catalog could be fetched`, and Diagnostics shows nothing about it.
 - [ ] When the network drops, then the connection pill switches from "Connected" to "Offline" live.
 
 ## Home — a new conversation, `/erudi/chat`
@@ -685,6 +688,7 @@ In a conversation whose model can use tools, the agent has one tool, the shell (
 
 **Updates**
 - [ ] When I open Settings on a fresh install, then the **Updates** card shows **Check for updates** on, **Download updates automatically** off and **Install downloaded updates when I quit** off; the copy says the check asks this project's GitHub releases and carries nothing but my version and platform, that downloading fetches the installer, and that installing replaces the app when I quit.
+- [ ] When I open Settings on a fresh install, then the **Updates** card also shows **Refresh the model catalog** on ("Actualiser le catalogue de modèles" in French); when I turn it off and relaunch, then it is still off and `backend.log` has no line about the published catalog; it stays usable while **Check for updates** is off. *(automated: `catalog.spec.js`, the switch)*
 - [ ] When I turn **Check for updates** off and relaunch, then it is still off, no check runs (`erudi-backend.log` says no check will run; with it on, `checking now, then every 4 hours`), and the two other switches are disabled; the **Check for updates** button of the Update Erudi card still works.
 - [ ] *(verified at the next real update)* When a newer release is published and only **Check for updates** is on, then a banner names the version and offers **Download**; nothing is downloaded until I press it, and quitting installs nothing.
 - [ ] *(verified at the next real update)* When **Download updates automatically** is on and **Install … when I quit** is off, then the update downloads in the background, the banner says it is ready and offers **Install now**, and quitting installs nothing.
