@@ -27,9 +27,7 @@
       "name": "Windows with LOCALAPPDATA",
       "system": "Windows",
       "platform": "win32",
-      "env": {
-        "LOCALAPPDATA": "local-app-data"
-      },
+      "env": { "LOCALAPPDATA": "local-app-data" },
       "data_dir": "local-app-data/erudi/backend/prod/data",
       "log_dir": "local-app-data/erudi/logs",
       "home_dir": ".erudi"
@@ -38,9 +36,7 @@
       "name": "Windows with an empty LOCALAPPDATA",
       "system": "Windows",
       "platform": "win32",
-      "env": {
-        "LOCALAPPDATA": ""
-      },
+      "env": { "LOCALAPPDATA": "" },
       "data_dir": "AppData/Local/erudi/backend/prod/data",
       "log_dir": "AppData/Local/erudi/logs",
       "home_dir": ".erudi"
@@ -58,10 +54,7 @@
       "name": "Linux with XDG variables",
       "system": "Linux",
       "platform": "linux",
-      "env": {
-        "XDG_DATA_HOME": "xdg-data",
-        "XDG_STATE_HOME": "xdg-state"
-      },
+      "env": { "XDG_DATA_HOME": "xdg-data", "XDG_STATE_HOME": "xdg-state" },
       "data_dir": "xdg-data/erudi/backend/prod/data",
       "log_dir": "xdg-state/erudi/logs",
       "home_dir": ".erudi"
@@ -70,10 +63,7 @@
       "name": "Linux with empty XDG variables",
       "system": "Linux",
       "platform": "linux",
-      "env": {
-        "XDG_DATA_HOME": "",
-        "XDG_STATE_HOME": ""
-      },
+      "env": { "XDG_DATA_HOME": "", "XDG_STATE_HOME": "" },
       "data_dir": ".local/share/erudi/backend/prod/data",
       "log_dir": ".local/state/erudi/logs",
       "home_dir": ".erudi"
@@ -82,9 +72,7 @@
       "name": "ERUDI_DATA_ROOT on macOS",
       "system": "Darwin",
       "platform": "darwin",
-      "env": {
-        "ERUDI_DATA_ROOT": "instance"
-      },
+      "env": { "ERUDI_DATA_ROOT": "instance" },
       "data_dir": "instance/data",
       "log_dir": "instance/logs",
       "home_dir": "instance/data/home"
@@ -93,9 +81,7 @@
       "name": "ERUDI_DATA_ROOT on Windows",
       "system": "Windows",
       "platform": "win32",
-      "env": {
-        "ERUDI_DATA_ROOT": "instance"
-      },
+      "env": { "ERUDI_DATA_ROOT": "instance" },
       "data_dir": "instance/data",
       "log_dir": "instance/logs",
       "home_dir": "instance/data/home"
@@ -104,9 +90,7 @@
       "name": "ERUDI_DATA_ROOT on Linux",
       "system": "Linux",
       "platform": "linux",
-      "env": {
-        "ERUDI_DATA_ROOT": "instance"
-      },
+      "env": { "ERUDI_DATA_ROOT": "instance" },
       "data_dir": "instance/data",
       "log_dir": "instance/logs",
       "home_dir": "instance/data/home"
@@ -115,9 +99,7 @@
       "name": "ERUDI_DATA_ROOT under ~ on macOS",
       "system": "Darwin",
       "platform": "darwin",
-      "env": {
-        "ERUDI_DATA_ROOT": "~/instance"
-      },
+      "env": { "ERUDI_DATA_ROOT": "~/instance" },
       "data_dir": "instance/data",
       "log_dir": "instance/logs",
       "home_dir": "instance/data/home"
@@ -126,9 +108,7 @@
       "name": "ERUDI_DATA_ROOT under ~ on Linux",
       "system": "Linux",
       "platform": "linux",
-      "env": {
-        "ERUDI_DATA_ROOT": "~/instance"
-      },
+      "env": { "ERUDI_DATA_ROOT": "~/instance" },
       "data_dir": "instance/data",
       "log_dir": "instance/logs",
       "home_dir": "instance/data/home"
@@ -137,9 +117,7 @@
       "name": "ERUDI_HOME_DIR on macOS",
       "system": "Darwin",
       "platform": "darwin",
-      "env": {
-        "ERUDI_HOME_DIR": "agent-home"
-      },
+      "env": { "ERUDI_HOME_DIR": "agent-home" },
       "data_dir": "Library/Application Support/erudi/backend/prod/data",
       "log_dir": "Library/Logs/erudi",
       "home_dir": "agent-home"
@@ -148,9 +126,7 @@
       "name": "ERUDI_HOME_DIR on Windows",
       "system": "Windows",
       "platform": "win32",
-      "env": {
-        "ERUDI_HOME_DIR": "agent-home"
-      },
+      "env": { "ERUDI_HOME_DIR": "agent-home" },
       "data_dir": "AppData/Local/erudi/backend/prod/data",
       "log_dir": "AppData/Local/erudi/logs",
       "home_dir": "agent-home"
@@ -159,9 +135,7 @@
       "name": "ERUDI_HOME_DIR under ~ on Linux",
       "system": "Linux",
       "platform": "linux",
-      "env": {
-        "ERUDI_HOME_DIR": "~/agent-home"
-      },
+      "env": { "ERUDI_HOME_DIR": "~/agent-home" },
       "data_dir": ".local/share/erudi/backend/prod/data",
       "log_dir": ".local/state/erudi/logs",
       "home_dir": "agent-home"
@@ -170,10 +144,7 @@
       "name": "ERUDI_HOME_DIR beside ERUDI_DATA_ROOT",
       "system": "Linux",
       "platform": "linux",
-      "env": {
-        "ERUDI_DATA_ROOT": "instance",
-        "ERUDI_HOME_DIR": "agent-home"
-      },
+      "env": { "ERUDI_DATA_ROOT": "instance", "ERUDI_HOME_DIR": "agent-home" },
       "data_dir": "instance/data",
       "log_dir": "instance/logs",
       "home_dir": "agent-home"
@@ -182,9 +153,7 @@
       "name": "An empty ERUDI_HOME_DIR on macOS",
       "system": "Darwin",
       "platform": "darwin",
-      "env": {
-        "ERUDI_HOME_DIR": ""
-      },
+      "env": { "ERUDI_HOME_DIR": "" },
       "data_dir": "Library/Application Support/erudi/backend/prod/data",
       "log_dir": "Library/Logs/erudi",
       "home_dir": ".erudi"

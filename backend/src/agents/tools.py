@@ -39,6 +39,7 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 
 from src.agents.language import language_deciding_text
+from src.agents.permissions import SHELL_TOOL
 from src.agents.prompts import (
     ANSWER_LANGUAGE_LINES,
     KB_EXCERPT_HEADERS,
@@ -574,10 +575,8 @@ def kb_then_web_answer(result_text: str) -> str:
 
 # The search tools, whose results lose their instruction lines on later turns.
 SEARCH_TOOLS = frozenset({"search_knowledge_base", "web_search"})
-# The shell's tool, whose past output a later turn sends cut (#541).
-SHELL_TOOL_NAME = "bash"
 # The tools whose results a later turn sends as their light copy.
-LIGHT_COPY_TOOLS = SEARCH_TOOLS | {SHELL_TOOL_NAME}
+LIGHT_COPY_TOOLS = SEARCH_TOOLS | {SHELL_TOOL}
 # What a later turn reads of a shell command's output: its beginning and its
 # end, about 300 tokens in all.
 PAST_SHELL_HEAD_CHARS = 800
@@ -630,7 +629,7 @@ def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     keeps what the command did and how it ended (its exit code is the last
     line), not a long listing. An output already that short is kept whole.
     """
-    if name == SHELL_TOOL_NAME and isinstance(text, str):
+    if name == SHELL_TOOL and isinstance(text, str):
         return _past_shell_output(text)
     if name not in SEARCH_TOOLS or not isinstance(text, str):
         return text

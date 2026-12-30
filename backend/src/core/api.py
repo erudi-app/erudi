@@ -532,10 +532,6 @@ async def _start_services(app: FastAPI, _phase) -> None:
     # swap this CM (#162), so publish it on app.state and let shutdown close the
     # LIVE one rather than this now-possibly-stale local.
     app.state.checkpointer_cm = checkpointer_cm
-    # Ephemeral conversations left over by a crash or a force-quit, and the
-    # checkpointer threads whose conversation is gone (#428), before the
-    # first request. A failed sweep does not stop the start: the leftovers
-    # stay hidden from the history and the next start tries again.
     # The shell's applies a crash interrupted are finished, and its mirrors
     # left over deleted, before the work folders' orphan sweep below (#541).
     try:
@@ -544,6 +540,10 @@ async def _start_services(app: FastAPI, _phase) -> None:
         await asyncio.to_thread(recover_at_start)
     except Exception as exc:
         logger.error(f"Startup recovery of the shell's work folders failed: {exc}", exc_info=exc)
+    # Ephemeral conversations left over by a crash or a force-quit, and the
+    # checkpointer threads whose conversation is gone (#428), before the
+    # first request. A failed sweep does not stop the start: the leftovers
+    # stay hidden from the history and the next start tries again.
     try:
         await sweep_at_start(app.state.checkpointer)
     except Exception as exc:

@@ -293,7 +293,7 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
 
 # Every template key ``sentences_of`` can return (the interface carries one
 # template per key in every language: tests/test_shell_effects.py and
-# frontend/src/utils/shellExplain.test.js hold both sides to this list).
+# frontend/src/utils/shellSentences.test.js hold both sides to this list).
 SENTENCE_KEYS = (
     "deleted_file",
     "deleted_folder",

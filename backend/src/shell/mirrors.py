@@ -67,10 +67,6 @@ def track(task: asyncio.Task) -> None:
     task.add_done_callback(_deletions.discard)
 
 
-def pending() -> int:
-    return len(_deletions)
-
-
 async def drain(timeout: float = SHELL_MIRROR_DRAIN_SECONDS) -> None:
     """Wait for the deletions in flight, at most ``timeout`` seconds."""
     if not _deletions:
