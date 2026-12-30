@@ -175,7 +175,8 @@ The packaged app carries the same distinction. The smoke gate runs electron-buil
 in the asar. `backend/tests/test_spec_files.py` scans every workflow, every script,
 `electron-builder.yml` and `package.json`: only `app-build-smoke.yml`, the packaging step
 of `e2e-mac.yml`'s one job (a read-only job that publishes and uploads nothing of the app)
-and `scripts/dev/mac_e2e.sh` (an unpacked app it never publishes, which no workflow runs)
+and `scripts/dev/mac_e2e.py`, behind `mac_e2e.sh` (an unpacked app it never publishes, which no
+workflow runs)
 may name the key, never a release file, and only `app-build-smoke.yml` and the end-to-end launcher (`scripts/ci/launch_packaged_app.py`, which sets the
 variable for the app it starts) may name `ERUDI_DISABLE_AUTOUPDATE`. Electron reads it (`frontend/src/utils/smokeBuild.js`)
 for one switch: started with `ERUDI_DISABLE_AUTOUPDATE=1`, a smoke app never loads its

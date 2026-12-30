@@ -518,29 +518,49 @@ bash scripts/dev/mac_e2e.sh assistants errors    # the groups named
 bash scripts/dev/mac_e2e.sh --logs /some/folder  # where the logs go (--keep keeps the build)
 ```
 
+A run of some groups says so in its result line (`Result: PASS, partial:
+groups errors (1 of 7; not run: ...)`): it is for working, not for a pull
+request.
+
 **Before a pull request that changes the app is queued**, the maintainer runs
 every group on a Mac, on the commit to be queued, and notes the result with that
 commit in a comment on the pull request (CONTRIBUTING.md, "Submitting a pull
 request"). A change to documentation only, or to CI only, is exempt.
 
-The script does what the release's macOS job does (below), on the checkout as it
-is: the backend frozen as a smoke build from the hash-checked macOS lock, its
-build flags and `--bashkit-probe` checked, the app packaged unsigned and
-unpublished, then the suite, and it ends with one table (group, tests, suite
+The command (`scripts/dev/mac_e2e.py`) runs what the release's macOS job runs
+(below), on the checkout as it is: its tracked files and the untracked ones git
+does not ignore, never a `.env` file nor a nested repository. The backend is
+frozen as a smoke build from the hash-checked macOS lock and its build flags are
+checked, the app is packaged unpacked, signed ad hoc and never published, then
+the suite runs. Two things differ from that job: the frozen backend's
+`--bashkit-probe` runs too, as in the release builds and the full-app smoke, and
+the app has a bundle identifier of its own (`com.erudi.app.e2e`). It ends with
+one table (group, tests, suite
 time, result). The logs, the Playwright traces and the job summary's rows go to
 `--logs` (by default a new folder under `$TMPDIR/erudi-mac-e2e-logs`). It needs
 Python 3.12 and Node, 18 GiB free on the disk, and Erudi windows open and close
 on the screen while the suite runs.
 
 It builds on a copy of the sources in a temporary folder, so nothing is written
-in the checkout, and runs in an environment without the shell's tokens, signing
-identity or `ERUDI_*` variables. The app runs on throwaway data roots, with
-Chromium's mock keychain and a bundle identifier of its own
-(`com.erudi.app.e2e`), so it reads and writes nothing of an installed Erudi,
-`~/.erudi` or the login keychain. Nothing goes to the Trash: the probe skips its
-Trash check and no spec applies a delete. The backend's venv stays in
-`~/Library/Caches/erudi-mac-e2e`, keyed by the lock's hash, so a later run does
-not install it again. A second run started while one is in progress is refused.
+in the checkout, and every child gets an environment without the shell's tokens,
+signing settings or `ERUDI_*` variables. electron-builder looks a signing
+identity up in an empty keychain made for the run, so no identity of the login
+keychain signs the app, and the run fails unless its signature is ad hoc. The
+app runs on throwaway data roots with Chromium's mock keychain, so it uses
+nothing of an installed Erudi nor of `~/.erudi`. Nothing goes to the Trash: the
+probe skips its Trash check and no spec applies a delete. The test app's macOS
+preferences (`com.erudi.app.e2e`) are removed after the suite.
+
+Kept between runs, under `~/Library/Caches/erudi-mac-e2e` (or
+`ERUDI_MAC_E2E_CACHE`, an absolute path): the backend's venv, keyed by the
+lock's hash, PyInstaller's cache, and an `npm ci` of the lock when the
+checkout's `node_modules` does not match it. The command deletes only folders it
+marked as its own.
+
+Ctrl-C, SIGTERM and a closed terminal stop the build step or the app, the suite
+and the mocks, wait for them, then delete the temporary folder. A folder a
+process still uses is kept, and the next run refuses until that process ends. A
+second run started while one is in progress is refused.
 
 The build by hand, for the other OSes or one step at a time (BUILD.md, "Smoke
 builds and release builds"), from the repository root:
