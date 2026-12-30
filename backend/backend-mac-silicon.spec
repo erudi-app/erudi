@@ -249,6 +249,8 @@ a = Analysis(
         "langchain_core.messages",
         "langchain_core.tools",
         "langchain_openai",
+        # The Anthropic-compatible providers' client, imported at the first cloud turn.
+        "langchain_anthropic",
         # Ingestion splitters: imported at FUNCTION scope only (#160 lazy
         # imports, src/ingestion/chunking.py) — pinned for the same reason.
         "langchain_text_splitters",

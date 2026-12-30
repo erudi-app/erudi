@@ -133,6 +133,7 @@ def test_all_specs_pin_lazy_langchain_stacks():
         '"langchain_core.messages"',
         '"langchain_core.tools"',
         '"langchain_openai"',
+        '"langchain_anthropic"',
         '"langchain_text_splitters"',
         '"src.agents.middleware"',
         '"src.agents.kb_mode"',
