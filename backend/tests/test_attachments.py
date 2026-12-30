@@ -263,6 +263,7 @@ def test_the_lock_of_an_original_does_not_hold_its_copy(workdir_id, tmp_path):
         os.chflags(original, 0)
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="only macOS clones a file")
 @pytest.mark.parametrize("wrong", [b"", b"X" * 300_000, b"a" * 299_999 + b"X"])
 def test_a_clone_that_is_not_the_original_is_replaced_by_its_bytes(
     workdir_id, tmp_path, monkeypatch, wrong
