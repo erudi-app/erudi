@@ -133,3 +133,22 @@ def test_electron_waits_longer_than_the_backend_can_take_to_exit():
         + _BACKEND["exit_grace_seconds"]
     )
     assert _ELECTRON_GRACE_S >= backend_outer_bound + 2
+
+
+async def test_the_shutdown_waits_for_the_mirror_drain_beside_the_embedder(monkeypatch):
+    """S1 (round 2): the drain runs beside the KB embedder's stop and is
+    awaited to its end, even when the embedder stops at once."""
+    import asyncio
+
+    drained = []
+
+    async def slow_drain():
+        await asyncio.sleep(0.2)
+        drained.append(True)
+
+    monkeypatch.setattr(api, "drain_shell_mirrors", slow_drain)
+    monkeypatch.setattr(api, "shutdown_embedder", lambda: None)
+
+    await api._stop_kb_embedder_and_drain_mirrors()
+
+    assert drained == [True]

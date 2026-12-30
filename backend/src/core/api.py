@@ -57,6 +57,7 @@ Note:
 """
 
 import asyncio
+import inspect
 import gc
 import os
 import time
@@ -728,6 +729,32 @@ async def lifespan(app: FastAPI):
             services_stopped.set()
 
 
+async def _shutdown_step(name: str, action) -> None:
+    """One guarded step of the shutdown: ``action()``, awaited when it
+    returns an awaitable (a coroutine, a task); a failure is logged and the
+    shutdown goes on."""
+    try:
+        result = action()
+        if inspect.isawaitable(result):
+            await result
+    except Exception as exc:
+        logger.error(f"Shutdown step {name} failed: {exc}", exc_info=exc)
+
+
+async def _stop_kb_embedder_and_drain_mirrors() -> None:
+    """The KB embedding child is not an engine: it has its own stop, in a
+    thread because the terminate joins the child (bounded, up to ~7 s). The
+    shell's mirrors still being deleted are waited for beside it (bounded,
+    ``SHELL_MIRROR_DRAIN_SECONDS``; the next start deletes what is left),
+    to the drain's end: its bound is shorter than the embedder's, so it adds
+    nothing to a clean shutdown."""
+    mirror_drain = asyncio.create_task(drain_shell_mirrors())
+    try:
+        await _shutdown_step("stop_kb_embedder", lambda: asyncio.to_thread(shutdown_embedder))
+    finally:
+        await _shutdown_step("drain_shell_mirrors", lambda: mirror_drain)
+
+
 async def _stop_services(app: FastAPI) -> None:
     """The shutdown half of :func:`lifespan`.
 
@@ -743,13 +770,7 @@ async def _stop_services(app: FastAPI) -> None:
     if services_stopping is not None:
         services_stopping.set()
 
-    async def step(name: str, action) -> None:
-        try:
-            result = action()
-            if asyncio.iscoroutine(result):
-                await result
-        except Exception as exc:
-            logger.error(f"Shutdown step {name} failed: {exc}", exc_info=exc)
+    step = _shutdown_step
 
     # The turns are interrupted, then a model load in progress is told to
     # stop (#818), as ``run.request_shutdown`` does (again here, for a
@@ -802,14 +823,7 @@ async def _stop_services(app: FastAPI) -> None:
     # The ephemeral conversations still open when the app stops (#428), while
     # the checkpointer is still open to delete their threads.
     await step("purge_ephemeral_conversations", lambda: purge_at_shutdown(app.state.checkpointer))
-    # The shell's mirrors still being deleted (bounded; the next start
-    # deletes what is left), waited for beside the KB embedder's stop, whose
-    # bound is longer: the drain adds nothing to a clean shutdown.
-    mirror_drain = asyncio.create_task(drain_shell_mirrors())
-    # The KB embedding child is not an engine: it has its own stop. In a
-    # thread because the terminate joins the child (bounded, up to ~7 s).
-    await step("stop_kb_embedder", lambda: asyncio.to_thread(shutdown_embedder))
-    await step("drain_shell_mirrors", lambda: mirror_drain)
+    await _stop_kb_embedder_and_drain_mirrors()
     # The e5 tokenizer's idle reaper (src/ingestion/chunking.py). In a thread
     # because it joins the reaper (bounded, 5 s).
     await step("stop_e5_tokenizer", lambda: asyncio.to_thread(shutdown_tokenizer))
