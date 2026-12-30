@@ -812,6 +812,7 @@ the card only appears where the setting does something.*
 - [ ] When I navigate to an unknown route, then I am redirected to the home page.
 - [ ] *(macOS)* When I press **Ctrl+K** in the message box, then the palette does not open and the text after the cursor is deleted, as in any text field; ⌘K opens it. With a non-Latin keyboard layout (Russian, Greek), ⌘K (Ctrl+K elsewhere) still opens it; holding the keys down opens it once, without blinking.
 - [ ] When the welcome dialog or a confirmation (deleting a conversation, a model) is open and I press ⌘K / Ctrl+K, then the palette does not open, and Escape closes that dialog.
+- [ ] When a text field or a list has the focus (the search palette, a Settings list, the Diagnostics report), then its focus is drawn in the app's **emerald**, never a blue ring; in the search palette the field has no box of its own and the line under it turns emerald.
 - [ ] When the palette is open, then **Tab** keeps the focus in its field (nothing behind it can be reached or clicked), and the browser's back (a mouse's back button) or a click on a system notification closes it on the way to the new page.
 - [ ] When I open the palette right after the app started, before the conversations are read, then it says it is reading them (« Lecture de vos conversations… »), never "No conversation yet."
 - [ ] When I search a word written with an accent without the accent (« ecole » for « École »), then it is not found: the search ignores case, not accents.

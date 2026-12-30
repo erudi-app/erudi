@@ -1964,7 +1964,7 @@ opened by the sidebar's **Search** and by ⌘K (macOS) or Ctrl+K (Windows, Linux
 keyboard layout, a held key opens it once, Ctrl+K on macOS stays the text fields' own (delete to
 the end of the line), and it does nothing while another dialog is open (the welcome dialog, a
 confirmation), so Escape keeps closing that dialog. While the palette is open the sidebar and the
-page are inert and Tab keeps the focus in its field; any change of page closes it (a link, the back
+page are inert and Tab keeps the focus in its field (the line under it shows the focus); any change of page closes it (a link, the back
 button, a notification's click). With nothing typed it lists the 8 most recent conversations (the
 sidebar's list), or says the list is being read before its first read. Typing asks `GET /erudi/conversations/search?q=<text>&limit=20`
 after a pause of 200 ms; each result shows the conversation's title in bold, the excerpt below it,
