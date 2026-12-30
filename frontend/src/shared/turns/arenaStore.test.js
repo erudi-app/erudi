@@ -39,6 +39,7 @@ import {
   send as sendChat,
 } from "./turnStore";
 import { isEngineBusy } from "./engineSlot";
+import { rememberSuccessor } from "../modelSuccessors";
 import { ARENA_DRAFT_KEY, resetComposerDrafts, takeRestores } from "../composerDrafts";
 
 const enc = new TextEncoder();
@@ -517,6 +518,14 @@ describe("arenaStore", () => {
     expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m2", "m2"]);
     initArena([]);
     expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["", ""]);
+  });
+
+  it("moves a panel to the model an update replaced its own with", () => {
+    rememberSuccessor(MODELS[1], 9);
+    initArena([MODELS[0], { id: 9, name: "m2 new" }, { id: 4, name: "m4" }]);
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2 new"]);
+    initArena([MODELS[0], { id: 4, name: "m4" }]);
+    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m4"]);
   });
 
   it("lists a regenerate waiting behind a chat turn, and cancels it on click or on stop", async () => {

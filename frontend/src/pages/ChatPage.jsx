@@ -12,6 +12,7 @@ import CommandPopups from "../components/CommandPopups";
 import ErrorModal from "../components/modals/ErrorModal";
 import { API_BASE_URL } from "../config/api.js";
 import apiClient, { tracedFetch } from "../services/api/client";
+import { successorIn } from "../shared/modelSuccessors";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { createLogger } from "../utils/logger";
 import { conversationPath, MODELS_PATH } from "../utils/routes";
@@ -130,10 +131,11 @@ export default function ChatPage() {
           // are on disk. An orphaned KB assistant (weights_available === false,
           // #376) is listed but never auto-selected: a turn on it can only
           // fail. With nothing selectable the selection stays empty and the
-          // composer disabled.
+          // composer disabled. A model an update replaced hands its place to
+          // the new one.
           setSelectedModel((prev) => {
-            const current = data.find((m) => m.name === prev);
-            if (current && !hasMissingWeights(current)) return prev;
+            const current = data.find((m) => m.name === prev) ?? successorIn(data, { name: prev });
+            if (current && !hasMissingWeights(current)) return current.name;
             return data.find((m) => !hasMissingWeights(m))?.name ?? "";
           });
         }

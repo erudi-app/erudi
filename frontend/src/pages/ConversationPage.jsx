@@ -85,6 +85,7 @@ import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { COMMAND_SCOPES, commandsFor } from "../utils/slashCommands";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
 import { useBackendReadyCount } from "../shared/hooks/useBackendReadyCount";
+import { useDownloadModal } from "../contexts/DownloadModalContext";
 import {
   compactingVersion,
   finishCompacting,
@@ -968,6 +969,43 @@ export default function ConversationPage() {
       readsInFlightRef.current -= 1;
     }
   }, [id, sessionImageRows, readPendingApproval]);
+
+  // The installed models changed under this page: a download completed, or an
+  // update (#560) moved this conversation to the new model, then deleted the
+  // old one. The list and the conversation's model and settings are shown
+  // together: apart, the model would read as missing in between.
+  const { completionCount } = useDownloadModal();
+  const completionSeenRef = useRef(completionCount);
+  useEffect(() => {
+    if (completionSeenRef.current === completionCount) return undefined;
+    completionSeenRef.current = completionCount;
+    let cancelled = false;
+    const readModelAgain = async () => {
+      const stamp = loadStamp();
+      try {
+        const [installed, conversation] = await Promise.all([
+          apiClient.get("/llms/local"),
+          apiClient.get(`/conversations/${id}`),
+        ]);
+        if (Array.isArray(installed)) setModels(installed);
+        if (cancelled) return;
+        // A setting saved meanwhile is newer than this row: read both again.
+        if (!adopt(conversation, stamp)) {
+          await readModelAgain();
+          return;
+        }
+        // The move refuses the card that waits under the old model.
+        if (getSnapshot(id).pendingApproval) fetchMessages();
+      } catch {
+        // The API client recorded the failure; the next step of the update,
+        // or the next opening, reads again.
+      }
+    };
+    readModelAgain();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, completionCount, adopt, loadStamp, fetchMessages]);
 
   // The history list (the sidebar's) says a card waits here that this window
   // does not hold: read it.

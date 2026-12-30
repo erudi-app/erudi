@@ -17,6 +17,7 @@
 import apiClient from "../../services/api/client";
 import { askArena } from "../../services/arenaService";
 import { ARENA_DRAFT_KEY, queueRestore } from "../composerDrafts";
+import { successorIn } from "../modelSuccessors";
 import i18n from "../../i18n";
 import { createLogger } from "../../utils/logger";
 import { baseName } from "../../utils/messageContent";
@@ -215,14 +216,16 @@ export function initArena(localModels) {
 }
 
 // A panel whose model is no longer on disk (deleted, or none was when the
-// panel was built) takes the model at its place in the list, or none when
-// the list is empty: a run never posts a model that is gone.
+// panel was built) takes the one an update replaced it with, else the model at
+// its place in the list, or none when the list is empty: a run never posts a
+// model that is gone.
 function revalidatePanels() {
   panels.forEach((panel, i) => {
     if (models.some((m) => m.name === panel.selectedModel)) {
       return;
     }
-    const replacement = models.length > 0 ? models[i % models.length].name : "";
+    const successor = successorIn(models, { name: panel.selectedModel });
+    const replacement = (successor ?? models[i % models.length])?.name ?? "";
     if (replacement !== panel.selectedModel) {
       setPanelModel(panel.id, replacement);
     }

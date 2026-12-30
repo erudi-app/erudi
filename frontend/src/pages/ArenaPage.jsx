@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import GradientBox from "../components/GradientBox";
 import QuestionInput from "../components/QuestionInput";
+import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { ARENA_DRAFT_KEY } from "../shared/composerDrafts";
 import useArena from "../shared/turns/useArena";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
@@ -80,12 +81,15 @@ export default function ArenaPage() {
     return () => setArenaViewing(false);
   }, []);
 
+  const { completionCount } = useDownloadModal();
   useEffect(() => {
     apiClient
       .get("/llms/local")
       .then(initArena)
       .catch((err) => log.error("Failed to fetch the local models", err));
-  }, []);
+    // Again when the installed models change under the page (a download, a
+    // step of a model update).
+  }, [completionCount]);
 
   // The square stops whatever the Arena runs or waits for: every panel keeps
   // its partial answer, the prompts still queued come back into the composer

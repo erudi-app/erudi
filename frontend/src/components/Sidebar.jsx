@@ -113,7 +113,7 @@ export default function Sidebar({ onOpenSearch }) {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();
-  const { isDownloading } = useDownloadModal();
+  const { isDownloading, completionCount } = useDownloadModal();
   const { count: bugCount, label: bugBadgeLabel } = useBugCounter();
   const arenaIndicator = ARENA_INDICATORS[useArenaStatus()];
   const { items, loaded } = useConversationList();
@@ -137,7 +137,9 @@ export default function Sidebar({ onOpenSearch }) {
   // The list is read on the changes that move it, not on every page change:
   // at mount, when a turn ends (a first answer's title, the new order), when
   // the page shows a conversation the list does not hold (one just created),
-  // and when a restarted backend is ready again. A failed read keeps the list
+  // when a restarted backend is ready again, and when the installed models
+  // change (an update refuses the approval cards of the conversations it
+  // moves). A failed read keeps the list
   // on screen and says so under "Recents".
   const read = useCallback(() => {
     refreshConversations()
@@ -151,7 +153,7 @@ export default function Sidebar({ onOpenSearch }) {
   const backendReady = useBackendReadyCount();
   useEffect(() => {
     read();
-  }, [read, backendReady]);
+  }, [read, backendReady, completionCount]);
 
   const turnStatuses = useTurnStatuses();
   const liveTurnsRef = useRef(new Set());

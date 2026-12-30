@@ -160,6 +160,15 @@ describe("Sidebar", () => {
     await waitFor(() => expect(listReads()).toBe(2));
   });
 
+  it("reads the list again when the installed models change (an update refuses cards)", async () => {
+    const view = renderAt("/erudi/models");
+    await waitFor(() => expect(listReads()).toBe(1));
+    mockDownloadModal.completionCount = 1;
+    view.rerender(tree("/erudi/models"));
+    await waitFor(() => expect(listReads()).toBe(2));
+    delete mockDownloadModal.completionCount;
+  });
+
   it("reads the list again for a conversation it does not hold (one just created)", async () => {
     renderAt("/erudi/conversations/7");
     await screen.findAllByTestId("conversation-row");
