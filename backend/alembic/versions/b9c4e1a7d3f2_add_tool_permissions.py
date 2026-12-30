@@ -100,9 +100,22 @@ def upgrade() -> None:
     op.create_index(
         "ix_tool_approvals_approval_id", "tool_approvals", ["approval_id"], unique=False
     )
+    # The message rows the approvals point to (SET NULL): indexed, so deleting
+    # a message never scans the table.
+    op.create_index(
+        "ix_tool_approvals_assistant_message_id",
+        "tool_approvals",
+        ["assistant_message_id"],
+        unique=False,
+    )
+    op.create_index(
+        "ix_tool_approvals_user_message_id", "tool_approvals", ["user_message_id"], unique=False
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_tool_approvals_user_message_id", table_name="tool_approvals")
+    op.drop_index("ix_tool_approvals_assistant_message_id", table_name="tool_approvals")
     op.drop_index("ix_tool_approvals_approval_id", table_name="tool_approvals")
     op.drop_index("ix_tool_approvals_conversation_id_status", table_name="tool_approvals")
     op.drop_index("uq_tool_approvals_call", table_name="tool_approvals")

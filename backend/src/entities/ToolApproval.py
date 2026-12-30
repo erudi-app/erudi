@@ -79,6 +79,8 @@ class ToolApproval(Base):
         ),
         Index("ix_tool_approvals_conversation_id_status", "conversation_id", "status"),
         Index("ix_tool_approvals_approval_id", "approval_id"),
+        Index("ix_tool_approvals_assistant_message_id", "assistant_message_id"),
+        Index("ix_tool_approvals_user_message_id", "user_message_id"),
     )
 
     id = Column(String(36), primary_key=True)

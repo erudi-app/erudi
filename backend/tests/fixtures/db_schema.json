@@ -422,7 +422,9 @@
       },
       "indexes": {
         "ix_tool_approvals_approval_id": "CREATE INDEX ix_tool_approvals_approval_id ON public.tool_approvals USING btree (approval_id)",
+        "ix_tool_approvals_assistant_message_id": "CREATE INDEX ix_tool_approvals_assistant_message_id ON public.tool_approvals USING btree (assistant_message_id)",
         "ix_tool_approvals_conversation_id_status": "CREATE INDEX ix_tool_approvals_conversation_id_status ON public.tool_approvals USING btree (conversation_id, status)",
+        "ix_tool_approvals_user_message_id": "CREATE INDEX ix_tool_approvals_user_message_id ON public.tool_approvals USING btree (user_message_id)",
         "tool_approvals_pkey": "CREATE UNIQUE INDEX tool_approvals_pkey ON public.tool_approvals USING btree (id)",
         "uq_tool_approvals_call": "CREATE UNIQUE INDEX uq_tool_approvals_call ON public.tool_approvals USING btree (conversation_id, message_id, tool_call_id)"
       },
