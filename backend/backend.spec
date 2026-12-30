@@ -175,6 +175,7 @@ hiddenimports += [
     # run.py imports it in a function (the --bashkit-probe mode).
     "src.core.bashkit_probe",
     "src.shell.probe",
+    "src.mcp_client.probe",
     "bashkit._bashkit",
     "send2trash",
 ]

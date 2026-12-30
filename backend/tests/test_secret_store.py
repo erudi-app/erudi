@@ -455,4 +455,5 @@ def test_only_the_secret_store_imports_keyring():
                 names = [node.module or ""]
             if any(name.split(".")[0] == "keyring" for name in names):
                 importers.add(path.relative_to(_SRC).as_posix())
-    assert importers == {"core/secret_store.py"}
+    # The probe of a frozen build imports a backend and calls none.
+    assert importers == {"core/secret_store.py", "mcp_client/probe.py"}
