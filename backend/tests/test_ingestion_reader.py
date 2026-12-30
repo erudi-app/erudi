@@ -341,6 +341,21 @@ def _write_encrypted_pdf(path):
         writer.write(handle)
 
 
+def test_an_aes_pdf_that_opens_without_a_password_is_read(tmp_path):
+    """Locked for editing only, as many offices send them: pypdf reads it with cryptography,
+    which the app carries for the signed catalog."""
+    from pypdf import PdfReader, PdfWriter
+
+    path = tmp_path / "aes.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.encrypt("", "owner", algorithm="AES-256")
+    with path.open("wb") as handle:
+        writer.write(handle)
+    assert PdfReader(path).is_encrypted
+    assert DocumentReader().read(path).status == "pending_vision"  # read: it holds no text
+
+
 def _write_zip_without_package_parts(path):
     """A real zip renamed to .docx/.xlsx: no [Content_Types].xml inside."""
     import zipfile
