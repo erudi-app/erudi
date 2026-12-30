@@ -405,8 +405,8 @@ cause: the model never started on a prompt this size, or it started and went sil
    (`run_in_threadpool(run_migrations, ...)`). Phase event: `running_migrations`. See
    [Database migrations](dev/db-migrations.md).
 5. **Seed and catalog** — `startup_populate_database()` sets startup variables, the
-   hardware profile, and reconciles the model catalog from the bundled snapshots. Phase
-   event: `loading_catalog`.
+   hardware profile, and reconciles the model catalog from the newest one on this computer
+   (see [Catalog snapshots](#catalog-snapshots)). Phase event: `loading_catalog`.
 6. **Engine preference, idle delay and CUDA pre-flight** —
    `apply_inference_backend_preference()` swaps `CUDA_Engine` for `CPU_Engine` when the
    user pinned the processor, `apply_idle_unload_preference()` gives the engine that won
@@ -439,7 +439,10 @@ cause: the model never started on a prompt this size, or it started and went sil
 11. **Post-ready backfill** — a background task verifies the tool-call wire capability of
     models downloaded before that column existed. It runs after readiness, in a
     threadpool, never inside the awaited boot sequence.
-12. **GC freeze** — `gc.freeze()` as the last startup step moves every object boot built
+12. **Catalog refresh** — `start_catalog_refresh(...)` starts the task that looks for a newer
+    published catalog, ten seconds later, then daily (see [Catalog
+    snapshots](#catalog-snapshots)).
+13. **GC freeze** — `gc.freeze()` as the last startup step moves every object boot built
     (catalog, ORM metadata, routers) into the collector's permanent generation, so the
     collector never scans it again (fewer and shorter full collections). It does not change
     resident memory.
@@ -452,9 +455,10 @@ Shutdown first ends the conversation work: the turns, interrupted when the shutd
 requested, save their answers like a Stop; a model load in progress is told to stop right
 after them (a turn stopped mid-load has left it running in the background, and a new
 conversation's title is what loads its model, which would otherwise hold the drain); the prune
-of older checkpoints running is cancelled, without waiting; and every
+of older checkpoints running and the catalog refresh are cancelled, without waiting; and every
 piece of conversation work is awaited (at most 15 s). Then it reverses the order: interrupt
-the downloads, cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
+the downloads, wait for a catalog being written to the database (at most 2 s from its cancel),
+cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
 the stopped model load (at most 5 s from the stop request, so the wait overlaps the earlier
 ones), clean up the engine, wait for the prune of older checkpoints it cancelled as it began
 (at most 2 s from that cancel: the batch in flight rolls back), delete the ephemeral
@@ -473,10 +477,13 @@ holds it until after `ready` and shows it as a decision rather than an error scr
 The remote catalog (which quant exists for each foundation model in a given engine
 format) is identical for every user, so it is resolved once at build time and shipped as
 JSON: `backend/src/database/catalog_snapshot_mlx.json` and
-`catalog_snapshot_gguf.json`. First boot loads the snapshot for the active engine's
-`FORMAT_TAG` with zero Hugging Face calls. A weekly workflow builds both formats and publishes
+`catalog_snapshot_gguf.json`, with the sequence they are at (`catalog_snapshot_version.json`).
+Every boot reconciles the database with the snapshot for the active engine's `FORMAT_TAG`, or with
+the last published catalog the app saved when it is newer, with no network call. A weekly workflow builds both formats and publishes
 them, signed, on the GitHub release `catalog`; the maintainer refreshes the bundled files from it
-when preparing a release (see [Catalog publication](dev/catalog-publication.md)). The build is a
+when preparing a release (see [Catalog publication](dev/catalog-publication.md)), and the running
+app fetches it in the background
+([How the app reads it](dev/catalog-publication.md#how-the-app-reads-it)). The build is a
 CLI that takes the format, either one on any OS:
 
 ```bash

@@ -62,7 +62,7 @@
   },
   "updatePreferences": {
     "title": "Actualizaciones",
-    "description": "Lo que Erudi hace por su cuenta cuando se publica una versión nueva. La tarjeta «Actualizar Erudi» de abajo busca, descarga e instala cuando lo pides, elijas lo que elijas aquí.",
+    "description": "Lo que Erudi hace por su cuenta cuando se publica una versión nueva o un catálogo de modelos más reciente. La tarjeta «Actualizar Erudi» de abajo busca, descarga e instala cuando lo pides, elijas lo que elijas aquí.",
     "check": {
       "label": "Buscar actualizaciones",
       "help": "Consulta las releases de GitHub de este proyecto al iniciar y luego cada 4 horas, y muestra un aviso cuando hay una versión nueva. La solicitud solo lleva tu versión y tu plataforma."
@@ -75,7 +75,11 @@
       "label": "Instalar las actualizaciones descargadas al salir",
       "help": "Una versión descargada sustituye a la aplicación cuando sales de Erudi, sin ningún diálogo. Desactivado, espera a «Instalar ahora»."
     },
-    "checkOffNote": "Activa «Buscar actualizaciones» para usar los otros dos interruptores.",
+    "catalog": {
+      "label": "Actualizar el catálogo de modelos",
+      "help": "Pide a las releases de GitHub de este proyecto un catálogo de modelos más reciente al iniciar y luego una vez al día. La solicitud no dice nada de ti ni de tu ordenador. Desactivado, Erudi conserva el catálogo que tiene."
+    },
+    "checkOffNote": "Activa «Buscar actualizaciones» para usar los dos interruptores de arriba.",
     "handedOffNote": "Esta actualización aún puede instalarse al salir: macOS ya la ha recibido."
   },
   "updates": {

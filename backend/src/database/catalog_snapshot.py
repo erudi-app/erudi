@@ -3,9 +3,9 @@
 The remote catalog — which engine-format quant exists for each foundation model —
 is identical for every user on a given engine, yet the runtime resync re-derives it
 by hammering the anonymous HF API on each boot (hundreds of calls, minutes). Instead
-we resolve it ONCE at build/release time and ship it as JSON per engine format; first
-boot loads it instantly with zero HF calls, and the runtime resync becomes an optional
-background refresh.
+we resolve it ONCE at build/release time and ship it as JSON per engine format; the
+boot loads it instantly with zero HF calls, and the published one replaces it in the
+background (src.database.catalog_refresh).
 
   generate_snapshot(tag)      build (via Database_Seeder.build_fresh_catalog), rank
                               (src.database.catalog_ranking), guard, dump JSON

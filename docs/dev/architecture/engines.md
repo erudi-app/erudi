@@ -1221,7 +1221,8 @@ cd backend && pytest tests/ -m mlx_only      # MLX integration, Apple Silicon on
 ### Inference-mock seams
 
 The end-to-end suite drives the packaged app without a model: a smoke build replaces the
-inference and embedding children with test doubles at three call sites, and keeps
+inference and embedding children, and the published model catalog, with test doubles at four call
+sites, and keeps
 everything around them real (port pick, probes, SSE parser, generation lock, persistence).
 Each call site imports `src.seams` only inside `if smoke_build_enabled():`, the lock
 compiled into the PYZ (`src/core/build_flags.py`, fail-closed); a release build keeps the
@@ -1234,6 +1235,7 @@ builds").
 | `ERUDI_MOCK_MLX_SERVER` | `_mlx_vlm_server_runner._import_mlx_vlm_server_main` | the file `runpy` runs in the MLX chat child in place of `mlx_vlm.server`, after the stdio capture, the parent watch, the buffer-cache bound, the runtime environment and the in-child patches |
 | `ERUDI_MOCK_MLX_EMBEDDER` | same, for an argv carrying `--embedding-model` | the file the MLX embedding child runs |
 | `ERUDI_MOCK_EMBEDDER_ARGV` | `llama_embedder._server_command` | a JSON array replacing `[llama-server]` for the embedding child on Windows and Linux |
+| `ERUDI_MOCK_CATALOG_URL` | `catalog_refresh.arm_catalog_seam`, before the boot reads its catalog | the address the [catalog refresh](../catalog-publication.md#how-the-app-reads-it) reads, `http://127.0.0.1:<port>/<path>` only (anything else fails the start); the test key of `src/seams/catalog.py` becomes the only one trusted |
 
 The MLX double gets the real argv (its `argv[0]` is the script's path), then the runner's
 parameters as `--erudi-apc-num-blocks`, `--erudi-token-queue-timeout-s` and

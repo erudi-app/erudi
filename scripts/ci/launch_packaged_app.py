@@ -137,6 +137,7 @@ MOCK_INFERENCE_ARGV = "ERUDI_MOCK_INFERENCE_ARGV"
 MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
 MOCK_MLX_SERVER = "ERUDI_MOCK_MLX_SERVER"
 MOCK_MLX_EMBEDDER = "ERUDI_MOCK_MLX_EMBEDDER"
+MOCK_CATALOG_URL = "ERUDI_MOCK_CATALOG_URL"
 # The engine the end-to-end run drives, for the suite (the fixtures it
 # installs follow it): `mlx` on macOS, `llama` (the llama.cpp engines) elsewhere.
 E2E_ENGINE = "ERUDI_E2E_ENGINE"
@@ -1219,12 +1220,14 @@ def e2e_environment(
     forced, and the MLX seams run the inference mock, in its mlx mode for the
     chat and its mlx-embeddings mode for the knowledge base, inside the
     frozen MLX child. `ERUDI_E2E_ENGINE` tells the suite which engine it
-    drives. `hf_endpoint` is the Hugging Face mock's (`start_hf_mock`).
+    drives. `hf_endpoint` is the Hugging Face mock's (`start_hf_mock`), which
+    serves the published model catalog too.
     """
     repo_root = pathlib.Path(repo_root)
     env = {
         "ERUDI_MOCK_CONTROL_DIR": str(control_dir(data_root)),
         "HF_ENDPOINT": hf_endpoint,
+        MOCK_CATALOG_URL: f"{hf_endpoint}/catalog",
         "ERUDI_DISABLE_AUTOUPDATE": "1",
     }
     if (platform or PLATFORM) == "darwin":

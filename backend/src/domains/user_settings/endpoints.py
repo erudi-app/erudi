@@ -4,8 +4,8 @@ GET/PUT ``/erudi/user_settings/``: the app-wide settings the frontend's
 Settings page binds to: the global web-search default (#310), the
 interface language (#385), the three update switches (check, download,
 install, #563), the inference backend, the defaults new conversations copy
-(reasoning effort, compaction threshold), the idle unload delay (#619) and
-the system notifications switch.
+(reasoning effort, compaction threshold), the idle unload delay (#619), the
+system notifications switch and the catalog refresh switch (#403).
 Follows the startup domain's layering (endpoints -> repository) — the resource is a
 one-row singleton with no business logic beyond get-or-create. The inference
 backend rides here too: it is read once per boot by the lifespan, so changing
@@ -47,7 +47,7 @@ async def get_user_settings(
             "auto_download_updates": false, "auto_install_updates": false,
             "inference_backend": "auto", "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80, "idle_unload_minutes": 5,
-            "system_notifications_enabled": true}
+            "system_notifications_enabled": true, "catalog_refresh_enabled": true}
     """
     try:
         settings = settings_repo.get_or_create()
@@ -72,7 +72,7 @@ async def update_user_settings(
             "auto_download_updates": false, "auto_install_updates": false,
             "inference_backend": "auto", "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80, "idle_unload_minutes": 5,
-            "system_notifications_enabled": true}
+            "system_notifications_enabled": true, "catalog_refresh_enabled": true}
     """
     try:
         settings = settings_repo.get_or_create()
@@ -100,6 +100,8 @@ async def update_user_settings(
             settings_repo.set_system_notifications_enabled(
                 settings, payload.system_notifications_enabled
             )
+        if payload.catalog_refresh_enabled is not None:
+            settings_repo.set_catalog_refresh_enabled(settings, payload.catalog_refresh_enabled)
         db.commit()
         logger.info(
             "User settings updated: "
@@ -111,7 +113,8 @@ async def update_user_settings(
             f"default_reasoning_effort={settings.default_reasoning_effort} "
             f"default_compaction_threshold={settings.default_compaction_threshold} "
             f"idle_unload_minutes={settings.idle_unload_minutes} "
-            f"system_notifications_enabled={settings.system_notifications_enabled}"
+            f"system_notifications_enabled={settings.system_notifications_enabled} "
+            f"catalog_refresh_enabled={settings.catalog_refresh_enabled}"
         )
         if payload.idle_unload_minutes is not None:
             # The running engine takes the delay at once (its next idle tick

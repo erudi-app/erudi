@@ -47,6 +47,57 @@ sequence lower than the one its caller already holds, and one more than 48 hours
 reader's clock. The signature covers a fixed prefix (`erudi-catalog-manifest-v1`) and the manifest, so a
 signature this key makes for anything else is worth nothing here.
 
+## How the app reads it
+
+`backend/src/database/catalog_refresh.py` runs one task, started at the end of the boot and only when
+a public key is committed. It checks ten seconds after the start, then once a day after an answer,
+whatever the answer. While GitHub is out of reach it tries again after 15 minutes, 30 minutes, 1 hour,
+2 hours, then every 4 hours: a computer often starts, or wakes, before its network. It reads the wall
+clock every quarter of an hour, so a computer that slept for a week checks once when it wakes, and
+nothing of this schedule outlives the app: each launch starts with a check. Before
+each check it reads the Settings switch (`user_settings.catalog_refresh_enabled`).
+
+1. It fetches `catalog-manifest.signed` from the release's public address. Redirects are followed by
+   hand, to `github.com` and `*.githubusercontent.com` over https only; the bytes are counted as they
+   arrive and the transfer dropped past the cap.
+2. `open_manifest` authenticates it, with the highest sequence this app ever applied as the lowest it
+   accepts. A manifest no newer than the catalog in use ends the check there.
+3. It reads the Settings switch again, then fetches the payload, `open_payload` authenticates it, and one with no base model for the
+   engine's format is refused.
+4. In a thread, one database transaction reconciles the rows (`Database_Seeder.apply_catalog`), writes
+   the two files in `<data>/catalog/`, then records the sequence
+   (`startup_variables.catalog_sequence`) and commits. What fails before the commit leaves the database
+   and the saved catalog as they were. A commit that fails leaves the files alone ahead of the
+   database: the next check, or the next start, applies that catalog.
+5. `catalog_updated` tells the window ([lifecycle events](../guides/backend-run.md#catalog-updated)).
+
+At the next start, `backend/src/database/catalog_store.py` verifies the saved catalog again and
+compares its sequence with the bundled one (`catalog_snapshot_version.json`; without that file the
+bundled catalog is older than any): the newest is applied. A saved catalog older than the highest
+sequence ever applied is refused. The bundled one is not held to it: an older app installed over a newer
+one starts on the catalog it ships with, the only one it has, and its first check brings the published
+one back. A saved catalog that does not verify, or
+that the database refuses, is deleted and the bundled one applied, so it never keeps the app from
+starting. Its date is not held to the clock again.
+
+| What happens | What the app does | `backend.log`, once while it lasts |
+|---|---|---|
+| Offline, a timeout, GitHub answers an error, nothing is published | keeps the catalog in use, tries again 15 minutes later, then less and less often, every 4 hours at most | `INFO` `No newer model catalog could be fetched` |
+| A signature, a size, a sha256 or a content refused; an older sequence; a date in the future; a schema newer than the app; a redirect outside GitHub | keeps the catalog in use, checks again a day later | `WARNING` `The published model catalog is refused`, with the reason |
+| The computer's proxy settings cannot be used | keeps the catalog in use, tries again as when offline | `WARNING` `this computer's proxy settings cannot be used` |
+| The saved catalog cannot be written (a full disk) | keeps the catalog in use, checks again a day later: the database is rolled back | `WARNING` `The newer model catalog could not be saved` |
+| The database refuses the rows, or fails (a full disk may end here) | keeps the catalog in use, checks again a day later | `ERROR` `The model catalog could not be refreshed`, with the traceback |
+| The saved catalog is cut, altered, older than the last one applied, or signed by a key no longer trusted | deletes it and starts on the bundled one; the next check fetches it again | `WARNING` `The saved model catalog is not used` |
+| The setting cannot be read | asks nothing | `WARNING` `The model catalog is not refreshed` |
+| The app stops during a check | drops the transfer at once; waits at most 2 s for a write in progress | nothing, or a `WARNING` past the 2 s |
+
+**Tests and the end-to-end suite never reach GitHub.** `ERUDI_MOCK_CATALOG_URL`, an
+[inference-mock seam](architecture/engines.md#inference-mock-seams), replaces the address with one on
+this computer, and the trusted keys with a test key (`backend/src/seams/catalog.py`). A release build
+ignores the variable and does not carry the key: the canary boot of the release builds asks for nothing
+because it stops the backend at `ready`, ten seconds before its first check. The quality session, which
+also plays frozen releases, turns the Settings switch off as soon as each backend is ready.
+
 ## How a run goes
 
 1. **ready** looks for a committed public key. Without one, nothing can be published and nothing is
@@ -183,7 +234,8 @@ backend/venv/bin/python scripts/dev/pull_catalog.py
 ```
 
 It verifies the published catalog, then writes both snapshots and
-`backend/src/database/catalog_snapshot_version.json`, the sequence and the date they are at. It
+`backend/src/database/catalog_snapshot_version.json`, the sequence and the date they are at, which the
+three PyInstaller specs bundle: an installed app compares it with the catalog it saved. It
 writes nothing when anything does not verify, and refuses a catalog older than the one that file
 names. The [release checklist](release-qa-checklist.md#before-tagging) says when to run it.
 
