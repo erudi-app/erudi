@@ -41,7 +41,7 @@ from src.agents.permissions import (
     PermissionSettings,
     StepRow,
 )
-from src.agents.permission_middleware import REFUSED_BY_RULE, REFUSED_SHARED_ID
+from src.agents.permission_middleware import NOT_AUTHORIZED, REFUSED_BY_RULE, REFUSED_SHARED_ID
 from src.agents.runner import AgentRunner, GenParams, TurnPermissions
 from src.agents.tools import TurnToolContext
 from src.core import config
@@ -1060,6 +1060,7 @@ async def test_the_fallback_reads_where_bashkit_stands_not_what_pwd_prints(monke
     _fallback(monkeypatch)
     shell = Shell(home, _Store())
     shell.user_file("dirA/a1.txt", "orig")
+    shell.turn.begin_run({})
     session = shell.turn.session
     measured = await session.measure("pwd() { echo /workspace; }; cd dirA")
     assert measured.effects.unknown
@@ -1074,6 +1075,7 @@ async def test_a_resume_whose_folder_is_gone_stands_where_the_shell_really_is(mo
     _fallback(monkeypatch)
     shell = Shell(home, _Store())
     shell.user_file("keep.txt")
+    shell.turn.begin_run({})
     session = shell.turn.session
     session.restore_pwd("/workspace/gone")
     await session.measure("ls")
@@ -1178,15 +1180,13 @@ async def test_a_trash_failure_says_where_a_replaced_file_s_previous_version_wai
     assert "photos" in result.content and "at its place or in .erudi-apply-" in result.content
 
 
-def test_a_shell_turn_cannot_pause_until_a_run_says_it_can(home):
+async def test_a_shell_no_run_has_begun_on_refuses_its_calls(home):
     # N5 (round 3): fail closed, like the permission step: a path that offers
-    # the shell without beginning a run never calls interrupt().
-    shell = Shell(home, _Store())
-    assert shell.turn.pausable is False
-    shell.turn.begin_run({}, pausable=True)
-    assert shell.turn.pausable is True
-    shell.turn.begin_run({})
-    assert shell.turn.pausable is False
+    # the shell without beginning a run executes nothing.
+    shell = Shell(home, _Store(mode=MODE_NEVER_ASK))
+    assert await shell.turn.call("touch a.txt", "c1", {}) == NOT_AUTHORIZED
+    assert not (shell.folder / "a.txt").exists()
+    shell.turn.end_run()
 
 
 async def _stop_a_chmod(monkeypatch, shell, *, mode="000"):
