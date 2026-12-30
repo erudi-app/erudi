@@ -119,6 +119,94 @@ class TestRollChildLog:
         assert not Path(f"{path}.1").exists()
 
 
+@pytest.mark.unit
+class TestDiscardWhileWindowsHoldsTheFile:
+    """A stopped child's file that Windows still holds open (WinError 32,
+    #910) is retried for a bounded time, then left with one WARNING; the
+    stop it belongs to never fails on it."""
+
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        now = [0.0]
+        sleeps = []
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        monkeypatch.setattr(child_log, "_monotonic", lambda: now[0])
+        monkeypatch.setattr(child_log, "_sleep", sleep)
+        return sleeps
+
+    @pytest.fixture
+    def held(self, monkeypatch):
+        """Make `Path.unlink` refuse ``refusals[path name]`` times."""
+        refusals = {}
+        real_unlink = Path.unlink
+
+        def unlink(self, missing_ok=False):
+            left = refusals.get(self.name, 0)
+            if left:
+                refusals[self.name] = left - 1
+                raise PermissionError(
+                    13, "The process cannot access the file because it is being used"
+                )
+            return real_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(Path, "unlink", unlink)
+        return refusals
+
+    def test_a_brief_hold_is_waited_out(self, tmp_path, clock, held, caplog):
+        path = tmp_path / "embedder-child-27400.log"
+        path.write_text("live", encoding="utf-8")
+        held[path.name] = 3
+
+        with caplog.at_level("WARNING"):
+            child_log.discard_child_log(path)
+
+        assert not path.exists()
+        assert len(clock) == 3
+        assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+    def test_a_file_held_past_the_bound_is_left_with_one_warning(
+        self, tmp_path, clock, held, caplog
+    ):
+        path = tmp_path / "embedder-child-27400.log"
+        path.write_text("live", encoding="utf-8")
+        Path(f"{path}.1").write_text("previous", encoding="utf-8")
+        held[path.name] = 10_000
+        held[f"{path.name}.1"] = 10_000
+
+        with caplog.at_level("WARNING"):
+            child_log.discard_child_log(path)  # never raises
+
+        assert path.exists() and Path(f"{path}.1").exists()
+        # One bound for the whole discard, not one per file.
+        assert sum(clock) == pytest.approx(child_log.DISCARD_RETRY_S)
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 2
+        assert f"log {path} (" in warnings[0]
+        assert f"log {path}.1 (" in warnings[1]
+        assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+    def test_another_failure_is_not_retried(self, tmp_path, clock, monkeypatch, caplog):
+        path = tmp_path / "embedder-child-27400.log"
+        path.write_text("live", encoding="utf-8")
+
+        def broken(self, missing_ok=False):
+            raise OSError(5, "Input/output error")
+
+        monkeypatch.setattr(Path, "unlink", broken)
+
+        with caplog.at_level("WARNING"):
+            child_log.discard_child_log(path)
+
+        assert clock == []
+        assert any(
+            "left in place" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records
+        )
+
+
 # =====================================================================
 # Reading the tail
 # =====================================================================

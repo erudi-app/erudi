@@ -45,8 +45,10 @@ keeps at most :data:`KEEP_PER_PORT` files; a size guard keeps the live file
 under :data:`MAX_CHILD_LOG_BYTES` the same way while the child runs -- by
 copying it aside and truncating it, since the child holds it open -- so a
 chatty server cannot fill the disk. An orderly stop
-deletes the files; a child that died on its own keeps them, because that is
-the only account of the death there is.
+deletes the files (a file Windows still holds open after a bounded retry is
+left, with a WARNING, for the next spawn on that port to roll); a child that
+died on its own keeps them, because that is the only account of the death
+there is.
 
 Nothing secret reaches the file: the child receives its ``--api-key`` through
 the pickled argv, and neither `mlx_vlm.server.cli` nor uvicorn ever prints it
@@ -132,11 +134,70 @@ def roll_child_log(path: Union[str, Path], keep: int = KEEP_PER_PORT) -> None:
 
 
 def discard_child_log(path: Union[str, Path], keep: int = KEEP_PER_PORT) -> None:
-    """Delete a port's files. Used after an orderly stop, never after a crash."""
+    """Delete a port's files. Used after an orderly stop, never after a crash.
+
+    Never raises. Windows refuses to delete a file another process still
+    holds open (a sharing violation, ``PermissionError``): a process the
+    stopped child started that is still being torn down, or a scanner
+    reading the file. Each refusal is retried for at most
+    :data:`DISCARD_RETRY_S` in all, then the file is left in place with one
+    WARNING naming it, and the next spawn on that port rolls it
+    (:func:`roll_child_log`), so a port still never holds more than
+    ``keep`` files. Any other failure leaves the file at once, also with one
+    WARNING: the child is stopped either way, and a file left behind is not
+    a failed stop.
+    """
     path = Path(path)
-    path.unlink(missing_ok=True)
-    for index in range(1, keep):
-        Path(f"{path}.{index}").unlink(missing_ok=True)
+    deadline = _monotonic() + DISCARD_RETRY_S
+    for target in [path, *(Path(f"{path}.{index}") for index in range(1, keep))]:
+        _unlink_until(target, deadline)
+
+
+#: How long, in all, a stopped child's files may refuse their deletion before
+#: they are left in place. Part of the shutdown budget
+#: (``backend/tests/fixtures/shutdown_budget.json``): the lifespan deletes the
+#: embedding child's files after its stop.
+DISCARD_RETRY_S = 1.0
+
+#: The first pause between two tries, doubled after each one.
+_DISCARD_FIRST_PAUSE_S = 0.05
+
+# Seams for the tests (a fake clock), never patched globally.
+_monotonic = time.monotonic
+_sleep = time.sleep
+
+
+def _unlink_until(target: Path, deadline: float) -> None:
+    """Delete ``target`` (absent is fine), retrying a sharing violation
+    until ``deadline``; a file left behind is said once at WARNING."""
+    pause = _DISCARD_FIRST_PAUSE_S
+    while True:
+        try:
+            target.unlink(missing_ok=True)
+            return
+        except PermissionError as exc:
+            remaining = deadline - _monotonic()
+            if remaining <= 0:
+                _warn_left(target, exc)
+                return
+            _sleep(min(pause, remaining))
+            pause *= 2
+        except OSError as exc:
+            _warn_left(target, exc)
+            return
+
+
+def _warn_left(target: Path, exc: OSError) -> None:
+    # Imported here: this module also runs inside the MLX child, which must
+    # never import the backend's logger (it would open a second writer on
+    # backend.log). Deleting a stopped child's files is parent-side only.
+    from src.core.logging import logger
+
+    logger.warning(
+        f"Could not delete the stopped child's log {target} "
+        f"({type(exc).__name__}: {exc}); left in place, the next child on "
+        f"this port rolls it"
+    )
 
 
 def read_child_log_tail(

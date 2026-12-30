@@ -209,7 +209,15 @@ including everything MLX and Metal write from native code, into a file beside
   writing to that file as it happens.
 - Stopping a model — switching to another one, the idle reap, quitting — deletes
   both files. A child that died on its own keeps them: that output is the whole
-  account of the death. The embedding child follows the same rules with its own
+  account of the death. On Windows a file another process still holds open
+  cannot be deleted (a sharing violation, `WinError 32`): the deletion is retried
+  for at most 1 s in all, then the file is left in place with one `WARNING`
+  naming it (`Could not delete the stopped child's log <file> (...); left in
+  place, the next child on this port rolls it`), and the next spawn on that port
+  rolls it like any previous file. The stop itself never fails on it. The stop
+  ends every process the child started before the deletion runs (on Windows,
+  the child's job object, `src/core/child_stop.py`), so a refusal there is a
+  transient hold, such as a file scanner reading it. The embedding child follows the same rules with its own
   stop reasons (its fixed 5-minute idle release, the backend's shutdown); the
   backend's record of its death quotes its tail exactly like the chat child's.
 - A report quotes only the child it is about. Ports are reused, so a new child
