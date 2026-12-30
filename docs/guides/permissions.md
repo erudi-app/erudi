@@ -1,0 +1,184 @@
+# Permissions of the agent's tools
+
+Every tool call the model makes in a conversation is decided before it runs: it runs, it
+waits for your approval on a card, or it is refused. Two settings decide.
+
+## Modes and rules
+
+- **The mode**: **Ask** (the default), **Auto** or **Never ask**. Settings holds the global
+  mode; a conversation can set its own (its settings window, or `/permissions`), which
+  then applies there instead. A new conversation can set it before its first message, in
+  the settings window of the home page, like its other starting settings
+  (`permission_mode` of `POST /erudi/conversations/`); otherwise it follows the global
+  mode.
+- **The rule of each tool**: **Allow**, **Ask** or **Refuse**. Settings holds the global
+  rules; a conversation can set its own rule for a tool, which wins there in both
+  directions (an Allow in the conversation beats a global Refuse, and the other way round).
+  A tool without a rule of yours keeps its default.
+
+| Tool | Rule key | Default |
+|---|---|---|
+| Web search | `web_search` | Allow |
+| Knowledge base search | `knowledge_base` | Allow |
+| Calculator | `calculator` | Allow |
+
+The web search switch of a conversation still says whether the tool is offered to the
+model at all; its rule says whether a call needs your approval. Only the calls of the tools a
+turn offers are decided: a call to any other name (a tool the model invented, or one a
+document it read told it to call) is no permission matter. It gets no card and no rule, and
+the model reads the agent's own "not a valid tool" error, as for any unknown tool.
+
+A **Refuse** rule on the knowledge base also stops its systematic retrieval: a model whose
+tool calls are not verified gets excerpts of its knowledge base read before it answers, with
+no call to decide, and a Refuse rule (the conversation's, else the global one) keeps them
+out. Allow and Ask keep that retrieval: attaching the knowledge base is your consent, and
+there is no call to ask about. In the Arena the global rule applies the same way.
+
+The decision for one call (`decide`, `backend/src/agents/permissions.py`):
+
+| Rule | Ask mode | Auto mode | Never ask mode |
+|---|---|---|---|
+| Refuse | refused | refused | refused |
+| Allow | runs | runs | runs |
+| Ask | card | runs without a card only when the call's file effects touch nothing but files the agent created in this conversation or files you named in your messages; card otherwise | runs |
+
+Auto decides from what the call is measured to touch before it runs: a call measured to
+touch no file runs, and a call whose effects are not measured (or not all measurable: the
+network, a process it starts) is asked as in Ask mode. No tool of this version reports the
+files it touches, so Auto shows the card wherever Ask would, and its description in Settings
+says so. A refused call never reaches its tool: the model reads that it was refused, and goes on.
+A call that ran or was refused without a card because of the mode or a Refuse rule shows
+a discreet note in the answer's steps ("Ran without asking", "Refused by a rule"); a call a
+default Allow rule lets through shows nothing new.
+
+The tools are data: a tool that joins the agent declares its rule key, the tool names
+under it, its default and its group in `PERMISSION_TOOLS`, and the decision, the routes and
+the screens take it as it is. A tool with no entry is decided under its own name with an
+**Ask** default, so nothing new ever runs unasked by omission.
+
+## The approval card
+
+When a step of the answer holds a call the rules ask about, the answer pauses on one card
+for the whole step, "Allow this tool?" ("Allow this command?" when a call is a command, the
+`kind` of its registry entry), with the exact call (the tool and every argument, never cut)
+and one sentence saying what it does. The sentence is never written by a model: the backend sends
+a template key and its parameters (`explanation`), and the interface fills the template
+of that key in its language (`permissions:explain.<key>`, a generic sentence naming the
+tool for a key without one).
+
+The answers:
+
+- **Allow once** runs the step's asked calls and the answer goes on;
+- **In this conversation** does the same and sets the tool's rule to Allow in this
+  conversation;
+- **Always allow** does the same and sets the tool's global rule to Allow (a tool whose
+  name cannot be a rule key gets the one-time answer only);
+- **Refuse** refuses this call only (nothing is remembered); **Refuse and say why…** sends
+  your reason to the model with the refusal.
+
+The rules are read again when the answer resumes the turn: a Refuse rule set while the card
+waited refuses the call it covers, even one you allowed once and one a rule had let run at
+the pause.
+
+Once answered, the card folds into one line kept in the answer ("Allowed by you", "Refused
+by you" with your reason), which opens on the full call again.
+
+While a card waits, nothing else waits on it: other conversations answer, the model can be
+unloaded, the app can quit. In its conversation the composer still takes text, but sending
+is disabled until the card is answered, and the messages already queued stay queued (a
+window reload keeps them too). The conversation's row in the history shows the "Waiting for
+your approval" indicator, and a system notification says so when the window is in the
+background (unless Settings turned system notifications off). There is no timeout.
+
+What refuses a waiting card, before anything else happens:
+
+| Gesture | The card's line says |
+|---|---|
+| Stop (the button or Escape) | Refused: you stopped the answer (no model runs) |
+| Switching the conversation's model | Refused: the model changed |
+| Changing the permission mode in effect (the conversation's own, or the global one it follows) | Refused: the permission mode changed |
+| `/compact` | Refused: the conversation was compacted |
+| A message sent anyway (another window, an older client) | Refused: a new message was sent |
+| Quitting the app | Request interrupted (at the next start) |
+
+Setting a conversation to the mode it already follows changes nothing in effect and keeps
+its card; a change that is refused (an invalid rule in the same request, an unknown model)
+refuses no card, since the card is settled only once the change is saved.
+
+Where each gesture closes the paused step:
+
+- Stop, a model change and a mode change (the conversation's or the global one) close it in
+  the conversation's exclusive section, after the work still open on it (at most
+  `OPEN_WORK_WAIT_S`, 15 s), and only when a card waits.
+- A new message is a turn of its own: it waits for the earlier work like any turn, then
+  closes the step; when earlier work other than a title is still open past that wait, it
+  is refused (`refused: "turn_in_progress"`, nothing written) and the card still waits.
+- `/compact` closes it after the exclusive sections only, without waiting for an open
+  turn. A paused turn still writing its answer then finds its card settled: it writes the
+  row and marks it at once ("Answer interrupted", with the decision in its trace).
+- Quitting leaves the step to the next start, which closes it before the first request.
+
+Taking the message back removes the paused turn with its card; while the card waits, the
+window disables Regenerate and Edit (the backend supersedes the card if one arrives anyway),
+and the queued messages are not sent before the conversation's waiting card is known.
+
+The Arena never pauses: it cannot show a card, so it has no permission step, and Ask and
+the modes do not apply there. A global **Refuse** rule does: the refused tool is not offered
+to the Arena's models (a refused web search turns the panel's search off).
+
+## How it works
+
+- **The permission step** (`backend/src/agents/permission_middleware.py`) is a LangChain
+  middleware on every conversation turn that carries tools: one graph node after the model
+  decides the step, and a tool wrapper turns a refused call into an error result without
+  running it, so the results keep the order of the calls. A step that asks records every
+  call of the step in `tool_approvals` under one approval id (`pending` for the asked ones,
+  the rule's verdict for the others), then pauses the turn on one LangGraph `interrupt()`.
+  The rows are the source of truth: when the turn resumes, the node runs again from its
+  start, takes each call's fate from its row (and the rules in effect now: a Refuse rule
+  wins over an `approved` row), and calls `interrupt()` again only while a row is still
+  `pending`. A turn without a checkpointer cannot pause: its step refuses what would ask
+  (`Refused: this tool call was not authorized.`) and what a rule refuses, and shows no
+  card. The Arena passes no permission step at all. The rows store the model's strings
+  bounded (128 characters) and each call id once, so recording a step never fails the
+  turn; a card lists its calls in the order the model wrote them (`position`).
+- **The pause** ends the turn: the stream sends `approval_request` (the card) then `done`,
+  the generation lock is released, and the answer row holds the pending line
+  (`[Waiting for the user's approval.]`, never shown; a paragraph of its own after the notices
+  that opened the answer) with the card in its trace. The card's rows name that row and the
+  turn's question, which the resumed turn answers. Nothing
+  closes the turn in the thread: no fallback answer, no empty-answer line.
+- **The answer** (`POST /erudi/conversations/{id}/approvals/{approval_id}`) checks that
+  the card still waits (a 409 `approval_not_pending` otherwise, nothing changed), then
+  streams the resumed turn like a turn (`turn` with `resumed: true`, `approval_decision`,
+  the answer, `done`); the resumed answer continues the paused answer row. The card's
+  pending rows flip in the stream, once the resume is registered and the paused turn has
+  ended, in one transaction with the rule it asks for (`UPDATE ... WHERE status =
+  'pending'`): a stream never read, or refused while the backend stops, changes nothing and
+  the card still waits; a card another gesture answered in between ends the stream on an
+  `error` with `refused: "approval_not_pending"`. A resume that ends without running its
+  step (stopped while it waits for the engine) closes the step in the thread and marks its
+  answer interrupted. A resume after an idle unload reloads the model like any turn.
+- **The settle** (`backend/src/domains/conversations/approvals.py`) refuses a waiting card
+  for a gesture: its rows flip to `refused`, the paused step is closed in the thread (an
+  error result per call, then the interrupted answer) and the answer row reads "Answer
+  interrupted" with the decision in its trace. A take-back, a regenerate or an edit flips
+  the rows to `superseded` and its own truncation removes the step. A new message reads one
+  row first (a card waits, or the conversation's last answer is a card's) and reads the
+  thread only then. The queue settle reads the card again inside each conversation's
+  section, so a turn that pauses while the settle waits for it keeps its queue.
+- **At the next start** the lifespan closes every card left `pending` as `interrupted`, the
+  same way, before the first request. The cards are found from `tool_approvals`, never from
+  the graph's state, which no longer sees an interrupt whose node a newer version renamed.
+- **The tool-step budget**: a turn takes at most `MAX_TOOL_HOPS` tool steps. LangGraph's
+  recursion limit is computed from the agent each turn builds (one superstep per node a
+  step crosses), and since each resume starts that budget again, the permission step also
+  counts the open turn's steps from the thread and ends the turn past the budget, like the
+  recursion limit (the last tool result, or the loop-limit line).
+
+Routes: `GET`/`PUT /erudi/permissions/` (the global mode and rules), `GET`/`PUT
+/erudi/conversations/{id}/permissions` (a conversation's own mode and rules; a change of the
+mode in effect refuses a waiting card, as a change of the global mode does in every
+conversation that follows it), `POST /erudi/conversations/{id}/approvals/{approval_id}` and
+`.../stop`; `GET /erudi/conversations/{id}` carries `pending_approval`, and the list
+`approval_pending`.

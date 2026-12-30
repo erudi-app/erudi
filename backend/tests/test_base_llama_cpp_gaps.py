@@ -17,6 +17,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.core import child_stop
 from src.core.exceptions import EngineException
 from src.engines import base_llama_cpp_engine as base_mod
 from src.engines.cpu_engine import CPU_Engine
@@ -166,7 +167,7 @@ class TestProcessHelpers:
 
         proc = MagicMock()
         proc.poll.return_value = None
-        with patch.object(base_mod.platform, "system", return_value="Linux"):
+        with patch.object(child_stop.platform, "system", return_value="Linux"):
             CPU_Engine._terminate_process(proc)
         proc.send_signal.assert_called_once_with(signal_mod.SIGINT)
         proc.wait.assert_called_once()
@@ -175,7 +176,7 @@ class TestProcessHelpers:
     def test_terminate_running_windows_uses_terminate(self):
         proc = MagicMock()
         proc.poll.return_value = None
-        with patch.object(base_mod.platform, "system", return_value="Windows"):
+        with patch.object(child_stop.platform, "system", return_value="Windows"):
             CPU_Engine._terminate_process(proc)
         proc.terminate.assert_called_once()
 
@@ -183,9 +184,28 @@ class TestProcessHelpers:
         proc = MagicMock()
         proc.poll.return_value = None
         proc.wait.side_effect = TimeoutError("still alive")
-        with patch.object(base_mod.platform, "system", return_value="Linux"):
+        with patch.object(child_stop.platform, "system", return_value="Linux"):
             CPU_Engine._terminate_process(proc)
         proc.kill.assert_called_once()
+
+    def test_a_tree_that_outlives_the_stop_is_named_as_such(self, monkeypatch, caplog):
+        """The child left; a process it started did not. The record blames
+        the tree, never llama-server itself."""
+        monkeypatch.setattr(base_mod, "stop_child_tree", lambda proc: child_stop.CHILD_TREE_KILLED)
+        with caplog.at_level(logging.WARNING):
+            CPU_Engine._terminate_process(SimpleNamespace(pid=77))
+        messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(messages) == 1
+        assert "processes llama-server pid 77 started" in messages[0]
+        assert "did not exit within" not in messages[0]
+
+    def test_a_child_deaf_to_the_stop_is_named(self, monkeypatch, caplog):
+        monkeypatch.setattr(base_mod, "stop_child_tree", lambda proc: child_stop.CHILD_KILLED)
+        with caplog.at_level(logging.WARNING):
+            CPU_Engine._terminate_process(SimpleNamespace(pid=77))
+        assert any(
+            "llama-server pid 77 did not exit within" in r.getMessage() for r in caplog.records
+        )
 
     def test_terminate_swallows_poll_failure(self):
         proc = MagicMock()
@@ -257,6 +277,19 @@ class TestSpawnChild:
         # `_spawn_child` would lock Erudi out of its own server.
         argv = captured["argv"]
         assert handle["api_key"] == argv[argv.index("--api-key") + 1]
+
+    def test_the_child_starts_so_its_whole_tree_can_be_stopped(self, tmp_path, monkeypatch):
+        """`child_stop.start_child`, which on Windows gives the child a job
+        of its own (#910), is what starts it."""
+        started = []
+        real_start = base_mod.start_child
+        monkeypatch.setattr(
+            base_mod,
+            "start_child",
+            lambda argv, **kwargs: started.append(argv) or real_start(argv, **kwargs),
+        )
+        _, captured = self._spawn(tmp_path, monkeypatch, with_mmproj=False)
+        assert started == [captured["argv"]]
 
 
 # =====================================================================

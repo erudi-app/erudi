@@ -1130,11 +1130,16 @@ class TestWaitForOpen:
         turns.end(7, other)
         turns.end(7, mine)
 
-    async def test_the_default_bound_is_fifteen_seconds(self):
-        import inspect
+    async def test_the_default_bound_is_fifteen_seconds_read_at_the_call(self, monkeypatch):
+        from src.domains.conversations import turns as turns_module
 
-        default = inspect.signature(ConversationTurns.wait_for_open).parameters["timeout"].default
-        assert default == 15.0
+        assert turns_module.OPEN_WORK_WAIT_S == 15.0
+        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.05)
+        turns = ConversationTurns()
+        turns.begin(7)
+        mine = turns.begin(7)
+
+        await asyncio.wait_for(turns.wait_for_open(7, exclude=mine), 2)
 
     async def test_a_cancelled_wait_propagates_and_logs_nothing(self, caplog):
         turns = ConversationTurns()

@@ -3,8 +3,11 @@ import {
   automaticCompactions,
   errorDetailOf,
   errorTurnTrace,
+  hasApprovalDecision,
   hasStripEvents,
   manualCompactions,
+  openApprovalRequest,
+  permissionItemsOf,
 } from "./traceEvents";
 
 const done = (summarized) => ({
@@ -73,5 +76,74 @@ describe("trace events (#614)", () => {
     expect(errorDetailOf(null)).toBeNull();
     // An error_detail never mounts the reasoning strip.
     expect(hasStripEvents([cause])).toBe(false);
+  });
+});
+
+describe("permission events", () => {
+  const call = {
+    tool_call_id: "c1",
+    tool: "web_search",
+    tool_key: "web_search",
+    args: { query: "q" },
+  };
+  const request = (id) => ({ t: "approval_request", approval_id: id, mode: "ask", calls: [call] });
+  const decision = (id, extra = {}) => ({
+    t: "approval_decision",
+    approval_id: id,
+    decision: "allowed",
+    by: "user",
+    scope: "once",
+    reason: null,
+    ...extra,
+  });
+
+  it("pairs each request with its decision, in trace order, notes between them", () => {
+    const note = {
+      t: "tool_call",
+      name: "calculator",
+      args: { expression: "1+1" },
+      permission: "auto",
+    };
+    const trace = [
+      { t: "thinking", text: "hm" },
+      note,
+      request("a1"),
+      decision("a1"),
+      { t: "tool_call", name: "web_search", args: {} },
+      request("a2"),
+    ];
+    expect(permissionItemsOf(trace)).toEqual([
+      { kind: "note", permission: "auto", event: note },
+      { kind: "approval", request: request("a1"), decision: decision("a1") },
+      { kind: "approval", request: request("a2"), decision: null },
+    ]);
+  });
+
+  it("leaves a tool call without a known permission out", () => {
+    expect(
+      permissionItemsOf([{ t: "tool_call", name: "x", args: {}, permission: "other" }])
+    ).toEqual([]);
+    expect(permissionItemsOf(null)).toEqual([]);
+  });
+
+  it("names the request still waiting for its answer", () => {
+    expect(openApprovalRequest([request("a1"), decision("a1"), request("a2")])).toEqual(
+      request("a2")
+    );
+    expect(openApprovalRequest([request("a1"), decision("a1")])).toBeNull();
+    expect(openApprovalRequest(undefined)).toBeNull();
+  });
+
+  it("finds the decision of one request", () => {
+    expect(hasApprovalDecision([request("a1"), decision("a1")], "a1")).toBe(true);
+    expect(hasApprovalDecision([request("a1")], "a1")).toBe(false);
+    expect(hasApprovalDecision(null, "a1")).toBe(false);
+  });
+
+  it("keeps the permission events of an error turn", () => {
+    expect(errorTurnTrace([request("a1"), decision("a1"), { t: "thinking", text: "x" }])).toEqual([
+      request("a1"),
+      decision("a1"),
+    ]);
   });
 });

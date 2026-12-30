@@ -26,9 +26,7 @@ Subclasses choose:
 from __future__ import annotations
 
 import os
-import platform
 import secrets
-import signal
 import subprocess
 import time
 from abc import abstractmethod
@@ -40,7 +38,13 @@ from typing import Any, ClassVar, Dict, List, Optional, Union
 import requests
 
 from src.core.build_flags import smoke_build_enabled
-from src.core.child_stop import CHILD_STOP_TIMEOUT_S
+from src.core.child_stop import (
+    CHILD_KILLED,
+    CHILD_STOP_TIMEOUT_S,
+    CHILD_TREE_KILLED,
+    start_child,
+    stop_child_tree,
+)
 from src.core.config import ROOT_DIR
 from src.core.exceptions import EngineException
 from src.core.logging import logger
@@ -487,31 +491,34 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
 
     @classmethod
     def _terminate_process(cls, proc: Any) -> None:
-        """Idempotent terminate for `subprocess.Popen`.
+        """Idempotent stop of the child and, on Windows, of every process it
+        started (`child_stop.stop_child_tree`).
 
-        macOS/Linux: SIGINT → wait ``CHILD_STOP_TIMEOUT_S`` → SIGKILL.
-        Windows: terminate → wait ``CHILD_STOP_TIMEOUT_S`` → kill.
+        macOS/Linux: SIGINT -> wait ``CHILD_STOP_TIMEOUT_S`` -> SIGKILL.
+        Windows: the child's job terminated -> wait ``CHILD_STOP_TIMEOUT_S``
+        for every member -> kill.
         """
         if not proc:
             return
         try:
-            if proc.poll() is None:
-                if platform.system() == "Windows":
-                    proc.terminate()
-                else:
-                    proc.send_signal(signal.SIGINT)
-                try:
-                    proc.wait(timeout=CHILD_STOP_TIMEOUT_S)
-                except Exception:
-                    # It ignored the polite signal for 5s: a server stuck in a
-                    # native call. Killed, and said so -- a child that has to
-                    # be killed on every swap is a symptom worth a record.
-                    logger.warning(
-                        f"[{cls.__name__}] llama-server pid {getattr(proc, 'pid', '?')} "
-                        f"did not exit within {CHILD_STOP_TIMEOUT_S:g}s of the stop signal; "
-                        f"killing it"
-                    )
-                    proc.kill()
+            outcome = stop_child_tree(proc)
+            pid = getattr(proc, "pid", "?")
+            if outcome == CHILD_KILLED:
+                # It ignored the polite signal for 5s: a server stuck in a
+                # native call. Killed, and said so -- a child that has to
+                # be killed on every swap is a symptom worth a record.
+                logger.warning(
+                    f"[{cls.__name__}] llama-server pid {pid} "
+                    f"did not exit within {CHILD_STOP_TIMEOUT_S:g}s of the stop signal; "
+                    f"killed it"
+                )
+            elif outcome == CHILD_TREE_KILLED:
+                # llama-server left; a process it started (Windows) did not.
+                logger.warning(
+                    f"[{cls.__name__}] the processes llama-server pid {pid} started "
+                    f"did not all exit within {CHILD_STOP_TIMEOUT_S:g}s of the stop "
+                    f"signal; killed them"
+                )
         except Exception as exc:
             # poll/signal/kill raising means the handle is already gone (the
             # process exited and was reaped, or the pid is invalid): there is
@@ -797,7 +804,9 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
         )
         env = cls._build_spawn_env(**ctx)
         try:
-            proc = subprocess.Popen(
+            # On Windows in a job of its own, so its stop reaches every
+            # process it starts (`child_stop.start_child`).
+            proc = start_child(
                 argv,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,

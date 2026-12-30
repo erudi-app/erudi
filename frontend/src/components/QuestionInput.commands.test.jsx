@@ -70,7 +70,15 @@ describe("the drop-up", () => {
     type("/");
     const listbox = screen.getByRole("listbox");
     expect(listbox).toBeTruthy();
-    expect(optionNames()).toEqual(["config", "context", "compact", "effort", "export", "model"]);
+    expect(optionNames()).toEqual([
+      "config",
+      "context",
+      "compact",
+      "effort",
+      "export",
+      "model",
+      "permissions",
+    ]);
     expect(screen.getByText("/config")).toBeTruthy();
     expect(screen.getByText("Adjust this conversation's settings")).toBeTruthy();
   });
@@ -82,8 +90,8 @@ describe("the drop-up", () => {
     expect(options()[1].getAttribute("aria-selected")).toBe("true");
     key("ArrowUp");
     key("ArrowUp");
-    expect(options()[5].getAttribute("aria-selected")).toBe("true");
-    expect(textarea().getAttribute("aria-activedescendant")).toBe(options()[5].id);
+    expect(options()[6].getAttribute("aria-selected")).toBe("true");
+    expect(textarea().getAttribute("aria-activedescendant")).toBe(options()[6].id);
   });
 
   it("runs the highlighted command on Enter for a partial name, and clears the composer", () => {

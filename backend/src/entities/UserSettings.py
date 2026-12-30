@@ -9,7 +9,8 @@ conversations. It also carries the interface language, the three update
 switches (check, download, install), the inference backend the app runs models
 on, the other defaults new conversations start from (reasoning effort,
 compaction threshold), how long an unused model stays loaded, and whether an
-answer that ends out of sight is announced by a system notification.
+answer that ends out of sight is announced by a system notification, and
+the permission mode of the agent's tools.
 
 Example:
     from src.entities.UserSettings import UserSettings
@@ -28,6 +29,7 @@ from src.engines.working_window import (
     DEFAULT_COMPACTION_THRESHOLD,
     is_compaction_threshold,
 )
+from src.agents.permissions import DEFAULT_PERMISSION_MODE, PERMISSION_MODES
 from src.database.core import Base
 
 # The four interface languages the frontend ships translations for (#385).
@@ -102,6 +104,10 @@ class UserSettings(Base):
             the value every row that predates the column holds. The renderer
             hands it to the Electron main process, which shows them; the
             badges (sidebar, Dock, taskbar) ignore it.
+        permission_mode: One of PERMISSION_MODES (``src.agents.permissions``):
+            the GLOBAL permission mode of the agent's tools (#902), which a
+            conversation follows unless it set its own. "ask" by default, the
+            value every row that predates the column holds.
 
     Constraints:
         - web_search_enabled must be a Boolean (enforced by validator).
@@ -113,6 +119,7 @@ class UserSettings(Base):
         - default_reasoning_effort must be one of REASONING_EFFORT_LEVELS.
         - default_compaction_threshold must be one of COMPACTION_THRESHOLDS.
         - idle_unload_minutes must be one of IDLE_UNLOAD_MINUTES.
+        - permission_mode must be one of PERMISSION_MODES.
     """
 
     __tablename__ = "user_settings"
@@ -130,6 +137,18 @@ class UserSettings(Base):
     )
     idle_unload_minutes = Column(SmallInteger, default=DEFAULT_IDLE_UNLOAD_MINUTES, nullable=False)
     system_notifications_enabled = Column(Boolean, default=True, nullable=False)
+    permission_mode = Column(String(12), default=DEFAULT_PERMISSION_MODE, nullable=False)
+
+    @validates("permission_mode")
+    def validate_permission_mode(self, key, value):
+        """Ensure the permission mode is one of the three modes.
+
+        Raises:
+            ValueError: If value is not in PERMISSION_MODES.
+        """
+        if value not in PERMISSION_MODES:
+            raise ValueError(f"{key} must be one of {PERMISSION_MODES}, got {value!r}")
+        return value
 
     @validates("language")
     def validate_language(self, key, value):

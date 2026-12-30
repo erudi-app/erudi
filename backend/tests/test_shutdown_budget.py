@@ -22,6 +22,7 @@ from src.core import api
 from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.domains.conversations.checkpoint_prunes import CHECKPOINT_PRUNE_CANCEL_SECONDS
 from src.domains.conversations.ephemeral import SHUTDOWN_PURGE_SECONDS
+from src.engines.mlx_child_log import DISCARD_RETRY_S
 from src.ingestion.chunking import REAPER_JOIN_TIMEOUT_S
 
 pytestmark = pytest.mark.unit
@@ -33,9 +34,12 @@ _BACKEND = _BUDGET["backend"]
 _ELECTRON_GRACE_S = _BUDGET["electron"]["backend_shutdown_grace_ms"] / 1000
 
 # The joins of the lifespan's child stops: the inference child and the
-# Knowledge Base embedding child (each: the stop signal, then the kill), and
+# Knowledge Base embedding child (each: the stop signal, then the kill, then
+# the deletion of its log files, retried while Windows still holds one), and
 # the e5 tokenizer's reaper.
-_CHILD_JOINS_S = 2 * (CHILD_STOP_TIMEOUT_S + CHILD_KILL_TIMEOUT_S) + REAPER_JOIN_TIMEOUT_S
+_CHILD_JOINS_S = (
+    2 * (CHILD_STOP_TIMEOUT_S + CHILD_KILL_TIMEOUT_S + DISCARD_RETRY_S) + REAPER_JOIN_TIMEOUT_S
+)
 
 
 def test_the_backend_values_are_the_table_s():
@@ -47,6 +51,7 @@ def test_the_backend_values_are_the_table_s():
     assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
+    assert DISCARD_RETRY_S == _BACKEND["child_log_discard_seconds"]
 
 
 def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():

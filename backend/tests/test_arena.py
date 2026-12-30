@@ -10,6 +10,8 @@ so the fake chat model is injected by patching ``build_chat_model``.
 
 import json
 
+import pytest
+
 from unittest.mock import patch
 from fastapi import status
 
@@ -102,6 +104,69 @@ class TestArenaService:
         assert user_message.index("[End of attached file]") < user_message.index(
             "What does it say?"
         )
+
+    async def test_a_tool_a_global_rule_refuses_is_not_offered_in_the_arena(
+        self, test_db_session, mock_llm_with_kb, monkeypatch
+    ):
+        """#902: the Arena cannot show an approval card, so Ask and the modes
+        do not apply there; a Refuse rule does: the refused tool is not
+        offered (the web search refused turns the panel's search off)."""
+        from src.domains.permissions.repository import PermissionRepository
+        from src.domains.user_settings.repository import User_Settings_Repository
+
+        llm, _kb = mock_llm_with_kb
+        llm.supports_tools = True
+        repo = User_Settings_Repository(test_db_session)
+        repo.set_web_search_enabled(repo.get_or_create(), True)
+        PermissionRepository(test_db_session).set_rule(None, "calculator", "refuse")
+        PermissionRepository(test_db_session).set_rule(None, "web_search", "refuse")
+        PermissionRepository(test_db_session).set_rule(None, "knowledge_base", "ask")
+        test_db_session.commit()
+        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
+        monkeypatch.setattr(config, "KB_AGENTIC_MODE", True)
+        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("Answer."))
+        service = ArenaService(test_db_session)
+        captured = {}
+        original = service.runner.astream_text
+
+        def spy(**kwargs):
+            captured.update(kwargs)
+            return original(**kwargs)
+
+        monkeypatch.setattr(service.runner, "astream_text", spy)
+
+        result = [
+            t async for t in service.query_llm_stream(llm.id, ArenaQueryPayload(question="Hi"))
+        ]
+
+        assert _arena_text(result) == "Answer."
+        assert [t.name for t in captured["tools"]] == ["search_knowledge_base"]
+        assert captured.get("permissions") is None
+
+    @pytest.mark.parametrize("rule, retrieved", [("refuse", False), ("ask", True)])
+    async def test_a_refuse_rule_on_the_knowledge_base_stops_its_systematic_retrieval(
+        self, test_db_session, mock_llm_with_kb, monkeypatch, rule, retrieved
+    ):
+        """#902 (S6): a panel on the systematic path reads the knowledge base
+        with no tool call; a global Refuse rule stops it, Ask keeps it."""
+        from src.domains.permissions.repository import PermissionRepository
+
+        llm, _kb = mock_llm_with_kb
+        PermissionRepository(test_db_session).set_rule(None, "knowledge_base", rule)
+        test_db_session.commit()
+        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
+        monkeypatch.setattr(config, "KB_AGENTIC_MODE", False)
+        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("Answer."))
+        service = ArenaService(test_db_session)
+        calls: list = []
+        monkeypatch.setattr(service, "_retrieve_kb_excerpts", lambda *a, **k: calls.append(a) or [])
+
+        result = [
+            t async for t in service.query_llm_stream(llm.id, ArenaQueryPayload(question="Hi"))
+        ]
+
+        assert _arena_text(result) == "Answer."
+        assert bool(calls) is retrieved
 
     async def test_query_llm_stream_carries_the_notice_kinds(
         self, test_db_session, mock_llm, monkeypatch, tmp_path

@@ -12,7 +12,8 @@
       "answering": "Answering",
       "ready": "Answer ready",
       "failed": "Answer failed",
-      "waiting": "Waiting"
+      "waiting": "Waiting",
+      "approval": "Waiting for your approval"
     },
     "recents": "Recents"
   },
@@ -83,6 +84,9 @@
     },
     "context": {
       "description": "Show how much of the model's context this conversation uses"
+    },
+    "permissions": {
+      "description": "Set this conversation's permissions"
     },
     "needsConversation": "{{command}} works once the conversation exists: send a first message.",
     "pickModelFirst": "This conversation has no model: pick one first.",
@@ -190,7 +194,8 @@
       "noVision": "This model cannot read images. Choose a model that supports images to attach one.",
       "noVisionAny": "None of the selected models can read images. Choose a model that supports images to attach one."
     },
-    "removeFile": "Remove file"
+    "removeFile": "Remove file",
+    "sendBlockedByApproval": "Answer the permission request first"
   },
   "plusMenu": {
     "open": "Add files and more",
@@ -378,7 +383,8 @@
     "createConversation": "Failed to create conversation",
     "generationFailed": "I apologize, but I encountered an error while generating a response. Please try asking your question again.",
     "connectionInterrupted": "Connection interrupted while generating response.",
-    "turnIdReused": "This message was already sent in this conversation; it was not sent again."
+    "turnIdReused": "This message was already sent in this conversation; it was not sent again.",
+    "turnInProgress": "The conversation is still busy; this message was not sent. Try again in a moment."
   },
   "curated": {
     "context_overflow": "This conversation no longer fits the model's context window (the request needs about {{prompt_tokens}} tokens; the window holds {{context_tokens}}). Start a new conversation or send less at once.",

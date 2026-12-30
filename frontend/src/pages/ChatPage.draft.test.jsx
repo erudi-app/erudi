@@ -152,6 +152,23 @@ describe("the new-conversation page", () => {
     });
   });
 
+  it("creates the conversation with the permission mode picked in the settings window", async () => {
+    const answer = getMock.getMockImplementation();
+    getMock.mockImplementation(async (path) =>
+      path === "/permissions/" ? { mode: "ask", rules: [] } : answer(path)
+    );
+    await renderPage();
+    typeAndEnter("/config");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(await within(dialog).findByTestId("conversation-permission-mode-never_ask"));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    typeAndEnter("Ahoy?");
+    await waitFor(() => expect(createCalls()).toHaveLength(1));
+    expect(createBody()).toEqual({ llm_id: 7, permission_mode: "never_ask" });
+  });
+
   it("on a model switch, the new model brings its values and a set switch stays", async () => {
     defaultsByModel[42] = resolved({
       llm_id: 42,

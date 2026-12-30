@@ -79,6 +79,35 @@ from src.database.core import get_db
 from tests._helpers import is_mlx_platform
 
 
+_REAL_POPEN = __import__("subprocess").Popen
+
+
+@pytest.fixture(autouse=True)
+def _popen_doubles_get_no_child_job(monkeypatch):
+    """A test that replaces ``subprocess.Popen`` starts no process, so the
+    pid its double carries (4242...) is put in no job object.
+
+    On Windows `child_stop.start_child` gives every child a job of its own
+    and resumes it (`windows_job.contain_suspended_child`); handed a double's
+    pid, it would open whatever process carries that number, or fail and
+    fail the spawn. Containment runs only while ``Popen`` is the real one, so
+    every real child (the integration tests) gets the production path whole.
+    A test that observes containment patches it itself, which overrides this.
+    """
+    import subprocess
+
+    from src.launcher import windows_job
+
+    contain = windows_job.contain_suspended_child
+
+    def contain_real_children_only(pid):
+        if subprocess.Popen is not _REAL_POPEN:
+            return None
+        return contain(pid)
+
+    monkeypatch.setattr(windows_job, "contain_suspended_child", contain_real_children_only)
+
+
 @pytest.fixture(autouse=True)
 def _no_gc_freeze(monkeypatch):
     """The real lifespan calls ``gc.freeze()``: never freeze the test process's heap.
@@ -372,6 +401,23 @@ def test_db_session(test_db_engine) -> Generator[Session, None, None]:
         session.close()
         transaction.rollback()  # Roll back everything
         connection.close()
+
+
+@pytest.fixture(autouse=True)
+def _permission_sessions(request, monkeypatch):
+    """The sessions a turn's permission step opens (``DbPermissionStore``),
+    on the test session's connection when the test has one: each joins its
+    transaction as a savepoint, so it reads the test's rows and what it
+    commits is rolled back with them."""
+    if "test_db_session" not in request.fixturenames:
+        yield
+        return
+    from src.domains.permissions import store as permission_store
+
+    session = request.getfixturevalue("test_db_session")
+    factory = sessionmaker(bind=session.connection(), join_transaction_mode="create_savepoint")
+    monkeypatch.setattr(permission_store, "_default_session_factory", lambda: factory)
+    yield
 
 
 # The session token the `client` fixture's app requires and its requests carry.

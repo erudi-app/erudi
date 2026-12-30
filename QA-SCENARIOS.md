@@ -470,6 +470,31 @@ An answer belongs to the app, not to the page that shows it: it keeps running wh
 - [ ] When I type a message in a conversation without sending it, with an attached image or document, and switch to another conversation, then the other conversation's composer shows its own draft (empty if none) and nothing of mine is sent there; coming back restores my unsent text and its attachments.
 - [ ] When I have scrolled up in a conversation, then a "back to the latest message" button shows near the composer; clicking it scrolls to the bottom and resumes following the answer being written. It hides when I am already at the bottom.
 
+## Permissions of the agent's tools
+
+What the agent's tools may do without asking me: a mode (**Ask**, the default; **Auto**; **Never ask**) and a rule per tool (**Allow**, **Ask**, **Refuse**), in Settings for every conversation and in a conversation's settings window or `/permissions` for that conversation alone (its rule or mode wins there). Today's tools are the web search, the knowledge-base search and the calculator, all on **Allow** by default. To get a card, set the calculator to **Ask** in Settings and ask a Knowledge Base assistant to compute something.
+
+**The approval card**
+- [ ] When a tool call the rules ask about comes (the calculator on Ask), then the answer stops on a card "Allow this tool?" naming the tool, the exact call in full (its arguments, never cut), and one sentence saying what it does, in my interface language; the composer still takes text but its send button is disabled, with the tooltip "Answer the permission request first". Clicking **Allow once** runs the call and the answer goes on below; the card folds into one line "Allowed by you · …" that opens on the full call again (CH-P1).
+- [ ] When I click **Refuse and say why…**, type a reason and send it, then the tool does not run, the card folds into "Refused by you · …" with my reason under it, and the answer goes on taking the refusal into account (CH-P2). **Refuse** alone refuses that call only: the next call asks again.
+- [ ] When a card waits and I press **Stop** (or Escape in the conversation), then the card is refused ("Refused: you stopped the answer"), the answer reads "Answer interrupted", and no model runs (CH-P3).
+- [ ] When I click **Always allow**, then the call runs and Settings now shows the tool on **Allow**; the next call of that tool, in any conversation, runs without a card (CH-P4). **In this conversation** does the same for this conversation alone: the rule shows in its settings window and in `/permissions`, with **Remove**.
+- [ ] When a card waits and I switch the conversation's model, change its permission mode (or the Settings mode it follows), or run `/compact`, then the card is refused (its line says why) once the change is saved, and the conversation goes on normally afterwards. Picking in `/permissions` the mode the conversation already follows keeps the card.
+- [ ] When a card waits and I set that tool to **Refuse** in Settings, then click **Allow once**, the tool does not run: the step shows "Refused by a rule" and the answer goes on without it.
+- [ ] When a card waits in a conversation I am not looking at, then its row in the history shows the "Waiting for your approval" indicator, and with the window in the background a system notification says Erudi waits for my approval (unless Settings turned system notifications off).
+- [ ] When I reload the window while a card waits, then the card is still there, still answerable, and the messages I had queued stay queued until I answer it.
+- [ ] When I quit the app while a card waits and open it again, then the card has become a folded line "Request interrupted", no card waits, and a new message is answered normally (CH-P6).
+
+**Settings and `/permissions`**
+- [ ] When I open Settings, then an "Agent permissions" card shows the three modes (Never ask in red, with its warning that every action runs without asking, deletions included, while my Refuse rules still apply) and every tool with Allow / Ask / Refuse; a change applies to the next call at once (CH-P5).
+- [ ] When I type `/permissions` in a conversation, then a small window "Permissions of this conversation" shows its mode and the rules set in this conversation (each with **Remove**) and a link to all the rules in Settings; picking **Never ask** there lets the next call the rules ask about run without a card, and the step shows the discreet note "Ran without asking (Never ask mode)" (CH-P5).
+- [ ] When a tool's rule is **Refuse**, then its calls never run in any mode, a discreet note says "Refused by a rule", and the answer goes on without it.
+- [ ] When I pick **Auto**, then its description says no tool of this version reports the files it touches, and every call the rules ask about still shows its card.
+- [ ] When the knowledge base is on **Refuse** and I ask a Knowledge Base assistant whose model has no verified tool calls, then the answer reads none of its documents (the backend log says "Knowledge base not retrieved: a permission rule refuses it"); on **Allow** or **Ask** it reads them as before.
+- [ ] In the Arena, no card ever shows; a tool whose global rule is **Refuse** is not offered there (with the web search refused, the panels do not search the web even with the Arena's web search on), the others run as before.
+- [ ] On the home page, when I open the settings window and pick a permission mode before the first message, then the conversation starts in that mode (`/permissions` shows it); without a pick, it follows the Settings mode.
+- [ ] While a card waits, then Regenerate and Edit are disabled on the conversation's messages (with the "Answer the permission request first" tooltip); Delete of the last exchange stays offered and removes the card with the exchange.
+
 ## Session controls & slash commands — the chat composer
 
 **Header**

@@ -50,7 +50,8 @@ export function createConversationAttentionSource() {
         listener({
           key: event.id,
           title: conversationTitle(event),
-          // A failure is announced as one, never with its error text.
+          // A failure is announced as one, never with its error text, and a
+          // card waiting for the user says so, with no excerpt.
           excerpt: event.outcome === "answered" ? answerExcerpt(event.content) : null,
           outcome: event.outcome,
         });
@@ -59,6 +60,12 @@ export function createConversationAttentionSource() {
       const withheld = new Map();
       const stopEnds = onTurnEnded((event) => {
         withheld.delete(event.id);
+        // An answer paused on a permission card waits for the user now,
+        // whatever is queued behind it (the queue holds until it is answered).
+        if (event.outcome === "approval") {
+          announce(event);
+          return;
+        }
         if (event.queued > 0) {
           withheld.set(event.id, event);
           return;

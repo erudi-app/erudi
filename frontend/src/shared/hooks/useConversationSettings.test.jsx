@@ -270,6 +270,21 @@ describe("on the new-conversation page (draft)", () => {
     });
   });
 
+  it("sends the permission mode only once the user picked one", async () => {
+    getMock.mockResolvedValue(resolved());
+    const { result } = renderDraft();
+    await act(async () => result.current.selectModel(MODEL_A));
+    expect(result.current.draftPermissionMode).toBeNull();
+    expect(result.current.createPayload()).toEqual({ llm_id: 1 });
+    act(() => result.current.setDraftPermissionMode("never_ask"));
+    expect(result.current.draftPermissionMode).toBe("never_ask");
+    expect(result.current.createPayload()).toEqual({ llm_id: 1, permission_mode: "never_ask" });
+    // It is the conversation's, never the model's: Save as defaults leaves it out.
+    putMock.mockResolvedValue({});
+    await act(async () => result.current.saveAsDefaults());
+    expect(Object.keys(putMock.mock.calls[0][1])).not.toContain("permission_mode");
+  });
+
   it("keeps a value set before the defaults arrive", async () => {
     const pending = deferred();
     getMock.mockReturnValueOnce(pending.promise);

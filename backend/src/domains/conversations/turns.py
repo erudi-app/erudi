@@ -327,10 +327,11 @@ class ConversationTurns:
         self,
         conversation_id: int,
         exclude: Optional[asyncio.Event] = None,
-        timeout: float = OPEN_WORK_WAIT_S,
+        timeout: Optional[float] = None,
     ) -> None:
         """Wait for the conversation's work registered before ``exclude``
-        (all of it when ``exclude`` is None or not registered) to end.
+        (all of it when ``exclude`` is None or not registered) to end, at most
+        ``timeout`` seconds (``OPEN_WORK_WAIT_S`` when None).
 
         An exclusive section is waited for first, past this bound
         (``wait_for_sections``, ``SECTION_WAIT_S``). The rest never refuses
@@ -346,7 +347,8 @@ class ConversationTurns:
         await self._wait_bounded(
             conversation_id,
             [(work, kind) for work, kind in earlier if kind != _SECTION],
-            timeout,
+            # Read at the call, never frozen at definition time.
+            OPEN_WORK_WAIT_S if timeout is None else timeout,
             "the new turn goes on without waiting for them (its rows may land before theirs)",
         )
 

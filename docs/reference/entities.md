@@ -20,7 +20,11 @@
 
 ::: src.entities.ModelDefaults
 
+::: src.entities.PermissionRule
+
 ::: src.entities.StartupVariables
+
+::: src.entities.ToolApproval
 
 ::: src.entities.HardwareProfile
 

@@ -54,6 +54,7 @@ from pydantic import AfterValidator, BaseModel, Field, model_validator, validato
 from datetime import datetime
 from typing import Annotated, Dict, List, Optional
 
+from src.domains.permissions.schemas import PendingApproval, PermissionMode
 from src.domains.user_settings.schemas import CompactionThreshold, ReasoningEffort
 from src.entities.Conversation import TEMPERATURE_MAX, TEMPERATURE_MIN, TOP_P_MAX, TOP_P_MIN
 
@@ -290,6 +291,9 @@ class ConversationCreate(ConversationBase):
             "title, deleted when the user leaves it or the app stops."
         ),
     )
+    # The permission mode the draft's settings window set (#902); None: the
+    # conversation follows the global mode.
+    permission_mode: Optional[PermissionMode] = None
 
 
 class ConversationUpdate(ConversationBase):
@@ -344,6 +348,10 @@ class ConversationResponse(ConversationBase):
         max_tokens: Current max_tokens setting.
         custom_prompt: Current system prompt.
         ephemeral: Whether the conversation is deleted when the user leaves it.
+        permission_mode: The conversation's own permission mode, or None when
+            it follows the global one (#902).
+        approval_pending: Whether an approval card waits in it (the history's
+            indicator).
     """
 
     id: int
@@ -362,6 +370,8 @@ class ConversationResponse(ConversationBase):
     reasoning_effort: ReasoningEffort
     compaction_threshold: CompactionThreshold
     ephemeral: bool
+    permission_mode: Optional[PermissionMode] = None
+    approval_pending: bool = False
 
     class Config:
         from_attributes = True
@@ -400,6 +410,8 @@ class ConversationWithMessagesResponse(ConversationResponse):
     """
 
     messages: List[MessageResponse]
+    # The approval card waiting in the conversation (#902), else None.
+    pending_approval: Optional[PendingApproval] = None
 
 
 class ConversationQuery(BaseModel):

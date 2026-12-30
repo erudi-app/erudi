@@ -13,6 +13,7 @@ import {
   useConversationList,
 } from "./conversationList";
 import { conversationName, resetConversationTitles } from "./conversationTitles";
+import { getSnapshot, resetTurnStore, setPendingApproval } from "./turns/turnStore";
 
 const rows = [
   { id: 1, name: "Old", last_message_time: "2026-12-01T10:00:00" },
@@ -36,6 +37,14 @@ beforeEach(() => {
 });
 
 describe("the conversation list", () => {
+  it("drops a waiting card the backend no longer holds", async () => {
+    resetTurnStore();
+    setPendingApproval("1", { approval_id: "ap", assistant_message_id: 2, calls: [] });
+    getMock.mockResolvedValue([{ ...rows[0], approval_pending: false }]);
+    await refreshConversations();
+    expect(getSnapshot("1").pendingApproval).toBeNull();
+  });
+
   it("is empty and not loaded until a read answers, then newest activity first", async () => {
     const { result } = renderHook(() => useConversationList());
     expect(result.current).toEqual({ items: [], loaded: false });

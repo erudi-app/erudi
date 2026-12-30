@@ -18,7 +18,9 @@ const { patchMock, putMock, getMock, postMock } = vi.hoisted(() => ({
 
 vi.mock("../../services/api/client", () => ({
   default: { patch: patchMock, put: putMock, get: getMock, post: postMock },
+  apiClient: { patch: patchMock, put: putMock, get: getMock, post: postMock },
 }));
+vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 
 import ConfigPopup from "./ConfigPopup.jsx";
 import ConfigGlobalPopup from "./ConfigGlobalPopup.jsx";
@@ -519,5 +521,52 @@ describe("ConfigGlobalPopup (/config global)", () => {
     await settle();
     expect(putMock).toHaveBeenCalledTimes(2);
     expect(screen.getByText("Saved as defaults for Qwen3-4B.")).toBeTruthy();
+  });
+
+  it("shows the conversation's Permissions section in a conversation, never on the draft", async () => {
+    getMock.mockImplementation(async (path) =>
+      path === "/conversations/7/permissions"
+        ? { mode: null, effective_mode: "ask", rules: [], pending_approval_id: null }
+        : null
+    );
+    const { unmount } = render(<Harness conversationId={7} />);
+    await settle();
+    const section = await screen.findByTestId("conversation-permissions");
+    expect(within(section).getByText("Permissions")).toBeTruthy();
+    await within(section).findByText("No rule of this conversation's own.");
+    expect(
+      within(section).getByTestId("conversation-permission-mode-ask").getAttribute("aria-pressed")
+    ).toBe("true");
+    unmount();
+
+    render(<Harness />);
+    await settle();
+    expect(screen.queryByTestId("conversation-permissions")).toBeNull();
+  });
+
+  it("shows the draft's permission mode alone, from the global mode, carried by the creation", async () => {
+    getMock.mockImplementation(async (path) =>
+      path === "/permissions/" ? { mode: "auto", rules: [] } : null
+    );
+    render(<Harness id="draft" conversation={null} />);
+    await settle();
+    const section = await screen.findByTestId("conversation-permissions");
+    expect(section.dataset.draft).toBe("true");
+    await waitFor(() =>
+      expect(
+        within(section)
+          .getByTestId("conversation-permission-mode-auto")
+          .getAttribute("aria-pressed")
+      ).toBe("true")
+    );
+    expect(within(section).queryByTestId("conversation-permission-rule")).toBeNull();
+    expect(getMock).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/conversations\/.*permissions/)
+    );
+    fireEvent.click(within(section).getByTestId("conversation-permission-mode-ask"));
+    await settle();
+    expect(hookRef.draftPermissionMode).toBe("ask");
+    expect(hookRef.createPayload()).toMatchObject({ permission_mode: "ask" });
+    expect(patchMock).not.toHaveBeenCalled();
   });
 });

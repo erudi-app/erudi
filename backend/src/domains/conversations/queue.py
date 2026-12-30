@@ -29,6 +29,8 @@ thread holds the typed text; the documents and images are not read, and a
 message without text is written there as the names of its attachments
 (``ATTACHED_NOT_READ``). An ephemeral conversation's queued messages are
 dropped, never put back: the conversation is deleted when the user leaves it.
+A conversation whose approval card waits (#902) keeps its queued messages
+until the card is answered: they would otherwise land on the paused step.
 
 The queue rows lock first in every writer (the hand-off deletes its row
 before it inserts the question; the settle locks the conversation's rows
@@ -55,6 +57,7 @@ from src.core.exceptions import (
     StateConflictException,
 )
 from src.core.logging import logger
+from src.domains.permissions.repository import PermissionRepository
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
     ConversationRepository,
@@ -263,6 +266,21 @@ class ConversationQueueService:
         then.
         """
         ids = await run_in_threadpool(self.queue_repo.conversation_ids)
+        # A conversation whose approval card waits keeps its queue until the
+        # card is answered (#902): a window reload is not a quit, the card
+        # has no timeout, and its messages would land on the paused step.
+        # Read here for the conversations already waiting, and again inside
+        # each section (``_settle_conversation``) for a turn that pauses
+        # while the settle waits for it.
+        waiting = await run_in_threadpool(
+            lambda: PermissionRepository(self.queue_repo.db).conversations_pending(ids)
+        )
+        if waiting:
+            logger.info(
+                f"Queue settle: {len(waiting)} conversation(s) keep their queued messages "
+                f"while an approval card waits"
+            )
+            ids = [cid for cid in ids if cid not in waiting]
         if ids and self.checkpointer is None:
             logger.warning(
                 f"Queue settle without a checkpointer: {len(ids)} conversation(s) get "
@@ -335,6 +353,17 @@ class ConversationQueueService:
         failure, rows that nothing could bring to the thread any more.
         """
         written_ids: List[str] = []
+        if await run_in_threadpool(
+            lambda: PermissionRepository(self.db).conversations_pending([conversation_id])
+        ):
+            # Read again inside the section (#902): the turn it waited for
+            # may have paused on a card meanwhile; its queue waits for the
+            # card, never lands on the paused step.
+            logger.info(
+                f"Queue settle: conversation {conversation_id} keeps its queued messages: "
+                f"its turn paused on an approval card"
+            )
+            return 0
         try:
             # A truncation an edit left half-done is finished first (B-1):
             # the settle writes rows and thread questions right after a crash

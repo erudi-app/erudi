@@ -55,6 +55,7 @@ nav:
       - Logging and traceability: logging.md
   - Guides:
       - Conversations: guides/conversations.md
+      - Permissions of the tools: guides/permissions.md
       - Models: guides/llms.md
       - Knowledge base: guides/knowledge_base.md
       - Hardware detection: guides/hardware.md
@@ -79,6 +80,7 @@ nav:
       - Arena: reference/arena.md
       - Hardware: reference/hardware.md
       - User settings: reference/user_settings.md
+      - Permissions: reference/permissions.md
       - Startup: reference/startup.md
       - Entities: reference/entities.md
       - Database: reference/database.md

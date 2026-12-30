@@ -34,7 +34,7 @@ from sqlalchemy import (
     Text,
     Boolean,
 )
-from sqlalchemy.orm import query_expression, relationship, validates
+from sqlalchemy.orm import column_property, query_expression, relationship, validates
 from src.agents.reasoning_effort import (
     DEFAULT_REASONING_EFFORT,
     REASONING_EFFORT_LEVELS,
@@ -50,8 +50,10 @@ from src.database.generation_hints import (
     FALLBACK_TOP_P,
 )
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.sql import expression, func
+from sqlalchemy.sql import exists, expression, func
+from src.agents.permissions import PERMISSION_MODES
 from src.database.core import Base
+from src.entities.ToolApproval import APPROVAL_PENDING, ToolApproval
 
 
 # Bounds of the sampling values a conversation runs with. The request schemas
@@ -166,6 +168,18 @@ class Conversation(Base):
     # when the user leaves it, when the app stops, or at the next start
     # (``src.domains.conversations.ephemeral``).
     ephemeral = Column(Boolean, default=False, server_default=expression.false(), nullable=False)
+    # The permission mode of the agent's tools in this conversation (#902),
+    # one of PERMISSION_MODES, or None: the global mode (user settings)
+    # applies. Set from the conversation's settings or ``/permissions``.
+    permission_mode = Column(String(12), nullable=True)
+    # Whether an approval card waits in this conversation (a pending row of
+    # ``tool_approvals``): read with the row, for the history's indicator.
+    approval_pending = column_property(
+        exists().where(
+            ToolApproval.conversation_id == id,
+            ToolApproval.status == APPROVAL_PENDING,
+        )
+    )
 
     # Relationships — ordered by pk, NOT timestamp: PostgreSQL's now() is
     # frozen per transaction, so a user/assistant pair written in the same
@@ -182,6 +196,12 @@ class Conversation(Base):
     # SQL (``with_expression``, the history list and the search): reading
     # ``last_message_time`` then loads no message. None otherwise.
     listed_last_activity = query_expression()
+
+    @validates("permission_mode")
+    def validate_permission_mode(self, key, value):
+        if value is not None and value not in PERMISSION_MODES:
+            raise ValueError(f"{key} must be one of {PERMISSION_MODES} or None, got {value!r}")
+        return value
 
     @validates("temperature")
     def validate_temperature(self, key: str, temperature: float) -> float:

@@ -81,6 +81,7 @@
     "summaryTitleWithFailures": "{{count}} 个回答已结束",
     "summaryBodyWithFailures": "失败：{{failed}}。点击打开最新的一个。",
     "overlayDescription": "未查看的回答：{{count}}",
-    "arenaTitle": "竞技场"
+    "arenaTitle": "竞技场",
+    "approvalWaiting": "Erudi 正在等待你的同意"
   }
 }

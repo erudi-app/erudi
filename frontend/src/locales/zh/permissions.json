@@ -1,0 +1,108 @@
+{
+  "modes": {
+    "ask": {
+      "label": "询问",
+      "description": "下方的规则生效；设为“询问”的操作会等待你的同意。"
+    },
+    "auto": {
+      "label": "自动",
+      "description": "设为“询问”的操作，只有在 Erudi 确认其只涉及智能体在本对话中创建的文件或你指名的文件时，才不询问直接执行；否则 Erudi 会询问你。此版本中没有工具会报告它涉及的文件，因此“自动”会在“询问”询问的所有地方询问你。"
+    },
+    "never_ask": {
+      "label": "从不询问",
+      "description": "所有操作都不询问直接执行，包括删除。你设置的拒绝规则仍然有效。"
+    }
+  },
+  "decisions": {
+    "allow": "允许",
+    "ask": "询问",
+    "refuse": "拒绝"
+  },
+  "groups": {
+    "files": "文件（shell）",
+    "search": "搜索与记忆",
+    "memory": "记忆",
+    "mcp": "MCP",
+    "other": "其他工具"
+  },
+  "tools": {
+    "web_search": {
+      "label": "网络搜索",
+      "hint": "在互联网上搜索"
+    },
+    "knowledge_base": {
+      "label": "知识库",
+      "hint": "在助手的文档中搜索"
+    },
+    "calculator": {
+      "label": "计算器",
+      "hint": "进行计算"
+    }
+  },
+  "explain": {
+    "web_search": "在网络上搜索“{{query}}”：该查询会离开这台电脑。",
+    "knowledge_base": "在助手的文档中搜索“{{query}}”。",
+    "calculator": "计算 {{expression}}。",
+    "generic": "使用工具“{{tool}}”及上方的参数。"
+  },
+  "card": {
+    "titleTool": "允许使用此工具？",
+    "titleCommand": "允许执行此命令？",
+    "refuseWithReason": "拒绝并说明原因…",
+    "reasonLabel": "你拒绝的原因",
+    "reasonPlaceholder": "模型会读取你的原因。",
+    "sendReason": "以此原因拒绝",
+    "refuse": "拒绝",
+    "allowAlways": "始终允许",
+    "allowConversation": "在此对话中",
+    "allowOnce": "允许一次",
+    "failed": "无法发送你的答复，请重试。"
+  },
+  "line": {
+    "allowedByYou": "已由你允许",
+    "allowedConversation": "已在此对话中允许",
+    "allowedAlways": "始终允许",
+    "refusedByYou": "已由你拒绝",
+    "reason": "你的原因：“{{reason}}”",
+    "refusedStop": "已拒绝：你停止了回答",
+    "refusedModelChange": "已拒绝：模型已更换",
+    "refusedModeChange": "已拒绝：权限模式已更改",
+    "refusedCompaction": "已拒绝：对话已被压缩",
+    "refusedNewMessage": "已拒绝：已发送新消息",
+    "interrupted": "请求已中断",
+    "interruptedHint": "Erudi 在等待你答复时被关闭了。",
+    "show": "显示调用",
+    "hide": "隐藏调用"
+  },
+  "notes": {
+    "never_ask": "未经询问已执行（从不询问模式）",
+    "auto": "未经询问已执行（自动模式）",
+    "refused_by_rule": "已被规则拒绝"
+  },
+  "settings": {
+    "title": "智能体权限",
+    "description": "智能体无需询问你即可做的事，适用于它的所有工具。对话可以在其设置中为自己更改这些规则。",
+    "modeLabel": "权限模式",
+    "rulesLabel": "各工具的规则",
+    "loadFailed": "无法读取权限。",
+    "saveFailed": "无法保存更改。"
+  },
+  "conversation": {
+    "title": "权限",
+    "help": "此对话的权限模式，以及仅为它设置的规则。它们优先于设置中的规则。",
+    "modeLabel": "模式",
+    "rulesTitle": "此对话中设置的规则",
+    "noRules": "此对话没有自己的规则。",
+    "remove": "移除",
+    "removeLabel": "移除 {{tool}} 的规则",
+    "allRules": "设置中的所有规则",
+    "loadFailed": "无法读取此对话的权限。",
+    "saveFailed": "无法保存更改。"
+  },
+  "window": {
+    "title": "此对话的权限"
+  },
+  "export": {
+    "requested": "已请求权限：{{call}}"
+  }
+}

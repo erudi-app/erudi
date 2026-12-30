@@ -12,7 +12,8 @@
       "answering": "正在回答",
       "ready": "回答已就绪",
       "failed": "回答失败",
-      "waiting": "等待中"
+      "waiting": "等待中",
+      "approval": "等待你的同意"
     },
     "recents": "最近"
   },
@@ -83,6 +84,9 @@
     },
     "context": {
       "description": "查看此对话占用了模型上下文的多少"
+    },
+    "permissions": {
+      "description": "设置此对话的权限"
     },
     "needsConversation": "{{command}} 需在对话创建后才能使用：请先发送第一条消息。",
     "pickModelFirst": "此对话没有模型：请先选择一个。",
@@ -190,7 +194,8 @@
       "noVision": "此模型无法读取图片。请选择支持图片的模型后再添加图片。",
       "noVisionAny": "所选模型均无法读取图片。请选择支持图片的模型后再添加图片。"
     },
-    "removeFile": "移除文件"
+    "removeFile": "移除文件",
+    "sendBlockedByApproval": "请先答复权限请求"
   },
   "plusMenu": {
     "open": "添加文件及更多",
@@ -378,7 +383,8 @@
     "createConversation": "创建对话失败",
     "generationFailed": "抱歉，生成回复时出现错误。请重新提问。",
     "connectionInterrupted": "生成回复时连接中断。",
-    "turnIdReused": "此消息已在本对话中发送过，未再次发送。"
+    "turnIdReused": "此消息已在本对话中发送过，未再次发送。",
+    "turnInProgress": "对话仍在处理中，此消息未发送。请稍后再试。"
   },
   "curated": {
     "context_overflow": "此对话已超出模型的上下文窗口（请求约需 {{prompt_tokens}} 个 token；窗口可容纳 {{context_tokens}} 个）。请开始新对话，或一次少发送一些内容。",

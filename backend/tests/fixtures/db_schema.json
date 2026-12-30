@@ -123,6 +123,7 @@
         "llm_id": "integer",
         "max_tokens": "integer",
         "name": "character varying(255) not null",
+        "permission_mode": "character varying(12)",
         "reasoning_effort": "character varying(8) not null default 'medium'::character varying",
         "temperature": "double precision",
         "top_p": "double precision",
@@ -356,6 +357,26 @@
       },
       "triggers": {}
     },
+    "public.permission_rules": {
+      "kind": "table",
+      "columns": {
+        "conversation_id": "integer",
+        "decision": "character varying(8) not null",
+        "id": "integer not null default nextval('public.permission_rules_id_seq'::regclass)",
+        "tool_key": "character varying(64) not null",
+        "updated_at": "timestamp without time zone not null default now()"
+      },
+      "constraints": {
+        "permission_rules_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
+        "permission_rules_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "permission_rules_pkey": "CREATE UNIQUE INDEX permission_rules_pkey ON public.permission_rules USING btree (id)",
+        "uq_permission_rules_conversation": "CREATE UNIQUE INDEX uq_permission_rules_conversation ON public.permission_rules USING btree (conversation_id, tool_key) WHERE (conversation_id IS NOT NULL)",
+        "uq_permission_rules_global": "CREATE UNIQUE INDEX uq_permission_rules_global ON public.permission_rules USING btree (tool_key) WHERE (conversation_id IS NULL)"
+      },
+      "triggers": {}
+    },
     "public.startup_variables": {
       "kind": "table",
       "columns": {
@@ -374,6 +395,42 @@
       },
       "triggers": {}
     },
+    "public.tool_approvals": {
+      "kind": "table",
+      "columns": {
+        "approval_id": "character varying(36) not null",
+        "args": "json",
+        "assistant_message_id": "integer",
+        "conversation_id": "integer not null",
+        "created_at": "timestamp without time zone not null default now()",
+        "decided_at": "timestamp without time zone",
+        "decided_by": "character varying(16)",
+        "id": "character varying(36) not null",
+        "message_id": "character varying(128) not null",
+        "position": "integer not null default 0",
+        "reason": "text",
+        "status": "character varying(12) not null",
+        "tool_call_id": "character varying(128) not null",
+        "tool_key": "character varying(64) not null",
+        "tool_name": "character varying(128) not null",
+        "user_message_id": "integer"
+      },
+      "constraints": {
+        "tool_approvals_assistant_message_id_fkey": "FOREIGN KEY (assistant_message_id) REFERENCES public.messages(id) ON DELETE SET NULL",
+        "tool_approvals_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
+        "tool_approvals_pkey": "PRIMARY KEY (id)",
+        "tool_approvals_user_message_id_fkey": "FOREIGN KEY (user_message_id) REFERENCES public.messages(id) ON DELETE SET NULL"
+      },
+      "indexes": {
+        "ix_tool_approvals_approval_id": "CREATE INDEX ix_tool_approvals_approval_id ON public.tool_approvals USING btree (approval_id)",
+        "ix_tool_approvals_assistant_message_id": "CREATE INDEX ix_tool_approvals_assistant_message_id ON public.tool_approvals USING btree (assistant_message_id)",
+        "ix_tool_approvals_conversation_id_status": "CREATE INDEX ix_tool_approvals_conversation_id_status ON public.tool_approvals USING btree (conversation_id, status)",
+        "ix_tool_approvals_user_message_id": "CREATE INDEX ix_tool_approvals_user_message_id ON public.tool_approvals USING btree (user_message_id)",
+        "tool_approvals_pkey": "CREATE UNIQUE INDEX tool_approvals_pkey ON public.tool_approvals USING btree (id)",
+        "uq_tool_approvals_call": "CREATE UNIQUE INDEX uq_tool_approvals_call ON public.tool_approvals USING btree (conversation_id, message_id, tool_call_id)"
+      },
+      "triggers": {}
+    },
     "public.user_settings": {
       "kind": "table",
       "columns": {
@@ -386,6 +443,7 @@
         "idle_unload_minutes": "smallint not null default '5'::smallint",
         "inference_backend": "character varying(8) not null default 'auto'::character varying",
         "language": "character varying(8) not null default 'en'::character varying",
+        "permission_mode": "character varying(12) not null default 'ask'::character varying",
         "system_notifications_enabled": "boolean not null default true",
         "web_search_enabled": "boolean not null default false"
       },

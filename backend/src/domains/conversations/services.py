@@ -53,11 +53,21 @@ from src.agents.runner import (
     ERROR_SENTINEL,
     INTERRUPTED_ANSWER_MESSAGE,
     PENDING_CLEAR_SETTLED_TIMEOUT_S,
+    TurnPermissions,
     not_last_turn_conflict,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.agents.mid_turn import USER_INJECTED_EVENT
+from src.domains.conversations import approvals
+from src.domains.conversations.approvals import (
+    APPROVAL_DECISION_EVENT,
+    APPROVAL_PENDING_MESSAGE,
+    APPROVAL_REQUEST_EVENT,
+)
 from src.domains.conversations.checkpoint_prunes import checkpoint_prunes
+from src.agents.permissions import kb_retrieval_refused
+from src.domains.permissions.repository import PermissionRepository
+from src.domains.permissions.store import DbPermissionStore
 from src.domains.conversations.mid_turn import ConversationMidTurn
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
@@ -154,6 +164,14 @@ TURN_ID_REUSED_MESSAGE = (
 # endpoint, or this ``refused`` reason on the stream's ``error`` event when
 # the queued message went after the endpoint looked).
 QUEUE_ITEM_GONE = "queue_item_gone"
+# The line of a message refused because the conversation holds a waiting
+# card or an open step while earlier work still runs on it: nothing written.
+TURN_IN_PROGRESS_MESSAGE = (
+    f"{ERROR_SENTINEL} The conversation is still busy; this message was not sent."
+)
+# The line of a card's answer refused because the card no longer waits (an
+# answer, a Stop or a gesture got there first): nothing was changed.
+APPROVAL_GONE_MESSAGE = f"{ERROR_SENTINEL} This request was already answered; nothing was changed."
 QUEUE_ITEM_GONE_MESSAGE = (
     f"{ERROR_SENTINEL} This queued message was already sent or put back in the "
     f"conversation; it was not sent again."
@@ -285,11 +303,14 @@ def _is_compaction(event: dict) -> bool:
 def _is_pinned(event: dict) -> bool:
     """What an error turn keeps of its trace and what a cap never drops: its
     compactions, the cleaned cause of its failure, the kind of its curated
-    line and of its notices (what the interface translates them from)."""
+    line and of its notices (what the interface translates them from), and
+    its approval cards with their decisions."""
     return _is_compaction(event) or event.get("t") in (
         ERROR_DETAIL_EVENT,
         CURATED_ERROR_EVENT,
         NOTICE_EVENT,
+        APPROVAL_REQUEST_EVENT,
+        APPROVAL_DECISION_EVENT,
     )
 
 
@@ -422,6 +443,39 @@ def _checked_title(raw: str, question: str) -> str:
     return stripped if any(c.isalnum() for c in stripped) else ""
 
 
+def _no_kb_retrieval() -> list:
+    """The systematic retrieval a Refuse rule on the knowledge base stops."""
+    logger.info("Knowledge base not retrieved: a permission rule refuses it")
+    return []
+
+
+@dataclasses.dataclass(frozen=True)
+class ApprovalAnswer:
+    """The answer to a card, checked by ``answer_approval`` and applied by
+    ``resume_turn_stream`` (the flip happens in the stream)."""
+
+    approval_id: str
+    decision: str
+    reason: Optional[str] = None
+
+
+@dataclasses.dataclass(frozen=True)
+class ResumedTurn:
+    """A paused turn its card's answer resumes (``answer_approval``): the
+    card, the turn's question and answer rows as stored, the decision event
+    the resumed stream starts with, and the value it resumes the graph
+    with."""
+
+    approval_id: str
+    user_message_id: Optional[int]
+    assistant_message_id: Optional[int]
+    question: str
+    stored_content: str
+    stored_trace: list
+    decision: dict
+    flipped_call_ids: frozenset = frozenset()
+
+
 class ConversationService:
     """Service for managing conversations and message processing."""
 
@@ -454,6 +508,7 @@ class ConversationService:
         reasoning_effort: Optional[str] = None,
         compaction_threshold: Optional[int] = None,
         ephemeral: bool = False,
+        permission_mode: Optional[str] = None,
     ) -> Conversation:
         """Create a new conversation with the given LLM and generation params.
 
@@ -466,6 +521,8 @@ class ConversationService:
         The conversation owns its values afterwards -- later changes to the
         model's saved values or to the settings never retro-affect it.
         ``ephemeral`` (#428) is set here and never changed.
+        ``permission_mode`` is the mode the draft's settings window set
+        (#902); None: the conversation follows the global mode.
 
         Raises:
             ModelNotFoundException: If ``llm_id`` does not exist.
@@ -487,13 +544,16 @@ class ConversationService:
         }
         if max_tokens is None:
             max_tokens = resolve_sampling_defaults(llm).max_tokens
-        return self.conversation_repo.create_conversation(
+        conversation = self.conversation_repo.create_conversation(
             llm_id=llm_id,
             name=DEFAULT_CONVERSATION_NAME,
             max_tokens=max_tokens,
             ephemeral=ephemeral,
             **values,
         )
+        if permission_mode is not None:
+            conversation.permission_mode = permission_mode
+        return conversation
 
     def update_conversation(
         self,
@@ -825,6 +885,11 @@ class ConversationService:
         if thread_removed:
             written.append(thread_removed)
         images, title_reset = await run_in_threadpool(self._retract_rows, conversation_id, tail)
+        if tail or thread_removed:
+            # A card the taken-back turn waited on goes with it.
+            await approvals.settle(
+                self.db, self.runner, conversation_id, approvals.CAUSE_SUPERSEDED
+            )
         if images:
             await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
         logger.info(
@@ -1055,6 +1120,20 @@ class ConversationService:
                 raise TurnStopped()
             task = asyncio.get_running_loop().create_task(rewrite(written))
             cancelled = await wait_shielded(task)
+            if not task.cancelled() and task.exception() is None:
+                # A card the removed turn waited on goes with it.
+                supersede = asyncio.get_running_loop().create_task(
+                    approvals.settle(
+                        self.db, self.runner, conversation_id, approvals.CAUSE_SUPERSEDED
+                    )
+                )
+                cancelled = await wait_shielded(supersede) or cancelled
+                if not supersede.cancelled() and supersede.exception() is not None:
+                    logger.error(
+                        f"Could not drop the approval card of the rewritten turn of "
+                        f"conversation {conversation_id}",
+                        exc_info=supersede.exception(),
+                    )
         if written:
             if not task.cancelled() and task.exception() is None:
                 # The table is committed: the pending key has done its work.
@@ -1816,6 +1895,7 @@ class ConversationService:
         payload: ConversationQuery,
         turn: asyncio.Event,
         section: Optional[asyncio.Event] = None,
+        resume: Optional[ResumedTurn] = None,
     ) -> AsyncGenerator[str, None]:
         """Stream the agent's turn as NDJSON events (``application/x-ndjson``).
 
@@ -1895,6 +1975,17 @@ class ConversationService:
         like a Stop's, and the stream still ends on ``done`` with both ids. A
         turn the backend began stopping before its question was written
         writes nothing: the ``error`` event, then ``done`` without ids.
+
+        A step whose rules ask the user pauses the turn (#902): the stream
+        sends ``approval_request`` (the card, also in the trace) and ``done``;
+        the answer row holds ``APPROVAL_PENDING_MESSAGE`` and the card's rows
+        name it. A card waiting when a new question comes is refused first
+        (``approvals.settle``). ``resume`` runs a paused turn again from its
+        card's answer (``answer_approval``): no question is written, ``turn``
+        carries ``resumed: true`` and the paused turn's question id, the
+        ``approval_decision`` event comes next, and the answer row of the
+        paused turn is continued (its pending line replaced, its trace
+        extended) instead of a new one written.
         """
         start_s = time.perf_counter()
         # Local-first policy: log the question content (bounded), never image
@@ -1905,7 +1996,12 @@ class ConversationService:
             image_note = f", images={len(payload.images)} ({total_b64_chars} base64 chars)"
         if payload.attachments:
             image_note += f", attachments={len(payload.attachments)}"
-        if payload.regenerate:
+        if resume is not None:
+            logger.info(
+                f"Resuming the paused turn of conversation {conversation_id} "
+                f"(approval {resume.approval_id}: {resume.decision.get('decision')})"
+            )
+        elif payload.regenerate:
             logger.info(
                 f"Regenerating the answer to message {payload.regenerate_user_message_id} "
                 f"of conversation {conversation_id}"
@@ -1967,7 +2063,7 @@ class ConversationService:
             yield _ndjson(_done_event(None, None))
             return
 
-        if not payload.regenerate and payload.edit_of_message_id is None:
+        if resume is None and not payload.regenerate and payload.edit_of_message_id is None:
             # A truncation an edit left half-done is finished before this
             # turn writes anything (B-1), and before the conversation and its
             # model are loaded: the repair's commit (or its released read)
@@ -2012,6 +2108,54 @@ class ConversationService:
                     yield _ndjson(_done_event(None, None))
                     return
 
+            # A card that waits in this conversation is refused by the new
+            # message (the composer disables sending while one waits; a
+            # second window or an older client still sends): its step is
+            # closed in the thread before the question is written after it.
+            # Read cheaply first (no thread read on an ordinary send), and
+            # done only once the work before this turn has ended: never
+            # beside a turn that still writes the thread.
+            try:
+                if await run_in_threadpool(approvals.needs_settle, self.db, conversation_id):
+                    if any(
+                        kind != "title"
+                        for kind in conversation_turns.open_before(conversation_id, turn)
+                    ):
+                        # A conflict the client caused (another window still
+                        # works on the conversation): nothing is written.
+                        logger.info(
+                            f"Query refused: conversation {conversation_id} holds an approval "
+                            f"card or an open step while earlier work still runs"
+                        )
+                        yield _ndjson(
+                            {
+                                "t": "error",
+                                "text": TURN_IN_PROGRESS_MESSAGE,
+                                "refused": TURN_IN_PROGRESS,
+                                "request_id": get_request_id(),
+                            }
+                        )
+                        yield _ndjson(_done_event(None, None))
+                        return
+                    await approvals.settle(
+                        self.db, self.runner, conversation_id, approvals.CAUSE_NEW_MESSAGE
+                    )
+            except Exception as exc:
+                logger.exception(
+                    f"Could not refuse the approval card waiting in conversation "
+                    f"{conversation_id}; the turn is refused"
+                )
+                yield _ndjson(
+                    {
+                        "t": "error",
+                        "text": ERROR_MESSAGE,
+                        "detail": error_detail(exc),
+                        "request_id": get_request_id(),
+                    }
+                )
+                yield _ndjson(_done_event(None, None))
+                return
+
         try:
             conversation, llm = await run_in_threadpool(
                 self._load_conversation_and_llm, conversation_id
@@ -2041,6 +2185,8 @@ class ConversationService:
         persisted = False
         user_message_id: Optional[int] = None
         assistant_message_id: Optional[int] = None
+        # The card this turn paused on, if it did.
+        paused_approval_id: Optional[str] = None
 
         # The two writes of the turn run in the threadpool, each to its end
         # whatever cancellation is in flight (``_write_shielded``), and record
@@ -2063,9 +2209,25 @@ class ConversationService:
 
         def _persist_answer(content: str, persist_trace: Optional[list]) -> None:
             nonlocal assistant_message_id
-            assistant_message_id = self._persist_assistant_message(
-                conversation_id, user_message_id, content, persist_trace
-            )
+            if resume is not None and resume.assistant_message_id is not None:
+                # The paused turn's answer row, continued.
+                assistant_message_id = self._continue_assistant_message(
+                    conversation_id, resume.assistant_message_id, content, persist_trace
+                )
+            else:
+                assistant_message_id = self._persist_assistant_message(
+                    conversation_id, user_message_id, content, persist_trace
+                )
+            if paused_approval_id is not None and assistant_message_id is not None:
+                # The card's rows name the answer its resume continues and
+                # the question it answers. A gesture that settled the card
+                # before this row existed found nothing to mark: marked now.
+                self._attach_approval_answer(
+                    conversation_id, paused_approval_id, assistant_message_id, user_message_id
+                )
+                approvals.mark_if_settled(
+                    self.db, conversation_id, paused_approval_id, assistant_message_id
+                )
 
         async def _persist_assistant_once(interrupted: bool = False) -> None:
             # The ``done`` event is the client's refetch signal (#303): the
@@ -2084,7 +2246,23 @@ class ConversationService:
                 # or writing it failed): no answer without its question.
                 return
             content = assistant_response
-            if interrupted and ERROR_SENTINEL not in content and not model_answer.strip():
+            prior_trace: list = []
+            if resume is not None:
+                # The paused row's own text (its notices) leads; its pending
+                # line goes.
+                head = resume.stored_content.replace(APPROVAL_PENDING_MESSAGE, "").rstrip()
+                content = f"{head}\n\n{content}" if head and content.strip() else head + content
+                prior_trace = list(resume.stored_trace)
+            if paused_approval_id is not None and not model_answer.strip():
+                # Paused on a card: the row holds the pending line, never
+                # shown (the interface shows the card), as a paragraph of its
+                # own after any notice.
+                content = (
+                    f"{content.rstrip()}\n\n{APPROVAL_PENDING_MESSAGE}"
+                    if content.strip()
+                    else APPROVAL_PENDING_MESSAGE
+                )
+            elif interrupted and ERROR_SENTINEL not in content and not model_answer.strip():
                 # Left before the model wrote a word: the thread closure's
                 # line (``runner._interrupted_answer``), after any notice, so
                 # the row is never empty. The thread holds the same line only
@@ -2095,15 +2273,21 @@ class ConversationService:
             # the model call failed, so their marker must survive a reload) and
             # the cleaned cause of an unexpected failure or the kind of a curated one.
             if ERROR_SENTINEL in content:
-                persist_trace = _cap_trace([e for e in trace if _is_pinned(e)])
+                persist_trace = _cap_trace([e for e in prior_trace + trace if _is_pinned(e)])
             else:
-                persist_trace = _cap_trace(trace)
+                persist_trace = _cap_trace(prior_trace + trace)
             await _write_shielded(_persist_answer, content, persist_trace)
 
         question = payload.question
         images = payload.images
         try:
-            if payload.regenerate:
+            if resume is not None:
+                # No question is written: the paused turn's is adopted.
+                _adopt_question(resume.user_message_id, frozenset())
+                has_turns = True
+                question, images = resume.question, None
+                attachments = None
+            elif payload.regenerate:
                 # The named message and everything after it leave both
                 # stores, and the message is written again as this turn
                 # (``_take_back_for_regenerate``); then it runs as sent: its
@@ -2240,8 +2424,14 @@ class ConversationService:
                     "t": "turn",
                     "user_message_id": user_message_id,
                     "client_turn_id": payload.client_turn_id,
+                    **({"resumed": True} if resume is not None else {}),
                 }
             )
+            if resume is not None:
+                # The card's answer opens the resumed answer (wire and
+                # trace: the folded line of the card).
+                trace.append(resume.decision)
+                yield _ndjson(resume.decision)
             if payload.regenerate:
                 question = stored.question
                 images, image_issues = await run_in_threadpool(
@@ -2258,8 +2448,14 @@ class ConversationService:
                     )
             # Every image goes to the model as its reduced copy, made from the
             # original here (``src.utils.model_images``). Blocking -> threadpool.
-            user_message = await run_in_threadpool(
-                build_user_message, prepend_attachment_block(attachments.block, question), images
+            user_message = (
+                ""
+                if resume is not None
+                else await run_in_threadpool(
+                    build_user_message,
+                    prepend_attachment_block(attachments.block, question),
+                    images,
+                )
             )
 
             starred = await run_in_threadpool(
@@ -2285,11 +2481,18 @@ class ConversationService:
                 if payload.custom_prompt is not None
                 else conversation.custom_prompt or ""
             )
+            # A Refuse rule on the knowledge base also stops its systematic
+            # retrieval (#902): the model then reads no excerpt of it.
+            kb_refused = await run_in_threadpool(self._kb_retrieval_refused, conversation_id)
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
                 question=question,
-                retrieve=lambda: self._retrieve_kb_excerpts(llm, question),
+                retrieve=(
+                    _no_kb_retrieval
+                    if kb_refused
+                    else lambda: self._retrieve_kb_excerpts(llm, question)
+                ),
                 custom_prompt=custom_prompt,
                 starred_messages=starred,
                 # #310: the conversation OWNS its web toggle (set at creation from
@@ -2297,6 +2500,23 @@ class ConversationService:
                 web_search_enabled=bool(conversation.web_search_enabled),
                 effort_section=effort_plan.prompt_section,
             )
+            if resume is not None and not plan.tools:
+                # The conversation no longer offers a tool (its web search was
+                # switched off while the card waited): the paused step cannot
+                # run, so it is closed, and the answer ends interrupted.
+                logger.warning(
+                    f"Paused turn of conversation {conversation_id} not resumed: it offers "
+                    f"no tool any more; its step is closed"
+                )
+                await self.runner.aclose_paused_turn(
+                    str(conversation_id),
+                    resume.flipped_call_ids,
+                    approvals.SETTLE_RESULTS[approvals.CAUSE_UNAVAILABLE],
+                    INTERRUPTED_ANSWER_MESSAGE,
+                )
+                await _persist_assistant_once(interrupted=True)
+                yield _ndjson(_done_event(user_message_id, assistant_message_id))
+                return
             params = GenParams(
                 temperature=payload.temperature
                 if payload.temperature is not None
@@ -2329,7 +2549,7 @@ class ConversationService:
             # answer, its English line in the content and its kind in the
             # trace, what the interface translates it from (#764).
             supports_vision = await run_in_threadpool(detect_supports_vision, llm.link)
-            notices = attachment_notice_answers(attachments)
+            notices = attachment_notice_answers(attachments) if attachments is not None else []
             if images and supports_vision is not True:
                 notices.insert(0, images_ignored_answer())
             for notice in notices:
@@ -2376,6 +2596,10 @@ class ConversationService:
                     mid_turn=ConversationMidTurn.for_turn(
                         conversation_id, queued_before, stop, supports_vision
                     ),
+                    # Its tool calls are decided by the conversation's
+                    # permissions (#902); a card pauses the turn.
+                    permissions=TurnPermissions(conversation_id, DbPermissionStore()),
+                    resume={"approval_id": resume.approval_id} if resume is not None else None,
                 )
             ) as events:
                 while True:
@@ -2432,7 +2656,9 @@ class ConversationService:
                         yield _ndjson(event)
                     else:
                         # thinking / tool_call / tool_result / compaction done
-                        # -> wire AND replay trace.
+                        # / approval_request -> wire AND replay trace.
+                        if event["t"] == APPROVAL_REQUEST_EVENT:
+                            paused_approval_id = event.get("approval_id")
                         trace.append(event)
                         yield _ndjson(event)
             await _persist_assistant_once()
@@ -2494,6 +2720,223 @@ class ConversationService:
                         f"Could not save the answer of conversation {conversation_id} "
                         f"after the client left"
                     )
+
+    # ===================== Approval cards (#902) =====================
+    async def answer_approval(
+        self,
+        conversation_id: int,
+        approval_id: str,
+        decision: str,
+        reason: Optional[str] = None,
+    ) -> ApprovalAnswer:
+        """Check that the card ``approval_id`` still waits and return its
+        answer, which ``resume_turn_stream`` applies: nothing is changed
+        here, so a resume whose stream never starts (the client left before
+        reading it) leaves the card waiting. A card that no longer waits is
+        the 409 ``approval_not_pending``; a conversation that does not exist
+        is a 404. A card whose paused step is no longer in the thread
+        (nothing left to resume) is closed as interrupted, and a 409 too --
+        no rule is written for it."""
+        await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
+        if not await run_in_threadpool(
+            approvals.has_pending, self.db, conversation_id, approval_id
+        ):
+            raise approvals.not_pending_conflict()
+        if self.checkpointer is not None and not await self.runner.ahas_open_step(
+            str(conversation_id)
+        ):
+            logger.warning(
+                f"Approval {approval_id} of conversation {conversation_id} answered with no "
+                f"paused step in the thread; nothing to resume"
+            )
+            await run_in_threadpool(approvals.close_lost, self.db, conversation_id, approval_id)
+            raise approvals.not_pending_conflict()
+        return ApprovalAnswer(approval_id, decision, reason)
+
+    def _resumed_turn(self, conversation_id: int, flipped: list, event: dict) -> ResumedTurn:
+        """The paused turn a flipped card resumes, anchored on the card's own
+        rows: the answer row its resume continues and the question that turn
+        answers (never merely the last user row: a message that slipped into
+        the paused turn is a later user row)."""
+        answer_id = next((r.assistant_message_id for r in flipped if r.assistant_message_id), None)
+        question_id = next((r.user_message_id for r in flipped if r.user_message_id), None)
+        answer = self.db.get(Message, answer_id) if answer_id is not None else None
+        question = self.db.get(Message, question_id) if question_id is not None else None
+        if question is not None and question.conversation_id != conversation_id:
+            question = None
+        return ResumedTurn(
+            approval_id=event["approval_id"],
+            user_message_id=question.id if question is not None else None,
+            assistant_message_id=answer.id if answer is not None else None,
+            question=question.content if question is not None else "",
+            stored_content=answer.content if answer is not None else "",
+            stored_trace=list(answer.trace or []) if answer is not None else [],
+            decision=event,
+            flipped_call_ids=frozenset(r.tool_call_id for r in flipped),
+        )
+
+    async def resume_turn_stream(
+        self, conversation_id: int, answer: ApprovalAnswer
+    ) -> AsyncGenerator[str, None]:
+        """The paused turn, resumed from its card's answer, streamed like a
+        turn (``_stream_turn`` with ``resume``) and registered as work on the
+        conversation the same way.
+
+        The card's rows flip here (``approvals.answer``, with the rule the
+        answer asks for), once the resume is registered and the paused turn
+        has ended (``wait_for_open``): a resume refused before that (the
+        backend stopping, the conversation being deleted) changes nothing,
+        and the card still waits. A card another gesture answered meanwhile
+        ends the stream on an ``error`` with ``refused: approval_not_pending``
+        and nothing changed. Once flipped, a resume that ends without
+        running the step (stopped while it waited for the engine, the
+        backend stopping) closes it in the thread and marks its answer row
+        interrupted (``_close_unresumed_step``): the step never stays open
+        with the card gone."""
+        if conversation_turns.is_stopping():
+            yield _ndjson(_stopping_refusal(conversation_id))
+            yield _ndjson(_done_event(None, None))
+            return
+        turn = conversation_turns.begin(conversation_id)
+        if turn is None:
+            logger.info(f"Resume refused: conversation {conversation_id} is being deleted")
+            yield _ndjson({"t": "error", "text": ERROR_MESSAGE, "request_id": get_request_id()})
+            yield _ndjson(_done_event(None, None))
+            return
+        # Set once the rows flipped: what closes the step should the resume
+        # end without running it (the card's id, its answer row, the event).
+        flipped_card: Optional[tuple] = None
+        try:
+            await conversation_turns.wait_for_open(conversation_id, exclude=turn)
+            try:
+                flipped, event = await run_in_threadpool(
+                    approvals.answer,
+                    self.db,
+                    conversation_id,
+                    answer.approval_id,
+                    answer.decision,
+                    answer.reason,
+                )
+            except StateConflictException:
+                logger.info(
+                    f"Resume refused: approval {answer.approval_id} of conversation "
+                    f"{conversation_id} no longer waits"
+                )
+                yield _ndjson(
+                    {
+                        "t": "error",
+                        "text": APPROVAL_GONE_MESSAGE,
+                        "refused": approvals.APPROVAL_NOT_PENDING,
+                        "request_id": get_request_id(),
+                    }
+                )
+                yield _ndjson(_done_event(None, None))
+                return
+            flipped_card = (
+                answer.approval_id,
+                next((r.assistant_message_id for r in flipped if r.assistant_message_id), None),
+                event,
+            )
+            resumed = await run_in_threadpool(self._resumed_turn, conversation_id, flipped, event)
+            async with contextlib.aclosing(
+                self._stream_turn(
+                    # No question: the paused turn's is adopted.
+                    conversation_id,
+                    ConversationQuery.model_construct(),
+                    turn,
+                    resume=resumed,
+                )
+            ) as lines:
+                async for line in lines:
+                    yield line
+        finally:
+            if flipped_card is not None:
+                task = asyncio.get_running_loop().create_task(
+                    self._close_unresumed_step(conversation_id, *flipped_card)
+                )
+                absorbed = await wait_shielded(task)
+                failure = None if task.cancelled() else task.exception()
+                if failure is not None:
+                    logger.error(
+                        f"Could not close the step of approval {flipped_card[0]} of "
+                        f"conversation {conversation_id} after its resume ended without it; "
+                        f"the next message closes it",
+                        exc_info=failure,
+                    )
+                conversation_turns.end(conversation_id, turn)
+                if absorbed:
+                    raise asyncio.CancelledError()
+            else:
+                conversation_turns.end(conversation_id, turn)
+
+    async def _close_unresumed_step(
+        self,
+        conversation_id: int,
+        approval_id: str,
+        answer_id: Optional[int],
+        decision: dict,
+    ) -> None:
+        """After a resume: when the thread still ends on an open step and no
+        new card waits (a re-pause opens a step of its own), the resume
+        ended without running it -- close it (one "not run" result per
+        unanswered call, then the interrupted answer) and mark the answer
+        row, if it still holds the pending line."""
+        if self.checkpointer is None:
+            return
+        if await run_in_threadpool(approvals.has_pending, self.db, conversation_id):
+            return
+        if not await self.runner.ahas_open_step(str(conversation_id)):
+            return
+        logger.info(
+            f"Resume of approval {approval_id} of conversation {conversation_id} "
+            f"ended before its step ran; the step is closed"
+        )
+        await self.runner.aclose_paused_turn(
+            str(conversation_id),
+            frozenset(),
+            approvals.SETTLE_RESULTS[approvals.CAUSE_STOP],
+            INTERRUPTED_ANSWER_MESSAGE,
+        )
+        if answer_id is not None:
+            await run_in_threadpool(approvals.mark_answer_interrupted, self.db, answer_id, decision)
+
+    async def _settle_alone(
+        self, conversation_id: int, cause: str, approval_id: Optional[str] = None
+    ) -> Optional[str]:
+        """``approvals.settle`` in an exclusive section of the conversation,
+        after the work registered before it (bounded, ``OPEN_WORK_WAIT_S``):
+        the step is closed in the thread under the serialisation the turns
+        use. Skipped without a section when no card waits (one query)."""
+        if not await run_in_threadpool(
+            approvals.has_pending, self.db, conversation_id, approval_id
+        ):
+            return None
+        async with conversation_turns.exclusive(
+            conversation_id,
+            turns_outcome="the approval card is settled anyway (its flip decides)",
+        ) as section:
+            if section is None:
+                return None
+            return await approvals.settle(
+                self.db, self.runner, conversation_id, cause, approval_id=approval_id
+            )
+
+    async def stop_approval(self, conversation_id: int, approval_id: str) -> dict:
+        """Stop while the card ``approval_id`` waits: it is refused, its step
+        closed and its answer marked interrupted (``approvals.settle``, in an
+        exclusive section); the 409 ``approval_not_pending`` when it no
+        longer waits."""
+        await run_in_threadpool(self.conversation_repo.get_conversation_by_id, conversation_id)
+        settled = await self._settle_alone(conversation_id, approvals.CAUSE_STOP, approval_id)
+        if settled is None:
+            raise approvals.not_pending_conflict()
+        return {"approval_id": settled, "status": "refused"}
+
+    async def settle_approval_for(self, conversation_id: int, cause: str) -> bool:
+        """Refuse the card waiting in the conversation for a gesture that
+        changed what it was asked under (a model or mode change, called once
+        the change is committed); returns whether one waited."""
+        return (await self._settle_alone(conversation_id, cause)) is not None
 
     async def generate_title_stream(
         self,
@@ -2752,6 +3195,51 @@ class ConversationService:
             self.db.rollback()
             raise
 
+    def _kb_retrieval_refused(self, conversation_id: int) -> bool:
+        repo = PermissionRepository(self.db)
+        return kb_retrieval_refused(repo.conversation_rules(conversation_id), repo.global_rules())
+
+    def _continue_assistant_message(
+        self, conversation_id: int, answer_id: int, content: str, trace: Optional[list]
+    ) -> Optional[int]:
+        """Write a resumed turn's answer over its paused row; returns its id,
+        or None when the row is gone (taken back meanwhile: nothing is
+        written)."""
+        try:
+            row = (
+                self.db.query(Message)
+                .filter(Message.id == answer_id, Message.conversation_id == conversation_id)
+                .with_for_update()
+                .first()
+            )
+            if row is None:
+                self.db.commit()
+                return None
+            row.content = content.strip() or INTERRUPTED_ANSWER_MESSAGE
+            row.trace = trace
+            self.conversation_repo.update_last_message_time(conversation_id)
+            self.db.commit()
+            return row.id
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def _attach_approval_answer(
+        self,
+        conversation_id: int,
+        approval_id: str,
+        answer_id: int,
+        question_id: Optional[int],
+    ) -> None:
+        try:
+            PermissionRepository(self.db).attach_answer(
+                conversation_id, approval_id, answer_id, question_id
+            )
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            raise
+
     def _save_title(self, conversation_id: int, title: str) -> None:
         conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
         conversation.name = title
@@ -2857,6 +3345,11 @@ class ConversationService:
             # A retract under way rewrites the thread alone; the compaction
             # follows it.
             await conversation_turns.wait_for_sections(conversation_id, exclude=turn)
+            # A card waiting in the conversation is refused before the
+            # history is summarized (#902): its step is closed first.
+            await approvals.settle(
+                self.db, self.runner, conversation_id, approvals.CAUSE_COMPACTION
+            )
             return await self._compact(conversation_id)
         finally:
             conversation_turns.end(conversation_id, turn)
