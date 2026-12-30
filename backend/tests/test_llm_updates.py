@@ -108,7 +108,7 @@ def test_local_rows_carry_their_update_state(client, test_db_session):
     assert rows[old.id]["catalog_facts"] == {"base_repo": "Qwen/Qwen3-4B", "moe": False}
 
 
-def test_a_newer_release_already_installed_is_not_offered(client, test_db_session):
+def test_a_newer_release_already_installed_is_not_offered(client, test_db_session, tmp_path):
     db = test_db_session
     db.add(_profile(32.0))
     db.add_all(
@@ -118,8 +118,10 @@ def test_a_newer_release_already_installed_is_not_offered(client, test_db_sessio
         ]
     )
     old = _installed("Qwen/Qwen3-4B", "/models/1", {"base_repo": "Qwen/Qwen3-4B", "moe": False})
+    weights = tmp_path / "2"
+    weights.mkdir()
     latest = _installed(
-        "Qwen/Qwen3.5-4B", "/models/2", {"base_repo": "Qwen/Qwen3.5-4B", "moe": False}
+        "Qwen/Qwen3.5-4B", str(weights), {"base_repo": "Qwen/Qwen3.5-4B", "moe": False}
     )
     db.add_all([old, latest])
     db.commit()
@@ -128,6 +130,10 @@ def test_a_newer_release_already_installed_is_not_offered(client, test_db_sessio
 
     assert rows[old.id]["update"] == {"state": "none", "target": None}
     assert rows[latest.id]["update"] == {"state": "up_to_date", "target": None}
+
+    # Its folder removed by hand: the row is there, the model is not.
+    weights.rmdir()
+    assert _local_by_id(client)[old.id]["update"]["state"] == "available"
 
 
 def test_a_newer_release_too_big_for_this_computer_reads_no_fit(client, test_db_session):

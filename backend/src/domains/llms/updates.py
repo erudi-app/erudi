@@ -141,7 +141,10 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
     """``{installed row id: UpdateStatusResponse payload}`` for ``installed``."""
     catalog = _catalog_candidates(db)
     by_base = {c.base_repo: c for c in catalog}
-    installed_repos = {identity_of(row) for row in installed if not row.is_attached_to_kb}
+    installed_links: Dict[Optional[str], List[Optional[str]]] = {}
+    for row in installed:
+        if not row.is_attached_to_kb:
+            installed_links.setdefault(identity_of(row), []).append(row.link)
 
     recommended_max = _recommended_max(db)
     settings = db.query(UserSettings).first()
@@ -179,8 +182,10 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
             out[row.id] = _none()
             continue
         t = verdict.target
-        if t is not None and t.base_repo in installed_repos:
-            # The user already has the newer release: nothing to offer.
+        if t is not None and any(
+            link and Path(link).exists() for link in installed_links.get(t.base_repo, ())
+        ):
+            # The user already has the newer release, weights included: nothing to offer.
             out[row.id] = _none()
             continue
         payload: Dict[str, Any] = {"state": verdict.state, "target": None}
