@@ -19,6 +19,7 @@ from src.shell.cow import Effects
 from src.shell.effects import (
     COUNTED_KEYS,
     FILES_CREATE,
+    FILES_MOVE,
     FILES_DELETE,
     FILES_OVERWRITE,
     FILES_READ,
@@ -34,11 +35,23 @@ from src.shell.effects import (
 from src.shell.fallback import RESERVED, classify
 from src.shell.session import cap_output
 
-ALL_KEYS = [FILES_READ, FILES_CREATE, FILES_OVERWRITE, FILES_DELETE]
+ALL_KEYS = [FILES_READ, FILES_CREATE, FILES_MOVE, FILES_OVERWRITE, FILES_DELETE]
 
 
 def _m(**kw):
     return ShellEffects(measured=Effects(**kw))
+
+
+def _mv(moved, agents=(), held=None, files=None):
+    """Moves, with what each moved folder holds and what the agent created."""
+    return ShellEffects(
+        measured=Effects(moved=moved),
+        moved_folders=tuple(
+            (src, (files or {}).get(src, len(paths)), tuple(paths))
+            for src, paths in (held or {}).items()
+        ),
+        agents=frozenset(agents),
+    )
 
 
 # ------------------------------------------------------------ rule keys
@@ -49,18 +62,27 @@ def _m(**kw):
     [
         (_m(), {FILES_READ}),
         (_m(created=["a"]), {FILES_CREATE}),
-        (_m(moved=[("a", "b")]), {FILES_CREATE}),  # moves never ask by default
+        (_m(moved=[("a", "b")]), {FILES_MOVE}),
+        # An item the agent created moves like it is created.
+        (_mv([("a", "b")], agents={"a"}), {FILES_CREATE}),
+        (_mv([("a", "b"), ("mine", "c")], agents={"a"}), {FILES_CREATE, FILES_MOVE}),
+        # A folder of the agent's that holds something of the user's is theirs to keep still.
+        (_mv([("box", "b")], agents={"box"}, held={"box": ("box/thesis.txt",)}), {FILES_MOVE}),
+        (
+            _mv([("box", "b")], agents={"box", "box/x"}, held={"box": ("box/x",)}),
+            {FILES_CREATE},
+        ),
         (_m(linked=[("a", "b")]), {FILES_CREATE}),
         (_m(metadata_only=["a"]), {FILES_CREATE}),
         (_m(modified=["a"], trashed=["a"]), {FILES_OVERWRITE}),
         (
             _m(overwritten=[("b", "a")], moved=[("a", "b")], trashed=["b"]),
-            {FILES_CREATE, FILES_OVERWRITE},
+            {FILES_MOVE, FILES_OVERWRITE},
         ),
         (_m(inplace_writes=["a"]), {FILES_OVERWRITE}),
         (_m(deleted=["a"], trashed=["a"]), {FILES_DELETE}),
         (_m(unlinked=["a"], trashed=["a"]), {FILES_DELETE}),
-        (ShellEffects(unknown=True), {FILES_OVERWRITE, FILES_DELETE}),
+        (ShellEffects(unknown=True), {FILES_MOVE, FILES_OVERWRITE, FILES_DELETE}),
         (ShellEffects(safe=FILES_CREATE), {FILES_CREATE}),
     ],
 )
@@ -71,6 +93,17 @@ def test_each_effect_falls_under_its_key(effects, keys):
 def test_the_card_is_filed_under_the_strictest_key():
     assert strictest([FILES_CREATE, FILES_DELETE, FILES_OVERWRITE]) == FILES_DELETE
     assert strictest([FILES_OVERWRITE, FILES_READ]) == FILES_OVERWRITE
+    assert strictest([FILES_MOVE, FILES_CREATE]) == FILES_MOVE
+    assert strictest([FILES_MOVE, FILES_OVERWRITE]) == FILES_OVERWRITE
+
+
+def test_auto_reads_what_a_move_takes_along_never_where_it_goes():
+    # "Move photos into 2024": the user named the item, not its new place.
+    effects = _mv([("photos", "2024/photos")], held={"photos": ("photos/p1.jpg",)})
+    assert auto_paths(effects, [FILES_MOVE]) == {"photos", "photos/p1.jpg"}
+    # The agent's own item beside it asks for nothing.
+    effects = _mv([("a", "b"), ("mine", "c")], agents={"a"})
+    assert auto_paths(effects, [FILES_MOVE]) == {"mine"}
 
 
 # ------------------------------------------------------------ the card's sentences
@@ -106,8 +139,40 @@ SENTENCE_CASES = [
     (_m(inplace_writes=["c"]), [FILES_OVERWRITE], [("modified_in_place", {"count": 1})]),
     (_m(created=["n"]), [FILES_CREATE], [("created_file", {"name": "n"})]),
     (_m(created=["n", "m"]), [FILES_CREATE], [("created_many", {"count": 2})]),
-    (_m(moved=[("a", "b")]), [FILES_CREATE], [("moved_one", {"name": "a", "to": "b"})]),
-    (_m(moved=[("a", "b"), ("c", "d")]), [FILES_CREATE], [("moved_many", {"count": 2})]),
+    (_m(moved=[("a", "b")]), [FILES_MOVE], [("moved_one", {"name": "a", "to": "b"})]),
+    (_m(moved=[("a", "b"), ("c", "d")]), [FILES_MOVE], [("moved_many", {"count": 2})]),
+    # A folder is one item, with the files it takes along.
+    (
+        _mv([("photos", "old")], held={"photos": ()}, files={"photos": 42}),
+        [FILES_MOVE],
+        [("moved_folder", {"name": "photos", "to": "old", "count": 42})],
+    ),
+    (
+        _mv([("photos", "x/photos"), ("a", "x/a")], held={"photos": ()}, files={"photos": 42}),
+        [FILES_MOVE],
+        [("moved_items", {"count": 2, "files": 43})],
+    ),
+    # Under create, only the agent's own; under move, only the user's.
+    (
+        _mv([("a", "b"), ("mine", "c")], agents={"a"}),
+        [FILES_CREATE],
+        [("moved_one", {"name": "a", "to": "b"})],
+    ),
+    (
+        _mv([("a", "b"), ("mine", "c")], agents={"a"}),
+        [FILES_MOVE],
+        [("moved_one", {"name": "mine", "to": "c"})],
+    ),
+    # The gravest first.
+    (
+        _m(moved=[("a", "b")], deleted=["d"], overwritten=[("b", "a")]),
+        [FILES_MOVE, FILES_OVERWRITE, FILES_DELETE],
+        [
+            ("deleted_file", {"name": "d"}),
+            ("overwritten", {"name": "b", "by": "a"}),
+            ("moved_one", {"name": "a", "to": "b"}),
+        ],
+    ),
     (_m(linked=[("a", "b")]), [FILES_CREATE], [("linked", {"count": 1})]),
     (_m(metadata_only=["a"]), [FILES_CREATE], [("metadata", {"count": 1})]),
     (_m(), [FILES_READ], [("read", {})]),

@@ -227,6 +227,23 @@ async def test_a_delete_asks_and_names_the_users_folder(
 
 
 @pytest.mark.parametrize("mode", MODES)
+async def test_a_command_that_sorts_the_users_files_asks_once_with_their_count(
+    folder, home, play, monkeypatch, mode
+):
+    _force(monkeypatch, mode)
+    for i in range(12):
+        (folder / f"invoice {i}.pdf").write_text(str(i))
+    before = _tree(folder)
+    events, _ = await play(Chosen(folder, home), "mkdir pdf && mv *.pdf pdf/")
+    cards = [e for e in events if e["t"] == "approval_request"]
+    assert len(cards) == 1 and cards[0]["calls"][0]["tool_key"] == "files.move"
+    assert cards[0]["calls"][0]["explanation"]["sentences"] == [
+        {"key": "moved_many", "params": {"count": 12}}
+    ]
+    assert _tree(folder) == before
+
+
+@pytest.mark.parametrize("mode", MODES)
 async def test_a_write_is_applied_and_leaves_nothing_of_erudis(
     folder,
     home,
@@ -432,7 +449,7 @@ async def test_a_command_that_writes_never_reads_a_file_only_online(
     mode,
 ):
     _force(monkeypatch, mode)
-    shell = Chosen(folder, home)
+    shell = Chosen(folder, home, _Store(rules={"files.move": "allow"}))
     _events, results = await play(shell, "ls && cp report.txt copy.txt", "mv report.txt sub/")
     assert "only online" in results[0]
     assert not (folder / "copy.txt").exists() or (folder / "copy.txt").stat().st_size == 0
