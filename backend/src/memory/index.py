@@ -46,10 +46,15 @@ _NOTE = (
 _FORGET = "- `forget <id>` deletes one."
 
 
+def harmless_line(text: str, limit: int) -> str:
+    """``text``, written by anyone, as one line of at most ``limit`` characters
+    that can open neither a line, a section nor a turn."""
+    text = files.one_line(files.visible(text)).translate(_MARKERS)
+    return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
+
+
 def index_line(entry: files.Entry) -> str:
-    title = files.visible(files.title_of(entry)).translate(_MARKERS)
-    if len(title) > TITLE_CHARS:
-        title = title[: TITLE_CHARS - 3].rstrip() + "..."
+    title = harmless_line(files.title_of(entry), TITLE_CHARS)
     # A name that would not be the file's once cleaned is left to ``ls``.
     known = entry.id if _PLAIN_ID.fullmatch(entry.id) else "(see ls)"
     return f"- {known}: {title}"

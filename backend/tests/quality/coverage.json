@@ -72,6 +72,13 @@
       "status": "active",
       "activated_by": ["PR-15"],
       "scenarios": ["CH-K1", "CH-K2", "CH-K3", "CH-K4", "CH-K5", "CH-K6"]
+    },
+    "agent_skills": {
+      "description": "Skills in the Agent Skills format, as folders the user can read and change: the model reads the names and descriptions of the ones switched on with every question, in every conversation, and a method when a task calls for it; a message that starts with a skill's name forces it. They are imported from a folder or a zip, or written by the agent and installed on a card that always asks; one is built in.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-16"],
+      "scenarios": ["CH-SK1", "CH-SK2", "CH-SK3", "CH-SK4", "CH-SK5"]
     }
   }
 }

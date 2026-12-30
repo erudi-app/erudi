@@ -401,6 +401,21 @@
       },
       "triggers": {}
     },
+    "public.skills_state": {
+      "kind": "table",
+      "columns": {
+        "enabled": "boolean not null",
+        "name": "character varying(64) not null",
+        "origin": "character varying(16) not null"
+      },
+      "constraints": {
+        "skills_state_pkey": "PRIMARY KEY (name)"
+      },
+      "indexes": {
+        "skills_state_pkey": "CREATE UNIQUE INDEX skills_state_pkey ON public.skills_state USING btree (name)"
+      },
+      "triggers": {}
+    },
     "public.startup_variables": {
       "kind": "table",
       "columns": {

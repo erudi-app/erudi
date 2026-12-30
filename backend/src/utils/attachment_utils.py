@@ -77,6 +77,10 @@ ATTACHMENTS_MOUNT = "/erudi/attachments"
 _READ_ON = '[{total} {unit} in all. Read on with bash: doc "{path}" {start}-]'
 _ITSELF = '[The file itself: "{path}"]'
 
+# What stands around the skill a question names with ``/name``.
+SKILL_HEADER = "[Skill the user chose: {name}]"
+SKILL_FOOTER = "[End of the skill]"
+
 _BLOCK_HEADER = "[Attached file: {name}]"
 _BLOCK_FOOTER = "[End of attached file]"
 
@@ -395,14 +399,28 @@ def prepend_attachment_block(block: str, question: str) -> str:
     return f"{block}\n\n{question}" if question else block
 
 
+def _behind_skill(sent: str, question: str) -> str:
+    """``sent`` without the skill ``question`` names (``src.skills.forced``)."""
+    first = question.split(maxsplit=1)[0] if question else ""
+    if not first.startswith("/"):
+        return sent
+    header, _, rest = sent.partition("\n")
+    if header.casefold() != SKILL_HEADER.format(name=first[1:]).casefold():
+        return sent
+    # The question and its files follow the last footer the skill can hold.
+    return rest.rpartition(f"\n{SKILL_FOOTER}\n\n")[2]
+
+
 def is_sent_question(sent: str, question: str, attachment_paths: Sequence[str]) -> bool:
     """Whether ``sent`` -- a question's text as the model received it -- is
     what ``prepend_attachment_block`` made of ``question`` and the files
     ``attachment_paths``, whatever their text was then: the question alone
     without files; with files, the first file's block header first and the
-    question (or, without words, the last block's footer) last. Surrounding
-    whitespace is not compared."""
-    sent, question = sent.strip(), question.strip()
+    question (or, without words, the last block's footer) last. A skill the
+    question names comes before all of it. Surrounding whitespace is not
+    compared."""
+    question = question.strip()
+    sent = _behind_skill(sent.strip(), question)
     if not attachment_paths:
         return sent == question
     if not sent.startswith(_BLOCK_HEADER.format(name=Path(attachment_paths[0]).name)):

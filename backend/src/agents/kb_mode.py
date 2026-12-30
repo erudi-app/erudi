@@ -81,7 +81,7 @@ def plan_turn(
     effort_section: Optional[str] = None,
     context_count: bool = False,
     shell: Optional[Any] = None,
-    memory_section: Optional[Callable[[str], str]] = None,
+    shell_section: Optional[Callable[[str], Optional[str]]] = None,
 ) -> TurnPlan:
     """Decide the turn's mode and build the runner bundle.
 
@@ -117,13 +117,14 @@ def plan_turn(
     ``shell`` is the conversation's shell (``src.shell.tool.ShellTurn``): the ``bash`` tool joins the turn under the same wire
     gate as the web tool, on the agentic and the plain paths (a plain turn
     with the shell is a tool turn), never on the systematic path. Its
-    description is all it adds, with the memory's section (below). The
+    description is all it adds, with ``shell_section`` (below). The
     context count (``context_count``) takes a truthy ``shell`` to count the
     tool's schema.
 
-    ``memory_section`` builds the memory's section of the system prompt for a
-    size of model (#578, ``src.memory.index``). It goes with the shell, whose
-    commands read and write the memories: a turn without it has none.
+    ``shell_section`` builds what the system prompt says of the skills
+    (``src.skills.index``) and of the memory (``src.memory.index``) for a size
+    of model. It goes with the shell, whose commands read them: a turn without
+    it has none.
     """
     # Deferred (#160): importing the tools module pulls the LangChain ``@tool``
     # machinery, needed on turns only — never at boot. Deterministic tools are
@@ -160,9 +161,9 @@ def plan_turn(
 
         shell_tools = [bash_tool(shell)]
     shell_context = shell if not context_count else None
-    memory = (
-        memory_section(get_prompting_strategy(_param_size(llm))["system_prompt_size_category"])
-        if shell_tools and memory_section is not None
+    beside_shell = (
+        shell_section(get_prompting_strategy(_param_size(llm))["system_prompt_size_category"])
+        if shell_tools and shell_section is not None
         else None
     )
 
@@ -205,7 +206,7 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
-                memory_section=memory,
+                shell_section=beside_shell,
             ),
             tools=[
                 *base_tools,
@@ -300,7 +301,7 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
-                memory_section=memory,
+                shell_section=beside_shell,
             ),
             tools=[*([web_search] if web else []), *shell_tools],
             kb_context_block=None,

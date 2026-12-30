@@ -221,7 +221,7 @@ def _prompt(service, row, llm):
         custom_prompt="Be brief.",
         starred_messages=["star"],
         shell=shell,
-        memory_section=service._memory_section_of(row.id, shell),
+        shell_section=service._shell_section_of(row.id, shell),
     ).system_prompt
 
 
