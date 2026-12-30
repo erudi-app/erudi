@@ -8,6 +8,7 @@ automated check that the swap reached them.
 
 import pathlib
 import re
+import shutil
 
 import pytest
 
@@ -474,7 +475,7 @@ def _resolve_by_pathex(pathex):
     return None
 
 
-def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex):
+def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex, root=_BACKEND):
     """Execute a spec as PyInstaller would, and return its stubbed Analysis."""
     import sys
     import types
@@ -506,9 +507,9 @@ def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex
         analyses.append(recorded)
         return recorded
 
-    path = _BACKEND / name
+    path = root / name
     namespace = {
-        "SPECPATH": str(_BACKEND),
+        "SPECPATH": str(root),
         "SPEC": str(path),
         "specnm": path.stem,
         "workpath": str(tmp_path / "work"),
@@ -537,33 +538,22 @@ _SPECS = ("backend.spec", "backend-cpu.spec", "backend-mac-silicon.spec")
 _ANALYSIS_SPECS = ("backend.spec", "backend-mac-silicon.spec")
 
 
-@pytest.fixture
-def catalog_version():
-    """`catalog_snapshot_version.json`, which `pull_catalog.py` writes: there from the first
-    published catalog the maintainer takes."""
-    path = _BACKEND / "src" / "database" / "catalog_snapshot_version.json"
-    if path.exists():
-        yield path
-        return
-    path.write_text('{"sequence": 1}\n', encoding="utf-8")
-    try:
-        yield path
-    finally:
-        path.unlink()
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize("name", _SPECS)
-def test_every_spec_ships_the_catalog_with_its_version(
-    name, tmp_path, monkeypatch, catalog_version
-):
+def test_every_spec_ships_the_catalog_with_its_version(name, tmp_path, monkeypatch):
     # The version says which of the bundled and the saved catalog is newer
     # (src/database/catalog_store.py, #403): a bundle without it runs on an
-    # older saved catalog after an update.
-    datas = dict(_exec_spec(name, tmp_path, monkeypatch, smoke=False).kwargs["datas"])
+    # older saved catalog after an update. `pull_catalog.py` writes the file,
+    # so the spec runs on a copy of the tree that holds one.
+    root = tmp_path / "backend"
+    skipped = ("tests", "data", "logs", "venv", ".venv", "forks", "artifacts", "dist", "build")
+    shutil.copytree(_BACKEND, root, ignore=shutil.ignore_patterns(*skipped, "__pycache__"))
+    database = root / "src" / "database"
+    (database / "catalog_snapshot_version.json").write_text('{"sequence": 1}', encoding="utf-8")
+    datas = dict(_exec_spec(name, tmp_path, monkeypatch, smoke=False, root=root).kwargs["datas"])
     fmt = "mlx" if "mac" in name else "gguf"
-    snapshot = catalog_version.with_name(f"catalog_snapshot_{fmt}.json")
-    assert datas[str(snapshot)] == datas[str(catalog_version)] == "src/database"
+    for shipped in (f"catalog_snapshot_{fmt}.json", "catalog_snapshot_version.json"):
+        assert datas[str(database / shipped)] == "src/database"
 
 
 @pytest.fixture

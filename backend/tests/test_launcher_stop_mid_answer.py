@@ -144,6 +144,8 @@ def test_closing_stdin_mid_answer_saves_it_and_stops_the_database(tmp_path):
                 **os.environ,
                 "PYTHONPATH": str(BACKEND_DIR),
                 "ERUDI_DATA_ROOT": str(instance),
+                # A closed port: the catalog refresh never asks GitHub from a test.
+                "ERUDI_MOCK_CATALOG_URL": "http://127.0.0.1:9",
                 "ERUDI_WATCH_STDIN": "1",
                 "ERUDI_SESSION_TOKEN": token,
             },

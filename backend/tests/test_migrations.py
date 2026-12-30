@@ -23,6 +23,7 @@ from dataclasses import replace
 import psycopg
 import pytest
 from alembic import command
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 
 from src.database.backup import (
@@ -921,7 +922,8 @@ def test_the_catalog_refresh_lands_on_for_a_populated_database_and_goes_back_dow
     # has accepted no catalog yet.
     url = fresh_cluster.sqlalchemy_url
     cfg = _alembic_config(url)
-    command.upgrade(cfg, "d7f1b3e9a5c2")
+    before = ScriptDirectory.from_config(cfg).get_revision("b6e2d9a4c8f3").down_revision
+    command.upgrade(cfg, before)
     engine = create_engine(url)
     try:
         with engine.begin() as conn:
@@ -951,7 +953,7 @@ def test_the_catalog_refresh_lands_on_for_a_populated_database_and_goes_back_dow
     finally:
         engine.dispose()
 
-    command.downgrade(cfg, "d7f1b3e9a5c2")
+    command.downgrade(cfg, before)
 
     engine = create_engine(url)
     try:

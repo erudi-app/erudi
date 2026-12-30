@@ -47,6 +47,9 @@ def test_the_pinned_model_survives_a_restart_of_the_real_backend(tmp_path):
                 key=lambda r: r["id"],
             )
             assert catalog, "the seeded catalog is empty"
+            # No publication replaces that catalog while the session runs.
+            settings = session.api(session.current_run()["url"]).get_json("/erudi/user_settings/")
+            assert settings["catalog_refresh_enabled"] is False
             entry = {
                 "key": "fixture",
                 "repo": REPO,

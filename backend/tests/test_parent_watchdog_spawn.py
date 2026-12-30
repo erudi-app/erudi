@@ -141,6 +141,8 @@ def test_backend_exits_after_parent_sigkill(tmp_path):
         "PYTHONPATH": str(BACKEND_DIR),
         # Isolated throwaway instance: own embedded-Postgres cluster + logs.
         "ERUDI_DATA_ROOT": str(instance_root),
+        # A closed port: the catalog refresh never asks GitHub from a test.
+        "ERUDI_MOCK_CATALOG_URL": "http://127.0.0.1:9",
     }
     # The ppid watchdog must be the ONLY parent-death mechanism at play here.
     env.pop("ERUDI_NO_PARENT_WATCHDOG", None)
