@@ -34,6 +34,8 @@ Exception Hierarchy:
     ├── LoadedModelChangedException (409, LOADED_MODEL_CHANGED)
     ├── CompactionFailedException (503, COMPACTION_FAILED)
     ├── CompactionSeparatorException (500, COMPACTION_SEPARATOR_NOT_SAVED)
+    ├── SecretStoreUnavailableException (409, SECRET_STORE_UNAVAILABLE)
+    ├── SecretStoreException (409, SECRET_STORE_LOCKED | 500, SECRET_STORE_ERROR)
     └── SessionTokenRefusedException (401, SESSION_TOKEN_REQUIRED |
         SESSION_TOKEN_INVALID | SESSION_TOKEN_NOT_CONFIGURED)
 
@@ -1165,6 +1167,48 @@ class CompactionSeparatorException(AppBaseException):
             message="The history was summarized, but the separator could not be saved.",
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             erudi_code="COMPACTION_SEPARATOR_NOT_SAVED",
+            trace=trace,
+        )
+
+
+class SecretStoreUnavailableException(AppBaseException):
+    """This system has no credential store Erudi can keep a key in (409).
+
+    Linux without a Secret Service (GNOME Keyring, KWallet, KeePassXC) on the
+    session bus. Nothing is written elsewhere instead.
+    """
+
+    def __init__(self, trace: Optional[str] = None):
+        super().__init__(
+            message=(
+                "This computer has no credential store Erudi can use. On Linux, install and "
+                "unlock one that provides the Secret Service, such as GNOME Keyring or KWallet."
+            ),
+            status_code=status.HTTP_409_CONFLICT,
+            erudi_code="SECRET_STORE_UNAVAILABLE",
+            trace=trace,
+        )
+
+
+class SecretStoreException(AppBaseException):
+    """The system's credential store refused a call.
+
+    ``locked``: the store is locked, or the user refused the access (409);
+    otherwise the store failed (500). ``trace`` never carries the store's own
+    text, which could name what it holds.
+    """
+
+    def __init__(self, *, locked: bool = False, trace: Optional[str] = None):
+        super().__init__(
+            message=(
+                "The credential store of this computer is locked, or it refused the access."
+                if locked
+                else "The credential store of this computer could not be read or written."
+            ),
+            status_code=(
+                status.HTTP_409_CONFLICT if locked else status.HTTP_500_INTERNAL_SERVER_ERROR
+            ),
+            erudi_code="SECRET_STORE_LOCKED" if locked else "SECRET_STORE_ERROR",
             trace=trace,
         )
 

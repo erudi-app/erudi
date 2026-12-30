@@ -219,6 +219,68 @@ def fake_trash(tmp_path_factory):
     trash.set_trash_override(None)
 
 
+class MemoryKeyring:
+    """A credential store in memory: the calls ``src.core.secret_store`` makes.
+
+    ``entries`` maps a service to its secret. ``fail`` holds the operations
+    (``get``, ``set``, ``delete``) that raise, each with its exception.
+    """
+
+    def __init__(self):
+        self.entries = {}
+        self.fail = {}
+
+    def _maybe_fail(self, operation):
+        if operation in self.fail:
+            raise self.fail[operation]
+
+    def get_password(self, service, username):
+        self._maybe_fail("get")
+        return self.entries.get(service)
+
+    def set_password(self, service, username, password):
+        self._maybe_fail("set")
+        self.entries[service] = password
+
+    def delete_password(self, service, username):
+        self._maybe_fail("delete")
+        del self.entries[service]
+
+
+@pytest.fixture(autouse=True)
+def _no_system_keyring():
+    """No test ever reaches the computer's credential store: a call to it
+    fails, and the test fails at teardown whatever caught the error. A test
+    that keeps secrets takes ``memory_keyring``. It holds its own MonkeyPatch,
+    so a test calling ``monkeypatch.undo()`` does not lift it."""
+    from src.core import secret_store
+
+    reached = []
+
+    def _refused():
+        reached.append(True)
+        raise AssertionError("a test reached the credential store of this computer")
+
+    guard = pytest.MonkeyPatch()
+    guard.setattr(secret_store, "_system_backend", _refused)
+    try:
+        yield
+    finally:
+        guard.undo()
+    if reached:
+        pytest.fail("the test reached the credential store of this computer: take memory_keyring")
+
+
+@pytest.fixture
+def memory_keyring(_no_system_keyring, monkeypatch):
+    """The secrets of the test, in memory (``MemoryKeyring``)."""
+    from src.core import secret_store
+
+    store = MemoryKeyring()
+    monkeypatch.setattr(secret_store, "_system_backend", lambda: store)
+    return store
+
+
 @pytest.fixture(autouse=True)
 def _downloads_open(monkeypatch):
     """A test that walks a real shutdown path (``run.request_shutdown``, the

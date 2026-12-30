@@ -40,6 +40,7 @@ needs `ERUDI_DATA_ROOT`.
 | `ERUDI_MOCK_MLX_EMBEDDER` | `<repo>/tools/inference-mock/mock_server.py` | mlx-embeddings (macOS knowledge-base child) |
 | `ERUDI_MOCK_EMBEDDER_ARGV` | `["<python>", "<repo>/backend/tests/fixtures/fake_llama_embedding_server.py"]` | the Windows/Linux embedding double (not this file) |
 | `ERUDI_MOCK_CATALOG_URL` | `http://127.0.0.1:<port>/catalog` | the Hugging Face mock, for the published model catalog |
+| `ERUDI_MOCK_KEYRING` | `<absolute path>.json` | no double: the file that holds the secrets in place of the system's credential store |
 | `ERUDI_MOCK_CONTROL_DIR` | a directory | read by the mock alone: holds and journal |
 
 The `<python>` of the two JSON arrays must have `tokenizers` installed if the

@@ -139,6 +139,7 @@ on another port than the one the launch checked.
 | `ERUDI_FORCE_CPU`           | macOS: empty, so the app runs the MLX engine, the one a Mac user gets                                                        |
 | `ERUDI_E2E_ENGINE`          | `llama` (Windows, Linux) or `mlx` (macOS): the engine the specs drive, whose fixtures they install (`helpers/hfFixtures.js`) |
 | `ERUDI_MOCK_CATALOG_URL`    | the Hugging Face mock's `/catalog`: the published model catalog, a 404 until a spec publishes one                            |
+| `ERUDI_MOCK_KEYRING`        | `<data root>/mock-keyring.json`: the secrets, in place of the credential store of the computer                               |
 | `ERUDI_MOCK_CONTROL_DIR`    | `<data root>/mock-control`: holds and journal                                                                                |
 | `HF_ENDPOINT`               | the Hugging Face mock the launcher started (below): every Hub request of the app goes there                                  |
 | `ERUDI_DISABLE_AUTOUPDATE`  | `1`: Electron never loads its updater                                                                                        |

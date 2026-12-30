@@ -77,6 +77,12 @@ py3langid==0.3.0
 # web search, never at boot.
 ddgs==9.15.0
 
+# ===== Secrets =====
+# API keys and OAuth tokens in the system's credential store
+# (src/core/secret_store.py). It pulls secretstorage and jeepney on Linux and
+# pywin32-ctypes on Windows, all pure Python.
+keyring==25.7.0
+
 # ===== Shell tool =====
 # Sandboxed bash interpreter the shell tool runs its commands in: a PyO3 abi3
 # native wheel with no dependencies.
