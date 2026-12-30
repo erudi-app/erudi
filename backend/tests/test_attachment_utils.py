@@ -16,6 +16,8 @@ import pytest
 
 from tests.test_ingestion_reader import INVALID_DOCUMENTS
 
+from src.ingestion.types import ExtractedDocument, ExtractedPage
+from src.utils import attachment_utils
 from src.utils.attachment_utils import (
     ATTACHMENT_TOKEN_BUDGET,
     MAX_ATTACHMENT_FILES,
@@ -377,3 +379,58 @@ class TestBudget:
 
         assert blocks[0] == blocks[1]
         assert _counter_tokens(_kept_text(blocks[0])) <= ATTACHMENT_TOKEN_BUDGET
+
+
+class TestWhereTheRestIs:
+    """What a turn that carries the shell reads after a text cut short (#890)."""
+
+    @staticmethod
+    def _resolved(path, monkeypatch, budget=60):
+        monkeypatch.setattr(attachment_utils, "ATTACHMENT_TOKEN_BUDGET", budget)
+        return resolve_attachments([str(path)], readable_in=path.parent)
+
+    def test_a_cut_text_says_the_line_to_read_on_from(self, tmp_path, monkeypatch):
+        path = tmp_path / "notes.txt"
+        path.write_text("\n".join(f"line {i} of the notes" for i in range(1, 101)))
+        resolved = self._resolved(path, monkeypatch)
+        body = resolved.shell_block
+        assert TRUNCATION_MARKER in body
+        last = [line for line in body.splitlines() if line.startswith("line ")][-1]
+        number = int(last.split()[1])
+        assert (
+            f'[100 lines in all. Read on with bash: doc "/erudi/attachments/notes.txt" {number}-]'
+            in body
+        )
+
+    def test_a_pdf_says_the_page(self, tmp_path, monkeypatch):
+        pages = [ExtractedPage(n, f"page {n} " + "word " * 20) for n in range(1, 6)]
+        document = ExtractedDocument("\n\n".join(p.text for p in pages), "active", pages=pages)
+        monkeypatch.setattr(attachment_utils.DocumentReader, "read", lambda _self, _path: document)
+        path = tmp_path / "r.pdf"
+        path.write_bytes(b"%PDF")
+        resolved = self._resolved(path, monkeypatch, budget=70)
+        assert (
+            '[5 pages in all. Read on with bash: doc "/erudi/attachments/r.pdf" 3-]'
+            in resolved.shell_block
+        )
+
+    def test_a_type_the_reader_does_not_know_says_where_the_file_is(self, tmp_path):
+        path = tmp_path / "data.json"
+        path.write_text("{}")
+        resolved = resolve_attachments([str(path)], readable_in=tmp_path)
+        assert '[The file itself: "/erudi/attachments/data.json"]' in resolved.shell_block
+        assert "/erudi" not in resolved.block
+
+    def test_without_the_shell_the_block_is_the_same_as_ever(self, tmp_path, monkeypatch):
+        path = tmp_path / "notes.txt"
+        path.write_text("word " * 500)
+        with_folder = self._resolved(path, monkeypatch)
+        plain = resolve_attachments([str(path)])
+        assert with_folder.block == plain.block
+        assert "/erudi" not in plain.shell_block
+
+    def test_a_text_that_fits_adds_nothing(self, tmp_path):
+        path = tmp_path / "notes.txt"
+        path.write_text("short")
+        resolved = resolve_attachments([str(path)], readable_in=tmp_path)
+        assert resolved.shell_block == resolved.block

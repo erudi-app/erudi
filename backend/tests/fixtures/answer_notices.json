@@ -56,6 +56,11 @@
       "kind": "attachments_truncated",
       "params": { "files": ["a.txt", "b.txt"], "more": 1 },
       "english": "Attached content was shortened to fit this model's context: a.txt, b.txt, and 1 more."
+    },
+    {
+      "kind": "attachments_not_kept",
+      "params": { "files": ["film.mov", "disk.img"] },
+      "english": "Too large to be kept with this conversation, or the disk is nearly full: film.mov and disk.img. Moving or deleting the original takes it away from this conversation."
     }
   ]
 }

@@ -390,7 +390,8 @@
   "notices": {
     "images_ignored": "Este modelo no admite imágenes: se ignoró tu imagen.",
     "attachments_unreadable": "No se pudieron leer algunos adjuntos: {{files}}.",
-    "attachments_truncated": "El contenido adjunto se acortó para caber en el contexto de este modelo: {{files}}."
+    "attachments_truncated": "El contenido adjunto se acortó para caber en el contexto de este modelo: {{files}}.",
+    "attachments_not_kept": "Demasiado grande para guardarse con esta conversación, o el disco está casi lleno: {{files}}. Si mueves o eliminas el original, esta conversación lo pierde."
   },
   "noticeUnknown": "Una parte de este mensaje no se pudo pasar al modelo.",
   "noticeFile": "{{name}} ({{reason}})",

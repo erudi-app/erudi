@@ -390,7 +390,8 @@
   "notices": {
     "images_ignored": "This model doesn't support images — your image was ignored.",
     "attachments_unreadable": "Some attachments could not be read: {{files}}.",
-    "attachments_truncated": "Attached content was shortened to fit this model's context: {{files}}."
+    "attachments_truncated": "Attached content was shortened to fit this model's context: {{files}}.",
+    "attachments_not_kept": "Too large to be kept with this conversation, or the disk is nearly full: {{files}}. Moving or deleting the original takes it away from this conversation."
   },
   "noticeUnknown": "Part of this message could not be given to the model.",
   "noticeFile": "{{name}} ({{reason}})",
