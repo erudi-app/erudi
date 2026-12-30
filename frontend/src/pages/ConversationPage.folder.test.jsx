@@ -17,12 +17,14 @@ vi.mock("../components/MarkdownRenderer", () => ({
   default: ({ content }) => <div>{content}</div>,
 }));
 
+import { resources } from "../i18n/resources";
 import ConversationPage from "./ConversationPage.jsx";
 import { resetTurnStore } from "../shared/turns/turnStore";
 import { resetComposerDrafts } from "../shared/composerDrafts";
 import { makeConversationBackend } from "../test/conversationBackend";
 
 const FOLDER = { path: "/Users/me/Work/notes", name: "notes", parent: "~/Work" };
+const GONE = resources.en.chat.trace.folderGone;
 const COMMAND = { t: "tool_call", id: "c1", name: "bash", args: { command: "ls" } };
 
 let folderOf;
@@ -97,6 +99,16 @@ describe("a conversation in a folder of the user's", () => {
     expect(screen.getByTestId("conversation-folder").disabled).toBe(true);
     expect(screen.getByTestId("folder-missing").textContent).toContain(FOLDER.path);
     expect(screen.getByTestId("composer-input").disabled).toBe(false);
+  });
+
+  it("says so too when it went since it was last looked for", async () => {
+    await openConversation();
+    exists = false;
+    fireEvent.click(screen.getByTestId("trace-strip").querySelector("button"));
+    fireEvent.click(await screen.findByTestId("trace-open-folder"));
+    await settle();
+    expect(screen.getByTestId("trace-no-folder").textContent).toBe(GONE);
+    expect(screen.getByTestId("folder-missing")).toBeTruthy();
   });
 
   it("shows no folder on a free conversation", async () => {
