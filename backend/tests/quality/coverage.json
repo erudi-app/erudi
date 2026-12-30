@@ -50,13 +50,13 @@
       "scenarios": ["CH-P1", "CH-P2", "CH-P3", "CH-P4", "CH-P5", "CH-P6"]
     },
     "shell": {
-      "description": "The agent works on files with a shell: in a conversation, a model that can use tools runs bash commands in the conversation's own work folder (created at its first file, opened from the conversation, sent to the Trash with it) or in the folder of the computer the user chose for it (checked by the backend, never created, never deleted, said missing while it is not there); every command runs first on a copy of the folder and only its measured effects are applied, so creating runs, and moving or renaming the user's files, deleting or overwriting asks with a card that says what moves and what goes to the Trash; Stop never applies a command's effects.",
+      "description": "The agent works on files with a shell: in a conversation, a model that can use tools runs bash commands in the conversation's own work folder (created at its first file, opened from the conversation, sent to the Trash with it) or in the folder of the computer the user chose for it (checked by the backend, never created, never deleted, said missing while it is not there); every command runs first on a copy of the folder and only its measured effects are applied, so creating runs, and moving or renaming the user's files, deleting or overwriting asks with a card that says what moves and what goes to the Trash; Stop never applies a command's effects. The files and images attached to the conversation are copied into its work folder, read-only, and the agent reads them again at any time, after a summary too: the text of a PDF, Word or Excel file, and an image for a model that sees them.",
       "release": "1.6.0",
-      "status": "planned",
+      "status": "active",
       "activated_by": ["PR-14a", "PR-14b", "PR-14c"],
       "scenarios": [
         "CH-S1", "CH-S2", "CH-S3", "CH-S4", "CH-S5",
-        "CH-S9", "CH-S10", "CH-S11", "CH-S12", "CH-S13", "CH-S14"
+        "CH-S9", "CH-S10", "CH-S11", "CH-S12", "CH-S13", "CH-S14", "CH-S16", "CH-S17"
       ]
     },
     "model_recommendations": {

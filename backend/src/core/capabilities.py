@@ -29,6 +29,7 @@ APP_CAPABILITIES: frozenset[str] = frozenset(
         "image_memory",
         "mid_turn_insert",
         "regenerate_any_answer",
+        "shell",
         "take_back_last",
         "tool_permissions",
         "tool_result_memory",

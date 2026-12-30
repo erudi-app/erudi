@@ -8,6 +8,9 @@
  * reads the images of the part it absorbs, each numbered on the line of its
  * own message, and is asked for one sentence per image (`echo-summary`); a family
  * whose server reads one image per request is sent the last one only.
+ * Then what is attached is kept with its conversation and read again: the
+ * agent's `doc` and `look` on the copies, the originals gone, and the names a
+ * summary leaves (CH-S16, CH-S17).
  *
  * The messages with images are sent through the API (the window's file
  * picker is the OS's), as the window posts them: the data URL and the picked
@@ -18,6 +21,7 @@
  * models), so CH-I4 runs on the MLX engine only: in the macOS end-to-end run
  * at the release tag (`e2e-mac`), never in a job on a pull request.
  */
+import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { E2E_ENGINE, HF_FIXTURES } from "./helpers/hfFixtures";
@@ -168,6 +172,66 @@ test.describe("a model that sees images", () => {
     expect(parts[0].text).toContain(
       "The images follow the conversation, in the order of their numbers"
     );
+  });
+});
+
+test.describe("what is attached to a conversation", () => {
+  let id = null;
+  const LINES = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
+  /** The messages of the last request an answer's text was asked with. */
+  const lastRequest = (controlDir) =>
+    readJournal(controlDir).findLast((r) => !r.mock && r.event === "request" && r.plan === "text")
+      .body.messages;
+
+  test("is copied with it, and read again once the originals are gone (CH-S16)", async ({
+    api,
+    e2e,
+    controlDir,
+  }) => {
+    id = await newConversation(api, model);
+    const folder = path.join(e2e.dataRoot, "e2e-attachments");
+    const body = queryWithImage(folder, "photo.png", RED, "Keep these [MOCK:tokens=2]");
+    const report = path.join(folder, "report.txt");
+    fs.writeFileSync(report, LINES.join("\n"));
+    await api.post(`/conversations/${id}/query`, { ...body, attachments: [report] });
+    const [question] = await storedRows(api, id, 2);
+    const { path: workdir } = await api.get(`/conversations/${id}/workdir`);
+    const copies = path.join(workdir, "attachments");
+    expect(question.attachments).toMatchObject({
+      image_paths: [path.join(copies, "photo.png")],
+      attachments: [path.join(copies, "report.txt")],
+    });
+    fs.rmSync(folder, { recursive: true });
+
+    const READ = "doc /erudi/attachments/report.txt 99- [MOCK:tool=bash][MOCK:tokens=2]";
+    await send(api, e2e, id, READ, null, 4);
+    const LOOK = "look /erudi/attachments/photo.png [MOCK:tool=bash][MOCK:tokens=2]";
+    const stored = await send(api, e2e, id, LOOK, null, 6);
+    const results = stored.flatMap((m) => (m.trace || []).filter((e) => e.t === "tool_result"));
+    expect(results[0].text).toContain("line 99\nline 100\n[lines 99-100 of 100: the end]");
+    expect(results[1].text).toContain("photo.png: shown to you");
+    expect(JSON.stringify(stored)).not.toContain("base64");
+    // The request that follows carries the image, in a user message.
+    const [result, shown] = lastRequest(controlDir).slice(-2);
+    expect(result.role).toBe("tool");
+    expect(shown.role).toBe("user");
+    expect(shown.content.map((p) => p.type)).toEqual(["text", "image_url"]);
+  });
+
+  test("is named after the summary that absorbed it (CH-S17)", async ({ api, e2e, controlDir }) => {
+    await send(api, e2e, id, "Thanks [MOCK:tokens=2]", null, 8);
+    await pollUntil(
+      () =>
+        api.post(`/conversations/${id}/compact`).catch((error) => {
+          if (error.status === 409 && error.body?.error?.type === "ENGINE_BUSY") return null;
+          throw error;
+        }),
+      { timeoutMs: 30_000, what: `the compaction of conversation ${id}` }
+    );
+    await send(api, e2e, id, "And now? [MOCK:tokens=2]", null, 10);
+    const summary = lastRequest(controlDir).find((m) => m.role === "user").content;
+    expect(summary).toContain("still there to read in /erudi/attachments");
+    expect(summary).toContain('- "photo.png"\n- "report.txt"');
   });
 });
 

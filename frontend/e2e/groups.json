@@ -34,7 +34,7 @@
       "budget_seconds": 210
     },
     "gestures": {
-      "description": "Edit, regenerate and take back anywhere, on the vision fixture: the generic confirmation, Delete after the turn with an image and a document, and the summarized part after a compaction the spec forces with a 50 % threshold. Images kept until a summary absorbs them: both images of two turns sent, an image counted at its formula, a compaction that reads them, and on macOS a family that reads one image.",
+      "description": "Edit, regenerate and take back anywhere, on the vision fixture: the generic confirmation, Delete after the turn with an image and a document, and the summarized part after a compaction the spec forces with a 50 % threshold. Images kept until a summary absorbs them: both images of two turns sent, an image counted at its formula, a compaction that reads them, and on macOS a family that reads one image. A document and an image kept with their conversation, read again by the agent once the originals are gone, and named after a summary.",
       "specs": ["gestures.spec.js", "images.spec.js"],
       "budget_seconds": 120
     },
