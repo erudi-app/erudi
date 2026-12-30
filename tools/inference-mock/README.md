@@ -19,6 +19,7 @@ through its seams, which a release build does not carry
 | `make_fixture_mlx.py` | an MLX model snapshot (`text`, `vision`, `one-image`, `mistral`) |
 | `CONTRACT` | the hash of the engine wire contract the mock implements |
 | `hf_mock_server.py` | the Hugging Face mock: the Hub surface the app downloads from, served from these fixtures ([below](#the-hugging-face-mock)) |
+| `provider_mock_server.py` | a provider of cloud models, in both protocols ([below](#the-provider-double)) |
 
 Every file here uses the standard library only. A smoke build's MLX child runs
 `mock_server.py` from the checkout with `runpy`, so the frozen backend
@@ -551,3 +552,32 @@ What it does not mimic:
   `echo-history` and `echo-summary`; an image's cost on any projector but a
   Qwen-VL one, and on an MLX model; and `/slots`, `/tokenize` or any route
   Erudi does not call.
+
+## The provider double
+
+`provider_mock_server.py` stands in for a cloud provider
+(`docs/guides/providers.md`). No seam is involved: it is an ordinary server the
+app is given the address of, as a user would type it. The end-to-end spec starts
+it (`frontend/e2e/helpers/providerMock.js`), and so do the backend tests
+(`backend/tests/_provider_mock.py`).
+
+```bash
+python tools/inference-mock/provider_mock_server.py --port-file /tmp/provider.port \
+  --journal /tmp/provider.ndjson
+```
+
+| | Base URL | Routes |
+|---|---|---|
+| OpenAI-compatible | `http://127.0.0.1:<port>/v1` | `/models`, `/chat/completions` |
+| Anthropic-compatible | `http://127.0.0.1:<port>/anthropic` | `/v1/models`, `/v1/messages` |
+
+It takes one key, `KEY`, or none with `--no-key`. It refuses what the services
+refuse: an unknown field, sampling settings and thinking blocks on the Anthropic
+side, messages that do not alternate, a tool result without its call. Its models
+each have a character (`mock-strict` refuses the optional fields, `mock-reasoner`
+wants its reasoning back, `mock-blind` reads no image). The last user message
+steers the answer with `[CLOUD:...]`; the list is at the top of the file. The
+journal holds every request, one JSON object per line.
+
+It follows the public documentation of both APIs, not recordings: no test runs
+against a real provider.
