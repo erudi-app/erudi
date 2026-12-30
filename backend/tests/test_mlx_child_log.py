@@ -140,7 +140,8 @@ class TestDiscardWhileWindowsHoldsTheFile:
 
     @pytest.fixture
     def held(self, monkeypatch):
-        """Make `Path.unlink` refuse ``refusals[path name]`` times."""
+        """Make `Path.unlink` refuse ``refusals[path name]`` times with the
+        Windows sharing violation (``winerror`` 32)."""
         refusals = {}
         real_unlink = Path.unlink
 
@@ -148,9 +149,11 @@ class TestDiscardWhileWindowsHoldsTheFile:
             left = refusals.get(self.name, 0)
             if left:
                 refusals[self.name] = left - 1
-                raise PermissionError(
+                exc = PermissionError(
                     13, "The process cannot access the file because it is being used"
                 )
+                exc.winerror = 32
+                raise exc
             return real_unlink(self, missing_ok=missing_ok)
 
         monkeypatch.setattr(Path, "unlink", unlink)
@@ -188,6 +191,25 @@ class TestDiscardWhileWindowsHoldsTheFile:
         assert f"log {path} (" in warnings[0]
         assert f"log {path}.1 (" in warnings[1]
         assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+    def test_a_denied_deletion_off_windows_is_not_waited_for(
+        self, tmp_path, clock, monkeypatch, caplog
+    ):
+        """EACCES on macOS or Linux (a folder without write permission) does
+        not pass: waiting a second for it would only slow the stop."""
+        path = tmp_path / "mlx-child-27300.log"
+        path.write_text("live", encoding="utf-8")
+
+        def denied(self, missing_ok=False):
+            raise PermissionError(13, "Permission denied")
+
+        monkeypatch.setattr(Path, "unlink", denied)
+
+        with caplog.at_level("WARNING"):
+            child_log.discard_child_log(path)
+
+        assert clock == []
+        assert any("left in place" in r.getMessage() for r in caplog.records)
 
     def test_another_failure_is_not_retried(self, tmp_path, clock, monkeypatch, caplog):
         path = tmp_path / "embedder-child-27400.log"

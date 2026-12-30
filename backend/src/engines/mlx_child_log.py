@@ -137,7 +137,8 @@ def discard_child_log(path: Union[str, Path], keep: int = KEEP_PER_PORT) -> None
     """Delete a port's files. Used after an orderly stop, never after a crash.
 
     Never raises. Windows refuses to delete a file another process still
-    holds open (a sharing violation, ``PermissionError``): a process the
+    holds open (a sharing violation, ``PermissionError`` with ``winerror``
+    32): a process the
     stopped child started that is still being torn down, or a scanner
     reading the file. Each refusal is retried for at most
     :data:`DISCARD_RETRY_S` in all, then the file is left in place with one
@@ -159,6 +160,9 @@ def discard_child_log(path: Union[str, Path], keep: int = KEEP_PER_PORT) -> None
 #: embedding child's files after its stop.
 DISCARD_RETRY_S = 1.0
 
+#: The Windows error of a file another process holds open.
+_ERROR_SHARING_VIOLATION = 32
+
 #: The first pause between two tries, doubled after each one.
 _DISCARD_FIRST_PAUSE_S = 0.05
 
@@ -177,7 +181,9 @@ def _unlink_until(target: Path, deadline: float) -> None:
             return
         except PermissionError as exc:
             remaining = deadline - _monotonic()
-            if remaining <= 0:
+            # Only a Windows sharing violation passes; EACCES on macOS or
+            # Linux (a folder without write permission) does not.
+            if getattr(exc, "winerror", None) != _ERROR_SHARING_VIOLATION or remaining <= 0:
                 _warn_left(target, exc)
                 return
             _sleep(min(pause, remaining))
