@@ -14,7 +14,8 @@ import pytest
 
 from src.core import config
 from src.core.exceptions import UnsupportedPlatformException
-from src.database.seed import Database_Seeder
+from src.database import seed
+from src.database.seed import Database_Seeder, catalog_model_name
 from src.domains.llms import services
 from src.utils.hf_model_metadata import humanize_model_name
 from src.engines.base_llama_cpp_engine import BaseLlamaCppEngine
@@ -99,13 +100,17 @@ class TestOrgDiscovery:
         seeder = self._seeder([(f"Org/Model-{i}-Instruct", 100000 - i) for i in range(20)])
         assert len(seeder.discover_instruct_models("Org", "x", top_n=5, min_downloads=1)) == 5
 
-    def test_search_failure_returns_empty(self):
+    @pytest.mark.parametrize("failing", [1, 2, 7])
+    def test_a_listing_that_fails_fails_the_discovery(self, failing):
+        """A catalog without a publisher's recent releases is never built: the first
+        listings, or the one of all its repositories (the seventh)."""
         from unittest.mock import MagicMock
-        from src.database.seed import Model_Seeder
+        from src.database.seed import CatalogListingError, Model_Seeder
 
         api = MagicMock()
-        api.list_models.side_effect = RuntimeError("boom")
-        assert Model_Seeder(db=None, hf_api=api).discover_instruct_models("Org", "x") == []
+        api.list_models.side_effect = [[]] * (failing - 1) + [TimeoutError("slow")]
+        with pytest.raises(CatalogListingError, match="Org.*slow"):
+            Model_Seeder(db=None, hf_api=api).discover_instruct_models("Org", "x")
 
     def _seeder_by_pipeline(self, mapping):
         """Mock list_models to return a different list per pipeline_tag (text/vision)."""
@@ -374,6 +379,40 @@ class TestHumanizedNames:
     )
     def test_humanize(self, link, expected):
         assert humanize_model_name(link) == expected
+
+
+class TestCatalogNames:
+    """A catalog row is named after the model: its name never ends with a format."""
+
+    @pytest.mark.parametrize(
+        "base, expected",
+        [
+            ("nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16", "NVIDIA Nemotron 3 Nano 4B"),
+            ("openbmb/MiniCPM-2B-sft-bf16", "MiniCPM 2B Sft"),
+            ("Amazon-FMR/Ergo-mxfp8", "Ergo"),
+            ("tiiuae/falcon-mamba-7b-instruct_Q8-GGUF", "Falcon Mamba 7B Instruct"),
+            ("google/gemma-3-4b-it", "Gemma 3 4B Instruct"),
+        ],
+    )
+    def test_the_name_drops_the_trailing_format(self, base, expected):
+        assert catalog_model_name(base) == expected
+
+    @pytest.mark.parametrize("build", ["_create_base_llm", "_create_base_llm_fallback"])
+    def test_a_built_row_carries_it(self, build, monkeypatch):
+        from unittest.mock import MagicMock
+
+        for reader in ("capture_generation_hints", "capture_model_config"):
+            monkeypatch.setattr(seed, reader, lambda *a, **kw: None)
+        monkeypatch.setattr(
+            seed, "get_disk_size_after_quant", lambda *a, **kw: MagicMock(size_bytes=1)
+        )
+        monkeypatch.setattr(seed, "format_model_info_metadata", lambda *a: "")
+        base = "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"
+        row = getattr(seed.Model_Seeder(db=None, hf_api=MagicMock()), build)(
+            seed.Model_Config(base.split("/")[1], base, "nemotron"), "mlx-community/x-4bit"
+        )
+        assert row.name == "NVIDIA Nemotron 3 Nano 4B"
+        assert row.link == "mlx-community/x-4bit"
 
 
 class TestRunnableExposedInResponse:

@@ -70,13 +70,14 @@ Warning:
     CACHE_DIR, etc.). Ensure paths are configured before first import.
 """
 
+import httpx
 from dotenv import load_dotenv
 import os
 import time
 from typing import Optional, Type
 
 from huggingface_hub import HfApi
-from huggingface_hub.errors import HfHubHTTPError
+from huggingface_hub.errors import HfHubHTTPError, LocalEntryNotFoundError
 
 from src.core import hf_http
 from src.engines.base_engine import BaseEngine
@@ -169,9 +170,29 @@ def _retry_after_seconds(err: HfHubHTTPError) -> Optional[float]:
         return None
 
 
-def _call_with_429_retry(fn, *args, _max_retries: int = 5, _max_backoff: float = 30.0, **kwargs):
-    """Call ``fn`` and retry on HTTP 429 with exponential backoff (honoring
-    Retry-After). The catalog resync fires hundreds of anonymous HF metadata
+def _is_transient(err: BaseException) -> bool:
+    """Whether a Hub request failed in passing: no connection, a timeout, a 408, a 429 or a
+    server error. ``hf_hub_download`` wraps what stopped it in ``LocalEntryNotFoundError``."""
+    if isinstance(err, LocalEntryNotFoundError):
+        err = err.__cause__
+    if isinstance(err, HfHubHTTPError):
+        status = getattr(getattr(err, "response", None), "status_code", None)
+        return status is not None and (status in (408, 429) or status >= 500)
+    return isinstance(
+        err, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, TimeoutError)
+    )
+
+
+def _call_with_retry(
+    fn,
+    *args,
+    _max_retries: int = 5,
+    _max_backoff: float = 30.0,
+    _transient: bool = False,
+    **kwargs,
+):
+    """Call ``fn`` and retry on HTTP 429 (with ``_transient``, on any passing failure,
+    ``_is_transient``) with exponential backoff (honoring Retry-After). The catalog resync fires hundreds of anonymous HF metadata
     calls in a burst; without this a 429 either aborts the whole resync or is
     silently swallowed as "no result" (dropping models). Runs inside the resync's
     threadpool, so the blocking sleep stays off the event loop.
@@ -184,18 +205,19 @@ def _call_with_429_retry(fn, *args, _max_retries: int = 5, _max_backoff: float =
     for attempt in range(_max_retries + 1):
         try:
             return fn(*args, **kwargs)
-        except HfHubHTTPError as err:
+        except Exception as err:
             status = getattr(getattr(err, "response", None), "status_code", None)
-            if status == 429 and attempt < _max_retries:
-                delay = _retry_after_seconds(err)
+            rate_limited = isinstance(err, HfHubHTTPError) and status == 429
+            if (rate_limited or (_transient and _is_transient(err))) and attempt < _max_retries:
+                delay = _retry_after_seconds(err) if rate_limited else None
                 if delay is None:
                     delay = 2**attempt
                 delay = min(delay, _max_backoff)
                 from src.core.logging import logger
 
+                reason = "HF rate-limited (429)" if rate_limited else f"HF unreachable: {err}"
                 logger.warning(
-                    f"HF rate-limited (429); backing off {delay:.0f}s "
-                    f"(attempt {attempt + 1}/{_max_retries})"
+                    f"{reason}; backing off {delay:.0f}s " f"(attempt {attempt + 1}/{_max_retries})"
                 )
                 time.sleep(delay)
                 continue
@@ -208,14 +230,25 @@ class _RetryingHfApi(HfApi):
     inside the retry because it paginates lazily — a 429 otherwise surfaces during
     iteration (uncaught), not at call time. Callers therefore MUST pass a bounded
     ``limit``, or one publisher's ``author``. The small file fetches (``hf_hub_download``) ride the
-    same pacing and retries; model downloads take their own path."""
+    same pacing and retries; model downloads take their own path.
+
+    ``retry_transient`` also retries a timeout, a lost connection and a server error: for the
+    catalog build, where nobody waits and a missing answer is a missing model. The app's client
+    does not, so that an offline user is answered at once."""
 
     _PACE_SECONDS = 0.1
+
+    def __init__(self, *args, retry_transient: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._retry_transient = retry_transient
+
+    def _call(self, fn, *args, **kwargs):
+        return _call_with_retry(fn, *args, _transient=self._retry_transient, **kwargs)
 
     def list_models(self, *args, _max_retries: int = 5, _max_backoff: float = 30.0, **kwargs):
         time.sleep(self._PACE_SECONDS)
         _super_list_models = super().list_models
-        return _call_with_429_retry(
+        return self._call(
             lambda: list(_super_list_models(*args, **kwargs)),
             _max_retries=_max_retries,
             _max_backoff=_max_backoff,
@@ -223,14 +256,19 @@ class _RetryingHfApi(HfApi):
 
     def model_info(self, *args, **kwargs):
         time.sleep(self._PACE_SECONDS)
-        return _call_with_429_retry(super().model_info, *args, **kwargs)
+        return self._call(super().model_info, *args, **kwargs)
 
     def hf_hub_download(self, *args, **kwargs):
         # Small per-repo file fetches (generation_config.json & co for the
         # sampling hints, #388) ride the same pacing + 429 ladder as the
         # metadata calls: the snapshot generator fires ~300 of them in a burst.
         time.sleep(self._PACE_SECONDS)
-        return _call_with_429_retry(super().hf_hub_download, *args, **kwargs)
+        return self._call(super().hf_hub_download, *args, **kwargs)
+
+
+def catalog_hf_api() -> HfApi:
+    """The client of the catalog build, which retries every passing failure of the Hub."""
+    return _RetryingHfApi(token=HF_TOKEN, retry_transient=True)
 
 
 def anonymous_hf_api() -> HfApi:
