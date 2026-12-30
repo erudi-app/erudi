@@ -6,6 +6,7 @@ import ConfigGlobalPopup from "./modals/ConfigGlobalPopup";
 import ConfirmDialog from "./modals/ConfirmDialog";
 import EffortPopup from "./modals/EffortPopup";
 import ModelPopup from "./modals/ModelPopup";
+import { CONVERSATIONS_SHAPE } from "./permissions/ConversationPermissions";
 import PermissionsWindow from "./permissions/PermissionsWindow";
 
 // /config global, which the settings window's Save as defaults button runs.
@@ -20,12 +21,17 @@ const CONFIG_GLOBAL = { name: "config", arg: "global" };
  * (`onPickModel`; the section is locked by `modelLocked`, and its Unload
  * button reads the loaded model again when `unloadRefreshKey` changes), and
  * /compact's confirmation hands the go-ahead to it (`onCompact`, on a
- * conversation only). In a conversation (`conversationId`), /permissions
- * opens its permissions window, and the settings window shows its
- * Permissions section; `onPermissionsSettled` reads the conversation again
- * when a mode change refused a waiting card. /config's "Save as defaults" button runs /config global
- * through `onCommand` (the page's own command runner), unless
- * `saveDefaultsDisabled` (an answer is being written, a compaction runs).
+ * conversation only). In a conversation (`conversations`, `[{id}]`),
+ * /permissions opens its permissions window, and the settings window shows its
+ * Permissions section; `onPermissionsSettled(id)` reads the conversation again
+ * when a mode change refused a waiting card, and `onModePicked(id, mode)`
+ * hears each mode saved. /config's "Save as defaults" button runs /config
+ * global through `onCommand` (the page's own command runner), unless
+ * `saveDefaultsDisabled` (an answer is being written, a compaction runs);
+ * without `onCommand` there is none.
+ *
+ * The Arena's composer opens the same popups for every panel at once:
+ * `settings` is then `useEveryPanelSettings`, and `conversations` theirs.
  */
 export default function CommandPopups({
   command,
@@ -40,8 +46,9 @@ export default function CommandPopups({
   modelAttention = false,
   unloadRefreshKey,
   onCompact,
-  conversationId = null,
+  conversations = null,
   onPermissionsSettled,
+  onModePicked,
 }) {
   const { t } = useTranslation();
   const isOpen = (name, arg = null) => command?.name === name && (command.arg ?? null) === arg;
@@ -65,10 +72,11 @@ export default function CommandPopups({
         modelLocked={modelLocked}
         modelAttention={modelAttention}
         unloadRefreshKey={unloadRefreshKey}
-        onSaveAsDefaults={() => onCommand(CONFIG_GLOBAL)}
+        onSaveAsDefaults={onCommand && (() => onCommand(CONFIG_GLOBAL))}
         saveAsDefaultsDisabled={saveDefaultsDisabled}
-        conversationId={conversationId}
+        conversations={conversations}
         onPermissionsSettled={onPermissionsSettled}
+        onModePicked={onModePicked}
       />
       <ConfigGlobalPopup
         isOpen={open.configGlobal}
@@ -83,20 +91,22 @@ export default function CommandPopups({
         models={models}
         currentId={settings.values.llm_id}
         onPick={onPickModel}
+        everyPanel={settings.everyPanel}
       />
-      {conversationId !== null && (
+      {conversations !== null && (
         <PermissionsWindow
           isOpen={open.permissions}
           onClose={onClose}
-          conversationId={conversationId}
+          conversations={conversations}
           onSettled={onPermissionsSettled}
+          onModePicked={onModePicked}
         />
       )}
       {onCompact && (
         <ConfirmDialog
           isOpen={open.compact}
           title={t("chat:compactDialog.title")}
-          message={t("chat:compactDialog.body")}
+          message={t(settings.everyPanel ? "arena:everyPanel.compact" : "chat:compactDialog.body")}
           confirmLabel={t("chat:compactDialog.confirm")}
           onConfirm={() => {
             onClose();
@@ -112,7 +122,7 @@ export default function CommandPopups({
 CommandPopups.propTypes = {
   command: PropTypes.shape({ name: PropTypes.string.isRequired, arg: PropTypes.string }),
   onClose: PropTypes.func.isRequired,
-  onCommand: PropTypes.func.isRequired,
+  onCommand: PropTypes.func,
   saveDefaultsDisabled: PropTypes.bool,
   settings: PropTypes.object.isRequired,
   model: PropTypes.object,
@@ -122,6 +132,7 @@ CommandPopups.propTypes = {
   modelAttention: PropTypes.bool,
   unloadRefreshKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onCompact: PropTypes.func,
-  conversationId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  conversations: CONVERSATIONS_SHAPE,
   onPermissionsSettled: PropTypes.func,
+  onModePicked: PropTypes.func,
 };

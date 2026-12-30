@@ -8,6 +8,7 @@ import EffortSlider from "../EffortSlider";
 import ModelPicker from "../ModelPicker";
 import UnloadModelButton from "../UnloadModelButton";
 import ConversationPermissions, {
+  CONVERSATIONS_SHAPE,
   DraftPermissionMode,
 } from "../permissions/ConversationPermissions";
 import { formatNumber } from "../../i18n/format";
@@ -18,8 +19,10 @@ import { hasNoPublisherRecommendation } from "../../utils/samplingDefaults";
 // Creativity / diversity read-outs: two decimals in the active locale.
 const TWO_DECIMALS = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
 
-// What a read-out shows while its value is not known yet.
+// What a read-out shows while its value is not known yet, or while the panels
+// of the Arena have different ones.
 export const NO_VALUE = "\u2013";
+const hasValue = (value) => value !== null && value !== undefined;
 
 const WEB_SEARCH_REASON_KEYS = {
   incapable: "chat:config.webSearch.unavailable",
@@ -77,8 +80,10 @@ SaveFailedNotice.propTypes = { shown: PropTypes.bool };
 /**
  * The conversation settings window (/config, #609, and the header's settings
  * icon): every adjustable value of the conversation, or of the draft on the
- * new-conversation page, each saved through the settings hook as it changes.
- * No Apply button.
+ * new-conversation page, or of every panel of the Arena at once
+ * (`settings.everyPanel`, `useEveryPanelSettings`: a value the panels do not
+ * share is undefined, shown as a dash, and any change is every panel's), each
+ * saved through the settings hook as it changes. No Apply button.
  *
  * Its Model section comes first: the same picker as the header's "You are
  * chatting with <model>" (`models`, `onPickModel`, the page's own pick, locked
@@ -86,9 +91,9 @@ SaveFailedNotice.propTypes = { shown: PropTypes.bool };
  * model), and the Unload button of the model in memory (`UnloadModelButton`,
  * read again when `unloadRefreshKey` changes). Then Effort and the other
  * values. In a conversation (never on the new-conversation draft,
- * `conversationId` null), its Permissions section: the conversation's mode and
- * own rules (`ConversationPermissions`; `onPermissionsSettled` when a mode
- * change refused a waiting card); on the draft, the new conversation's mode
+ * `conversations` null), its Permissions section: the conversation's mode and
+ * own rules (`ConversationPermissions`, with `onModePicked`;
+ * `onPermissionsSettled` when a mode change refused a waiting card); on the draft, the new conversation's mode
  * alone (`DraftPermissionMode`, carried by the creation). At the bottom, "Save as defaults for <model>" (#704) hands over to
  * `onSaveAsDefaults`, which opens the same popup as /config global: the same
  * save and the same confirmation. The instructions being edited are saved
@@ -106,11 +111,12 @@ export default function ConfigPopup({
   unloadRefreshKey,
   onSaveAsDefaults,
   saveAsDefaultsDisabled = false,
-  conversationId = null,
+  conversations = null,
   onPermissionsSettled,
+  onModePicked,
 }) {
   const { t } = useTranslation();
-  const { values, setField, saveFailed, isDraft } = settings;
+  const { values, setField, saveFailed, isDraft, everyPanel } = settings;
   const modelSectionRef = useRef(null);
   const ids = {
     temperature: useId(),
@@ -133,7 +139,7 @@ export default function ConfigPopup({
     setInstructions(savedInstructions);
   }
 
-  const webSearchReason = webSearchUnavailabilityReason(model);
+  const webSearchReason = settings.webSearchReason ?? webSearchUnavailabilityReason(model);
   const webSearchHelp = webSearchReason
     ? t(WEB_SEARCH_REASON_KEYS[webSearchReason])
     : t("chat:config.webSearch.help");
@@ -149,7 +155,7 @@ export default function ConfigPopup({
   // of the exiting editor after a close never saves the same text twice.
   const saveInstructions = () => {
     const saved = settings.getValues().custom_prompt;
-    if (saved !== null && instructions !== saved) setField("custom_prompt", instructions);
+    if (saved !== null && instructions !== (saved ?? "")) setField("custom_prompt", instructions);
   };
   const close = () => {
     saveInstructions();
@@ -172,8 +178,12 @@ export default function ConfigPopup({
     <ModalShell
       isOpen={isOpen}
       onClose={close}
-      title={t("chat:config.title")}
-      subtitle={isDraft ? t("chat:config.subtitleDraft") : t("chat:config.subtitle")}
+      title={t(everyPanel ? "arena:everyPanel.title" : "chat:config.title")}
+      subtitle={
+        everyPanel
+          ? t("arena:everyPanel.settings")
+          : t(isDraft ? "chat:config.subtitleDraft" : "chat:config.subtitle")
+      }
       width="max-w-2xl"
     >
       <div className="grid gap-6 md:grid-cols-2">
@@ -193,7 +203,7 @@ export default function ConfigPopup({
               <ModelPicker
                 variant="field"
                 testId="conversation-settings-model-picker"
-                modelName={model?.name ?? ""}
+                modelName={model?.name ?? (everyPanel ? NO_VALUE : "")}
                 attention={modelAttention}
                 models={models}
                 currentId={values.llm_id}
@@ -227,9 +237,9 @@ export default function ConfigPopup({
                     : "text-emerald-200/90 bg-emerald-500/10 border-emerald-400/25"
                 }`}
               >
-                {values.temperature === null
-                  ? NO_VALUE
-                  : formatNumber(values.temperature, TWO_DECIMALS)}
+                {hasValue(values.temperature)
+                  ? formatNumber(values.temperature, TWO_DECIMALS)
+                  : NO_VALUE}
               </span>
             }
           >
@@ -243,6 +253,7 @@ export default function ConfigPopup({
               value={values.temperature ?? 0}
               disabled={values.temperature === null}
               onChange={setTemperature}
+              onClick={values.temperature === undefined ? setTemperature : undefined}
               className="erudi-range w-full rounded-full cursor-pointer disabled:opacity-50"
               style={fillTo(values.temperature, 2)}
             />
@@ -254,7 +265,7 @@ export default function ConfigPopup({
             labelFor={ids.topP}
             aside={
               <span className="text-[11px] font-semibold text-emerald-200/90 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-400/25">
-                {values.top_p === null ? NO_VALUE : formatNumber(values.top_p, TWO_DECIMALS)}
+                {hasValue(values.top_p) ? formatNumber(values.top_p, TWO_DECIMALS) : NO_VALUE}
               </span>
             }
           >
@@ -268,6 +279,7 @@ export default function ConfigPopup({
               value={values.top_p ?? 0}
               disabled={values.top_p === null}
               onChange={setTopP}
+              onClick={values.top_p === undefined ? setTopP : undefined}
               className="erudi-range w-full rounded-full cursor-pointer disabled:opacity-50"
               style={fillTo(values.top_p, 1)}
             />
@@ -306,6 +318,11 @@ export default function ConfigPopup({
                 onChange={setThreshold}
                 className="text-[11px] font-semibold rounded-md border border-emerald-400/25 bg-emerald-500/10 text-emerald-200/90 px-2 py-1 focus:outline-none focus:border-emerald-400/50 transition-colors cursor-pointer"
               >
+                {!hasValue(values.compaction_threshold) && (
+                  <option value="" disabled hidden>
+                    {NO_VALUE}
+                  </option>
+                )}
                 {COMPACTION_THRESHOLDS.map((threshold) => (
                   <option key={threshold} value={threshold}>
                     {formatCompactionThreshold(threshold)}
@@ -327,7 +344,11 @@ export default function ConfigPopup({
               disabled={values.custom_prompt === null}
               onChange={(e) => setInstructions(e.target.value)}
               onBlur={saveInstructions}
-              placeholder={t("chat:config.instructions.placeholder")}
+              placeholder={t(
+                values.custom_prompt === undefined
+                  ? "arena:everyPanel.instructionsDiffer"
+                  : "chat:config.instructions.placeholder"
+              )}
               className={[
                 "w-full h-28 rounded-2xl resize-none",
                 "bg-white/10 border border-white/20",
@@ -340,7 +361,7 @@ export default function ConfigPopup({
               <button
                 type="button"
                 onClick={saveInstructions}
-                disabled={values.custom_prompt === null || instructions === values.custom_prompt}
+                disabled={values.custom_prompt === null || instructions === savedInstructions}
                 className="rounded-full px-4 py-1.5 text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 text-[#0f2f25] border border-white/20 shadow transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {t("chat:config.instructions.save")}
@@ -357,12 +378,12 @@ export default function ConfigPopup({
           />
         </div>
       )}
-      {conversationId !== null && !isDraft && isOpen && (
+      {conversations !== null && isOpen && (
         <div className="mt-6 border-t border-white/10 pt-5">
           <ConversationPermissions
-            key={conversationId}
-            conversationId={conversationId}
+            conversations={conversations}
             onSettled={onPermissionsSettled}
+            onModePicked={onModePicked}
             onNavigate={close}
           />
         </div>
@@ -394,6 +415,8 @@ ConfigPopup.propTypes = {
     getValues: PropTypes.func.isRequired,
     saveFailed: PropTypes.bool,
     isDraft: PropTypes.bool,
+    everyPanel: PropTypes.bool,
+    webSearchReason: PropTypes.string,
     draftPermissionMode: PropTypes.string,
     setDraftPermissionMode: PropTypes.func,
   }).isRequired,
@@ -405,6 +428,7 @@ ConfigPopup.propTypes = {
   unloadRefreshKey: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onSaveAsDefaults: PropTypes.func,
   saveAsDefaultsDisabled: PropTypes.bool,
-  conversationId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+  conversations: CONVERSATIONS_SHAPE,
   onPermissionsSettled: PropTypes.func,
+  onModePicked: PropTypes.func,
 };

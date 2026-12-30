@@ -1,7 +1,8 @@
 {
   "panel": {
     "delete": "Supprimer ce panneau",
-    "deleteLast": "Impossible de supprimer le dernier panneau"
+    "deleteLast": "Impossible de supprimer le dernier panneau",
+    "label": "Panneau {{position}} : {{model}}"
   },
   "controls": {
     "addPanel": "Ajouter un panneau de discussion",
@@ -14,6 +15,40 @@
   "queue": {
     "queuedHere": "En file : envoi dès que ces réponses seront terminées.",
     "queuedBehind": "En attente : une conversation est en train de répondre. La vôtre démarre juste après."
+  },
+  "commands": {
+    "config": {
+      "description": "Ajuster les réglages de tous les panneaux",
+      "unavailable": "Chaque panneau enregistre ses propres valeurs : ouvrez les réglages d'un panneau pour en faire les valeurs par défaut de son modèle."
+    },
+    "context": {
+      "description": "Voir quelle part du contexte de son modèle chaque panneau occupe"
+    },
+    "compact": {
+      "description": "Résumer maintenant les messages précédents, dans tous les panneaux"
+    },
+    "effort": {
+      "description": "Régler combien le modèle de chaque panneau réfléchit avant de répondre"
+    },
+    "model": {
+      "description": "Donner le même modèle à tous les panneaux"
+    },
+    "permissions": {
+      "description": "Régler les autorisations de tous les panneaux"
+    },
+    "export": {
+      "unavailable": "Une comparaison n'est pas exportée : elle est supprimée avec ses panneaux."
+    }
+  },
+  "everyPanel": {
+    "title": "Réglages de tous les panneaux",
+    "settings": "Vos changements sont enregistrés au fur et à mesure, dans tous les panneaux, et s'appliquent dès le prochain message. Un tiret signifie que les panneaux ont des valeurs différentes.",
+    "model": "Tous les panneaux répondent avec le modèle choisi, qui apporte ses propres valeurs enregistrées, sinon sa créativité et sa diversité recommandées.",
+    "instructionsDiffer": "Les panneaux ont des instructions différentes. Ce que vous écrivez ici les remplace toutes.",
+    "compact": "Dans tous les panneaux, les messages précédents sont remplacés, pour le modèle, par un résumé : le même que celui qu'il écrit de lui-même quand la conversation remplit son contexte. Le dernier échange est conservé mot pour mot et tout reste à l'écran. Le modèle ne voit plus les détails que le résumé omet.",
+    "permissions": "Autorisations de tous les panneaux",
+    "rules": "Règles posées dans chaque panneau",
+    "noRules": "Aucune règle propre à ce panneau."
   },
   "cleared": "Le moteur a redémarré : la comparaison précédente a été supprimée."
 }

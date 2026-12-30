@@ -22,9 +22,10 @@ const CATEGORY_CLASS = {
   autocompaction_buffer: "border border-dashed border-amber-300/70 bg-amber-300/10",
 };
 // Square blocks of a fixed size (the app's Tailwind has no core aspect-ratio
-// utility: the aspect-ratio plugin replaces it).
-const BLOCK_SHAPE = "h-3.5 w-3.5 rounded-[3px]";
-const GRID_STYLE = { gridTemplateColumns: "repeat(20, 0.875rem)" };
+// utility: the aspect-ratio plugin replaces it), narrower where the thread is
+// too narrow for twenty of them (an Arena panel).
+const BLOCK_SHAPE = "h-3.5 w-full max-w-3.5 rounded-[3px]";
+const GRID_STYLE = { gridTemplateColumns: "repeat(20, minmax(0, 0.875rem))" };
 
 /** The notes that explain the window the counts are a share of, in order. */
 function windowNotes(usage, view, t, number) {
@@ -137,7 +138,10 @@ export default function ContextUsagePanel({ usage, onDismiss }) {
       <ul aria-label={t("chat:context.legendLabel")} className="flex flex-col gap-1 text-xs">
         {view.rows.map((row) => (
           <li key={row.key} className="flex items-center gap-2">
-            <span aria-hidden className={`shrink-0 ${BLOCK_SHAPE} ${CATEGORY_CLASS[row.key]}`} />
+            <span
+              aria-hidden
+              className={`shrink-0 h-3.5 w-3.5 rounded-[3px] ${CATEGORY_CLASS[row.key]}`}
+            />
             <span className="flex-1 text-gray-200">{t(`chat:context.categories.${row.key}`)}</span>
             <span className="tabular-nums text-gray-400">
               {row.share === null

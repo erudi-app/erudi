@@ -1,7 +1,8 @@
 {
   "panel": {
     "delete": "删除此面板",
-    "deleteLast": "无法删除最后一个面板"
+    "deleteLast": "无法删除最后一个面板",
+    "label": "面板 {{position}}：{{model}}"
   },
   "controls": {
     "addPanel": "添加聊天面板",
@@ -14,6 +15,40 @@
   "queue": {
     "queuedHere": "已排队：这些回答结束后发送。",
     "queuedBehind": "等待中：有一个对话正在回答，随后就轮到你。"
+  },
+  "commands": {
+    "config": {
+      "description": "调整所有面板的设置",
+      "unavailable": "每个面板保存各自的值：请打开某个面板的设置，将其保存为该模型的默认值。"
+    },
+    "context": {
+      "description": "查看每个面板占用了其模型上下文的多少"
+    },
+    "compact": {
+      "description": "立即总结所有面板中之前的消息"
+    },
+    "effort": {
+      "description": "设置每个面板的模型回答前的推理程度"
+    },
+    "model": {
+      "description": "让所有面板使用同一个模型"
+    },
+    "permissions": {
+      "description": "设置所有面板的权限"
+    },
+    "export": {
+      "unavailable": "对比不会被导出：它会随面板一起删除。"
+    }
+  },
+  "everyPanel": {
+    "title": "所有面板的设置",
+    "settings": "更改会即时保存到所有面板，并从下一条消息开始生效。短横线表示各面板的值不同。",
+    "model": "所有面板都将使用您选择的模型回答；该模型会带来为其保存的值，否则使用其推荐的创造力和多样性。",
+    "instructionsDiffer": "各面板的指令不同。您在此处填写的内容将替换所有指令。",
+    "compact": "在所有面板中，对模型而言，之前的消息将被一份摘要取代：与对话占满上下文时它自动撰写的摘要相同。最近的一轮对话会逐字保留，所有内容仍显示在屏幕上。摘要未包含的细节，模型将不再看到。",
+    "permissions": "所有面板的权限",
+    "rules": "各面板中设置的规则",
+    "noRules": "此面板没有自己的规则。"
   },
   "cleared": "引擎已重新启动：之前的对比已删除。"
 }

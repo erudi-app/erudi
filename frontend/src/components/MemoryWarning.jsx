@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import { TriangleExclamationPoint } from "lucide-react";
@@ -40,12 +40,27 @@ const GPU_CONTENTION_POLL_MS = 10_000;
  * DragDropArea rejection toast.
  *
  * `id` is the conversation, `warning` its turn store's, `llmId` its model.
+ * A memory warning is a statement about ONE conversation on THIS machine right
+ * now: leaving the conversation clears it, so coming back never shows a stale
+ * one, and so does picking another model for it (the graphics card notice's
+ * action would name a model that is not loaded).
  */
 export default function MemoryWarning({ id, warning, llmId, disabled = false, onFreed }) {
   const { t } = useTranslation();
   // Whether ANY turn holds the engine (this conversation, another one, the
   // Arena): what gates "Free the graphics card" and pauses the contention poll.
   const engineBusy = useSyncExternalStore(subscribeEngineSlot, isEngineBusy);
+
+  useEffect(() => () => clearMemoryWarning(id), [id]);
+  // The first model read for a conversation is not a change.
+  const seenLlmRef = useRef(null);
+  useEffect(() => {
+    const seen = seenLlmRef.current;
+    seenLlmRef.current = { id, llmId };
+    if (seen?.id === id && (seen.llmId ?? null) !== null && seen.llmId !== llmId) {
+      clearMemoryWarning(id);
+    }
+  }, [id, llmId]);
 
   // The `gpu_contention` notice says another app is taking the graphics card
   // NOW: while it shows, the cached contention state is polled about every
