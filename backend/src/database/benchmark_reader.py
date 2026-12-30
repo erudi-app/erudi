@@ -83,12 +83,16 @@ class Table:
     index: int  # line number in the cleaned card
     kind: str  # "md" | "html"
     path: tuple[str, ...] = ()  # every enclosing heading, outermost first, the nearest last
+    # The text around the table, up to the next heading or table: (line, whether it is the
+    # caption or the block right before or right after the table).
+    notes: tuple[tuple[str, bool], ...] = ()
 
 
 class _HTMLTables(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
-        self.tables: list[tuple[int, list[list[str]], int]] = []
+        # (first line, last line, grid, header rows, caption)
+        self.tables: list[tuple[int, int, list[list[str]], int, str]] = []
         self._stack: list[dict] = []
         self._cell: list[str] | None = None
         self._attrs: dict = {}
@@ -96,7 +100,9 @@ class _HTMLTables(HTMLParser):
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
         if tag == "table":
-            self._stack.append({"rows": [], "row": None, "thead": False, "line": self.getpos()[0]})
+            self._stack.append(
+                {"rows": [], "row": None, "thead": False, "line": self.getpos()[0], "caption": ""}
+            )
             return
         if not self._stack:
             return
@@ -105,6 +111,8 @@ class _HTMLTables(HTMLParser):
             t["thead"] = True
         elif tag == "tr":
             t["row"], t["row_head"] = [], t["thead"]
+        elif tag == "caption":
+            self._cell = []
         elif tag in ("td", "th"):
             self._cell = []
             self._attrs = {
@@ -126,6 +134,8 @@ class _HTMLTables(HTMLParser):
         if tag in ("td", "th") and self._cell is not None and t["row"] is not None:
             t["row"].append((cell_text("".join(self._cell)), self._attrs))
             self._cell = None
+        elif tag == "caption" and self._cell is not None:
+            t["caption"], self._cell = "".join(self._cell), None
         elif tag == "tr" and t["row"] is not None:
             is_head = t["row_head"] or (t["row"] and all(c[1]["tag"] == "th" for c in t["row"]))
             t["rows"].append((t["row"], is_head))
@@ -135,7 +145,7 @@ class _HTMLTables(HTMLParser):
         elif tag == "table":
             self._stack.pop()
             grid, heads = _expand(t["rows"])
-            self.tables.append((t["line"], grid, heads))
+            self.tables.append((t["line"], self.getpos()[0], grid, heads, t["caption"]))
         elif self._cell is not None:
             self._cell.append(f"</{tag}>")
 
@@ -203,6 +213,46 @@ def _split_md_row(line: str) -> list[str]:
     return [cell_text(c) for c in re.split(r"(?<!\\)\|", s)]
 
 
+def _table_starts(lines: list[str], i: int) -> bool:
+    return "<table" in lines[i].lower() or (
+        "|" in lines[i] and i + 1 < len(lines) and bool(_MD_SEP.match(lines[i + 1]))
+    )
+
+
+def _is_heading(line: str) -> bool:
+    return bool(_HEADING.match(line.strip()) or _BOLD_LINE.match(line))
+
+
+def _blocks(lines: list[str]) -> list[list[str]]:
+    """Paragraphs (runs of lines between blank ones) that hold text, not markup alone."""
+    out: list[list[str]] = [[]]
+    for line in lines:
+        text = cell_text(re.sub(r"^\s*>+", "", line))
+        parts = [p.strip() for p in text.split("\u2028") if p.strip()]
+        if parts:
+            out[-1] += parts
+        elif not line.strip() and out[-1]:
+            out.append([])
+    return [b for b in out if b]
+
+
+def _notes_around(lines: list[str], first: int, last: int) -> tuple[tuple[str, bool], ...]:
+    """The text between the table (lines ``first`` to ``last``) and the headings or tables
+    around it: everything after it, and the block right before it."""
+    end = last + 1
+    while end < len(lines) and not _is_heading(lines[end]) and not _table_starts(lines, end):
+        end += 1
+    start = first
+    while start > 0 and not _is_heading(lines[start - 1]) and "</table" not in lines[start - 1]:
+        if lines[start - 1].lstrip().startswith("|"):
+            break
+        start -= 1
+    after, before = _blocks(lines[last + 1 : end]), _blocks(lines[start:first])
+    return tuple((line, True) for line in (before[-1] if before else [])) + tuple(
+        (line, i == 0) for i, block in enumerate(after) for line in block
+    )
+
+
 def extract_tables(md: str) -> list[Table]:
     md = clean_card(md)
     lines = md.split("\n")
@@ -246,15 +296,19 @@ def extract_tables(md: str) -> list[Table]:
             while j < len(lines) and "|" in lines[j] and lines[j].strip():
                 rows.append(_split_md_row(lines[j]))
                 j += 1
-            tables.append(Table(heading_at(i), rows, 1, i, "md", path_at(i)))
+            notes = _notes_around(lines, i, j - 1)
+            tables.append(Table(heading_at(i), rows, 1, i, "md", path_at(i), notes))
             i = j
         else:
             i += 1
     p = _HTMLTables()
     p.feed(md)
     p.close()
-    for line_no, grid, heads in p.tables:
+    for line_no, last_line, grid, heads, caption in p.tables:
         if grid:
+            notes = _notes_around(lines, line_no - 1, last_line - 1)
+            if caption:
+                notes = ((flat(cell_text(caption)), True), *notes)
             tables.append(
                 Table(
                     heading_at(line_no - 1),
@@ -263,6 +317,7 @@ def extract_tables(md: str) -> list[Table]:
                     line_no - 1,
                     "html",
                     path_at(line_no - 1),
+                    notes,
                 )
             )
     tables.sort(key=lambda t: t.index)
@@ -763,6 +818,90 @@ def resolve_benchmark(raw: str) -> BenchName:
     return whole
 
 
+# ============ notes: tools provided to the model ============
+
+_TOOL = (
+    r"(?:(?:tools?|toolsets?)\b(?!\s*(?:-?\s*call|description|output|result|message))|"
+    r"(?:web[- ])?(?:search|browsing|browser|click)\b|python\b|code[- ]interpreter|internet\b)"
+)
+# "provided all models with basic search and click tools", "equipped with ... tools",
+# "using a Python tool", "agent scaffold (bash + file-edit tools)"
+_PROVIDES_TOOLS = re.compile(
+    r"\b(?:with|using|use[sd]?|via|access to|given|provided|equipped|employ\w*|includ\w*|allow\w*|"
+    r"leverag\w*|scaffold\w*|harness)\b[^.;:]{0,60}?(?<![\w-])" + _TOOL,
+    re.I,
+)
+_WITHOUT_TOOLS = re.compile(
+    r"\b(?:without|no|w/o|not?\s+(?:use|using|given|allowed))\s+(?:any\s+|external\s+)?" + _TOOL, re.I
+)
+_BOTH_WAYS = re.compile(r"\b(?:without and with|with and without|with or without)\b", re.I)
+_QUALIFIER = re.compile(
+    r"^\W*(?:with|w/|without|w/o|no)\s+(?:\w+\s+)?(?:tools?|search|python)\b\W*", re.I
+)
+_SERIES = re.compile(r"^\W*(?:series|suite|family)\b", re.I)
+_WORD = re.compile(r"[^\s,;/()\[\]:]+")
+
+
+def _named_benchmarks(sentence: str, keys: set[str]) -> tuple[set[str], bool]:
+    """(keys of the benchmarks a sentence names, whether it names only a variant). A name
+    followed by its own qualifier ("HLE (w/ tools)", "HLE with tools") names that row, whose
+    label already says it; "the SWE-bench series" names every benchmark of that prefix."""
+    words = list(_WORD.finditer(sentence))
+    named: set[str] = set()
+    qualified = False
+    i = 0
+    while i < len(words):
+        for n in range(min(6, len(words) - i), 0, -1):
+            key = label_key(sentence[words[i].start() : words[i + n - 1].end()])
+            rest = sentence[words[i + n - 1].end() :]
+            series = {k for k in keys if k.startswith(key)} if _SERIES.match(rest) else set()
+            if len(key) < 3 or not (key in keys or series):
+                continue
+            if _QUALIFIER.match(rest):
+                qualified = True
+            else:
+                named |= series or {key}
+            i += n - 1
+            break
+        i += 1
+    return named, qualified
+
+
+def label_key(label: str) -> str:
+    """The key of a row label without its qualifiers, singular ("Search Agents")."""
+    key = norm_key(re.sub(r"\([^)]*\)", "", flat(label)))
+    return key[:-1] if key.endswith("s") and len(key) > 4 else key
+
+
+def tools_provided(notes: Iterable[tuple[str, bool]], labels: Iterable[str]) -> set[str] | None:
+    """The benchmarks or categories of the table (as ``label_key``) its notes say were run with
+    tools, search or browsing; ``None`` when a note next to the table says so of the table as
+    a whole.
+
+    GLM-4-32B-0414 publishes a plain "SimpleQA" column and says under the table that every
+    model was given search and click tools: another measure than SimpleQA from memory.
+    """
+    keys = {label_key(k) for k in ALIAS} | {label_key(label) for label in labels}
+    keys = {k for k in keys if len(k) >= 3}
+    out: set[str] = set()
+    for line, adjacent in notes:
+        # the item's own label ("- BrowseComp: ...") names what its sentences are about, a
+        # benchmark the table does not hold included: never the whole table
+        label = line.split(":", 1)[0] if ":" in line[:80] else ""
+        topic, topic_qualified = _named_benchmarks(label, keys)
+        for sentence in re.split(r"(?<=[.;])\s+", line):
+            named, qualified = _named_benchmarks(sentence, keys)
+            if _BOTH_WAYS.search(sentence) or _WITHOUT_TOOLS.search(sentence):
+                continue  # it tells the variants apart, and the rows are labelled so
+            if not _PROVIDES_TOOLS.search(sentence):
+                continue
+            if named or topic:
+                out |= named or topic
+            elif adjacent and not (label or qualified or topic_qualified):
+                return None
+    return out
+
+
 _HOLE = re.compile(
     r"^(?:-+|—|–|n/?a|na|n\.a\.|none|null|/|x|tbd|\?|not multimodal|not supported|unsupported|)$",
     re.I,
@@ -992,10 +1131,27 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
         for k, c in enumerate(row)
         if k not in (nc, *qual_cols) and isinstance(cell := parse_cell(c), Value)
     )
+    # what a note can name a row by: its label, its category (a text column), its section
+    row_labels: list[set[str]] = []
+    section = ""
+    for r in body:
+        texts = [
+            c for k, c in enumerate(r[:3]) if c.strip() and k not in dict(cols) and k not in qual_cols
+        ]
+        if _is_section_row(r, nc):
+            section = r[nc] or r[0]
+        elif nc > 0 and r[0].strip():
+            section = r[0]  # a category column writes its name on the first row of the group
+        row_labels.append({label_key(c) for c in (*texts, section) if parse_cell(c) == "?"})
+    with_tools = tools_provided(t.notes, (k for keys in row_labels for k in keys))
+    if with_tools is None:
+        res.notes.append(f"table {t.index}: with tools, a note says so of the whole table")
+    elif with_tools:
+        res.notes.append(f"table {t.index}: with tools, a note names {sorted(with_tools)}")
     skip_section = False
     section_mode: str | None = None
     last_name = ""
-    for row, bn in zip(body, names):
+    for row, bn, row_keys in zip(body, names, row_labels):
         if row[nc].strip():
             last_name = row[nc]
         elif qual_cols and any(row[j].strip() for j in qual_cols):
@@ -1019,6 +1175,9 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
             if qual:
                 bn = resolve_benchmark(f"{row[nc]} ({qual})")
                 bn.raw = flat(row[nc])
+        if bn.canonical is not None:
+            row_keys = row_keys | {label_key(k) for k, v in ALIAS.items() if v[0] == bn.canonical}
+        noted = with_tools is None or bool(with_tools & row_keys)
         is_pct = bn.canonical is not None and KIND_OF[bn.canonical] == "pct"
         for j, mode in cols:
             cell = parse_cell(row[j])
@@ -1042,7 +1201,9 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
                     v,
                     flat(bn.raw),
                     flat(head[j]),
-                    bn.mode
+                    "tools"
+                    if noted
+                    else bn.mode
                     if bn.mode in ("tools", "heavy")
                     else (mode or (section_mode if not subject.variant else None)),
                     bn.shots,

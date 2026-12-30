@@ -484,6 +484,62 @@ def test_with_tools_and_heavy_rows_are_never_ranked():
     assert "BrowseComp" not in values  # published with tools only
 
 
+def test_a_note_under_the_table_makes_a_plain_column_a_with_tools_one():
+    """GLM-4-32B-0414 publishes SimpleQA 88.1 in a plain column, and says under the table that
+    every model was given search and click tools for it."""
+    res = read("zai-org/GLM-4-32B-0414")
+    assert [(r.value, r.mode) for r in res.readings if r.benchmark == "SimpleQA"] == [
+        (88.1, "tools")
+    ]
+    assert best_values(res) == {"IFEval": 87.6, "BFCL v3": 69.6}
+
+
+NOTED = "| Benchmark | Qwen3.5-9B |\n|---|---|\n| HLE | 50.0 |\n| MMLU-Pro | 80.0 |\n"
+
+
+@pytest.mark.parametrize(
+    "before, after, kept",
+    [
+        ("", "> For `HLE`, models were provided with `search` tools.", {"MMLU-Pro"}),
+        ("", "- HLE: evaluated using a Python tool.", {"MMLU-Pro"}),
+        ("", "Some words.\n\n* HLE: run with web browsing.", {"MMLU-Pro"}),
+        ("All models were equipped with a code interpreter.", "", set()),
+        ("", "All scores use search tools.", set()),
+        # no tools, both ways, another benchmark, a variant with its own row, tools of ours
+        ("", "HLE was evaluated without tools.", {"HLE", "MMLU-Pro"}),
+        ("", "We report HLE with and without tools in our report.", {"HLE", "MMLU-Pro"}),
+        ("", "- OSWorld: evaluated using a browser tool.", {"HLE", "MMLU-Pro"}),
+        ("", "HLE (w/ tools) used search tools.", {"HLE", "MMLU-Pro"}),
+        ("", "Our model shines in long-horizon tool use.", {"HLE", "MMLU-Pro"}),
+        # further down, a sentence that names no benchmark is prose
+        ("", "Some words.\n\nThe app is served with Python.", {"HLE", "MMLU-Pro"}),
+        ("", "## Usage\n\nCall it with search tools.", {"HLE", "MMLU-Pro"}),
+    ],
+)
+def test_which_readings_a_note_about_tools_reaches(before, after, kept):
+    card = f"## Results\n\n{before}\n\n{NOTED}\n{after}\n"
+    assert set(best_values(read_card("Qwen/Qwen3.5-9B", card))) == kept
+
+
+def test_a_note_may_name_a_category_of_rows():
+    """DeepSeek-V3.1: "Search agents are evaluated with our internal search framework" is
+    about the "Search Agent" rows, not the table: HLE without tools stays."""
+    res = read("deepseek-ai/DeepSeek-V3.1")
+    assert any("with tools, a note names ['searchagent']" in n for n in res.notes)
+    assert {r.mode for r in res.readings if r.benchmark == "SimpleQA"} == {"tools"}
+    assert best_values(res)["GPQA Diamond"] == 80.1
+
+
+def test_an_html_caption_is_a_note_on_its_table():
+    card = (
+        "## Results\n\n<table>\n<caption>Scores with search tools</caption>\n"
+        "<tr><th>Benchmark</th><th>Qwen3.5-9B</th></tr>\n"
+        "<tr><td>HLE</td><td>50.0</td></tr>\n<tr><td>IFEval</td><td>80.0</td></tr>\n</table>\n"
+    )
+    assert best_values(read_card("Qwen/Qwen3.5-9B", card)) == {}
+    assert len(best_values(read_card("Qwen/Qwen3.5-9B", card.replace("with search tools", "")))) == 2
+
+
 def test_an_effort_column_is_ranked_only_when_it_is_the_only_one():
     # Kimi K3 publishes a single "(max)" column: ranked.
     k3 = best_values(read("moonshotai/Kimi-K3"))
