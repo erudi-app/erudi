@@ -259,9 +259,8 @@ It never re-signs: it requires `codesign --verify --deep --strict` to pass and
 the hardened runtime flag (`flags=0x10000(runtime)`) to be set, and fails
 otherwise.
 
-The macOS leg of `app-build-smoke.yml` builds with the same `-c.mac.identity=-`
-(and `CSC_FOR_PULL_REQUEST=true`, because electron-builder skips signing on a
-pull request without it) and runs the same check. `release.yml` builds the macOS
+The macOS leg of `app-build-smoke.yml` (dispatch only) builds with the same
+`-c.mac.identity=-` and runs the same check. `release.yml` builds the macOS
 app with `--publish never`, runs the check with `--release` (which also requires
 the Developer ID Application authority, the release team identifier and a valid
 stapled notarization ticket, `xcrun stapler validate`), and only then publishes
@@ -618,7 +617,7 @@ floor, so its hashes name the floor's wheels and pip on the runner takes those.
 The script exports the floor as `MACOS_FLOOR`, and
 `scripts/ci/check_macos_floor.sh backend/dist <floor>` reads the minimum macOS
 of every Mach-O file in the frozen backend (`otool -l`) and fails the leg on any
-file above the floor. The smoke's macOS leg runs both scripts too.
+file above the floor. The smoke's macOS leg (dispatch only) runs both scripts too.
 
 python-docx opens its default parts (styles, settings, header, footer, comments)
 through `<docx/parts>/../templates/`, which a `.docx` saved without a styles part

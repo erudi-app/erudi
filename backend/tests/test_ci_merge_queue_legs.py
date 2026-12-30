@@ -2,14 +2,16 @@
 
 Of the required checks of `main`, three come from these workflows: the
 Linux and Windows legs of backend-ci and the Windows leg of app-build-smoke
-(the fourth, frontend-ci, is out of this file's scope). The macOS legs are
-advisory and never run in the merge queue (GitHub's hosted macOS runners are
-scarce); they still run on pull requests, and backend-ci's on pushes to main
-and release tags. A push to main runs backend-ci's macOS leg alone: the merge
-queue already ran the Linux and Windows legs on that tree, and the caches the
-pull requests restore are written by cache-warmer.yml (test_ci_cache_budget.py). Each macOS leg is a job of its own whose steps alias the
-gate job's (YAML anchors: the same objects once loaded), so the checks keep their names byte for byte: a
-renamed required check never reports, and the queue waits on it forever.
+(the fourth, frontend-ci, is out of this file's scope). No macOS job of these
+two workflows runs on a pull request, in the merge queue or on a push to
+`main` (GitHub's hosted macOS runners are scarce, and a job that gets none
+turns its run red): backend-ci's runs at release tags, app-build-smoke's on
+dispatch. backend-ci takes no push but a tag's: the merge queue already
+tested the tree that lands, and the caches the pull requests restore are
+written by cache-warmer.yml (test_ci_cache_budget.py). Each macOS leg is a job
+of its own whose steps alias the gate job's (YAML anchors: the same objects
+once loaded), so the checks keep their names byte for byte: a renamed required
+check never reports, and the queue waits on it forever.
 
 The job-level `if` expressions are evaluated here for each event, so what is
 checked is the set of check names GitHub creates, not the text of the YAML.
@@ -100,33 +102,28 @@ def _check_names(
     return names
 
 
-def test_backend_ci_keeps_macos_out_of_the_merge_queue_only():
+def test_backend_ci_runs_its_macos_leg_at_release_tags_only():
     workflow = _load("backend-ci.yml")
     assert set(_triggers(workflow)) == {"push", "pull_request", "merge_group"}
-    assert _triggers(workflow)["push"] == {"branches": ["main"], "tags": ["v*"]}
+    # No push to a branch: a merged tree was tested by the queue.
+    assert _triggers(workflow)["push"] == {"tags": ["v*"]}
     gates = {"backend-ci (ubuntu-latest)", "backend-ci (windows-latest)"}
     assert _check_names(workflow, "merge_group") == gates
     for draft in (False, True):
-        assert _check_names(workflow, "pull_request", draft) == gates | {BACKEND_MACOS}
+        assert _check_names(workflow, "pull_request", draft) == gates
     # A release tag runs every leg (the systematic real-server contract run).
     assert _check_names(workflow, "push", ref_type="tag") == gates | {BACKEND_MACOS}
 
 
-def test_a_push_to_main_runs_backend_cis_macos_leg_alone():
-    # The queue tested the merged tree on Linux and Windows; the macOS leg is
-    # the only automated macOS signal a merged commit gets.
-    assert _check_names(_load("backend-ci.yml"), "push") == {BACKEND_MACOS}
-
-
-def test_app_smoke_keeps_macos_out_of_the_merge_queue_only():
+def test_app_smoke_runs_its_macos_leg_on_dispatch_only():
     workflow = _load("app-build-smoke.yml")
     assert set(_triggers(workflow)) == {"pull_request", "merge_group", "workflow_dispatch"}
     (windows,) = [name for name in REQUIRED_CHECKS if name.startswith("app-smoke")]
-    queue = {windows, SMOKE_LINUX}
-    assert _check_names(workflow, "merge_group") == queue
-    assert _check_names(workflow, "pull_request", draft=False) == queue | {SMOKE_MACOS}
-    assert _check_names(workflow, "workflow_dispatch") == queue | {SMOKE_MACOS}
+    gates = {windows, SMOKE_LINUX}
+    assert _check_names(workflow, "merge_group") == gates
+    assert _check_names(workflow, "pull_request", draft=False) == gates
     assert _check_names(workflow, "pull_request", draft=True) == set()
+    assert _check_names(workflow, "workflow_dispatch") == gates | {SMOKE_MACOS}
 
 
 def test_every_required_check_reports_in_the_merge_queue_and_on_a_ready_pull_request():

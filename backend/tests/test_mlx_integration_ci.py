@@ -1,16 +1,15 @@
 """The `mlx-integration` job of `.github/workflows/quality.yml`.
 
-Three pieces keep the job honest:
+Two pieces keep the job honest:
 
 - ``scripts/ci/check_mlx_junit.py``, the anti-skip guard: the MLX fixture
   *skips* when it cannot run (not an Apple Silicon host, model download
   failed), so a green pytest step can prove nothing. The guard reads the
   junit report and fails unless the suite really ran: the sentinel test
   passed, none failed, and every skip is one of the opt-in skips it lists.
-- ``scripts/ci/mlx_surface.py``, the paths the job runs for on a pull request.
-- The workflow itself: no nightly trigger, never in the merge queue, nothing
-  on a draft, its own permissions per job, no cache written, the guard on the
-  report pytest writes.
+- The workflow itself: no nightly trigger, never in the merge queue nor on a
+  pull request (release tags and dispatches only), its own permissions per
+  job, no cache written, the guard on the report pytest writes.
 """
 
 import importlib.util
@@ -40,7 +39,6 @@ def _load(relative):
 
 
 guard = _load("scripts/ci/check_mlx_junit.py")
-surface = _load("scripts/ci/mlx_surface.py")
 
 
 # ---------------- the anti-skip guard, on junit fixtures ----------------
@@ -161,97 +159,6 @@ def test_no_allowed_skip_lets_the_fixture_skip_through():
         assert not guard.skip_is_allowed(reason), reason
 
 
-# ---------------- the MLX surface (pull request path filter) ----------------
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "backend/src/engines/mlx_engine.py",
-        "backend/src/engines/_mlx_vlm_server_runner.py",
-        "backend/src/engines/mlx_child_log.py",
-        "backend/src/engines/base_chat_server_engine.py",
-        "backend/src/engines/integrity.py",
-        "backend/src/engines/working_window.py",
-        "backend/src/agents/model_factory.py",
-        "backend/src/ingestion/mlx_embedder.py",
-        "backend/src/ingestion/embedder_child.py",
-        "backend/requirements/lock/mac-silicon-prod.txt",
-        "backend/requirements/meta/mac-silicon-specs.txt",
-        "backend/tests/conftest.py",
-        "backend/tests/test_mlx_engine_server.py",
-        ".github/workflows/quality.yml",
-        "scripts/ci/check_mlx_junit.py",
-    ],
-)
-def test_the_mlx_surface_holds(path):
-    assert surface.touches_mlx([path])
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "backend/src/engines/cuda_engine.py",
-        "backend/src/engines/cuda_memory.py",
-        "backend/requirements/lock/win-cuda-prod.txt",
-        "backend/tests/test_engines.py",
-        # The agent layer changes too often for the macOS runners; the tag and
-        # the dispatch run the suite through it.
-        "backend/src/agents/runner.py",
-        "backend/src/agents/chat_model.py",
-        # Skipped in CI every time (no e5 snapshot): there is no run to trigger.
-        "backend/tests/test_embedder_child_real.py",
-        "frontend/src/App.jsx",
-        "docs/usage.md",
-    ],
-)
-def test_paths_off_the_mlx_surface_do_not_run_the_job(path):
-    assert not surface.touches_mlx([path])
-
-
-def test_no_changed_file_means_no_run():
-    assert not surface.touches_mlx([])
-
-
-def test_every_mlx_only_test_file_is_on_the_surface():
-    """A new mlx_only test file must trigger the job that runs it, unless it
-    is listed as one CI never runs."""
-    marked = [
-        path.relative_to(REPO_ROOT).as_posix()
-        for path in (BACKEND / "tests").rglob("*.py")
-        if "pytest.mark.mlx_only" in path.read_text(encoding="utf-8")
-    ]
-    assert marked
-    for path in marked:
-        assert surface.touches_mlx([path]) or path in surface.NOT_RUN_IN_CI, path
-
-
-def test_a_file_ci_never_runs_skips_whole_for_an_allowed_reason():
-    for path in surface.NOT_RUN_IN_CI:
-        source = (REPO_ROOT / path).read_text(encoding="utf-8")
-        assert "allow_module_level=True" in source, path
-        assert any(prefix in source for prefix in guard.ALLOWED_SKIPS), path
-
-
-def test_every_literal_surface_path_exists():
-    for pattern in surface.MLX_SURFACE + surface.NOT_RUN_IN_CI:
-        if not any(ch in pattern for ch in "*?["):
-            assert (REPO_ROOT / pattern).exists(), pattern
-
-
-def test_the_surface_script_reads_changed_paths_on_stdin(capsys, monkeypatch):
-    import io
-
-    monkeypatch.setattr(
-        "sys.stdin", io.StringIO("docs/usage.md\nbackend/src/engines/mlx_engine.py\n")
-    )
-    assert surface.main([]) == 0
-    assert capsys.readouterr().out.strip() == "mlx=true"
-    monkeypatch.setattr("sys.stdin", io.StringIO("docs/usage.md\n"))
-    assert surface.main([]) == 0
-    assert capsys.readouterr().out.strip() == "mlx=false"
-
-
 # ---------------- the workflow ----------------
 
 
@@ -296,9 +203,8 @@ def test_a_new_push_cancels_only_the_pull_requests_own_stale_run():
         "${{ inputs.stage && format('-{0}', inputs.stage) || '' }}",
         "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
     }
-    job = data["jobs"]["mlx-integration"]["concurrency"]
-    assert "'quality-macos'" in job["group"]
-    assert job["cancel-in-progress"] is False
+    # No pull request runs it: every run that does is one of its own.
+    assert "concurrency" not in data["jobs"]["mlx-integration"]
 
 
 def test_dispatch_takes_a_purpose_and_a_frozen_source():
@@ -470,6 +376,55 @@ def test_the_tool_call_step_keeps_its_evidence():
     assert f"backend/{artifacts}" in upload["with"]["path"]
 
 
-def test_the_pull_request_filter_comes_from_the_surface_script():
-    runs = "\n".join(step.get("run", "") for step in _steps("paths"))
-    assert "scripts/ci/mlx_surface.py" in runs
+def _decide(tmp_path, event, purpose=""):
+    """The `Decide which jobs run` step, in a repository whose head commit
+    touches the MLX engine."""
+    repo = tmp_path / f"{event}-{purpose}"
+    shutil.copytree(REPO_ROOT / "scripts" / "ci", repo / "scripts" / "ci")
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+    engine = repo / "backend" / "src" / "engines" / "mlx_engine.py"
+    engine.parent.mkdir(parents=True)
+    engine.write_text("x = 1\n", encoding="utf-8")
+    subprocess.run([*git, "add", "backend"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "change"], check=True)
+    (step,) = [s for s in _steps("paths") if s.get("name") == "Decide which jobs run"]
+    output = repo / "github_output"
+    done = subprocess.run(
+        ["bash", "-e", "-c", step["run"].replace("python3 ", f'"{sys.executable}" ')],
+        cwd=repo,
+        env={
+            **os.environ,
+            "GITHUB_OUTPUT": str(output),
+            "EVENT": event,
+            "PURPOSE": purpose,
+            "STAGE": "",
+            "FROZEN_FROM": "",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    return dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None, reason="runs the step under bash"
+)
+@pytest.mark.parametrize(
+    ("event", "purpose", "mlx"),
+    [
+        ("pull_request", "", "false"),
+        ("push", "", "true"),
+        ("workflow_dispatch", "run", "true"),
+        ("workflow_dispatch", "calibrate", "false"),
+    ],
+)
+def test_the_suite_runs_at_a_tag_and_on_dispatch_never_on_a_pull_request(
+    tmp_path, event, purpose, mlx
+):
+    outputs = _decide(tmp_path, event, purpose)
+    assert outputs["mlx"] == mlx
+    if event == "pull_request":
+        assert "macos" not in outputs["n1_legs"]

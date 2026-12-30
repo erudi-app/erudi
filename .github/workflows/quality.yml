@@ -18,9 +18,11 @@ name: Quality
 # unfiltered, and why this one may filter. On a pull request the N1 legs are
 # advisory: a red leg is a warning annotation to read, never a blocked merge.
 #
-# No `merge_group` trigger: the queue waits only on required checks, and this
-# workflow adds no macOS minute to it. No `schedule` trigger: nothing runs at
-# night. A draft pull request runs nothing. A release tag runs the MLX
+# No pull request and no merge queue takes a macOS runner from this workflow
+# (they are scarce): the MLX integration suite and the macOS N1 leg run at
+# release tags, in the release stages and on dispatch. No `merge_group`
+# trigger: the queue waits only on required checks. No `schedule` trigger:
+# nothing runs at night. A draft pull request runs nothing. A release tag runs the MLX
 # integration suite and the Hugging Face mock contract; its N1 runs on the
 # frozen backend of the draft, in the two release stages that call this
 # workflow (`workflow_call`, from release-quality.yml: `stage` n1 or
@@ -83,14 +85,13 @@ concurrency:
 jobs:
   # Decides which jobs this run needs. On a pull request: the files the pull
   # request changes, read from the merge commit GitHub tests (its first
-  # parent is the base branch): the MLX surface runs mlx-integration, the
-  # engine surface the CPU N1 legs, both the macOS N1 leg
+  # parent is the base branch): the engine surface runs the CPU N1 legs
   # (scripts/ci/n1_leg.py legs), the Hugging Face surface hf-mock-contract
-  # (scripts/ci/hf_surface.py). On a tag: mlx-integration and
-  # hf-mock-contract. On a dispatch: the three N1 legs, and mlx-integration
-  # and hf-mock-contract unless it calibrates. With `frozen_from` (a release
-  # stage, a frozen dispatch): the stage's legs on the frozen backend, never
-  # mlx-integration nor hf-mock-contract.
+  # (scripts/ci/hf_surface.py), and nothing runs on macOS. On a tag:
+  # mlx-integration and hf-mock-contract. On a dispatch: the three N1 legs,
+  # and mlx-integration and hf-mock-contract unless it calibrates. With
+  # `frozen_from` (a release stage, a frozen dispatch): the stage's legs on
+  # the frozen backend, never mlx-integration nor hf-mock-contract.
   paths:
     name: paths
     if: ${{ !github.event.pull_request.draft }}
@@ -180,7 +181,7 @@ jobs:
           elif [ "$EVENT" = pull_request ]; then
             git diff --name-only HEAD^1 HEAD > changed.txt
             git diff HEAD^1 HEAD -- backend/requirements > requirements.diff
-            python3 scripts/ci/mlx_surface.py < changed.txt >> "$GITHUB_OUTPUT"
+            echo "mlx=false" >> "$GITHUB_OUTPUT"
             python3 scripts/ci/hf_surface.py changed.txt requirements.diff >> "$GITHUB_OUTPUT"
           elif [ "$EVENT" = workflow_dispatch ] && [ "$PURPOSE" = calibrate ]; then
             echo "mlx=false" >> "$GITHUB_OUTPUT"
@@ -237,8 +238,7 @@ jobs:
           overwrite: true
 
   # `pytest -m mlx_only` on Apple Silicon: the real mlx_vlm child, a real small
-  # model, Metal on the hosted runner. Runs on pull requests that touch the MLX
-  # surface (scripts/ci/mlx_surface.py), on release tags, and on dispatch.
+  # model, Metal on the hosted runner. Runs on release tags and on dispatch.
   mlx-integration:
     name: mlx-integration (macos-15)
     needs: paths
@@ -247,16 +247,6 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-    # At most one macOS job of this workflow at a time across all pull
-    # requests: the five macOS runners of the organisation are shared with the
-    # required checks. GitHub keeps one job running and one pending in the
-    # group; when a third queues, the pending one is cancelled, even when it
-    # belongs to another pull request. A cancelled job did not run: re-run it
-    # by hand from the pull request's checks ("Re-run jobs"). A tag or a
-    # dispatch gets a group of its own, so a pull request never cancels it.
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'quality-macos' || format('quality-macos-{0}{1}', github.run_id, inputs.stage && format('-{0}', inputs.stage) || '') }}
-      cancel-in-progress: false
     env:
       PYTHONUNBUFFERED: 1
       # The model `mlx_test_model_path` (backend/tests/conftest.py) loads,
@@ -520,13 +510,11 @@ jobs:
       contents: read
     # On pull requests, one running and one pending job per leg across every
     # pull request (a third cancels the pending one: re-run it by hand), so
-    # the legs never hold more than three of the organisation's 20 hosted
-    # runners, shared with the required checks and the merge queue. The macOS
-    # leg shares mlx-integration's group: at most one macOS job of this
-    # workflow at a time. A dispatch gets groups of its own, per release
-    # stage when it is one.
+    # the two CPU legs never hold more than two of the organisation's 20
+    # hosted runners, shared with the required checks and the merge queue. A
+    # dispatch gets groups of its own, per release stage when it is one.
     concurrency:
-      group: ${{ matrix.leg == 'macos-mlx' && (github.event_name == 'pull_request' && 'quality-macos' || format('quality-macos-{0}{1}', github.run_id, inputs.stage && format('-{0}', inputs.stage) || '')) || (github.event_name == 'pull_request' && format('quality-n1-{0}', matrix.leg) || format('quality-n1-{0}-{1}{2}', matrix.leg, github.run_id, inputs.stage && format('-{0}', inputs.stage) || '')) }}
+      group: ${{ github.event_name == 'pull_request' && format('quality-n1-{0}', matrix.leg) || format('quality-n1-{0}-{1}{2}', matrix.leg, github.run_id, inputs.stage && format('-{0}', inputs.stage) || '') }}
       cancel-in-progress: false
     strategy:
       fail-fast: false

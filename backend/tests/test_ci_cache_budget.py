@@ -22,9 +22,8 @@
 - A closed or merged pull request's entries go with the warmer's purge
   (`actions: write`, `pull-requests: read` to read the state); no workflow runs
   on `pull_request_target`.
-- On a push to `main`, frontend-ci does not run and backend-ci runs its
-  advisory macOS leg only: the Linux and Windows re-tests of a tree the merge
-  queue already tested are gone (`test_ci_merge_queue_legs.py`).
+- On a push to `main`, neither frontend-ci nor backend-ci runs: the merge
+  queue already tested that tree (`test_ci_merge_queue_legs.py`).
 """
 
 import importlib.util
