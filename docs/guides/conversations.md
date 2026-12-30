@@ -1775,7 +1775,8 @@ The home page (`/erudi/chat`, `frontend/src/pages/ChatPage.jsx`) is a new conver
 page the app opens on: `/`, `/erudi` and any unknown route lead there (`HOME_PATH` in
 `frontend/src/utils/routes.js`, where every route path lives). It has no header: a greeting by the
 time of day (`chat:home.greeting.<morning|afternoon|evening>`, from 5:00, 12:00 and 18:00 local
-time, `utils/greeting.js`), the composer, and under it one discreet line
+time, `utils/greeting.js`; it takes the page's width, not the composer's column, so it stays on one
+line whenever the window has room for it), the composer, and under it one discreet line
 (`frontend/src/components/HomeModelLine.jsx`, `data-testid="home-model-line"`): the model's name, the
 same picker as a conversation's header; a laptop icon and "On this computer"; the reasoning effort
 ("Medium effort"), which opens the effort popup (`/effort`); and the settings icon

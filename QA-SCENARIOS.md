@@ -63,6 +63,7 @@ non-functional behavior.
 
 **Happy path**
 - [ ] When I launch the app, then it opens on the **home page**: a greeting for the time of day (« Bonjour », « Bon après-midi » or « Bonsoir, que puis-je pour vous ? » in French) with a green sparkle, the message box under it, and no conversation header. `/`, `/erudi` and an unknown route lead there too.
+- [ ] When the window is wide enough, then the home page's greeting is on **one line** in the four languages, wider than the message box; when I narrow the window until it no longer fits, then it wraps into two centred lines of similar length, the sparkle at the start of the text.
 - [ ] When I open the home page with at least one local model, then the first model is auto-selected and one discreet line under the message box reads, right-aligned: the model's name ▾ (a picker) · a laptop icon and **On this computer** · the reasoning effort (**Medium effort**) · the settings icon. Clicking the model name changes the model; clicking the effort opens the effort popup; the settings icon opens the **Conversation settings** window (its Model section changes the model too).
 - [ ] When I switch the interface to French, Spanish and Chinese, then the greeting, **Sur cet ordinateur** and the effort read in that language (the French says « ordinateur », never « machine »).
 - [ ] When I type a prompt and press Enter, then it sends; Shift+Enter inserts a newline.
