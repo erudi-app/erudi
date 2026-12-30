@@ -146,7 +146,7 @@ export default function ArenaPage() {
   const clearedNotice = cleared ? { tone: "error", text: t("arena:cleared") } : null;
 
   return (
-    <div className="flex h-full">
+    <div className="relative flex h-full">
       <main
         className="flex-1 flex flex-col bg-[#071b18] relative overflow-auto custom-scroll"
         style={{ paddingBottom: "4rem" }}
@@ -171,7 +171,8 @@ export default function ArenaPage() {
           ))}
         </div>
       </main>
-      <div className="fixed bottom-0 left-0 right-0 flex justify-center align-center z-30">
+      {/* Over the panels, beside the sidebar. */}
+      <div className="absolute bottom-0 left-0 right-0 flex justify-center align-center z-30">
         <div className="max-w-lg w-full mb-8 px-4 py-2 flex items-center gap-3">
           <div className="flex-1">
             <CommandNotice notice={clearedNotice} onDismiss={dismissCleared} />
