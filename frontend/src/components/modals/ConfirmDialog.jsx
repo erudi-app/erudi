@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useLayoutEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import { Trash2 } from "lucide-react";
@@ -27,7 +27,8 @@ export default function ConfirmDialog({
   // render, and only a ref is read fresh by them.
   const confirmedRef = useRef(false);
   const openRef = useRef(isOpen);
-  useEffect(() => {
+  // A layout effect: a click may come as soon as the dialog is on screen.
+  useLayoutEffect(() => {
     openRef.current = isOpen;
     if (isOpen) confirmedRef.current = false;
   }, [isOpen]);
