@@ -1935,7 +1935,9 @@ export default function ConversationPage() {
               // thinking or tool activity, never for error turns (their persisted
               // trace holds compactions and the failure's cause only). `traceLive` is true while the strip
               // is the only content (streaming, no answer yet) -> expanded; it
-              // flips false on the first answer event -> auto-collapse.
+              // flips false on the first answer event -> auto-collapse, and true
+              // again when that text was narration the model retracted to call
+              // a tool (#297) -> the strip opens again.
               const traceEvents = !isUser ? msg.trace : null;
               const showTrace = !isUser && !isError && hasStripEvents(traceEvents);
               const traceLive = showTrace && !!msg.streaming && !msg.content;

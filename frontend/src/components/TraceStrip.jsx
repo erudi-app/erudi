@@ -12,8 +12,11 @@ import { useTranslation } from "react-i18next";
 //    (streaming, no answer yet) -> expanded by default, rows update as events
 //    arrive. On the first answer event the parent flips `live` to false and the
 //    strip auto-collapses to the one-line "Reasoning - N steps" summary. The
-//    strip and the answer bubble are separate elements: nothing moves between
-//    them, the strip only collapses.
+//    strip and the answer bubble are separate elements. One thing moves
+//    between them: answer text the model wrote before calling a tool (#297,
+//    the `answer_retracted` event) leaves the bubble and becomes a thinking
+//    row here; when that empties the answer, `live` flips back to true and the
+//    strip opens again, the only content once more.
 //  - PERSISTED replay: mounted with `live` false -> collapsed summary the user
 //    can expand. A leading {"t":"truncated"} marker renders a small
 //    "(earlier steps elided)" note.
@@ -118,11 +121,15 @@ export default function TraceStrip({ events, live, onOpenFolder }) {
   const prevLive = useRef(live);
   const thinkingRef = useRef(null);
 
-  // Auto-collapse on the live -> not-live edge only (first answer / turn end).
-  // Firing only on the transition leaves a user who re-expands afterwards alone.
+  // Auto-collapse on the live -> not-live edge only (first answer / turn end),
+  // and open again on the not-live -> live edge (the answer's text moved into
+  // the strip, #297). Firing only on the transitions leaves a user who
+  // toggles in between alone.
   useEffect(() => {
     if (prevLive.current && !live) {
       setExpanded(false);
+    } else if (!prevLive.current && live) {
+      setExpanded(true);
     }
     prevLive.current = live;
   }, [live]);

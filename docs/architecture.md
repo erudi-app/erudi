@@ -320,9 +320,12 @@ client that leaves never makes the re-delivered cancellation skip one. Titles ha
 LangGraph: a title cut short flags the inference child, so the next prefix-cache reset
 sends a barrier first.
 
-A turn is captured as structured events — `answer`, `thinking`, `tool_call`,
-`tool_result` — which the conversation service frames as NDJSON. Arena frames the same
-stream as NDJSON too, down to its `answer` events and the `error` event of a failed turn.
+A turn is captured as structured events — `answer`, `answer_retracted`, `thinking`,
+`tool_call`, `tool_result` — which the conversation service frames as NDJSON. Every model
+step's answer text streams live; a step that calls a tool retracts the text it streamed
+(`answer_retracted`: narration, moved to the reasoning). Arena frames the same stream as
+NDJSON too, down to its `answer` and `answer_retracted` events and the `error` event of a
+failed turn.
 
 Other modules in the layer:
 
@@ -884,10 +887,10 @@ Linux it never acts (see [the CUDA brake](dev/architecture/engines.md#the-memory
 ### Streaming
 
 Conversation turns stream as **NDJSON** (`application/x-ndjson`): one JSON event per
-line, typed `turn`, `answer`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`,
+line, typed `turn`, `answer`, `answer_retracted`, `thinking`, `tool_call`, `tool_result`, `compaction`, `user_injected`, `memory_reload`, `memory_warning`, `error`,
 or `done`. `turn` opens the turn once its question is persisted (its row id and the
 request's `client_turn_id`); `done` closes it with the ids of the question and answer rows
-(see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer` and `error` events.
+(see [Conversations](guides/conversations.md#event-types)). Arena queries stream NDJSON as well, limited to `answer`, `answer_retracted` and `error` events.
 Title generation keeps a plain-text stream.
 
 The renderer keeps the cost of a streamed answer flat in the length of the conversation:

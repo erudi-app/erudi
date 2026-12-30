@@ -1074,6 +1074,51 @@ class TestConversationService:
         assert messages[1].trace is not None
         assert any(e.get("t") == "tool_result" for e in messages[1].trace)
 
+    async def test_query_stream_retracted_narration_is_stored_as_reasoning(
+        self, test_db_session, mock_llm_with_kb, monkeypatch
+    ):
+        """#297: the narration a tool-calling hop streams goes out live as
+        answer, then the retraction moves it: the wire carries the
+        ``answer_retracted`` event, and the stored row holds the final answer
+        alone, the narration as a ``thinking`` event of its trace, before the
+        tool call -- never the event itself."""
+        llm, _kb = mock_llm_with_kb
+        llm.supports_tools = True
+        test_db_session.commit()
+        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
+        monkeypatch.setattr(config, "KB_AGENTIC_MODE", True)
+        narration = "Probablement 30 jours, je verifie."
+        tool_call = AIMessage(
+            content=narration,
+            tool_calls=[
+                {"name": "search_knowledge_base", "args": {"query": "preavis"}, "id": "k1"}
+            ],
+        )
+        msgs = iter([tool_call, AIMessage(content="Le preavis est de 90 jours.")])
+        monkeypatch.setattr(
+            agent_runner, "build_chat_model", lambda llm, **kw: ToolableFakeChatModel(messages=msgs)
+        )
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(
+            llm_id=llm.id, temperature=0.7, top_p=0.9, max_tokens=1024
+        )
+
+        payload = ConversationQuery(question="Quel est le preavis ?")
+        with patch("src.agents.tools.retrieve_kb_excerpts") as mock_kb:
+            mock_kb.return_value = [
+                KbExcerpt(source_file="contrat.pdf", text="Le preavis est de 90 jours.")
+            ]
+            result = [t async for t in service.query_and_respond_stream(conversation.id, payload)]
+
+        events = _parse_ndjson(result)
+        assert {"t": "answer_retracted", "text": narration} in events
+        messages = service.message_repo.get_messages_by_conversation(conversation.id)
+        assert messages[1].content == "Le preavis est de 90 jours."
+        kinds = [e.get("t") for e in messages[1].trace]
+        assert "answer_retracted" not in kinds
+        assert {"t": "thinking", "text": narration} in messages[1].trace
+        assert kinds.index("thinking") < kinds.index("tool_call")
+
     async def test_delete_conversation_purges_checkpointer_thread(
         self, test_db_session, mock_llm, monkeypatch
     ):

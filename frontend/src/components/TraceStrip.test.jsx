@@ -130,6 +130,17 @@ describe("TraceStrip rendering", () => {
     expect(screen.queryByText(/I should add the numbers\./)).toBeNull();
   });
 
+  it("opens again when it becomes the only content again (retracted narration)", () => {
+    const { rerender } = render(<TraceStrip events={TRACE} live={true} />);
+    // Narration streams as answer: the strip folds.
+    rerender(<TraceStrip events={TRACE} live={false} />);
+    const strip = screen.getByTestId("trace-strip");
+    expect(strip.getAttribute("data-expanded")).toBe("false");
+    // The narration moved into the strip: the answer is empty again.
+    rerender(<TraceStrip events={TRACE} live={true} />);
+    expect(strip.getAttribute("data-expanded")).toBe("true");
+  });
+
   it("exposes its state to the end-to-end suite: expanded or folded, and its steps", () => {
     const { rerender } = render(<TraceStrip events={TRACE} live={true} />);
     const strip = screen.getByTestId("trace-strip");

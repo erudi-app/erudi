@@ -44,6 +44,7 @@ from src.agents.answer_notices import (
 )
 from src.agents.reasoning_effort import plan_reasoning_effort
 from src.agents.runner import (
+    ANSWER_RETRACTED_EVENT,
     AgentRunner,
     COMPACTION_EVENT,
     COMPACTION_REMOVED_FROM,
@@ -55,6 +56,7 @@ from src.agents.runner import (
     PENDING_CLEAR_SETTLED_TIMEOUT_S,
     TurnPermissions,
     not_last_turn_conflict,
+    without_retracted,
 )
 from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
 from src.agents.mid_turn import USER_INJECTED_EVENT
@@ -2680,6 +2682,16 @@ class ConversationService:
                         # unloaded the model, and this turn reloads it -- a
                         # fact about this machine at this moment, not part of
                         # the conversation. ``reason`` passes through as is.
+                        yield _ndjson(event)
+                    elif event["t"] == ANSWER_RETRACTED_EVENT:
+                        # Narration the hop streamed before its tool call
+                        # (#297): it leaves the answer and joins the trace
+                        # as reasoning, at this point; the stored row and its
+                        # trace never hold the event itself.
+                        retracted = event["text"]
+                        assistant_response = without_retracted(assistant_response, retracted)
+                        model_answer = without_retracted(model_answer, retracted)
+                        trace.append({"t": "thinking", "text": retracted})
                         yield _ndjson(event)
                     elif event["t"] == USER_INJECTED_EVENT:
                         # Wire only: the messages that slipped into this

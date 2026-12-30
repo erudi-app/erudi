@@ -65,6 +65,68 @@ describe("createTurnAccumulator", () => {
     expect(a.view().trace.map((e) => e.t)).toEqual(["thinking", "tool_call", "tool_result"]);
   });
 
+  it("moves exactly the retracted narration from the answer to the reasoning, now", () => {
+    const a = acc();
+    a.apply({ t: "thinking", text: "plan. " });
+    a.apply({ t: "answer", text: "It is " });
+    a.apply({ t: "answer", text: "about 1000." });
+    const r = a.apply({ t: "answer_retracted", text: "It is about 1000." });
+    expect(r).toEqual({ flush: "now", immediate: false, done: false });
+    a.apply({ t: "tool_call", name: "calculator", args: { expression: "4 + 5" } });
+    a.apply({ t: "tool_result", name: "calculator", text: "9" });
+    expect(a.view().content).toBe("");
+    // The next answer text paints at once again: the answer starts over.
+    expect(a.apply({ t: "answer", text: "Nine." }).immediate).toBe(true);
+    const view = a.view();
+    expect(view.content).toBe("Nine.");
+    expect(view.trace).toEqual([
+      { t: "thinking", text: "plan. " },
+      { t: "thinking", text: "It is about 1000." },
+      { t: "tool_call", name: "calculator", args: { expression: "4 + 5" } },
+      { t: "tool_result", name: "calculator", text: "9" },
+    ]);
+  });
+
+  it("retracts only the end of the answer: a notice before it stays", () => {
+    const a = acc();
+    a.apply({ t: "answer", text: "Note.\n\n", notice: { kind: "images_ignored", params: {} } });
+    a.apply({ t: "answer", text: "Guess." });
+    a.apply({ t: "answer_retracted", text: "Guess." });
+    expect(a.view().content).toBe("Note.\n\n");
+    expect(a.view().trace.map((e) => e.t)).toEqual(["notice", "thinking"]);
+  });
+
+  it("each hop's retraction moves its own narration, in stream order", () => {
+    const a = acc();
+    a.apply({ t: "answer", text: "First guess." });
+    a.apply({ t: "answer_retracted", text: "First guess." });
+    a.apply({ t: "tool_call", name: "calculator" });
+    a.apply({ t: "tool_result", name: "calculator", text: "2" });
+    a.apply({ t: "answer", text: "Second guess." });
+    a.apply({ t: "answer_retracted", text: "Second guess." });
+    a.apply({ t: "tool_call", name: "calculator" });
+    a.apply({ t: "tool_result", name: "calculator", text: "4" });
+    a.apply({ t: "answer", text: "Final." });
+    expect(a.view().content).toBe("Final.");
+    expect(a.view().trace.map((e) => [e.t, e.text])).toEqual([
+      ["thinking", "First guess."],
+      ["tool_call", undefined],
+      ["tool_result", "2"],
+      ["thinking", "Second guess."],
+      ["tool_call", undefined],
+      ["tool_result", "4"],
+    ]);
+  });
+
+  it("leaves the answer alone when the retracted text is not its end", () => {
+    const a = acc();
+    a.apply({ t: "answer", text: "Kept answer." });
+    a.apply({ t: "answer_retracted", text: "something else" });
+    expect(a.view().content).toBe("Kept answer.");
+    expect(a.view().trace).toEqual([]);
+    expect(logMock.warn).toHaveBeenCalled();
+  });
+
   it("maps memory_reload reasons to their copy, any unknown one to the brake's", () => {
     const a = acc();
     a.apply({ t: "memory_reload", reason: "idle" });
