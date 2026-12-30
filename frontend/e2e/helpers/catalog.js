@@ -9,6 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
+import { HF_FIXTURES } from "./hfFixtures";
 
 const CONTEXT = "erudi-catalog-manifest-v1\n";
 // An Ed25519 private key in PKCS #8 is this prefix, then its 32-byte seed.
@@ -31,6 +32,44 @@ export const TEST_PUBLIC_KEY = crypto
 export function catalogRow(name, link) {
   return { name, link, type: "qwen", is_base: true, conversational: true, category: "general" };
 }
+
+// One release of the Qwen main lineup, downloaded from a fixture repository.
+// The base repository's name gives the family, the version and the size the
+// Update rule compares (backend/src/database/catalog_facts.py); the dates keep
+// it out of the models of the moment, the category out of the "general" domain.
+const release = (name, link, base_repo, release_date) => ({
+  ...catalogRow(name, link),
+  param_size: 0.5,
+  category: "code",
+  catalog_facts: {
+    base_repo,
+    family: "Qwen",
+    kind: "general",
+    moe: false,
+    multimodal: false,
+    release_date,
+  },
+});
+
+/**
+ * Two releases of one lineup: an installed `older` is offered `newer`. Both
+ * call tools and read no image, so the update applies; the newer one is the
+ * slow fixture, whose download holds on `SLOW_HOLD_TOKEN`.
+ */
+export const RELEASES = {
+  older: release(
+    "Erudi E2E Older",
+    HF_FIXTURES.mistral.link,
+    "Qwen/Qwen3-0.6B",
+    "2025-04-01T00:00:00+00:00"
+  ),
+  newer: release(
+    "Erudi E2E Newer",
+    HF_FIXTURES.slow.link,
+    "Qwen/Qwen3.5-0.8B",
+    "2025-08-01T00:00:00+00:00"
+  ),
+};
 
 /**
  * The release's two files, by name.

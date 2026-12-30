@@ -53,6 +53,7 @@ export default function ConversationHeader({
       disabled={modelLocked}
       menuHost={menuHost}
       fallbackFocusRef={settingsRef}
+      testId="conversation-model-picker"
     />
   );
 

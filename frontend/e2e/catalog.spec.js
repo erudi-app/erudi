@@ -9,7 +9,7 @@
  * The switch in Settings turns the refresh off and is saved.
  */
 import { BackendLog } from "./helpers/backendLog";
-import { catalogRow, publishCatalog } from "./helpers/catalog";
+import { catalogRow, publishCatalog, RELEASES } from "./helpers/catalog";
 import { readE2eEnvironment } from "./helpers/environment";
 import { hfRequests } from "./helpers/hfFixtures";
 import { localeText, windowLanguage } from "./helpers/locales";
@@ -35,7 +35,9 @@ const TOO_BIG = rankedRow("Erudi E2E Too Big", "erudi-e2e/Too-Big", {
   position: 1,
 });
 const RANKED = rankedRow("Erudi E2E Ranked", "erudi-e2e/Ranked", { param_size: 0.5, position: 2 });
-const ROWS = [PUBLISHED, TOO_BIG, RANKED];
+const GENERAL = [PUBLISHED, TOO_BIG, RANKED];
+// The two releases are model-update.spec.js's.
+const ROWS = [...GENERAL, RELEASES.older, RELEASES.newer];
 // The first check comes ten seconds after the start.
 const REFRESH = { timeout: 40_000 };
 const launch = readE2eEnvironment(process.env);
@@ -85,12 +87,13 @@ onLaunch(launch, 2, () => {
 
     // This one carries no catalog facts, so only its domain lists it.
     await open(appPage, "models");
-    const chip = appPage.getByTestId("domain-chip");
-    await expect(chip).toHaveCount(1);
-    await expect(chip).toHaveAttribute("data-domain", PUBLISHED.category);
+    await expect(appPage.getByTestId("domain-chip")).toHaveCount(2);
+    const chip = appPage.locator(
+      `[data-testid="domain-chip"][data-domain="${PUBLISHED.category}"]`
+    );
     await chip.click();
     const cards = appPage.getByTestId("domain-models").getByTestId("catalog-model-card");
-    await expect(cards).toHaveCount(ROWS.length);
+    await expect(cards).toHaveCount(GENERAL.length);
     await expect(
       appPage.getByTestId("domain-models").locator(`[data-link="${PUBLISHED.link}"]`)
     ).toBeVisible();

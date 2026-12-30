@@ -65,6 +65,13 @@
       "status": "active",
       "activated_by": ["PR-8", "PR-11"],
       "scenarios": ["CH-C1", "CH-C2"]
+    },
+    "model_update": {
+      "description": "An installed model updates to its newer release in one step: the new one is downloaded and checked, the conversations and the assistants move to it, and the old one is deleted unless the user keeps it.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-11"],
+      "scenarios": ["CH-C3", "CH-C4"]
     }
   }
 }
