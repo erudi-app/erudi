@@ -27,8 +27,11 @@ waits for your approval on a card, or it is refused. Two settings decide.
 | Calculator | `calculator` | Allow |
 
 The shell's four keys are decided from what a command **does**, measured on a copy of the
-work folder before anything is applied, never from its text ([The agent's shell](shell.md)):
-a command falls under every key its effects touch, and the strictest of their rules
+work folder before anything is applied, never from its text ([The agent's shell](shell.md)),
+except in the fallback mode (a work folder on a volume that allows no copy, such as a USB or
+network drive), where only a command proven by its text to only read escapes the rules and
+every other one falls under both `files.overwrite` and `files.delete`. Otherwise a
+command falls under every key its effects touch, and the strictest of their rules
 decides. With the defaults, a card shows only when something would be deleted or replaced;
 a move or a rename never asks. What is deleted or replaced goes to the Trash, except a file
 a command rewrote while keeping it on a hard-link copy (Windows, Linux: the card says its

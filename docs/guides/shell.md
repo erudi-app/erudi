@@ -34,7 +34,9 @@ and what your permissions ask about waits for your answer on a card
   runs, without packages and without network (bashkit's embedded Monty).
 - **Deleting a conversation** sends its work folder to the Trash; **leaving an ephemeral
   conversation** deletes it for good. A folder a delete could not dispose of is disposed of
-  the same way at the next start. **Clear All Data** deletes the whole home.
+  the same way at the next start. **Clear All Data** deletes the whole home when Erudi created it (it then carries
+  `.erudi-owned`); a home that was there before is left in place and named in its closing
+  message.
 
 The shell is offered on the same gate as the web search: a model whose tool calls are
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on

@@ -53,11 +53,11 @@
       },
       "overwrite": {
         "label": "Overwrite files",
-        "hint": "the previous content goes to the Trash"
+        "hint": "the previous content goes to the Trash, except when the conversations' folders are on a USB or network drive"
       },
       "delete": {
         "label": "Delete files",
-        "hint": "what is deleted goes to the Trash"
+        "hint": "what is deleted goes to the Trash, except when the conversations' folders are on a USB or network drive"
       }
     }
   },

@@ -53,11 +53,11 @@
       },
       "overwrite": {
         "label": "Sobrescribir archivos",
-        "hint": "el contenido anterior va a la Papelera"
+        "hint": "el contenido anterior va a la Papelera, salvo si las carpetas de las conversaciones están en una memoria USB o una unidad de red"
       },
       "delete": {
         "label": "Eliminar archivos",
-        "hint": "lo que se elimina va a la Papelera"
+        "hint": "lo que se elimina va a la Papelera, salvo si las carpetas de las conversaciones están en una memoria USB o una unidad de red"
       }
     }
   },

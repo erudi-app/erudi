@@ -53,11 +53,11 @@
       },
       "overwrite": {
         "label": "Écraser des fichiers",
-        "hint": "l'ancien contenu va dans la Corbeille"
+        "hint": "l'ancien contenu va dans la Corbeille, sauf si les dossiers des conversations sont sur une clé USB ou un lecteur réseau"
       },
       "delete": {
         "label": "Supprimer des fichiers",
-        "hint": "ce qui est supprimé va dans la Corbeille"
+        "hint": "ce qui est supprimé va dans la Corbeille, sauf si les dossiers des conversations sont sur une clé USB ou un lecteur réseau"
       }
     }
   },
