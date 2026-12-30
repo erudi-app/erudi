@@ -51,6 +51,7 @@ _REASONS = {
     "link": "it holds a link or a special file",
     "too_many_files": "it holds too many files",
     "too_large": "it is too large",
+    "compressed": "the zip unpacks to far more than its size; unzip it in /workspace and install the folder",
     "file_there": "the skills folder holds a file of that name",
     "too_many_skills": "too many skills are installed",
     "encrypted": "the zip is protected by a password",

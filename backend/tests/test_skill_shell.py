@@ -6,9 +6,11 @@ The real bashkit, copy-on-write, runner and checkpointer; a scripted model; a
 home and a Trash of the test's own.
 """
 
+import json
 import os
 import re
 from functools import partial
+from pathlib import Path
 
 import pytest
 from langgraph.checkpoint.memory import InMemorySaver
@@ -21,6 +23,7 @@ from src.shell import session as session_module
 from src.shell.session import ChosenSpace
 from src.shell.tool import NOT_APPLIED_CHANGED, ShellTurn
 from src.skills import library, package
+from src.skills import shelf as skill_shelf
 from src.skills.shelf import (
     MAX_SHOWN_DESCRIPTION,
     MAX_SHOWN_FILES,
@@ -435,3 +438,16 @@ async def test_the_built_in_skill_fits_a_small_model_and_reads_whole():
             assert (skill.folder / named).is_file(), named
     for legal in ("LICENSE.txt", "NOTICE.txt"):
         assert (skill.folder / legal).is_file()
+
+
+def test_every_refusal_has_its_words_for_the_model_and_for_the_user():
+    sources = Path(package.__file__).parent.glob("*.py")
+    raised = {
+        reason
+        for source in sources
+        for reason in re.findall(r'InvalidPackage\("(\w+)"\)', source.read_text("utf-8"))
+    } | {"name", "reserved_name"}  # ``names.problem_of``
+    assert "compressed" in raised
+    assert raised <= set(skill_shelf._REASONS)
+    english = Path(__file__).parents[2] / "frontend/src/locales/en/skills.json"
+    assert raised <= set(json.loads(english.read_text("utf-8"))["refused"])
