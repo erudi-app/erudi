@@ -103,6 +103,16 @@ UNMEASURED_ERROR = (
     "Not applied: the work folder could not be read or written while the command was "
     "prepared or measured ({reason}). Nothing was changed."
 )
+# Whether ``ln`` makes links in a mounted folder. On Windows bashkit's answers
+# 0 and makes an empty file: there it is replaced by a clear failure.
+LINKS_WORK = os.name != "nt"
+LN_ERROR = "ln: this shell makes no links on Windows; copy the file instead (cp)\n"
+
+
+def _no_links(_context):
+    from bashkit import BuiltinResult
+
+    return BuiltinResult(stdout="", stderr=LN_ERROR, exit_code=1)
 
 
 @dataclass
@@ -200,6 +210,7 @@ class ShellSession:
                 python=True,
                 mounts=[{"host_path": str(mounted), "vfs_path": WORKSPACE, "writable": True}],
                 allowed_mount_paths=[str(self._allowed_root)],
+                custom_builtins=None if LINKS_WORK else {"ln": _no_links},
             )
             check = bash.execute_sync(f"test -f {WORKSPACE}/{marker.name}")
             if check.exit_code != 0:

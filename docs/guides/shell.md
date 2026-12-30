@@ -141,6 +141,9 @@ command itself locks is unlocked in the mirror to be measured. The apply never c
 folder's permissions: a `chmod` on a folder has no effect, and the result says so. No lock
 keeps a mirror from being deleted (`backend/src/utils/delete_tree.py`).
 
+**No links on Windows.** There bashkit's `ln` would answer 0 and make an empty file; the
+shell replaces it with a failure that tells the model to copy the file.
+
 **The fallback mode.** On a volume with neither clones nor hard links (FAT, exFAT, some
 network shares: a home that `ERUDI_HOME_DIR` puts on a USB drive or an SMB share, a
 roaming profile), or, on Linux, without the extended attributes of a user, no mirror is

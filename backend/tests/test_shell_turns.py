@@ -1305,3 +1305,55 @@ async def test_the_start_sweep_deletes_a_mirror_that_holds_a_read_only_file(home
     assert mirrors.sweep_at_start() == 1
 
     assert not left.exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ln a.txt b.txt",
+        "ln -s a.txt b.txt",
+        "command ln a.txt b.txt",
+        "ls; ln -sf a.txt b.txt || echo failed",
+    ],
+)
+async def test_ln_fails_clearly_where_it_would_make_an_empty_file(monkeypatch, home, command):
+    # On Windows bashkit's ln answers 0 and makes an empty file: the model
+    # would believe in a link. Simulated on the other systems.
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "LINKS_WORK", False)
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash(command, "c1")]),
+        AIMessage("Done."),
+    )
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store())
+    shell.user_file("a.txt", "mine")
+
+    await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    (result,) = await _tool_results(checkpointer)
+    assert "ln: this shell makes no links on Windows" in result.content
+    assert "failed" in result.content or not result.content.endswith("[exit code 0]")
+    assert not os.path.lexists(shell.folder / "b.txt")
+
+
+async def test_ln_makes_a_link_or_fails_never_an_empty_file(monkeypatch, home):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("ln -s a.txt b.txt", "c1")]),
+        AIMessage("Done."),
+    )
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store())
+    shell.user_file("a.txt", "mine")
+
+    await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    (result,) = await _tool_results(checkpointer)
+    made = shell.folder / "b.txt"
+    if result.content.endswith("[exit code 0]"):
+        assert made.read_text() == "mine"
+    else:
+        assert not os.path.lexists(made)
