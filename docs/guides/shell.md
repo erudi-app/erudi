@@ -174,6 +174,7 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/tool.py` | the `bash` tool and its permission step |
 | `backend/src/shell/mirrors.py` | the mirrors' folder, background deletion, start sweep |
 | `backend/src/shell/startup.py` | at start: `recover` on every work folder, then the mirror sweep |
+| `backend/src/utils/delete_tree.py` | deleting a folder of Erudi's own for good, locked entries included |
 | `backend/src/utils/trash.py` | the one door to the system's Trash (`send2trash`) |
 
 The tests hold the copy-on-write to a corpus of cases (`tests/test_shell_cow.py`: 61 cases

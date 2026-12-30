@@ -17,14 +17,13 @@ what it leaves, like what a crash leaves, goes at the next start
 from __future__ import annotations
 
 import asyncio
-import os
-import shutil
 import uuid
 from pathlib import Path
 
 from src.core.logging import logger
 from src.domains.conversations.workdirs import instance_id
 from src.launcher.runtime_paths import ensure_home_dir, home_dir
+from src.utils.delete_tree import delete_tree
 
 MIRRORS_FOLDER = "mirrors"
 # How long the shutdown waits for the mirror deletions in flight (a command
@@ -90,58 +89,12 @@ def new_mirror_dir() -> Path:
     return folder
 
 
-def _unlink_read_only(path: str) -> None:
-    """Windows: delete one name of a read-only file. ``os.unlink`` refuses it,
-    and clearing the attribute first would clear it on the user's file too,
-    which the mirror's name is a hard link of."""
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateFileW.argtypes = [
-        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
-        wintypes.DWORD, wintypes.HANDLE,
-    ]  # fmt: skip
-    kernel32.CreateFileW.restype = wintypes.HANDLE
-    kernel32.SetFileInformationByHandle.argtypes = [
-        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
-    ]  # fmt: skip
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    # DELETE access, every share mode, OPEN_EXISTING, the name itself (never
-    # what a reparse point leads to).
-    handle = kernel32.CreateFileW(path, 0x00010000, 0x7, None, 3, 0x00200000, None)
-    if handle == wintypes.HANDLE(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        # FileDispositionInfoEx: DELETE, POSIX_SEMANTICS, IGNORE_READONLY_ATTRIBUTE.
-        flags = wintypes.DWORD(0x1 | 0x2 | 0x10)
-        if not kernel32.SetFileInformationByHandle(
-            handle, 21, ctypes.byref(flags), ctypes.sizeof(flags)
-        ):
-            raise ctypes.WinError(ctypes.get_last_error())
-    finally:
-        kernel32.CloseHandle(handle)
-
-
-def delete_tree(path: Path) -> None:
-    """Delete a mirror, or what one held: only names, never an original. What
+def discard(path: Path) -> None:
+    """Delete ``path`` (a mirror, or what one held) in the background; what
     cannot be deleted now stays for the next start's sweep."""
 
-    def failed(function, name, exc) -> None:
-        if os.name == "nt" and function is os.unlink and isinstance(exc, PermissionError):
-            try:
-                _unlink_read_only(str(name))
-            except OSError:
-                pass  # held by another program: the sweep tries again
-
-    shutil.rmtree(path, onexc=failed)
-
-
-def discard(path: Path) -> None:
-    """Delete ``path`` (a mirror, or what one held) in the background."""
-
     async def delete() -> None:
-        await asyncio.to_thread(delete_tree, path)
+        await asyncio.to_thread(delete_tree, path, ignore_errors=True)
 
     task = asyncio.get_running_loop().create_task(delete())
     _deletions.add(task)
@@ -184,7 +137,7 @@ def sweep_at_start() -> int:
     entries = list(root.iterdir())
     for entry in entries:
         if entry.is_dir() and not entry.is_symlink():
-            delete_tree(entry)
+            delete_tree(entry, ignore_errors=True)
         else:
             entry.unlink(missing_ok=True)
     return len(entries)

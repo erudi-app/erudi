@@ -343,3 +343,18 @@ class TestAtomicCreation:
         workdirs.sweep_orphans([])
 
         assert not left.exists()
+
+
+def test_an_ephemeral_folder_with_read_only_entries_is_deleted_for_good(home):
+    # Windows refuses to unlink a read-only file; macOS and Linux, a file of
+    # a folder that cannot be written.
+    workdir_id = str(uuid.uuid4())
+    folder = workdirs.ensure_workdir(workdir_id, ephemeral=True)
+    (folder / "d").mkdir()
+    (folder / "d" / "f.txt").write_text("x")
+    (folder / "read-only.txt").write_text("x")
+    os.chmod(folder / "read-only.txt", 0o444)
+    os.chmod(folder / "d", 0o555)
+
+    assert workdirs.dispose_workdir(workdir_id, ephemeral=True) == workdirs.DISPOSED_DELETED
+    assert not folder.exists()

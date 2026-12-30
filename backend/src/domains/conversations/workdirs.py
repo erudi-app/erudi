@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +37,7 @@ from typing import Iterable, Optional
 
 from src.core.logging import logger
 from src.launcher.runtime_paths import ensure_home_dir, ensure_runtime_paths_initialized, home_dir
+from src.utils.delete_tree import delete_tree
 from src.utils.trash import send_to_trash
 
 # The folder of the work folders, in the agent's home.
@@ -163,8 +163,8 @@ def dispose_workdir(workdir_id: str, *, ephemeral: bool) -> str:
 def _dispose(folder: Path, ephemeral: bool) -> str:
     if ephemeral:
         # Erudi's own folder, of a conversation meant to leave nothing:
-        # gone for good. rmtree unlinks a symlink, never what it points to.
-        shutil.rmtree(folder)
+        # gone for good, what is read-only in it included.
+        delete_tree(folder)
         return DISPOSED_DELETED
     send_to_trash(folder)
     return DISPOSED_TRASHED
