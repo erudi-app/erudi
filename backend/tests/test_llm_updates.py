@@ -140,7 +140,7 @@ def test_backfill_completes_installed_rows(test_db_session, tmp_path):
     legacy = _installed("Qwen/Qwen3-4B", str(tmp_path / "missing"))
     mlx_dir = tmp_path / "moe"
     mlx_dir.mkdir()
-    (mlx_dir / "config.json").write_text(json.dumps({"num_experts": 128}))
+    (mlx_dir / "config.json").write_text(json.dumps({"num_experts": 128}), encoding="utf-8")
     dropped = _installed("Qwen/Qwen3-30B-A3B", str(mlx_dir))
     community = _installed("mlx-community/Qwen3-4B-4bit", str(mlx_dir))
     unreadable = _installed("Qwen/Qwen2-7B", str(tmp_path / "missing"))

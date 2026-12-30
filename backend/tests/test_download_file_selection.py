@@ -274,7 +274,7 @@ class TestDownloadLlmNoGgufError:
 # Recorded Hub listings of quant repos that ship draft models (MTP, DFlash,
 # DSpark), an imatrix and quants in a sub-folder per quant (#922).
 _LISTINGS = json.loads(
-    (Path(__file__).parent / "fixtures" / "gguf_repo_listings.json").read_text()
+    (Path(__file__).parent / "fixtures" / "gguf_repo_listings.json").read_text(encoding="utf-8")
 )["listings"]
 
 
