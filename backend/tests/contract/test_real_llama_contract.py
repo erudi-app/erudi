@@ -325,7 +325,7 @@ def test_the_backend_reads_its_window_and_template_from_props(server):
 # ----------------------------------------------------------------- bodies
 
 
-# ``summary-images`` needs a projector, which the suite does not generate.
+# ``summary-images`` and ``shown-image`` need a projector, which the suite does not generate.
 @pytest.mark.parametrize("name", ["chat-turn", "title", "summary", "ping"])
 def test_every_chat_body_the_contract_records_is_answered(server, contract, name):
     request = contract["requests"]["llama-chat"][name]

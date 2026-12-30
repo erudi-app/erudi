@@ -383,6 +383,85 @@
           "presence_penalty": 0.5
         }
       },
+      "shown-image": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "what colour is it?",
+              "role": "user"
+            },
+            {
+              "content": null,
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "type": "function",
+                  "id": "call00001",
+                  "function": {
+                    "name": "calculator",
+                    "arguments": "{\"expression\": \"6*7\"}"
+                  }
+                }
+              ]
+            },
+            {
+              "content": "photo.png: shown to you after this result",
+              "role": "tool",
+              "tool_call_id": "call00001"
+            },
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "[What the commands above show, in their order. Go on with my question.]"
+                },
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+                  }
+                }
+              ],
+              "role": "user"
+            }
+          ],
+          "model": "<alias>",
+          "max_tokens": 16,
+          "reasoning_effort": "low",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "calculator",
+                "description": "Evaluate an arithmetic expression.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "expression"
+                  ]
+                }
+              }
+            }
+          ],
+          "top_p": 0.9,
+          "repeat_penalty": 1.1,
+          "repeat_last_n": 64,
+          "top_k": 40,
+          "min_p": 0.05,
+          "presence_penalty": 0.5
+        }
+      },
       "title": {
         "route": "POST /v1/chat/completions",
         "body": {
@@ -520,6 +599,86 @@
             },
             {
               "content": "what is 6*7?",
+              "role": "user"
+            }
+          ],
+          "model": "<model>",
+          "max_tokens": 16,
+          "reasoning_effort": "low",
+          "stream": true,
+          "stream_options": {
+            "include_usage": true
+          },
+          "temperature": 0.7,
+          "tools": [
+            {
+              "type": "function",
+              "function": {
+                "name": "calculator",
+                "description": "Evaluate an arithmetic expression.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "expression": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "expression"
+                  ]
+                }
+              }
+            }
+          ],
+          "top_p": 0.9,
+          "repetition_penalty": 1.1,
+          "repetition_context_size": 64,
+          "top_k": 40,
+          "min_p": 0.05,
+          "presence_penalty": 0.5,
+          "seed": "<seed>"
+        }
+      },
+      "shown-image": {
+        "route": "POST /v1/chat/completions",
+        "body": {
+          "messages": [
+            {
+              "content": "what colour is it?",
+              "role": "user"
+            },
+            {
+              "content": null,
+              "role": "assistant",
+              "tool_calls": [
+                {
+                  "type": "function",
+                  "id": "call00001",
+                  "function": {
+                    "name": "calculator",
+                    "arguments": "{\"expression\": \"6*7\"}"
+                  }
+                }
+              ]
+            },
+            {
+              "content": "photo.png: shown to you after this result",
+              "role": "tool",
+              "tool_call_id": "call00001"
+            },
+            {
+              "content": [
+                {
+                  "type": "text",
+                  "text": "[What the commands above show, in their order. Go on with my question.]"
+                },
+                {
+                  "type": "image_url",
+                  "image_url": {
+                    "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC"
+                  }
+                }
+              ],
               "role": "user"
             }
           ],
