@@ -260,8 +260,9 @@ stored on `src.core.config.LLM_Engine`.
 
 Tool calls are decided by the conversation's permissions
 ([Permissions](guides/permissions.md)); the shell (`src/shell`, [The agent's
-shell](guides/shell.md)) runs each command on a mirror of the conversation's work folder
-in the agent's home and applies only its measured effects, journaled, what it destroys or
+shell](guides/shell.md)) runs each command on a mirror of the conversation's work folder,
+or of the folder the user chose for it (where a command that only reads runs on the folder
+itself, mounted read-only), kept in the agent's home, and applies only its measured effects, journaled, what it destroys or
 replaces going to the Trash (except a write that keeps the file on a hard-link mirror, and the
 fallback mode, which runs on the folder itself).
 

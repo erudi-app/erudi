@@ -50,11 +50,14 @@
       "scenarios": ["CH-P1", "CH-P2", "CH-P3", "CH-P4", "CH-P5", "CH-P6"]
     },
     "shell": {
-      "description": "The agent works on files with a shell: in a conversation, a model that can use tools runs bash commands in the conversation's own work folder (created at its first file, opened from the conversation, sent to the Trash with it); every command runs first on a copy of the folder and only its measured effects are applied, so creating, moving and renaming run, and deleting or overwriting asks with a card that says what goes to the Trash; Stop never applies a command's effects.",
+      "description": "The agent works on files with a shell: in a conversation, a model that can use tools runs bash commands in the conversation's own work folder (created at its first file, opened from the conversation, sent to the Trash with it) or in the folder of the computer the user chose for it (checked by the backend, never created, never deleted, said missing while it is not there); every command runs first on a copy of the folder and only its measured effects are applied, so creating, moving and renaming run, and deleting or overwriting asks with a card that says what goes to the Trash; Stop never applies a command's effects.",
       "release": "1.6.0",
       "status": "planned",
       "activated_by": ["PR-14a", "PR-14b", "PR-14c"],
-      "scenarios": ["CH-S1", "CH-S2", "CH-S3", "CH-S4", "CH-S5"]
+      "scenarios": [
+        "CH-S1", "CH-S2", "CH-S3", "CH-S4", "CH-S5",
+        "CH-S9", "CH-S10", "CH-S11", "CH-S12", "CH-S13"
+      ]
     }
   }
 }

@@ -1,7 +1,8 @@
 # The agent's shell
 
 In a conversation whose model can use tools, the agent has one tool on files, `bash`: a
-sandboxed bash shell on the conversation's own **work folder**. It lists, reads, searches,
+sandboxed bash shell on the conversation's own **work folder**, or on **the folder of the
+computer you chose** when you started it ([A folder of yours](#a-folder-of-yours)). It lists, reads, searches,
 creates, moves, renames, edits and deletes files there; what it destroys or replaces goes
 to the Trash (except a write that keeps the file on a hard-link mirror and every write in
 the fallback mode, below),
@@ -42,6 +43,80 @@ The shell is offered on the same gate as the web search: a model whose tool call
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on
 the systematic knowledge-base path; the Arena has none. It adds only the tool and its
 description to the request: the system prompt is the same as without it.
+
+## A folder of yours
+
+Under the message box of the home page, a new conversation is free (the default: no access to
+your files) or works in a folder: one of the last five you used, or **Choose a folder…**, the
+system's own dialog. The folder is fixed when the conversation is created. The conversation's
+header names it and opens it; Recents and the search show an icon and its name.
+
+**Which folders.** The backend resolves the path (links, case, accents, short names) and
+checks it itself, when you pick it and again when the conversation is created
+(`src/shell/folders.py`). It refuses, saying why: the root of the computer's disk (on
+Windows, of any fixed disk), the system's folders (`/System`, `/usr`, `C:\Windows`,
+`C:\Program Files`…), Erudi's data and log folders and the agent's home with all they hold,
+and the folders that contain Erudi's data. **Your home folder can be chosen whole**: Erudi's
+own folders in it are then left out of what the agent sees, and a command that would move or
+delete a folder holding one is not applied. A network folder or a removable disk, its root
+included, can be chosen.
+
+**When it is not there** (moved, deleted, its disk not connected), the conversation stays
+readable, the header and a line above the message box say "Folder not found", and the shell
+is not offered; a command already waiting on a card is answered that the folder is gone.
+Erudi never creates it again. It is looked for whenever the window comes back and every few
+seconds while it is missing, so the conversation finds it again by itself. The conversation
+keeps the path: another folder put there (a backup restored, a repository cloned again) is
+your folder under the name you chose, and the agent works in it, Auto mode asking about every
+file since none is the agent's any more. A symbolic link in its place, or the empty mount
+point of a disk taken away, is not your folder.
+
+**Reading copies nothing.** A command that only reads runs on the folder itself, mounted
+**read-only**: bashkit refuses every write there at the file system, whatever the command
+says. `src/shell/reads.py` recognises such commands from their text, which only saves the
+copy: one it takes for a read and that writes is refused by the mount, changes nothing, and
+runs again on a copy like any other. The shell stands at the same place, with the same
+variables and the same `/tmp`, on both sides.
+
+**How large a folder.** Every other command runs on a copy, whose cost grows with the number
+of files and folders. Measured per command (listing, copying and comparing):
+
+| Entries | APFS clone (macOS) | ext4 (Linux) | NTFS (Windows) |
+|---|---|---|---|
+| 1 000 | 0.1 s | under 0.1 s | 0.6 s |
+| 10 000 | 1 s | 0.4 s | 3.9 s |
+| 50 000 | @@MAC50@@ | 2.1 s | 16.7 s |
+
+(macOS on an M-series laptop; Linux and Windows on GitHub's hosted runners.) Past
+**50 000 entries, 20 000 on Windows** (`session.MIRROR_LIMITS`, about 7 s there), or when
+another volume is mounted inside, or on another disk than the agent's home, the folder gets
+the [fallback mode](#every-command-runs-on-a-copy-first): reads run as above, and every other
+command asks, since Erudi cannot foresee what it does and nothing it deletes goes to the
+Trash.
+
+**Files you are editing.** A command never replaces or deletes a file you saved while it ran:
+its size and date are compared with the ones the command read, nothing is applied, and the
+model reads that it may run it again. A move takes your version along.
+
+**One command at a time.** Two conversations that work in the same folder, or in one that
+holds the other, take their turn, from the copy to the apply.
+
+**Files that are only online** (iCloud Drive, OneDrive "online-only"). Listing and copying
+the folder download nothing: such a file is recognised by its status, and the copy holds an
+unreadable stand-in of the same name, so a command can move, replace or delete the file, and
+one that reads it fails and says why. Naming the file in a command that only reads downloads
+it, as opening it would; a command that would read every file (`grep -r`, `cat *`) never
+does.
+
+**What Erudi leaves in it: nothing.** An apply works in `.erudi-apply-<token>/` inside the
+folder, for a few milliseconds. Its token is recorded in the agent's home first
+(`applies/`, `src/shell/applies.py`), so after a crash the next start, or the next command
+there, finishes it and removes it; a folder of that name Erudi did not record came with your
+files and is left alone. Deleting the conversation, leaving an ephemeral one and Clear All
+Data never touch the folder.
+
+Sockets, pipes and Windows junctions in the folder are not shown to the agent and never
+followed; they go along when their folder is moved.
 
 ## Every command runs on a copy first
 
@@ -191,6 +266,9 @@ applied, the model reads why, in one sentence.
 | Module | Role |
 |---|---|
 | `backend/src/domains/conversations/workdirs.py` | the work folders: path, lazy creation, marker, disposal, orphan sweep |
+| `backend/src/shell/folders.py` | the folder you chose: which are refused, whether it is there, one command at a time |
+| `backend/src/shell/reads.py` | the commands that run on it read-only |
+| `backend/src/shell/applies.py` | the record of the applies under way in it |
 | `backend/src/shell/cow.py` | the mirror, the identity diff, the journaled apply, `recover` |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
 | `backend/src/shell/effects.py` | effects to rule keys, the card's sentences, Auto mode's paths |
@@ -204,5 +282,8 @@ The tests hold the copy-on-write to a corpus of cases (`tests/test_shell_cow.py`
 on hard links, and on the APFS clone on macOS, each with its crash, rollback and conflict
 sweeps), the turns and the permissions to real bashkit runs (`tests/test_shell_turns.py`,
 `tests/test_shell_conversations.py`), and bashkit 0.25's behaviour the design relies on
-(`tests/test_shell_bashkit.py`). The frozen backend's `--bashkit-probe` checks bashkit and
+(`tests/test_shell_bashkit.py`). A folder of yours has its own: what is refused
+(`tests/test_shell_folders.py`), what a real folder holds (`tests/test_shell_folder_cow.py`,
+and on Windows real online-only files made with the Cloud Files API,
+`tests/test_shell_cloud.py`), and whole turns in it (`tests/test_shell_chosen.py`). The frozen backend's `--bashkit-probe` checks bashkit and
 the Trash on every release and smoke build.

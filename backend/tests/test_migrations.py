@@ -1053,6 +1053,31 @@ def test_workdir_ids_land_unique_on_a_populated_database_and_go_back_down(fresh_
 
 
 @pytest.mark.integration
+def test_existing_conversations_stay_free_of_a_folder_and_the_columns_go_back_down(fresh_cluster):
+    # A conversation from before folders works in none (#541).
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "d7f1b3e9a5c2")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text("INSERT INTO conversations (name, web_search_enabled) VALUES ('One', false)")
+            )
+        run_migrations(fresh_cluster)
+        assert _alembic_version(url) == _head_revision(cfg)
+        with engine.connect() as conn:
+            row = conn.execute(text("SELECT folder_path, folder_volume FROM conversations")).one()
+        assert tuple(row) == (None, None)
+        command.downgrade(cfg, "d7f1b3e9a5c2")
+        with engine.connect() as conn:
+            columns = {c["name"] for c in inspect(conn).get_columns("conversations")}
+    finally:
+        engine.dispose()
+    assert not columns & {"folder_path", "folder_volume"}
+
+
+@pytest.mark.integration
 def test_backup_database_writes_a_dump(fresh_cluster):
     # pg_dump (custom format) of the LIVE cluster produces a non-empty snapshot.
     engine = create_engine(fresh_cluster.sqlalchemy_url)

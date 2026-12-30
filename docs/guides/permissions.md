@@ -28,8 +28,8 @@ waits for your approval on a card, or it is refused. Two settings decide.
 
 The shell's four keys are decided from what a command **does**, measured on a copy of the
 work folder before anything is applied, never from its text ([The agent's shell](shell.md)),
-except in the fallback mode (a work folder on a volume that allows no copy, such as a USB or
-network drive), where only a command proven by its text to only read escapes the rules and
+except in the fallback mode (a folder on a volume that allows no copy, such as a USB or
+network drive, or one with too many files, [How large a folder](shell.md#a-folder-of-yours)), where only a command proven by its text to only read escapes the rules and
 every other one falls under both `files.overwrite` and `files.delete`. Otherwise a
 command falls under every key its effects touch, and the strictest of their rules
 decides. With the defaults, a card shows only when something would be deleted or replaced;
@@ -115,7 +115,7 @@ under a key that asked, most destructive first (`sentences`, built by
 that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
 "Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",
 "Modifies 12 files in this conversation's folder; their previous versions will go to the
-Trash."). The templates live under `permissions:explain.shell`, one per key in
+Trash."). In a folder you chose, the sentence names it ("in the folder Rapport-Q4"). The templates live under `permissions:explain.shell`, one per key in
 `backend/tests/fixtures/shell_sentences.json`, which both sides are held to; the interface
 renders the whole matrix in each language in its tests. **In this conversation** and
 **Always allow** on a shell card set Allow for every key the command asked under.

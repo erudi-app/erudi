@@ -95,7 +95,7 @@ describe("SearchPalette", () => {
     expect(results().map((r) => r.dataset.conversationId)).toEqual(["4", "5"]);
     const [first, second] = results();
     expect(first.querySelector('[data-testid="search-result-title"]').textContent).toBe(
-      "Garantie du lave-linge"
+      "Garantie du lave-linge · Maison"
     );
     // The typed words are highlighted, in the title and in the excerpt.
     const marks = [...first.querySelectorAll("mark")].map((m) => m.textContent);
