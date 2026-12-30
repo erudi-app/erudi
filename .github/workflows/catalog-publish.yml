@@ -1,0 +1,222 @@
+name: Publish the model catalog
+
+# The model catalog (which engine-format quant exists per foundation model, and the
+# benchmark ranking) is the same for every user, so it is resolved once here and published,
+# signed, on the GitHub release `catalog` (docs/dev/catalog-publication.md):
+#
+#   build    both formats on Linux: the build only calls the Hugging Face API and names its
+#            format, no engine runs. The ranking is held to the last published catalog; a
+#            regression stops the run and publishes nothing
+#   pack     one payload and the manifest that names its sha256
+#   sign     the only job that sees the private key: it runs no code of the repository, of a
+#            package or of an artifact, only the runner's openssl
+#   publish  the only job that may write: it verifies the signature with the public key
+#            committed in the repository, uploads, reads everything back, then prunes
+#
+# It runs from `main` only: the environment `catalog-publish` gives its secret to no other
+# branch, and the first job refuses one before building anything.
+
+on:
+  workflow_dispatch:
+    inputs:
+      accept_regression:
+        description: "Publish although the ranking guard blocks, once: the reason (it is written in the run summary)"
+        type: string
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
+
+permissions: {}
+
+# One publication at a time, never cut by the next one.
+concurrency:
+  group: catalog-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the ${{ matrix.format }} catalog
+    strategy:
+      fail-fast: false
+      matrix:
+        format: [mlx, gguf]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - name: Refuse a dispatch from another ref than main
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Catalog::dispatched from ${GITHUB_REF:-no ref}: the catalog is published from main only (Use workflow from: main)"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # Restore only: cache-warmer.yml writes main's pip entries, with the
+      # keys scripts/ci/actions_cache.py names for this runner.
+      - name: Cache keys
+        id: cache-keys
+        run: python scripts/ci/actions_cache.py keys --os "$RUNNER_OS" --arch "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Find the pip cache folder
+        id: pip-cache
+        run: echo "dir=$(python -m pip cache dir)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the pip cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ steps.pip-cache.outputs.dir }}
+          key: ${{ steps.cache-keys.outputs.pip }}
+          restore-keys: ${{ steps.cache-keys.outputs.pip_prefix }}
+
+      # The app's own locked files, hash-checked: what builds the catalog is what ships.
+      - name: Install the backend's lock
+        run: python -m pip install -r backend/requirements/lock/linux-cpu-prod.txt --require-hashes --no-deps
+
+      # The ranking guard compares with the snapshot on disk: the last published catalog,
+      # or the bundled one before the first publication. It also stops the run at once when
+      # no public key is committed or the release is not ready.
+      - name: Take the last published catalog as the reference
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/dev/pull_catalog.py --repo "$GITHUB_REPOSITORY" --if-published
+
+      - name: Build and rank the ${{ matrix.format }} catalog
+        working-directory: backend
+        env:
+          FORMAT: ${{ matrix.format }}
+          ACCEPT_REGRESSION: ${{ inputs.accept_regression }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/built"
+          # The age of the content, taken before it is read: the publication's sequence.
+          date -u +%s > "$RUNNER_TEMP/built/built_at_$FORMAT"
+          accept=()
+          if [ -n "$ACCEPT_REGRESSION" ]; then accept=(--accept-regression "$ACCEPT_REGRESSION"); fi
+          python -m src.database.catalog_snapshot --format "$FORMAT" --summary "$GITHUB_STEP_SUMMARY" "${accept[@]}"
+          cp "src/database/catalog_snapshot_$FORMAT.json" "$RUNNER_TEMP/built/"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: catalog-built-${{ matrix.format }}
+          path: ${{ runner.temp }}/built/
+          if-no-files-found: error
+
+  pack:
+    name: Pack the catalog
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - &install-verifier
+        name: Install the verifier's library
+        run: |
+          grep -E '^(cryptography|cffi|pycparser)==' backend/requirements/lock/linux-cpu-prod.txt > "$RUNNER_TEMP/verifier.txt"
+          python -m pip install -r "$RUNNER_TEMP/verifier.txt" --require-hashes --no-deps
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: catalog-built-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/built
+
+      - name: Pack the payload and the manifest to sign
+        run: python scripts/ci/catalog_release.py pack --built "$RUNNER_TEMP/built" --out "$RUNNER_TEMP/packed"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: catalog-packed
+          path: ${{ runner.temp }}/packed/
+          if-no-files-found: error
+
+  # Nothing but the runner's own tools here: no checkout, no Python, no package. A step
+  # that ran before the signature could read the key through the job it shares.
+  sign:
+    name: Sign the manifest
+    needs: pack
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: catalog-publish
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: catalog-packed
+          path: ${{ runner.temp }}/packed
+
+      - name: Sign
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CATALOG_SIGNING_KEY" ]; then
+            echo "::error title=Catalog not published::the environment catalog-publish has no secret CATALOG_SIGNING_KEY: nothing is published unsigned (docs/dev/catalog-publication.md, 'Setting it up')"
+            exit 1
+          fi
+          umask 077
+          key="$RUNNER_TEMP/catalog-signing-key.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$CATALOG_SIGNING_KEY" > "$key"
+          mkdir -p "$RUNNER_TEMP/signed"
+          openssl pkeyutl -sign -rawin -inkey "$key" -in "$RUNNER_TEMP/packed/to-sign" -out "$RUNNER_TEMP/signed/signature"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: catalog-signature
+          path: ${{ runner.temp }}/signed/signature
+          if-no-files-found: error
+
+  publish:
+    name: Publish and read back
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # the assets of the release `catalog`
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - *install-verifier
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: catalog-packed
+          path: ${{ runner.temp }}/packed
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: catalog-signature
+          path: ${{ runner.temp }}/signed
+
+      - name: Publish on the release `catalog`
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python scripts/ci/catalog_release.py publish --repo "$GITHUB_REPOSITORY"
+          --packed "$RUNNER_TEMP/packed" --signature "$RUNNER_TEMP/signed/signature"
+          --summary "$GITHUB_STEP_SUMMARY"
