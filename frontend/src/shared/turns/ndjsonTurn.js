@@ -80,8 +80,8 @@ export function createTurnAccumulator({ conversationId } = {}) {
     }
     // The first answer text of the turn ends the live trace strip (it
     // collapses) and replaces the typing indicator: a state change the user
-    // sees at once, whatever window thinking opened.
-    const startsAnswer = evt.t === "answer" && content === "";
+    // sees at once, whatever window thinking opened. Blank text is none yet.
+    const startsAnswer = evt.t === "answer" && !content.trim() && !!evt.text?.trim();
     switch (evt.t) {
       case "turn":
         // The user row is persisted (backend contract): its id is what the

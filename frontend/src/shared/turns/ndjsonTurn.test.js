@@ -42,6 +42,14 @@ describe("createTurnAccumulator", () => {
     expect(view.sawError).toBe(false);
   });
 
+  it("counts blank text as no answer yet: the first word paints at once", () => {
+    const a = acc();
+    expect(a.apply({ t: "answer", text: "\n\n" }).immediate).toBe(false);
+    expect(a.apply({ t: "answer", text: "Four" }).immediate).toBe(true);
+    expect(a.apply({ t: "answer", text: "." }).immediate).toBe(false);
+    expect(a.view().content).toBe("\n\nFour.");
+  });
+
   it("keeps a curated_error and a notice riding an answer event in the trace, flushed now", () => {
     const a = acc();
     const r = a.apply({

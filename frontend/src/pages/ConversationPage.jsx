@@ -1937,10 +1937,12 @@ export default function ConversationPage() {
               // is the only content (streaming, no answer yet) -> expanded; it
               // flips false on the first answer event -> auto-collapse, and true
               // again when that text was narration the model retracted to call
-              // a tool (#297) -> the strip opens again.
+              // a tool (#297) -> the strip opens again. Blank text is no answer
+              // yet: many models write a line break before a tool call.
+              const hasAnswerText = !!msg.content.trim();
               const traceEvents = !isUser ? msg.trace : null;
               const showTrace = !isUser && !isError && hasStripEvents(traceEvents);
-              const traceLive = showTrace && !!msg.streaming && !msg.content;
+              const traceLive = showTrace && !!msg.streaming && !hasAnswerText;
               // Where a compaction took over (#614): separators above the
               // strip and the bubble, error turns included; a /compact run
               // saved on this answer (#585) below it. The last automatic one
@@ -1974,7 +1976,7 @@ export default function ConversationPage() {
               const showTypingIndicator =
                 !isUser &&
                 !!msg.streaming &&
-                !msg.content &&
+                !hasAnswerText &&
                 !showTrace &&
                 !msg.reloading &&
                 !msg.compacting;
