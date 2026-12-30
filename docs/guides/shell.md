@@ -120,7 +120,8 @@ and with rules that ask nothing it runs. A folder too large to be copied is look
 folder, for a few milliseconds. Its token is recorded in the agent's home first
 (`applies/`, `src/shell/applies.py`), so after a crash, or a disk unplugged during the apply,
 the next start, or the next command there or in a folder above it, finishes it and removes it
-(the record stays until the folder, its disk included, is back); a folder of that name Erudi did not record came with your
+(the record stays until the folder, its disk included, is back; one inside that does not answer,
+such as a share whose server is gone, is waited for once and holds no command back); a folder of that name Erudi did not record came with your
 files and is left alone. Deleting the conversation, leaving an ephemeral one and Clear All
 Data never touch the folder.
 
@@ -205,8 +206,11 @@ A command never acts on the work folder directly (`backend/src/shell/cow.py`):
    when it holds nothing but what the apply made (the links of new content, an
    uncommitted journal, empty staging folders).
    A file the command rewrote is a new file: it gets the mode the command left, and the access
-   list and the extended attributes (the Finder's tags) of the original it replaces
-   (`src/shell/attributes.py`; a failure there is one WARNING and never stops the apply).
+   list and the extended attributes (the Finder's tags) of the original it replaces, its folder
+   renamed or not (`src/shell/attributes.py`; a failure there is one WARNING and never stops the
+   apply). One rewritten and then renamed itself in the same command keeps none: nothing tells it
+   from a new file. On Windows, only the entries set on the file itself are carried: the inherited
+   ones come from its folder, and follow it.
 6. **The mirror is emptied** after every command, applied or not, and its entries deleted
    in the background. Every step of 1, 3, 5 and 6 runs in a thread, so a large folder never
    holds the event loop (other answers, the Stop button); the effects are computed in
@@ -253,6 +257,11 @@ folder of this instance, before the orphan sweep and before the mirror sweep:
   forward: each op is idempotent and checked by inode (a link too), and no op acts through a
   symbolic link inside the folder. An op that fails stops the roll-forward of that folder,
   logged; the rest waits for the next start;
+- what you changed since the crash is yours. A file you saved anew stays: the former version goes
+  to the Trash, and so does the agent's when it was not at its place yet. What you moved or
+  deleted is not put back, and access rights or tags you set are not replaced. An original whose
+  new place you took is left in the apply folder, neither replaced nor sent to the Trash, until
+  that place is free; it is logged once, not at each command;
 - without a journal (a crash before the commit), it removes the folder entry by entry when
   it holds only what phase 0 makes; otherwise it is left in place and logged;
 - a folder whose recovery raises is one WARNING, and the other folders and the mirror sweep

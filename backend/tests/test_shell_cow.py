@@ -746,6 +746,19 @@ def _journal(real, ops):
                 "phase": 3,
             }
         ],
+        # Attributes taken from anywhere but what this apply set aside.
+        [{"op": "carry", "src": "a", "dst": "b", "ino": 1, "to": 1, "state": None, "phase": 2}],
+        [
+            {
+                "op": "carry",
+                "src": ".erudi-apply-0123456789ab/n/0",
+                "dst": "b",
+                "ino": 1,
+                "to": 1,
+                "state": None,
+                "phase": 2,
+            }
+        ],
     ],
 )
 def test_recover_refuses_a_journal_op_of_the_wrong_shape(tmp_path, ops):

@@ -285,7 +285,10 @@ _SHAPES = {
         "dst": (str,), "ino": _INT, "mtime_ns": _INT, "mode": _INT, "old_mtime_ns": _INT,
         "old_mode": _INT, "phase": _INT,
     },
-    "carry": {"src": (str,), "dst": (str,), "ino": _INT, "phase": _INT},
+    "carry": {
+        "src": (str,), "dst": (str,), "ino": _INT, "to": _INT_OR_NONE,
+        "state": (str, type(None)), "phase": _INT,
+    },
     "trash": {"at": (str,), "origin": (str,), "ino": _INT, "destroyed": (bool,), "phase": _INT},
 }  # fmt: skip
 
@@ -573,7 +576,7 @@ def holds_online(root: Path, exclude: frozenset = frozenset(), *, timeout: float
     not be looked through whole in ``timeout`` seconds. What this account
     cannot list, the command cannot read either."""
     deadline = time.monotonic() + timeout
-    return any(away or time.monotonic() > deadline for away in _look_through(root, exclude))
+    return any(away or time.monotonic() >= deadline for away in _look_through(root, exclude))
 
 
 def survey(real: Path, *, exclude: frozenset = frozenset(), limit: int | None = None) -> Snapshot:
@@ -1240,11 +1243,24 @@ def diff(
             )
         if len(ops) > before and content_changed is not None:
             versions.add(names0[k][0])
-    rewritten = set(eff.modified) - set(online)
+    # A rewritten file is new content at the place of an original: the same
+    # path, or the same name in the same folder, wherever that one went.
+    written = {(pkey1(q), _base(q)): q for q, k in key1.items() if k[0] == "nf"}
     for i, (p, k) in enumerate(top_trash):
-        if p in rewritten and k[0] == "f" and M1[p].kind == "f":
+        q = p if key1.get(p, ("",))[0] == "nf" else written.get((pkey0(p), _base(p)))
+        if k[0] == "f" and q is not None:
             t = f"{T}/t/{i}/{_base(p)}"
-            ops.append({"op": "carry", "src": t, "dst": p, "ino": real_ino[k], "phase": 2})
+            ops.append(
+                {
+                    "op": "carry",
+                    "src": t,
+                    "dst": q,
+                    "ino": real_ino[k],
+                    "to": None,
+                    "state": None,
+                    "phase": 2,
+                }
+            )
     for i, (p, k) in enumerate(top_trash):
         ops.append(
             {
@@ -1430,10 +1446,19 @@ def prepare(
         else:
             os.symlink(M1[q].target, dst)
         ino_of[s] = os.lstat(dst).st_ino
-    ops = [
-        dict(o, ino=ino_of[o["src"]]) if o["op"] == "rename" and o["ino"] is None else o
-        for o in plan.ops
-    ]
+    placed = {o["dst"]: o["src"] for o in plan.ops if o["op"] == "rename" and o["ino"] is None}
+
+    def filled(op: dict) -> dict:
+        if op["op"] == "rename" and op["ino"] is None:
+            return dict(op, ino=ino_of[op["src"]])
+        if op["op"] == "link" and op["ino"] is None:  # a second name of a new file
+            return dict(op, ino=ino_of[placed[op["src"]]])
+        if op["op"] == "carry" and op["dst"] in placed:
+            made = placed[op["dst"]]
+            return dict(op, to=ino_of[made], state=attributes.state(_abs(real, made)))
+        return op
+
+    ops = [filled(op) for op in plan.ops]
     j = os.path.join(T, "journal.json")
     with open(j + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"version": 1, "token": plan.token, "ops": ops}, f, ensure_ascii=False)
@@ -1446,13 +1471,33 @@ def prepare(
     return ops
 
 
+def _set_aside(real: Path, op: dict, trash: TrashFn) -> bool:
+    """A resumed apply: new content of the command's whose place the user
+    took since goes to the Trash, under its name; theirs stays. An original
+    of theirs in that case stays where it is: only the caller's rename says
+    so, by failing."""
+    folder, *staged = op["src"].split("/")
+    if not folder.startswith(APPLY_PREFIX) or staged[0] != "n":
+        return False
+    src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
+    # Beside what the command removed (``t/<i>``), past any index of its own.
+    aside = _abs(real, f"{folder}/t/9{staged[1].zfill(9)}/{_base(op['dst'])}")
+    s, d = _lstat(src), _lstat(dst)
+    if s is not None and s.st_ino == op["ino"] and d is not None and d.st_ino != op["ino"]:
+        os.makedirs(os.path.dirname(aside), exist_ok=True)
+        rename_noreplace(src, aside)
+    if _lstat(aside) is None:
+        return False
+    trash(aside)
+    return True
+
+
 def _do(
     real: Path,
     op: dict,
     trash: TrashFn,
     resume: bool,
     later: tuple[str, ...] = (),
-    trash_bound: bool = False,
 ) -> bool:
     """Run one op if not already done. Returns True when it acted. `later`: the
     destinations of the same object's next renames (resume: it may be further on).
@@ -1463,6 +1508,8 @@ def _do(
     if op["op"] == "rename":
         src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
         s = _lstat(src)
+        if resume and _set_aside(real, op, trash):
+            return True
         if s is not None and s.st_ino == op["ino"]:
             rename_noreplace(src, dst)
             return True
@@ -1470,8 +1517,10 @@ def _do(
             d = _lstat(_abs(real, p))
             if d is not None and d.st_ino == op["ino"]:
                 return False
-        if resume and trash_bound:
-            return False  # already in the Trash (its trash op ran before the interruption)
+        if resume:
+            # In the Trash already, or moved, deleted or saved anew by the
+            # user since the interruption: nothing of it is left to do.
+            return False
         raise ApplyError(f"object {op['ino']} found neither at {op['src']} nor at {op['dst']}")
     if op["op"] == "mkdir":
         dst = _abs(real, op["dst"])
@@ -1484,14 +1533,16 @@ def _do(
             raise
     if op["op"] == "link":
         src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
-        st = os.lstat(src)
-        if op.get("ino") is not None and st.st_ino != op["ino"]:
+        st = _lstat(src)
+        if st is None or st.st_ino != op["ino"]:
+            if resume:
+                return False  # the user moved, deleted or saved it anew since
             raise ApplyError(f"{op['src']} is not the expected object")
         if not stat.S_ISREG(st.st_mode):
             raise ApplyError(f"{op['src']} is not a file")
         d = _lstat(dst)
-        if d is not None and d.st_ino == st.st_ino:
-            return False
+        if d is not None and (resume or d.st_ino == st.st_ino):
+            return False  # made already, or the user took the name since
         os.link(src, dst)
         return True
     if op["op"] == "carry":
@@ -1499,6 +1550,10 @@ def _do(
         s, d = _lstat(src), _lstat(dst)
         if s is None or s.st_ino != op["ino"] or d is None or not stat.S_ISREG(d.st_mode):
             return False  # resume: the original is in the Trash already
+        if op["to"] is not None and d.st_ino != op["to"]:
+            return False
+        if resume and (op["state"] is None or attributes.state(dst) != op["state"]):
+            return False  # carried already, or the user gave it their own since
         attributes.carry(src, dst)
         return True
     if op["op"] == "trash":
@@ -1524,8 +1579,10 @@ def _do(
         return False
     if op["op"] == "meta":
         dst = _abs(real, op["dst"])
-        st = os.lstat(dst)
-        if st.st_ino != op["ino"] or not stat.S_ISREG(st.st_mode):
+        st = _lstat(dst)
+        if st is None or st.st_ino != op["ino"] or not stat.S_ISREG(st.st_mode):
+            if resume:
+                return False  # the user moved, deleted or saved it anew since
             raise ApplyError(f"{op['dst']} is not the expected file")
         if (st.st_mtime_ns, stat.S_IMODE(st.st_mode)) == (op["mtime_ns"], op["mode"]):
             return False
@@ -1593,12 +1650,11 @@ def execute(
             for j in seen[o["ino"]]:
                 later[j].append(o["dst"])
             seen[o["ino"]].append(i)
-    trash_bound = {o["ino"] for o in ops if o["op"] == "trash"}
     not_carried: list[OSError] = []
     try:
         for i, op in enumerate(ops):
             try:
-                did = _do(real, op, trash, resume, tuple(later[i]), op.get("ino") in trash_bound)
+                did = _do(real, op, trash, resume, tuple(later[i]))
             except OSError as exc:
                 if op["op"] != "carry":
                     raise

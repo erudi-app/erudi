@@ -88,7 +88,8 @@ def _guard(path: Path) -> None:
 def _guards(path: Path) -> list:
     if os.name == "nt":
         listed = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True)
-        return sorted(line.replace(str(path), "").strip() for line in listed.stdout.splitlines())
+        entries = [line.replace(str(path), "").strip() for line in listed.stdout.splitlines()]
+        return sorted(entry for entry in entries if ":" in entry)
     if sys.platform == "darwin":
         names = subprocess.run(["xattr", str(path)], capture_output=True, text=True).stdout
         rights = subprocess.run(["ls", "-le", str(path)], capture_output=True, text=True).stdout
@@ -117,6 +118,26 @@ def test_a_rewritten_file_keeps_its_access_list_and_its_tags(mode, file_mode, tm
     assert _guards(target) == kept
     assert os.name == "nt" or target.stat().st_mode & 0o777 == file_mode
     assert not [n for n in os.listdir(real) if n.startswith(cow.APPLY_PREFIX)]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
+@pytest.mark.parametrize("alone", [False, True])
+def test_a_rewritten_file_still_follows_its_folders_rights_unless_it_refused_them(
+    alone, tmp_path, real
+):
+    target = real / "photos" / "p1.jpg"
+    _guard(target)
+    if alone:  # its own entries only: the folder's are copied, then refused
+        subprocess.run(["icacls", str(target), "/inheritance:d"], check=True)
+    kept = _guards(target)
+    run = Run(tmp_path, real, "hardlinks")
+    run.measure(lambda m: _replace(m / "photos" / "p1.jpg", "retouched\n"))
+    run.apply()
+    assert _guards(target) == kept
+
+    right = ["/grant", "*S-1-5-7:(OI)(CI)(RA)"]
+    subprocess.run(["icacls", str(real / "photos"), *right], check=True)
+    assert any("(I)(RA)" in entry for entry in _guards(target)) is not alone
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -150,6 +171,153 @@ def test_the_attributes_of_a_file_only_online_are_not_read(mode, tmp_path, real,
     run.measure(lambda m: _replace(m / "report.txt", "new\n"))
     run.apply()
     assert (real / "report.txt").read_text() == "new\n"
+
+
+def _bare(path: Path) -> None:
+    """The user takes the access list and the tag off, and puts their own."""
+    if os.name == "nt":
+        subprocess.run(["icacls", str(path), "/reset"], check=True)
+        subprocess.run(["icacls", str(path), "/deny", "*S-1-5-7:(X)"], check=True)
+    elif sys.platform == "darwin":
+        subprocess.run(["xattr", "-w", "user.note", "mine", str(path)], check=True)
+        subprocess.run(["chmod", "+a", "everyone deny chown", str(path)], check=True)
+    else:
+        os.setxattr(path, _TAG, b"mine")
+
+
+class Died(BaseException):
+    """The process ends in the middle of an apply."""
+
+
+def _cut_after(run, dst: str, phase: int = 2) -> None:
+    def die(_acted, op):
+        if op["op"] == "rename" and op["phase"] == phase and dst in (op["dst"], op["src"]):
+            raise Died()
+
+    with pytest.raises(Died):
+        run.apply(on_op=die)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "command,was,now",
+    [
+        ("folder renamed", "photos/p1.jpg", "pictures/p1.jpg"),
+        ("second name", "photos/p1.jpg", "photos/p1.jpg"),
+    ],
+)
+def test_a_rewritten_file_is_followed_with_its_folder_and_from_its_other_name(
+    mode, command, was, now, tmp_path, real
+):
+    _guard(real / was)
+    kept = _guards(real / was)
+    if command == "second name":
+        os.link(real / was, real / "other.jpg")
+    run = Run(tmp_path, real, mode)
+
+    def rewrite(m):
+        _replace(m / was, "retouched\n")
+        if command == "folder renamed":
+            os.rename(m / "photos", m / "pictures")
+
+    run.measure(rewrite)
+    run.apply()
+    assert (real / now).read_text() == "retouched\n"
+    assert _guards(real / now) == kept
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("edited", [True, False])
+def test_a_finished_apply_never_replaces_what_the_user_set_since(mode, edited, tmp_path, real):
+    target = real / "report.txt"
+    _guard(target)
+    kept = _guards(target)
+    run = Run(tmp_path, real, mode)
+    run.measure(lambda m: _replace(m / "report.txt", "new\n"))
+    _cut_after(run, "report.txt")
+    if edited:
+        _bare(target)
+        kept = _guards(target)
+    with open(target, "a") as f:
+        f.write("a line of the user's\n")
+
+    (line,) = cow.recover(real, run.trash)
+
+    assert "rolled forward" in line
+    assert _guards(target) == kept
+    assert target.read_text() == "new\na line of the user's\n"
+    assert [Path(p).name for p, _ino in run.trash.items] == ["report.txt"]
+
+
+def _save_anew(path: Path, text: str) -> None:
+    """As an editor that saves by rename."""
+    _replace(path, text)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("phase", [1, 2])
+def test_an_apply_ends_when_the_user_saved_the_file_anew_since(mode, phase, tmp_path, real):
+    """Theirs stays; the former version, and the agent's when it was not at
+    its place yet, are in the Trash."""
+    run = Run(tmp_path, real, mode)
+    run.measure(lambda m: _replace(m / "report.txt", "the agent's\n"))
+    _cut_after(run, "report.txt", phase)
+    _save_anew(real / "report.txt", "the user's newer text\n")
+
+    (line,) = cow.recover(real, run.trash)
+
+    assert "rolled forward" in line
+    assert (real / "report.txt").read_text() == "the user's newer text\n"
+    assert not [n for n in os.listdir(real) if n.startswith(cow.APPLY_PREFIX)]
+    trashed = sorted(p.read_text() for p in run.trash.root.iterdir())
+    assert trashed == (
+        ["the agent's\n", "the user's report\n"] if phase == 1 else ["the user's report\n"]
+    )
+    assert all(p.name.endswith("report.txt") for p in run.trash.root.iterdir())
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_an_apply_ends_when_the_user_moved_or_deleted_what_it_made(mode, tmp_path, real):
+    run = Run(tmp_path, real, mode)
+
+    def command(m):
+        _replace(m / "report.txt", "the agent's\n")
+        os.rename(m / "notes.txt", m / "photos" / "notes.txt")
+        os.utime(m / "photos" / "p1.jpg", (1, 1))
+
+    run.measure(command)
+    moved = [o for o in run.plan.ops if o["op"] == "rename" and o["phase"] == 2][-1]["dst"]
+    _cut_after(run, moved)
+    (real / "report.txt").rename(real / "mine.txt")
+    (real / "photos" / "notes.txt").unlink()
+    _save_anew(real / "photos" / "p1.jpg", "retouched\n")
+
+    (line,) = cow.recover(real, run.trash)
+
+    assert "rolled forward" in line
+    assert (real / "mine.txt").read_text() == "the agent's\n"
+    assert (real / "photos" / "p1.jpg").read_text() == "retouched\n"
+    assert not (real / "report.txt").exists() and not (real / "photos" / "notes.txt").exists()
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_an_original_whose_new_place_was_taken_since_is_left_and_not_lost(mode, tmp_path, real):
+    """It is the user's own: neither replaced nor sent to the Trash."""
+    run = Run(tmp_path, real, mode)
+    run.measure(lambda m: os.rename(m / "report.txt", m / "photos" / "report.txt"))
+    _cut_after(run, "report.txt", 1)
+    (real / "photos" / "report.txt").write_text("another of the user's\n")
+
+    (line,) = cow.recover(real, run.trash)
+
+    assert "left in place" in line and run.trash.items == []
+    assert (real / "photos" / "report.txt").read_text() == "another of the user's\n"
+    (staged,) = [p for p in real.glob(".erudi-apply-*/s/*")]
+    assert staged.read_text() == "the user's report\n"
+    (real / "photos" / "report.txt").unlink()
+    (line,) = cow.recover(real, run.trash)
+    assert "rolled forward" in line
+    assert (real / "photos" / "report.txt").read_text() == "the user's report\n"
 
 
 # ------------------------------------------------- the user edits meanwhile
