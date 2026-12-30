@@ -378,6 +378,50 @@ def test_a_large_folder_with_an_unreadable_one_is_known_as_large(real):
         locked.chmod(0o700)
 
 
+def _list_only(monkeypatch, allowed):
+    """Listing an online-only folder would download its list."""
+    scandir, listdir = os.scandir, os.listdir
+
+    def listed(call):
+        def check(path, *a):
+            assert allowed(str(path)), f"listed {path}"
+            return call(path, *a)
+
+        return check
+
+    monkeypatch.setattr(os, "scandir", listed(scandir))
+    monkeypatch.setattr(os, "listdir", listed(listdir))
+
+
+def test_what_looks_through_a_folder_never_lists_one_that_is_only_online(real, monkeypatch):
+    inode = os.lstat(real / "photos" / "2024").st_ino
+    monkeypatch.setattr(cow, "online_only", lambda st: st.st_ino == inode)
+    _list_only(monkeypatch, lambda path: "2024" not in path)
+    assert not cow.larger_than(real, 100)
+    assert cow._first_unreadable(real, files=True) is None
+    assert cow.holds_online(real, timeout=5)
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0, reason="folder modes"
+)
+def test_an_online_file_is_found_past_a_folder_that_cannot_be_listed(real, monkeypatch):
+    locked = real / "a locked one"
+    locked.mkdir(mode=0o000)
+    try:
+        assert not cow.holds_online(real, timeout=5)
+        inode = os.lstat(real / "photos" / "2024" / "p2.jpg").st_ino
+        monkeypatch.setattr(cow, "online_only", lambda st: st.st_ino == inode)
+        assert cow.holds_online(real, timeout=5)
+        assert not cow.holds_online(real, exclude=frozenset({"photos/2024"}), timeout=5)
+    finally:
+        locked.chmod(0o700)
+
+
+def test_a_folder_not_seen_whole_in_time_counts_as_holding_online_files(real):
+    assert cow.holds_online(real, timeout=0)
+
+
 # ------------------------------------------------- how large
 
 

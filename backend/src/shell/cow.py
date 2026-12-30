@@ -65,11 +65,12 @@ import re
 import shutil
 import stat
 import sys
+import time
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from src.utils.delete_tree import delete_tree, long_path, unlock
 
@@ -98,10 +99,7 @@ class MirrorUnreadable(MirrorUnsupported):
 
 
 class TooLarge(MirrorUnsupported):
-    """The folder holds more entries than a mirror is worth (``limit``);
-    ``online``: some of those seen are only online."""
-
-    online = False
+    """The folder holds more entries than a mirror is worth (``limit``)."""
 
 
 class FolderChanging(MirrorUnsupported):
@@ -502,9 +500,7 @@ def scan(
                     continue
                 seen += 1
                 if limit is not None and seen > limit:
-                    large = TooLarge(f"more than {limit} entries")
-                    large.online = bool(out.online)
-                    raise large
+                    raise TooLarge(f"more than {limit} entries")
                 # os.lstat, never DirEntry.stat(): on Windows that one
                 # carries no inode and no device (always 0).
                 try:
@@ -528,10 +524,10 @@ def scan(
     return out
 
 
-def larger_than(root: Path, limit: int, exclude: frozenset = frozenset()) -> bool:
-    """Whether the folder holds more than ``limit`` entries, whatever in it
-    cannot be read."""
-    seen = 0
+def _look_through(root: Path, exclude: frozenset) -> Iterator[bool]:
+    """Every entry this account can see in the folder, one by one: whether it
+    is only online. What cannot be listed is passed over, and an online-only
+    folder is not listed."""
     stack = [("", long_path(root))]
     while stack:
         rel, absdir = stack.pop()
@@ -541,14 +537,31 @@ def larger_than(root: Path, limit: int, exclude: frozenset = frozenset()) -> boo
                     r = f"{rel}/{e.name}" if rel else e.name
                     if r in exclude:
                         continue
-                    seen += 1
-                    if seen > limit:
-                        return True
-                    if e.is_dir(follow_symlinks=False) and not e.is_junction():
+                    try:
+                        st = os.lstat(e.path)
+                    except FileNotFoundError:
+                        continue  # deleted since it was listed
+                    away = not stat.S_ISLNK(st.st_mode) and online_only(st)
+                    yield away
+                    if stat.S_ISDIR(st.st_mode) and not away and not _is_junction(st):
                         stack.append((r, e.path))
         except OSError:
-            continue  # a folder this account may not list
-    return False
+            continue
+
+
+def larger_than(root: Path, limit: int, exclude: frozenset = frozenset()) -> bool:
+    """Whether the folder holds more than ``limit`` entries, whatever in it
+    cannot be read."""
+    return any(seen > limit for seen, _ in enumerate(_look_through(root, exclude), 1))
+
+
+def holds_online(root: Path, exclude: frozenset = frozenset(), *, timeout: float) -> bool:
+    """Whether a command that reads the whole folder would download
+    something: it holds a file or a folder that is only online, or it could
+    not be looked through whole in ``timeout`` seconds. What this account
+    cannot list, the command cannot read either."""
+    deadline = time.monotonic() + timeout
+    return any(away or time.monotonic() > deadline for away in _look_through(root, exclude))
 
 
 def survey(real: Path, *, exclude: frozenset = frozenset(), limit: int | None = None) -> Snapshot:
@@ -843,20 +856,21 @@ def _first_unreadable(
         rel, absdir = stack.pop()
         try:
             entries = [
-                (name, os.lstat(os.path.join(absdir, name)).st_mode)
-                for name in sorted(os.listdir(absdir))
+                (name, os.lstat(os.path.join(absdir, name))) for name in sorted(os.listdir(absdir))
             ]
         except PermissionError:
             return rel, "folder"
-        for name, mode in entries:
+        for name, st in entries:
             if not rel and name.startswith(RESERVED_PREFIX):
                 continue
             r, path = f"{rel}/{name}" if rel else name, os.path.join(absdir, name)
             if r in exclude:
                 continue
-            if stat.S_ISDIR(mode):
+            if online_only(st):
+                continue  # a stand-in in the mirror: neither listed nor read
+            if stat.S_ISDIR(st.st_mode):
                 stack.append((r, path))
-            elif files and stat.S_ISREG(mode) and not os.access(path, os.R_OK):
+            elif files and stat.S_ISREG(st.st_mode) and not os.access(path, os.R_OK):
                 return r, "file"
     return None
 

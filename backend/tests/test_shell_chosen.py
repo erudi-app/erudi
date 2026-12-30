@@ -143,9 +143,7 @@ async def test_a_read_that_writes_is_refused_by_the_mount_and_asks(
         "find . -dele[t]e &>/dev/null; true",
     ],
 )
-async def test_a_write_whose_refusal_is_hidden_is_not_taken_for_a_read(
-    folder, home, play, command
-):
+async def test_a_write_whose_refusal_is_hidden_is_not_taken_for_a_read(folder, home, play, command):
     (folder / "-delete").write_text("x")
     before = _tree(folder)
     events, _results = await play(Chosen(folder, home), command)
@@ -528,6 +526,35 @@ async def test_a_wide_read_never_downloads_and_a_named_one_may(
     _events, results = await play(Chosen(folder, home), "grep -r report .", "cat report.txt")
     assert "the user's" not in results[0]
     assert "the user's report" in results[1]
+
+
+@pytest.mark.parametrize(
+    "case", ["too large, seen after", "a folder not listed", "not listed and too large", "no copy"]
+)
+async def test_a_wide_read_never_downloads_whatever_the_survey_missed(
+    folder, home, play, monkeypatch, case
+):
+    if "not listed" in case and (os.name == "nt" or os.geteuid() == 0):
+        pytest.skip("folder modes")
+    far = folder / "z" / "deep" / "far.txt"
+    far.parent.mkdir(parents=True)
+    far.write_text("FAR AWAY")
+    inode = os.lstat(far).st_ino
+    monkeypatch.setattr(cow, "online_only", lambda st: st.st_ino == inode)
+    locked = folder / "sub" / "locked"
+    locked.mkdir()
+    if "too large" in case:
+        monkeypatch.setattr(session_module, "MIRROR_LIMITS", {m: 2 for m in MODES})
+    if case == "no copy":
+        _force(monkeypatch, cow.MODE_FALLBACK)
+    if "not listed" in case:
+        locked.chmod(0)
+    try:
+        _events, results = await play(Chosen(folder, home), "grep -r FAR .", "cat z/deep/far.txt")
+    finally:
+        locked.chmod(0o700)
+    assert "FAR AWAY" not in results[0]
+    assert "FAR AWAY" in results[1]
 
 
 # ------------------------------------------------- two at once

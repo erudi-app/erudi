@@ -94,6 +94,8 @@ from src.utils import trash
 SHELL_TIMEOUT_S = 30
 # A detached command (Stop) has returned by then; its mirror goes after it.
 DETACHED_WAIT_S = SHELL_TIMEOUT_S + 1
+# How long a folder may be looked through for files that are only online.
+ONLINE_LOOK_S = 5.0
 # What the model reads of a command's output: its beginning and its end.
 OUTPUT_HEAD_CHARS = 6000
 OUTPUT_TAIL_CHARS = 2000
@@ -166,8 +168,9 @@ PROTECTED_ERROR = (
     "Nothing was changed."
 )
 ONLINE_WIDE_ERROR = (
-    "Not run: some files of this folder are only online, and this command would download "
-    "every one of them. Read the files you need by their names."
+    "Not run: this command opens files it does not name, and some files of this folder are "
+    "only online (or it is too large to tell): it could download every one of them. Read the "
+    "files you need by their names."
 )
 ONLINE_CHMOD_ERROR = (
     "Not applied: {name} is only online, not on this computer, so its permissions cannot be "
@@ -256,7 +259,8 @@ class ShellSession:
         self._reader = None
         self._running = None
         self._scratch: dict = {}
-        self._online = False
+        # Whether the chosen folder holds what is only online; None: not known.
+        self._online: Optional[bool] = None
         self.workdir = workdir
         self._ensure_workdir = ensure_workdir
         self._allowed_root = allowed_root
@@ -305,15 +309,22 @@ class ShellSession:
                 self.workdir, exclude=self.chosen.exclude, limit=mirror_limit(self.mode)
             )
             self._online = bool(found.online)
-        except cow.TooLarge as exc:
-            self._online = exc.online
-            self._give_up_mirrors(exc)
         except cow.MirrorUnsupported as exc:
             self._give_up_mirrors(exc)
         except PermissionError:
             limit = mirror_limit(self.mode)
             if cow.larger_than(self.workdir, limit, self.chosen.exclude):
                 self._give_up_mirrors(cow.TooLarge(f"more than {limit} entries"))
+
+    async def _holds_online(self) -> bool:
+        """Whether reading the whole chosen folder would download files. A
+        survey cut short (too large, a folder it could not list) or not made
+        (no copy possible) does not say: the folder is looked through then,
+        for a command that asks for it."""
+        if self._online is None:
+            look = partial(cow.holds_online, timeout=ONLINE_LOOK_S)
+            self._online = await asyncio.to_thread(look, self.workdir, self.chosen.exclude)
+        return self._online
 
     def _give_up_mirrors(self, reason: Exception) -> None:
         logger.info(f"Shell folder {self.workdir.name} is not copied: {reason}")
@@ -444,7 +455,7 @@ class ShellSession:
         analysis = self._bash.analyze(command)
         if self.chosen is not None and reads_only(command, analysis):
             await self._go_to_pwd()
-            wide = self._online and reads_widely(command, analysis)
+            wide = reads_widely(command, analysis) and await self._holds_online()
             if wide and self.mode == MODE_FALLBACK:
                 return self._refused(command, ONLINE_WIDE_ERROR)
             if not wide:
