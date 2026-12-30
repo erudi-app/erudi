@@ -82,7 +82,7 @@ class Table:
     header_rows: int
     index: int  # line number in the cleaned card
     kind: str  # "md" | "html"
-    path: str = ""  # every enclosing heading, outermost first, joined by " > "
+    path: tuple[str, ...] = ()  # every enclosing heading, outermost first, the nearest last
 
 
 class _HTMLTables(HTMLParser):
@@ -227,7 +227,7 @@ def extract_tables(md: str) -> list[Table]:
             h = text
         return h
 
-    def path_at(line_no: int) -> str:
+    def path_at(line_no: int) -> tuple[str, ...]:
         stack: list[tuple[int, str]] = []
         for ln, lvl, text in headings:
             if ln >= line_no:
@@ -235,7 +235,7 @@ def extract_tables(md: str) -> list[Table]:
             while stack and stack[-1][0] >= lvl:
                 stack.pop()
             stack.append((lvl, text))
-        return " > ".join(t for _, t in stack)
+        return tuple(t for _, t in stack)
 
     tables: list[Table] = []
     i = 0
@@ -651,6 +651,30 @@ def non_text(label: str) -> bool:
     return bool(_VISION.search(label)) and not _TEXT_OK.search(label)
 
 
+_PRETRAINED = re.compile(r"\bpre-?train", re.I)
+
+
+def excluded_by_path(path: tuple[str, ...], subject: Ident) -> str | None:
+    """Why no table under these headings scores the card's model, or ``None``.
+
+    Every enclosing heading counts, not the nearest alone: DeepSeek-V3 puts its base
+    checkpoint's results under "Base Model > Standard Benchmarks". A non-text or a base /
+    pretrained heading excludes the table. A chat or reasoning heading excludes it only
+    when the repository name states the other variant (Ministral's "Reasoning" table on an
+    ``-Instruct`` card): "Chat Model" on a card whose name states none is that model.
+    """
+    for heading in path:
+        if non_text(heading):
+            return f"heading {heading!r} is not text"
+        variant = ident(heading).variant
+        if variant == "base" or _PRETRAINED.search(heading):
+            if subject.variant != "base":
+                return f"heading {heading!r} names another variant"
+        elif variant and subject.variant and variant != subject.variant:
+            return f"heading {heading!r} names another variant"
+    return None
+
+
 def norm_key(name: str) -> str:
     s = name.lower().replace("τ", "tau").replace("𝜏", "tau").replace("³", "3").replace("²", "2")
     return re.sub(r"[^a-z0-9.+]", "", s).strip(".")
@@ -850,19 +874,16 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
     )
     if (
         known < 2
-        and not _BENCH_HEADING.search(t.path or t.heading)
+        and not any(_BENCH_HEADING.search(h) for h in t.path)
         and not (strong and spec_rows * 3 < len(labels))
     ):
         return  # not a benchmark table (specs, sampling settings, download lists...)
     if spec_rows * 2 > len(labels):
         return
     res.tables_benchmark += 1
-    if t.heading and non_text(t.heading):
-        res.notes.append(f"table {t.index}: skipped, heading {t.heading!r} is not text")
-        return
-    hv = ident(t.heading).variant if t.heading else None
-    if hv and hv != subject.variant and not (hv == "think" and subject.variant is None):
-        res.notes.append(f"table {t.index}: skipped, heading {t.heading!r} names another variant")
+    excluded = excluded_by_path(t.path, subject)
+    if excluded:
+        res.notes.append(f"table {t.index}: skipped, {excluded}")
         return
     model_cols = [j for j in range(len(head)) if j != nc]
     foreign = False

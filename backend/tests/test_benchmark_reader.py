@@ -299,6 +299,47 @@ def test_base_checkpoint_columns_and_sections_are_never_read():
     assert pro.readings == [] and best_values(pro) == {}
 
 
+def test_a_base_ancestor_heading_excludes_the_table_and_a_chat_one_does_not():
+    """DeepSeek-V3 heads its base checkpoint's column "DeepSeek-V3" too: the table is under
+    "Base Model > Standard Benchmarks", the chat model's under "Chat Model > Standard
+    Benchmarks (...)". Only the second is the card's model."""
+    res = read("deepseek-ai/DeepSeek-V3")
+    assert any("heading 'Base Model' names another variant" in n for n in res.notes)
+    assert best_values(res) == {
+        "MMLU": 88.5,
+        "MMLU-Redux": 89.1,
+        "MMLU-Pro": 75.9,
+        "IFEval": 86.1,
+        "GPQA Diamond": 59.1,
+        "LongBench v2": 48.7,
+        "Aider Polyglot": 49.6,
+        "AIME 2024": 39.2,
+        "MATH-500": 90.2,
+        "C-Eval": 86.5,
+    }
+
+
+@pytest.mark.parametrize(
+    "ancestor, kept",
+    [
+        ("Base Model", False),
+        ("Pretrained models", False),
+        ("Pre-training results", False),
+        ("Vision benchmarks", False),
+        ("Chat Model", True),
+        ("Instruct Model", True),
+    ],
+)
+def test_every_enclosing_heading_counts(ancestor, kept):
+    card = (
+        f"## Results\n### {ancestor}\n#### Standard Benchmarks\n\n"
+        "| Benchmark | DeepSeek-V3 | Qwen2.5 72B |\n|---|---|---|\n"
+        "| MMLU | 87.1 | 85.0 |\n| HumanEval | 65.2 | 53.0 |\n"
+    )
+    values = best_values(read_card("deepseek-ai/DeepSeek-V3", card))
+    assert values == ({"MMLU": 87.1, "HumanEval": 65.2} if kept else {})
+
+
 @pytest.mark.parametrize(
     "repo, header",
     [
