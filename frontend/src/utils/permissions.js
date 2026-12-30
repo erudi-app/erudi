@@ -47,7 +47,7 @@ export function withoutApprovalMarker(content) {
 // another window): the conversation is read again, nothing is said.
 export const APPROVAL_NOT_PENDING = "approval_not_pending";
 
-const lookup = (key) => (i18n.exists(key) ? i18n.t(key) : null);
+const lookup = (key, values) => (i18n.exists(key) ? i18n.t(key, values) : null);
 
 /** A tool's name for the user: the catalog's, else its key. */
 export function toolLabel(toolKey) {
@@ -90,7 +90,7 @@ const SHELL_PREFIX = "permissions:explain.shell.";
 /**
  * A shell command's sentences (`explanation.key` "shell"), each from its
  * template (`permissions:explain.shell.<key>`) with the place it happens in
- * (`where.<place>`), or null for any other call. The backend builds them from
+ * (`where.<place>`; `params.folder` names the folder the user chose), or null for any other call. The backend builds them from
  * the command's measured effects (backend/src/shell/effects.py); a sentence
  * whose template the catalog lacks is left out, and a command left with none
  * says it changes files.
@@ -99,7 +99,8 @@ export function shellSentences(call) {
   const explanation = call?.explanation;
   if (explanation?.key !== "shell" || !Array.isArray(explanation.sentences)) return null;
   const place = explanation.params?.where;
-  const where = lookup(`${SHELL_PREFIX}where.${place}`) ?? "";
+  const where =
+    lookup(`${SHELL_PREFIX}where.${place}`, { folder: explanation.params?.folder }) ?? "";
   const sentences = explanation.sentences
     .filter(
       (s) => s && typeof s.key === "string" && i18n.exists(`${SHELL_PREFIX}${s.key}`, s.params)

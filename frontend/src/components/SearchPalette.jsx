@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Search } from "lucide-react";
+import { Folder, Search } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import apiClient from "../services/api/client";
@@ -221,7 +221,23 @@ function OpenPalette({ onClose }) {
                   data-testid="search-result-title"
                   className="truncate text-sm font-semibold text-white"
                 >
+                  {row.folder && (
+                    <Folder
+                      aria-hidden
+                      className="mr-1.5 inline h-3.5 w-3.5 align-[-2px] text-gray-400"
+                    />
+                  )}
                   {highlighted(title(row))}
+                  {row.folder && (
+                    <span
+                      data-testid="search-result-folder"
+                      title={row.folder.path}
+                      className="text-xs font-normal text-gray-400"
+                    >
+                      {" · "}
+                      {row.folder.name}
+                    </span>
+                  )}
                 </p>
                 {searching && row.excerpt && (
                   <p

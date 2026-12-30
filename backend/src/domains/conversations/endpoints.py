@@ -120,6 +120,8 @@ from src.domains.conversations.schemas import (
     ConversationSearchHit,
     ConversationUpdate,
     ConversationWithMessagesResponse,
+    FolderCheck,
+    FolderInfo,
     MessageResponse,
     MessageStarRequest,
     TurnRetractResponse,
@@ -155,6 +157,7 @@ from src.domains.conversations.truncation import summarized_zone_boundary_row_id
 from src.domains.conversations.turns import conversation_turns
 from src.entities.Llm import Llm
 from src.ingestion.embedder_child import prewarm_embedder
+from src.shell import folders
 
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -419,6 +422,28 @@ async def search_conversations(
     ]
 
 
+# ===================== The folders a conversation works in =====================
+
+
+@router.get("/folders/recent", response_model=List[FolderInfo])
+async def get_recent_folders(service: ConversationService = Depends(get_conversation_service)):
+    """The folders of the latest conversations (#541), the most recently used
+    first, for the home page's choice. A folder that is not there now, or does
+    not answer in time, is left out."""
+    return await run_in_threadpool(service.recent_folders)
+
+
+@router.post("/folders/check", response_model=FolderInfo)
+async def check_folder(
+    payload: FolderCheck, service: ConversationService = Depends(get_conversation_service)
+):
+    """Whether a conversation can work in the folder the user picked: its
+    resolved path and how to show it. 422 ``FOLDER_REFUSED`` with
+    ``detail.reason`` otherwise. The creation checks it again."""
+    folder = await run_in_threadpool(service.check_folder, payload.path)
+    return {"path": str(folder.path), **folders.display(folder.path)}
+
+
 # ===================== The queue mirror =====================
 # The routes under ``/queue/...`` are declared before the ``/{conversation_id}``
 # ones, so no id route ever reads "queue" as a conversation id.
@@ -637,6 +662,7 @@ async def create_conversation(
             compaction_threshold=payload.compaction_threshold,
             ephemeral=payload.ephemeral,
             permission_mode=payload.permission_mode,
+            folder_path=payload.folder_path,
         )
         db.commit()
         logger.info(
@@ -1085,11 +1111,12 @@ async def get_workdir(
     conversation_id: int,
     service: ConversationService = Depends(get_conversation_service),
 ):
-    """The conversation's work folder in the agent's home (the shell's
-    ``/workspace``, #541): its path, and whether it exists yet (it is created
-    at the agent's first write). For "Open the folder"; the Electron side
-    opens only a path inside the home's ``conversations`` folder. 404 unknown
-    conversation."""
+    """Where the conversation's shell works (``/workspace``, #541). The folder
+    the user chose (``chosen``): ``exists`` says whether it is there now, and
+    turns true again by itself when it comes back. Else its own work folder in
+    the agent's home, created at the agent's first write. For "Open the
+    folder", which the Electron side asks for itself, and for the "Folder not
+    found" state. 404 unknown conversation."""
     return await run_in_threadpool(service.workdir_of, conversation_id)
 
 

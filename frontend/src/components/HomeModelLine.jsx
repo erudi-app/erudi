@@ -15,6 +15,8 @@ const EFFORT_LEVELS = new Set(["none", "low", "medium", "high", "xhigh"]);
  * popup, `onOpenEffort`) and the settings icon (opens the conversation
  * settings window, `onOpenSettings`).
  *
+ * `leading`: what stands at its left end (the folder the conversation works in).
+ *
  * `attention`: no model is picked; the picker's red "Please select a model"
  * and the outlined settings icon say so, as in a conversation's header.
  */
@@ -27,6 +29,7 @@ export default function HomeModelLine({
   effort,
   onOpenEffort,
   onOpenSettings,
+  leading = null,
 }) {
   const { t } = useTranslation();
   const settingsRef = useRef(null);
@@ -37,6 +40,7 @@ export default function HomeModelLine({
         data-testid="home-model-line"
         className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 text-sm"
       >
+        {leading && <div className="mr-auto">{leading}</div>}
         <ModelPicker
           modelName={modelName}
           attention={attention}
@@ -97,4 +101,5 @@ HomeModelLine.propTypes = {
   effort: PropTypes.string,
   onOpenEffort: PropTypes.func.isRequired,
   onOpenSettings: PropTypes.func.isRequired,
+  leading: PropTypes.node,
 };

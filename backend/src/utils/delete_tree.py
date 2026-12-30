@@ -15,6 +15,24 @@ import stat
 from pathlib import Path
 
 
+def long_path(path: Path | str) -> str:
+    """``path`` as Windows takes one of any length (``\\\\?\\``: past 260
+    characters a plain one does not exist for it); elsewhere, as it is."""
+    text = str(path)
+    if os.name != "nt" or text.startswith("\\\\?\\"):
+        return text
+    text = os.path.abspath(text)
+    return "\\\\?\\UNC\\" + text[2:] if text.startswith("\\\\") else "\\\\?\\" + text
+
+
+def plain_path(path: Path | str) -> str:
+    """``long_path`` undone, for what takes no such path."""
+    text = str(path)
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    return text[4:] if text.startswith("\\\\?\\") else text
+
+
 def _delete_read_only(path: str) -> None:
     """Windows: delete a read-only name (a file, or an empty folder), which
     ``os.unlink`` and ``os.rmdir`` refuse. Clearing the attribute first would
@@ -77,6 +95,7 @@ def delete_tree(path: Path | str, *, ignore_errors: bool = False) -> None:
     """Delete the folder ``path`` and all it holds; a symbolic link goes,
     never what it leads to, ``path`` itself included. Raises the first
     ``OSError`` that left something behind, unless ``ignore_errors``."""
+    path = long_path(path)
     if os.path.islink(path) or os.path.isjunction(path):
         try:
             os.unlink(path)

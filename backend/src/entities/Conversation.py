@@ -129,6 +129,9 @@ class Conversation(Base):
             agent's home (``conversations/<workdir_id>``), a UUID set at
             creation; the folder itself is created at the first file the
             agent writes (``src.domains.conversations.workdirs``).
+        folder_path: The folder of the computer the conversation works in,
+            chosen at creation, or None (its own work folder).
+        folder_volume: The mount point that held it then.
         messages: Relationship to Message entities (ordered by id = insertion order).
         llm: Relationship to Llm entity (which model).
         message_count: Hybrid property returning number of messages.
@@ -193,6 +196,13 @@ class Conversation(Base):
         default=_new_workdir_id,
         server_default=text("gen_random_uuid()::text"),
     )
+    # The folder of the computer the conversation works in (#541), chosen at
+    # creation and never changed, or None: its own work folder. The path is
+    # the resolved one (``src.shell.folders.check_folder``); the volume is the
+    # mount point that held it, which tells an unmounted disk from its empty
+    # mount point.
+    folder_path = Column(Text, nullable=True)
+    folder_volume = Column(Text, nullable=True)
     # Whether an approval card waits in this conversation (a pending row of
     # ``tool_approvals``): read with the row, for the history's indicator.
     approval_pending = column_property(
@@ -217,6 +227,17 @@ class Conversation(Base):
     # SQL (``with_expression``, the history list and the search): reading
     # ``last_message_time`` then loads no message. None otherwise.
     listed_last_activity = query_expression()
+
+    @property
+    def folder(self) -> Optional[dict]:
+        """The chosen folder as the interface shows it (its path, its name
+        and where it is), or None. Never asks the disk: a list of
+        conversations must not wait for a network folder."""
+        if self.folder_path is None:
+            return None
+        from src.shell.folders import display
+
+        return {"path": self.folder_path, **display(self.folder_path)}
 
     @validates("permission_mode")
     def validate_permission_mode(self, key, value):

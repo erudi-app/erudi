@@ -143,11 +143,12 @@ def test_the_mode_and_the_rule_of_the_conversation_win_in_both_directions():
 
 
 def test_the_decided_defaults_of_todays_tools():
-    # The shell's four keys (#541): reading and creating run, overwriting and
-    # deleting ask -- a card only when something goes to the Trash.
+    # The shell's five keys (#541): reading and creating run; moving what the
+    # user has, overwriting and deleting ask.
     assert {e.key: e.default for e in PERMISSION_TOOLS} == {
         "files.read": RULE_ALLOW,
         "files.create": RULE_ALLOW,
+        "files.move": RULE_ASK,
         "files.overwrite": RULE_ASK,
         "files.delete": RULE_ASK,
         "web_search": RULE_ALLOW,
@@ -198,6 +199,7 @@ def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
     assert [r["tool_key"] for r in listing] == [
         "files.read",
         "files.create",
+        "files.move",
         "files.overwrite",
         "files.delete",
         "web_search",
@@ -208,6 +210,7 @@ def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
     assert {r["tool_key"]: r["decision"] for r in listing} == {
         "files.read": RULE_ALLOW,
         "files.create": RULE_ALLOW,
+        "files.move": RULE_ASK,
         "files.overwrite": RULE_ASK,
         "files.delete": RULE_ASK,
         "web_search": RULE_ALLOW,
