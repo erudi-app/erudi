@@ -1,0 +1,456 @@
+"""The benchmark reader on recorded official model cards (``src.database.benchmark_reader``).
+
+Every card under ``tests/fixtures/benchmark_cards/`` is the README the Hub served during
+the 1.6.0 trial, recorded byte for byte (``.gitattributes`` keeps them so on every OS);
+``publishers.json`` holds the repository ids of each publisher, the reader's publisher
+context. Nothing here touches the network.
+
+- The oracle: the 124 values a person read for the league prototype
+  (``benchmark_oracle.json``) are read exactly, from the card's own column, and nothing
+  else; the two assumed aliases among them are refused for the ranking.
+- The gold: for every recorded card the trial checked by hand (``benchmark_gold.json``),
+  every value comes from the card's own column (0 mis-attributions) and the reader reads
+  as many as it did at the end of the trial.
+- One recorded card per failure mode of the trial report (section 1.5), the four real
+  mis-attributions the trial met among them.
+"""
+
+import json
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from src.database.benchmark_reader import (
+    _is_section_row,
+    _name_column,
+    best_values,
+    extract_tables,
+    flat,
+    non_text,
+    orient,
+    parse_value,
+    publisher_context,
+    read_card,
+    resolve_benchmark,
+)
+from src.database.benchmark_vocab import ALIAS, CAP_OF, CAPABILITIES, KIND_OF, VOCAB
+
+pytestmark = pytest.mark.unit
+
+FIXTURES = Path(__file__).parent / "fixtures"
+CARDS = FIXTURES / "benchmark_cards"
+PUBLISHERS = json.loads((CARDS / "publishers.json").read_text(encoding="utf-8"))
+ORACLE = json.loads((FIXTURES / "benchmark_oracle.json").read_text(encoding="utf-8"))
+GOLD = json.loads((FIXTURES / "benchmark_gold.json").read_text(encoding="utf-8"))["cards"]
+
+
+def card_text(repo: str) -> str:
+    # newline="": the card as recorded, CRLF included (Qwen3.8 serves one).
+    with open(CARDS / (repo.replace("/", "__", 1) + ".md"), encoding="utf-8", newline="") as f:
+        return f.read()
+
+
+def read(repo: str):
+    single_size, undated_sibling = publisher_context(repo, PUBLISHERS[repo.split("/", 1)[0]])
+    return read_card(
+        repo, card_text(repo), single_size=single_size, undated_sibling=undated_sibling
+    )
+
+
+def table_headers(res) -> set:
+    return {r.header for r in res.readings if r.source == "table"}
+
+
+# ---------------------------------------------------------------- the vocabulary
+
+
+def test_every_benchmark_has_a_capability_of_the_league_and_a_known_kind():
+    for name, (capability, aliases, kind) in VOCAB.items():
+        assert kind in {"pct", "elo", "raw", "lower"}, name
+        assert capability in CAPABILITIES or kind == "lower", name
+        assert aliases, name
+    assert set(CAP_OF) == set(KIND_OF) == set(VOCAB)
+
+
+def test_an_alias_names_one_benchmark():
+    seen = Counter(a.lstrip("~") for _c, aliases, _k in VOCAB.values() for a in aliases)
+    assert [a for a, n in seen.items() if n > 1] == []
+    assert len(ALIAS) == sum(seen.values())
+
+
+def test_the_assumed_aliases_are_the_unversioned_names_and_marked_so():
+    assumed = sorted(k for k, (_c, a) in ALIAS.items() if a)
+    assert assumed == ["gpqa", "lcb", "livecodebench"]
+    assert (
+        resolve_benchmark("GPQA").assumed and resolve_benchmark("GPQA").canonical == "GPQA Diamond"
+    )
+    assert not resolve_benchmark("GPQA-Diamond").assumed
+    assert resolve_benchmark("LiveCodeBench").assumed
+    assert not resolve_benchmark("LiveCodeBench v6").assumed
+
+
+# ---------------------------------------------------------------- values
+
+
+@pytest.mark.parametrize(
+    "cell, value",
+    [
+        ("82.5", 82.5),
+        ("82.5%", 82.5),
+        ("**85.0**<sup>*</sup>", 85.0),
+        ("1,659", 1659.0),  # an Elo: the comma groups thousands
+        ("82,5", 82.5),  # a decimal comma
+        ("\u2014", None),
+        ("-", None),
+        ("N/A", None),
+        ("42.7 / 60.0", "?"),
+        ("Pass@1 20.4 Score 42.9", "?"),
+        ("\u221212.5", -12.5),
+    ],
+)
+def test_a_cell_is_one_number_a_declared_hole_or_unreadable(cell, value):
+    from src.database.benchmark_reader import cell_text
+
+    assert parse_value(cell_text(cell)) == value
+
+
+# ---------------------------------------------------------------- the oracle
+
+
+def _oracle_readings():
+    return {name: read(repo) for name, repo in ORACLE["repos"].items()}
+
+
+def test_the_oracle_cards_give_every_value_read_by_hand_exactly_and_nothing_else():
+    results = _oracle_readings()
+    exact, wrong, missing, extra = 0, [], [], []
+    for bench, per_model in ORACLE["values"].items():
+        for model, want in per_model.items():
+            got = best_values(results[model], allow_assumed=True).get(bench)
+            if got is None:
+                missing.append((model, bench))
+            elif got == pytest.approx(want, abs=1e-9):
+                exact += 1
+            else:
+                wrong.append((model, bench, want, got))
+    for model, res in results.items():
+        for bench in best_values(res, allow_assumed=True):
+            if model not in ORACLE["values"].get(bench, {}):
+                extra.append((model, bench))
+    assert (exact, wrong, missing, extra) == (124, [], [], [])
+
+
+def test_the_ranking_refuses_the_two_assumed_aliases_of_the_oracle_as_holes():
+    results = _oracle_readings()
+    holes = []
+    for bench, per_model in ORACLE["values"].items():
+        for model, want in per_model.items():
+            got = best_values(results[model]).get(bench)
+            if got is None:
+                holes.append((model, bench))
+            else:
+                assert got == pytest.approx(want, abs=1e-9), (model, bench)
+    assert sorted(holes) == sorted(
+        (model, bench) for model, benches in ORACLE["assumed"].items() for bench in benches
+    )
+    assert len(holes) == 5 and 124 - len(holes) == 119
+
+
+def test_each_oracle_model_is_read_from_its_own_column_only():
+    results = _oracle_readings()
+    assert table_headers(results["Qwen3.5 9B"]) == {"Qwen3.5-9B"}
+    assert table_headers(results["Gemma 4 12B"]) == {"Gemma 4 12B Unified"}
+    assert table_headers(results["Gemma 4 E2B"]) == {"Gemma 4 E2B"}
+    assert table_headers(results["Granite 4.2 8B"]) == {"8B Dense"}
+    assert table_headers(results["Ministral 3 8B"]) == {"Ministral 3 8B"}
+
+
+def test_a_row_written_on_a_zero_to_one_scale_is_rescaled():
+    res = _oracle_readings()["Ministral 3 8B"]
+    aime = [r for r in res.readings if r.benchmark == "AIME 2025"]
+    assert aime and all(r.scaled for r in aime)
+    assert best_values(res)["AIME 2025"] == pytest.approx(78.7)
+
+
+# ---------------------------------------------------------------- the gold
+
+
+def _gold_rows(text: str, table: int, headers, excluded) -> list:
+    """Rows of ``table`` with a value in a gold column (the trial's ``score60.gold_rows``)."""
+    t = next(t for t in extract_tables(text) if t.index == table)
+    head, body, _transposed = orient(t)
+    cols = [j for j, h in enumerate(head) if flat(h) in headers]
+    assert cols, (table, headers)
+    nc = _name_column(head, body)
+    rows, skip = [], False
+    for r in body:
+        if _is_section_row(r, nc):
+            skip = non_text(flat(r[nc] or r[0]))
+            continue
+        name = flat(r[nc])
+        if skip or name in excluded:
+            continue
+        if any(parse_value(r[j]) is not None for j in cols):
+            rows.append(name)
+    return rows
+
+
+@pytest.mark.parametrize("repo", sorted(GOLD))
+def test_a_card_checked_by_hand_is_read_from_its_own_column_only(repo):
+    gold = GOLD[repo]
+    text = card_text(repo)
+    res = read(repo)
+    allowed = {(t["table"], h) for t in gold["tables"] for h in t["headers"]}
+    misattributed = [
+        (r.table, r.header, r.raw_name)
+        for r in res.readings
+        if r.source == "table" and (r.table, r.header) not in allowed
+    ]
+    assert misattributed == []
+    wanted = read_count = 0
+    for t in gold["tables"]:
+        rows = Counter(_gold_rows(text, t["table"], t["headers"], t["excluded"]))
+        got = Counter(
+            r.raw_name
+            for r in res.readings
+            if r.source == "table" and r.table == t["table"] and r.header in t["headers"]
+        )
+        wanted += sum(rows.values())
+        read_count += sum(min(n, got.get(name, 0)) for name, n in rows.items())
+    assert (wanted, read_count) == (gold["gold"], gold["read"])
+
+
+def test_the_gold_cards_yield_and_never_misattribute():
+    wanted = sum(g["gold"] for g in GOLD.values())
+    got = sum(g["read"] for g in GOLD.values())
+    assert len(GOLD) == 23 and (wanted, got) == (367, 342)
+
+
+# ---------------------------------------------------------------- failure modes (report 1.5)
+
+
+def test_competitor_and_sibling_columns_are_never_read():
+    # Gemma 4's table compares every size of the generation and other families.
+    res = read("google/gemma-4-E4B-it")
+    assert table_headers(res) == {"Gemma 4 E4B"}
+    # DeepSeek writes its own model "DS-V4.1-Flash-1214" beside its siblings.
+    assert table_headers(read("deepseek-ai/DeepSeek-V4.1-Flash-1214")) == {"DS-V4.1-Flash-1214"}
+
+
+def test_mis_attribution_deepseek_v4_pro_preview_column_is_another_checkpoint():
+    """The card of DeepSeek-V4-Pro-0813 also shows "DeepSeek-V4-Pro (Preview)": the
+    dateless earlier checkpoint. Two rules refuse it: the publisher has the undated
+    sibling, and of two columns naming the model the one with the subject's date wins."""
+    repo = "deepseek-ai/DeepSeek-V4-Pro-0813"
+    assert publisher_context(repo, PUBLISHERS["deepseek-ai"]) == (True, True)
+    res = read(repo)
+    assert table_headers(res) == {"DeepSeek-V4-Pro-0813"}
+    assert best_values(res) == {"Terminal-Bench 2.1": 87.9}
+
+
+def test_mis_attribution_qwen3_30b_non_thinking_column_on_the_2507_card():
+    """The 2507 card's long-context table offers "Qwen3-30B-A3B (Non-Thinking)" (the April
+    checkpoint) and two 2507 columns suffixed with an attention variant: the April column
+    is refused (undated sibling), the variants too (an unknown word), so the table is a
+    hole with a note."""
+    repo = "Qwen/Qwen3-30B-A3B-Instruct-2507"
+    res = read(repo)
+    assert table_headers(res) == {"Qwen3-30B-A3B-Instruct-2507"}
+    assert not any("Non-Thinking" in r.header for r in res.readings)
+    assert any("table 195: no column identifies the model" in n for n in res.notes)
+    assert best_values(res)["MMLU-Pro"] == 78.4
+
+
+def test_mis_attribution_mimo_7b_rl_and_its_dated_successor():
+    """MiMo-7B-RL's card compares it with MiMo-7B-RL-0530: a dated header that is not the
+    subject's date names another checkpoint."""
+    res = read("XiaomiMiMo/MiMo-7B-RL")
+    assert table_headers(res) == {"MiMo-7B-RL"}
+    assert best_values(res)["AIME 2025"] == 55.4
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "mistralai/Ministral-3-14B-Instruct-2512",
+        "mistralai/Ministral-3-8B-Instruct-2512",
+        "mistralai/Ministral-3-3B-Instruct-2512",
+    ],
+)
+def test_mis_attribution_ministral_reasoning_table_on_the_instruct_cards(repo):
+    """The "Reasoning" table appears verbatim on the Instruct, Base and Reasoning cards; it
+    scores the Reasoning checkpoints, so an Instruct card skips it (and the Base one)."""
+    res = read(repo)
+    assert any("heading 'Reasoning' names another variant" in n for n in res.notes)
+    assert any("heading 'Base' names another variant" in n for n in res.notes)
+    values = best_values(res, allow_assumed=True)
+    assert not {"AIME 2025", "AIME 2024", "GPQA Diamond", "LiveCodeBench v6"} & set(values)
+    reasoning = read(repo.replace("Instruct", "Reasoning")) if "8B" in repo else None
+    if reasoning is not None:
+        assert best_values(reasoning)["AIME 2025"] == pytest.approx(78.7)
+
+
+def test_base_checkpoint_columns_and_sections_are_never_read():
+    res = read("deepseek-ai/DeepSeek-V4-Flash")
+    assert not any("base" in r.header.lower() for r in res.readings)
+    assert any("heading 'Base Model' names another variant" in n for n in res.notes)
+    pro = read("XiaomiMiMo/MiMo-V2.5-Pro")
+    assert pro.readings == [] and best_values(pro) == {}
+
+
+@pytest.mark.parametrize(
+    "repo, header",
+    [
+        ("ibm-granite/granite-4.2-8b", "8B Dense"),
+        ("ibm-granite/granite-4.0-h-small", "H Small MoE"),
+        ("moonshotai/Kimi-K2-Thinking", "K2 Thinking"),
+        ("mistralai/Mistral-Small-3.2-24B-Instruct-2506", "Small 3.2 24B Instruct"),
+        ("deepseek-ai/DeepSeek-V4-Flash", "V4-Flash Non-Think"),
+    ],
+)
+def test_a_family_less_header_names_the_subject_by_its_distinguishing_words(repo, header):
+    res = read(repo)
+    assert header in table_headers(res)
+    # Kimi's "K2 0905" (another checkpoint) is never read on the K2 Thinking card.
+    assert "K2 0905" not in table_headers(res)
+
+
+def test_a_marketing_version_is_read_through_the_card_title():
+    """Magistral-Small-2509 puts a date where the version goes; its H1 names it
+    "Magistral Small 1.2", and the card's table is read through that alias."""
+    res = read("mistralai/Magistral-Small-2509")
+    assert table_headers(res) == {"Magistral Small 1.2"}
+    assert best_values(res) == {"AIME 2024": 86.14, "AIME 2025": 77.34, "GPQA Diamond": 70.07}
+
+
+def test_modes_plain_then_thinking_then_non_thinking_and_tools_never():
+    res = read("deepseek-ai/DeepSeek-V3.1")
+    modes = {r.mode for r in res.readings if r.benchmark == "GPQA Diamond"}
+    assert modes == {"think", "instruct"}
+    thinking = {
+        r.value for r in res.readings if r.benchmark == "GPQA Diamond" and r.mode == "think"
+    }
+    assert best_values(res)["GPQA Diamond"] in thinking
+    # A with-tools row is read, never ranked.
+    assert any(r.mode == "tools" for r in res.readings)
+
+
+def test_with_tools_and_heavy_rows_are_never_ranked():
+    """Kimi K2 Thinking's rows go on below the benchmark: "no tools", "w/ tools", "heavy"
+    (continuation rows of a Setting column): only the plain reading is ranked."""
+    res = read("moonshotai/Kimi-K2-Thinking")
+    hle = {r.mode: r.value for r in res.readings if r.benchmark == "HLE"}
+    assert hle == {None: 23.9, "tools": 44.9, "heavy": 51.0}
+    values = best_values(res)
+    assert values["HLE"] == 23.9 and values["AIME 2025"] == 94.5
+    assert "BrowseComp" not in values  # published with tools only
+
+
+def test_an_effort_column_is_ranked_only_when_it_is_the_only_one():
+    # Kimi K3 publishes a single "(max)" column: ranked.
+    k3 = best_values(read("moonshotai/Kimi-K3"))
+    assert k3["GPQA Diamond"] == 93.5
+    # DeepSeek-V4-Flash publishes "High" and "Max": neither is ranked, the plain
+    # non-thinking column is.
+    flash = read("deepseek-ai/DeepSeek-V4-Flash")
+    assert {r.mode for r in flash.readings} >= {"effort:high", "effort:max", "instruct"}
+    gpqa = {r.mode: r.value for r in flash.readings if r.benchmark == "GPQA Diamond"}
+    assert best_values(flash)["GPQA Diamond"] == gpqa["instruct"]
+
+
+def test_a_multi_value_cell_is_a_hole():
+    res = read("moonshotai/Kimi-K3")
+    assert res.unreadable_cells > 0
+    assert "HLE" not in best_values(res)  # "43.5 / 56.0": without and with tools
+
+
+def test_glued_label_cells_and_a_crlf_card_are_read():
+    """Qwen3.8's card is served with CRLF line ends and glues a description and the
+    benchmark name in one cell ("Agentic coding<div>SWE-bench Pro</div>")."""
+    assert "\r\n" in card_text("Qwen/Qwen3.8-27B")
+    values = best_values(read("Qwen/Qwen3.8-27B"))
+    assert values["SWE-bench Pro"] == 61.7 and values["GPQA Diamond"] == 89.2
+
+
+def test_a_text_only_section_skips_vision_tables():
+    res = read("Qwen/Qwen3.5-9B")
+    assert any("heading 'Vision Language' is not text" in n for n in res.notes)
+
+
+def test_results_published_as_images_read_nothing():
+    res = read("openai/gpt-oss-20b")
+    assert res.readings == [] and best_values(res) == {}
+
+
+def test_names_the_vocabulary_lacks_are_read_and_never_ranked():
+    """Amazon Ergo's card reports frontier agentic benchmarks the vocabulary does not know
+    yet: the readings carry no benchmark, and the ranking has nothing of it."""
+    res = read("Amazon-FMR/Ergo")
+    unknown = [r for r in res.readings if r.benchmark is None]
+    assert len(unknown) >= 10 and best_values(res) == {}
+
+
+def test_a_card_that_could_not_be_read_gives_nothing():
+    res = read_card("meta-llama/Llama-3.3-70B-Instruct", "")
+    assert res.readings == [] and best_values(res) == {}
+
+
+# ---------------------------------------------------------------- other sources
+
+
+def test_model_index_is_ranked_and_eval_results_never():
+    card_data = {
+        "model-index": [
+            {
+                "results": [
+                    {"dataset": {"name": "MMLU-Pro"}, "metrics": [{"type": "acc", "value": 70.1}]},
+                    {"dataset": {"name": "GPQA"}, "metrics": [{"type": "acc", "value": 40.0}]},
+                ]
+            }
+        ]
+    }
+    eval_files = {
+        ".eval_results/hle.yaml": "- dataset:\n    id: cais/hle\n  value: 56.0\n",
+    }
+    res = read_card("Qwen/Qwen3.5-9B", "", card_data=card_data, eval_files=eval_files)
+    assert {(r.source, r.benchmark) for r in res.readings} == {
+        ("model-index", "MMLU-Pro"),
+        ("model-index", "GPQA Diamond"),
+        ("eval_results", "HLE"),
+    }
+    # GPQA is an assumed alias (refused); HLE comes from .eval_results only.
+    assert best_values(res) == {"MMLU-Pro": 70.1}
+
+
+def test_two_values_for_one_benchmark_and_mode_are_a_hole_not_a_pick():
+    card = (
+        "## Evaluation\n\n| Benchmark | Qwen3.5-9B |\n|---|---|\n| MMLU-Pro | 80.0 |\n\n"
+        "## More results\n\n| Benchmark | Qwen3.5-9B |\n|---|---|\n| MMLU-Pro | 81.0 |\n"
+        "| IFEval | 90.0 |\n"
+    )
+    assert best_values(read_card("Qwen/Qwen3.5-9B", card)) == {"IFEval": 90.0}
+
+
+# ---------------------------------------------------------------- publisher context
+
+
+def test_publisher_context_single_size_and_undated_sibling():
+    assert publisher_context("Qwen/Qwen3-30B-A3B-Instruct-2507", PUBLISHERS["Qwen"]) == (
+        False,
+        True,
+    )
+    assert publisher_context("XiaomiMiMo/MiMo-7B-RL", PUBLISHERS["XiaomiMiMo"]) == (True, False)
+    # Quants and base checkpoints are not siblings.
+    assert publisher_context(
+        "Qwen/Qwen3-30B-A3B-Instruct-2507",
+        ["Qwen/Qwen3-30B-A3B-Instruct-2507", "Qwen/Qwen3-30B-A3B-GGUF", "Qwen/Qwen3-30B-A3B-Base"],
+    ) == (True, False)
+    # A listing without the subject says nothing: no single size is assumed.
+    assert publisher_context("Qwen/Qwen3.5-9B", []) == (False, False)
+    assert publisher_context("Qwen/Qwen3.5-9B", ["Qwen/Qwen3.5-9B"]) == (True, False)
+
+
+def test_the_same_card_always_gives_the_same_readings():
+    a, b = read("moonshotai/Kimi-K3"), read("moonshotai/Kimi-K3")
+    assert a.to_json() == b.to_json()
