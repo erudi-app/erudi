@@ -746,3 +746,14 @@ def test_a_meta_op_never_follows_a_final_symlink(tmp_path):
     _journal(real, [op])
     cow.recover(real, lambda p: None)
     assert stat.S_IMODE(os.stat(outside).st_mode) == 0o644
+
+
+def test_a_symlink_made_on_a_reused_inode_is_new_content():
+    # ext4 hands a freed inode out again at once: `rm l && ln -s b l` may give
+    # the new link the old one's inode. Another target makes it new (the old
+    # link goes to the Trash), as the oracle expects on Linux.
+    old = cow.Node("l", 77, 0, 0, 1, target="a.txt")
+    new = cow.Node("l", 77, 0, 0, 1, target="b.txt")
+    plan = cow.diff({"l": old}, {"l": old}, {"l": new})
+    assert plan.effects.modified == ["l"]
+    assert plan.new_paths == {"l"}
