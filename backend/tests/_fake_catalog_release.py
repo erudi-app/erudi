@@ -20,6 +20,7 @@ from tests._helpers import LoopbackThreadingHTTPServer
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 REPO = "erudi-app/erudi"
 RELEASE_ID = 7
+CUT = -1  # a whole length announced, half of it sent
 
 
 def load_script(relative: str):
@@ -72,6 +73,9 @@ class FakeGitHub:
         self.failures: Counter = Counter()
         self.cut_uploads: set = set()  # names whose failing upload leaves a broken asset
         self.corrupt: set = set()  # names stored with other bytes than those sent
+        self.cut_downloads: Counter = Counter()  # name -> public answers cut short
+        self.on_write = lambda kind, name: None  # called after each write
+        self.runs: dict = {1: "2020-01-01T00:00:00Z"}  # run id -> when it was first started
         self.hidden: set = set()  # names the public address does not serve
         self._next_id = 100
 
@@ -111,14 +115,24 @@ class FakeGitHub:
             return (200, {"tag_name": self.latest}) if self.latest else (404, {})
         if method == "GET" and path == f"{api}/{RELEASE_ID}":
             return 200, self.release
+        if match := re.fullmatch(rf"/repos/{REPO}/actions/runs/(\d+)", path):
+            return 200, {"created_at": self.runs[int(match.group(1))]}
         if match := re.fullmatch(re.escape(api) + r"/assets/(\d+)", path):
             (asset,) = [a for a in self.release["assets"] if a["id"] == int(match.group(1))]
             if self._fails(method, asset["name"]):
                 return 502, {}
             if method == "GET":
                 return 200, self.content[asset["id"]]
+            if method == "PATCH":
+                name = json.loads(body)["name"]
+                if name in self.names:
+                    return 422, {"errors": [{"code": "already_exists"}]}
+                self.writes.append(("rename", name))
+                asset["name"] = name
+                return 200, asset
             self.writes.append(("delete", asset["name"]))
             self.remove(asset["name"])
+            self.on_write("delete", asset["name"])
             return 204, b""
         if method == "POST" and path == f"/uploads/{RELEASE_ID}/assets":
             name = query["name"]
@@ -130,10 +144,14 @@ class FakeGitHub:
                 return 502, {}
             self.writes.append(("upload", name))
             self.store(name, bytes(len(body)) if name in self.corrupt else body)
+            self.on_write("upload", name)
             return 201, {}
         if method == "GET" and path.startswith(f"/{REPO}/releases/download/catalog/"):
             name = path.rsplit("/", 1)[1]
             if name in self.names and name not in self.hidden:
+                if self.cut_downloads[name] > 0:
+                    self.cut_downloads[name] -= 1
+                    return CUT, self.asset(name)
                 return 200, self.asset(name)
         return 404, {}
 
@@ -145,12 +163,13 @@ def fake_github():
             body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             status, content = github.answer(self.command, self.path, body)
             data = content if isinstance(content, bytes) else json.dumps(content).encode()
-            self.send_response(status)
+            self.send_response(200 if status == CUT else status)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            self.wfile.write(data[: len(data) // 2] if status == CUT else data)
+            self.close_connection = status == CUT
 
-        do_GET = do_POST = do_DELETE = _serve
+        do_GET = do_POST = do_DELETE = do_PATCH = _serve
 
         def log_message(self, *_args):
             """The test reads `writes`, not a log."""

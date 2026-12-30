@@ -4,8 +4,10 @@ repository (``scripts/dev/pull_catalog.py``), against a local GitHub.
 What must hold whatever fails: a reader finds a whole verified catalog or none, a run that
 stops leaves the last publication readable, and old content never comes back as new."""
 
+import base64
 import json
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,8 @@ release_api = catalog_release.release_api
 pytestmark = pytest.mark.unit
 
 BUNDLED = Path(__file__).resolve().parents[1] / "src" / "database"
-T0 = 1_800_000_000
+T0 = 1_790_000_000
+DAY = 24 * 3600
 POINTER = trust.MANIFEST_NAME
 
 
@@ -43,7 +46,8 @@ def api(github):
 
 
 def rows(mark: str) -> list:
-    return [{"name": f"Modèle {mark}", "link": f"org/{mark}", "catalog_facts": None}]
+    row = {"name": f"Modèle {mark}", "link": f"org/{mark}", "type": "x", "is_base": True}
+    return [{**row, "catalog_facts": None}]
 
 
 @pytest.fixture
@@ -64,7 +68,9 @@ def built(tmp_path):
 
 @pytest.fixture
 def publish(github, api, key, built, tmp_path):
-    def run(mlx_at: int, gguf_at: int | None = None, mark: str = "a", signer=None):
+    def run(mlx_at: int, gguf_at: int | None = None, mark: str = "a", signer=None, started=None):
+        now = T0 + 1_000_000
+        github.runs[1] = trust.generated_at(now - DAY if started is None else started)
         source = built(mlx_at, gguf_at or mlx_at, mark)
         packed = tmp_path / f"packed-{source.name}"
         catalog_release.pack(source, packed)
@@ -73,8 +79,9 @@ def publish(github, api, key, built, tmp_path):
             api,
             packed,
             signature,
+            1,
             site_url=github.url,
-            now=lambda: T0 + 1_000_000,
+            now=lambda: now,
             wait=lambda _s: None,
         )
 
@@ -94,7 +101,7 @@ def assets_of(*sequences: int) -> list:
 
 def test_a_catalog_is_as_old_as_its_oldest_format(built, tmp_path):
     manifest = catalog_release.pack(built(T0 + 50, T0), tmp_path / "out")
-    assert (manifest.sequence, manifest.generated_at) == (T0, "2027-01-15T08:00:00Z")
+    assert (manifest.sequence, manifest.generated_at) == (T0, "2026-09-21T14:13:20Z")
     to_sign = (tmp_path / "out" / "to-sign").read_bytes()
     assert to_sign == trust.CONTEXT + (tmp_path / "out" / "manifest.json").read_bytes()
 
@@ -118,10 +125,11 @@ def test_a_build_without_rows_is_not_packed(built, tmp_path):
 
 def test_the_manifest_apps_read_is_written_last(github, publish):
     manifest, formats = publish(T0)
-    assert [name for kind, name in github.writes if kind == "upload"] == [
-        f"catalog-{T0}.json.gz",
-        f"catalog-{T0}.manifest",
-        POINTER,
+    assert github.writes == [
+        ("upload", f"catalog-{T0}.json.gz"),
+        ("upload", f"catalog-{T0}.manifest"),
+        ("upload", catalog_release.NEXT_NAME),
+        ("rename", POINTER),
     ]
     assert trust.open_manifest(github.asset(POINTER)) == manifest
     assert trust.open_payload(manifest, github.asset(manifest.payload)) == formats
@@ -164,9 +172,30 @@ def test_another_content_under_a_published_sequence_is_refused(github, publish):
     assert github.writes == []
 
 
+def test_apps_miss_the_manifest_between_two_calls_only(github, publish):
+    publish(T0)
+    github.writes.clear()
+    publish(T0 + 10)
+    assert github.writes[2:5] == [
+        ("upload", catalog_release.NEXT_NAME),
+        ("delete", POINTER),
+        ("rename", POINTER),
+    ]
+
+
+def test_a_run_first_started_more_than_a_day_ago_publishes_nothing(github, publish):
+    """Its re-run builds again: a new sequence, but the code and the acceptances of then."""
+    now = T0 + 1_000_000
+    with pytest.raises(catalog_release.Refused, match="more than a day ago"):
+        publish(now - 60, started=now - DAY - 1)
+    assert github.writes == []
+    publish(now - 60, started=now - DAY)
+
+
 @pytest.mark.parametrize("cut", [False, True])
 def test_an_upload_github_drops_is_tried_again(github, publish, cut):
-    for name in assets_of(T0):
+    github.failures[("PATCH", catalog_release.NEXT_NAME)] = 2
+    for name in (f"catalog-{T0}.json.gz", f"catalog-{T0}.manifest", catalog_release.NEXT_NAME):
         github.failures[("POST", name)] = 2
         if cut:
             github.cut_uploads.add(name)
@@ -179,16 +208,19 @@ def test_a_publication_cut_at_the_swap_stays_readable_and_is_finished_by_a_secon
     github, api, publish
 ):
     publish(T0)
-    github.failures[("POST", POINTER)] = 99
-    github.cut_uploads.add(POINTER)
+    github.failures[("PATCH", catalog_release.NEXT_NAME)] = 99
     with pytest.raises(release_api.ApiError):
         publish(T0 + 10, mark="b")
+    assert POINTER not in github.names
     # No usable manifest under the name apps read, but the numbered ones are whole: the next
     # build is held to the latest, never to the bundled snapshots.
     manifest, formats = catalog_release.published(api, github.release)
     assert (manifest.sequence, formats["mlx"]) == (T0 + 10, rows("bmlx"))
     github.failures.clear()
+    with pytest.raises(catalog_release.Refused, match="a newer catalog is published"):
+        publish(T0 + 5)
     publish(T0 + 10, mark="b")
+    assert github.names == assets_of(T0, T0 + 10)
     assert trust.open_manifest(github.asset(POINTER)).sequence == T0 + 10
 
 
@@ -199,13 +231,59 @@ def test_a_first_publication_cut_before_its_manifest_was_never_one(github, api, 
     assert catalog_release.published(api, github.release) is None
 
 
-@pytest.mark.parametrize("name", [f"catalog-{T0 + 10}.json.gz", f"catalog-{T0 + 10}.manifest"])
-def test_no_app_is_told_of_a_catalog_that_does_not_read_back(github, publish, name):
+def test_a_numbered_manifest_above_the_one_apps_read_counts(github, publish):
+    """The publication was cut before the swap: its sequence is taken all the same."""
     publish(T0)
+    github.failures[("POST", catalog_release.NEXT_NAME)] = 99
+    with pytest.raises(release_api.ApiError):
+        publish(T0 + 10)
+    github.failures.clear()
+    github.writes.clear()
+    assert trust.open_manifest(github.asset(POINTER)).sequence == T0
+    with pytest.raises(catalog_release.Refused, match="a newer catalog is published"):
+        publish(T0 + 5)
+    assert github.writes == []
+
+
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("suffix", ["{}.json.gz", "{}.manifest", "manifest.next"])
+def test_an_asset_that_does_not_read_back_is_removed_and_the_next_run_recovers(
+    github, api, publish, suffix, first
+):
+    """A first publication leaves no manifest apps read: a broken one left on the release
+    would stop every later build at its first step."""
+    if not first:
+        publish(T0)
+    name = "catalog-" + suffix.format(T0 + 10)
     github.corrupt.add(name)
-    with pytest.raises(trust.CatalogRefused):
+    with pytest.raises(catalog_release.Refused, match="does not read back"):
+        publish(T0 + 10)
+    assert name not in github.names
+    assert (POINTER in github.names) is not first
+    github.corrupt.clear()
+    catalog_release.published(api, github.release)  # the next build's first step
+    publish(T0 + 20)
+    assert trust.open_manifest(github.asset(POINTER)).sequence == T0 + 20
+    publish(T0 + 30)
+
+
+def test_a_release_made_the_latest_during_the_run_is_not_pointed_at(github, publish):
+    def edited(kind, name):
+        if name.endswith(".manifest"):
+            github.latest = "catalog"
+
+    publish(T0)
+    github.on_write = edited
+    with pytest.raises(catalog_release.Refused, match="is the repository's latest one"):
         publish(T0 + 10)
     assert trust.open_manifest(github.asset(POINTER)).sequence == T0
+
+
+@pytest.mark.parametrize("name", [POINTER, f"catalog-{T0}.json.gz"])
+def test_a_public_answer_cut_short_is_asked_again(github, publish, name):
+    github.cut_downloads[name] = 2
+    publish(T0)
+    assert github.cut_downloads[name] == 0
 
 
 def test_the_run_fails_when_the_public_address_does_not_serve_it(github, publish):
@@ -230,7 +308,7 @@ def test_without_a_committed_key_nothing_is_published(github, publish, monkeypat
 
 def test_a_catalog_from_the_future_would_refuse_every_later_one(github, publish):
     with pytest.raises(catalog_release.Refused, match="in the future"):
-        publish(T0 + 2_000_000)
+        publish(T0 + 1_000_000 + 3600)  # an hour: the apps would take it
     assert github.writes == []
 
 
@@ -272,9 +350,10 @@ def test_the_command_says_why_nothing_was_published(
     monkeypatch.setenv("GITHUB_API_URL", github.url)
     packed, summary = tmp_path / "packed", tmp_path / "summary.md"
     assert catalog_release.main(["pack", "--built", str(built(T0, T0)), "--out", str(packed)]) == 0
-    (tmp_path / "signature").write_bytes(Key().sign((packed / "to-sign").read_bytes()))
-    argv = ["publish", "--repo", REPO, "--packed", str(packed)]
-    argv += ["--signature", str(tmp_path / "signature"), "--summary", str(summary)]
+    signature = base64.b64encode(Key().sign((packed / "to-sign").read_bytes())).decode()
+    github.runs[5] = trust.generated_at(int(time.time()))
+    argv = ["publish", "--repo", REPO, "--run-id", "5", "--packed", str(packed)]
+    argv += ["--signature", signature, "--summary", str(summary)]
     assert catalog_release.main(argv) == 1
     assert "::error title=Catalog not published::" in capsys.readouterr().out
     assert "CATALOG_SIGNING_KEY" in summary.read_text(encoding="utf-8")
@@ -305,7 +384,8 @@ def test_pulling_writes_the_snapshots_byte_for_byte_as_the_build_does(
     packed = tmp_path / "packed"
     catalog_release.pack(source, packed)
     signature = key.sign((packed / "to-sign").read_bytes())
-    catalog_release.publish(api, packed, signature, site_url=github.url, now=lambda: T0)
+    github.runs[1] = trust.generated_at(T0)
+    catalog_release.publish(api, packed, signature, 1, site_url=github.url, now=lambda: T0)
 
     manifest = pull_catalog.pull(api, folder)
     assert version(folder) == {"sequence": T0, "generated_at": manifest.generated_at}
@@ -321,7 +401,7 @@ def test_pulling_twice_is_the_same_and_an_older_catalog_is_refused(github, api, 
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
     pull_catalog.pull(api, folder)
     assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
-    at = {"sequence": T0 + 1, "generated_at": "2027-01-15T08:00:01Z"}
+    at = {"sequence": T0 + 1, "generated_at": trust.generated_at(T0 + 1)}
     (folder / pull_catalog.VERSION).write_text(json.dumps(at), encoding="utf-8")
     with pytest.raises(trust.CatalogRefused, match="older"):
         pull_catalog.pull(api, folder)
@@ -339,10 +419,26 @@ def test_nothing_is_written_from_a_release_somebody_altered(github, api, publish
     assert list(folder.iterdir()) == []
 
 
+def test_a_failed_write_leaves_the_three_files_as_they_were(
+    github, api, publish, folder, monkeypatch
+):
+    publish(T0)
+    pull_catalog.pull(api, folder)
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    publish(T0 + 10, mark="b")
+    # A signed name no file can hold: half a surrogate pair.
+    broken = {"mlx": rows("b"), "gguf": [{**rows("b")[0], "name": "\ud800"}]}
+    manifest = trust.open_manifest(github.asset(POINTER))
+    monkeypatch.setattr(catalog_release, "published", lambda *_: (manifest, broken))
+    with pytest.raises(UnicodeError):
+        pull_catalog.pull(api, folder)
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+
+
 def test_an_oversized_asset_is_not_downloaded(github, api, publish, folder):
     publish(T0)
-    github.release["assets"][-1]["size"] = trust.MAX_MANIFEST_BYTES + 1
-    assert github.release["assets"][-1]["name"] == POINTER
+    (pointer,) = [a for a in github.release["assets"] if a["name"] == POINTER]
+    pointer["size"] = trust.MAX_MANIFEST_BYTES + 1
     with pytest.raises(catalog_release.Refused, match="bytes, not 1 to"):
         pull_catalog.pull(api, folder)
 
@@ -373,3 +469,28 @@ def test_without_a_committed_key_the_weekly_build_stops_with_the_reason(
     assert pull_catalog.main(["--if-published"]) == 1
     out = capsys.readouterr().out
     assert "no public key is committed" in out and "docs/dev/catalog-publication.md" in out
+
+
+# ---------------------------------------------------------------- before the key exists
+
+
+def test_without_a_key_the_weekly_run_ends_well_and_a_dispatch_does_not(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(trust, "CATALOG_PUBLIC_KEYS", ())
+    output = tmp_path / "output"
+
+    def ready(event):
+        output.write_text("", encoding="utf-8")
+        code = catalog_release.main(["ready", "--event", event, "--output", str(output)])
+        return code, output.read_text(encoding="utf-8"), capsys.readouterr().out
+
+    code, out, said = ready("schedule")
+    assert (code, out) == (0, "ready=false\n")
+    assert said.startswith("::notice title=Catalog not published::no public key is committed")
+    code, out, said = ready("workflow_dispatch")
+    assert (code, out) == (1, "")
+    assert said.startswith("::error title=Catalog not published::no public key is committed")
+    monkeypatch.setattr(trust, "CATALOG_PUBLIC_KEYS", (Key().public,))
+    for event in ("schedule", "workflow_dispatch"):
+        assert ready(event) == (0, "ready=true\n", "")

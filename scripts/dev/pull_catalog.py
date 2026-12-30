@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -37,23 +39,28 @@ VERSION = "catalog_snapshot_version.json"
 def pull(api, folder: Path) -> trust.Manifest | None:
     """Write the published catalog into `folder`; None, and nothing written, when nothing
     was ever published."""
-    if not trust.CATALOG_PUBLIC_KEYS:
-        raise catalog_release.Refused(
-            "no public key is committed in backend/src/core/catalog_trust.py: no catalog can "
-            f"be verified, so none is published ({catalog_release.SETUP})"
-        )
+    catalog_release.ready("pull")
     version = folder / VERSION
     bundled = json.loads(version.read_text(encoding="utf-8"))["sequence"] if version.exists() else 0
     found = catalog_release.published(api, catalog_release.catalog_release(api), bundled)
     if found is None:
         return None
     manifest, formats = found
-    for name, rows in formats.items():
-        # The bytes src/database/catalog_snapshot.py writes, so a diff shows the rows moved.
-        text = json.dumps(rows, ensure_ascii=False, indent=1)
-        (folder / f"catalog_snapshot_{name}.json").write_text(text, encoding="utf-8", newline="\n")
     at = {"sequence": manifest.sequence, "generated_at": manifest.generated_at}
-    version.write_text(json.dumps(at, indent=1) + "\n", encoding="utf-8", newline="\n")
+    # The bytes src/database/catalog_snapshot.py writes, so a diff shows the rows moved.
+    files = {
+        f"catalog_snapshot_{name}.json": json.dumps(rows, ensure_ascii=False, indent=1)
+        for name, rows in formats.items()
+    }
+    files[VERSION] = json.dumps(at, indent=1) + "\n"
+    # Everything is encoded, then everything is on the disk, then the files take their names:
+    # what fails leaves the three files as they were.
+    encoded = {name: text.encode("utf-8") for name, text in files.items()}
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".pull-") as waiting:
+        for name, data in encoded.items():
+            (Path(waiting) / name).write_bytes(data)
+        for name in encoded:
+            os.replace(Path(waiting) / name, folder / name)
     return manifest
 
 
@@ -68,7 +75,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         manifest = pull(release_api.from_environment(args.repo), SNAPSHOTS)
-    except (catalog_release.Refused, trust.CatalogRefused, release_api.ApiError) as exc:
+    except (
+        catalog_release.Refused,
+        trust.CatalogRefused,
+        release_api.ApiError,
+        UnicodeError,
+    ) as exc:
         print(f"::error title=Published catalog::{exc}")
         return 1
     if manifest is None:

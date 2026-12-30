@@ -264,6 +264,9 @@ class ReleaseApi:
     def delete_asset(self, asset_id: int) -> None:
         self._call(self._request("DELETE", f"/repos/{self.repo}/releases/assets/{int(asset_id)}"))
 
+    def rename_asset(self, asset_id: int, name: str) -> None:
+        self._json("PATCH", f"/repos/{self.repo}/releases/assets/{int(asset_id)}", {"name": name})
+
     def upload_asset(self, release: dict, name: str, data: bytes, content_type: str) -> None:
         base = str(release["upload_url"]).split("{", 1)[0]
         url = f"{base}?{urllib.parse.urlencode({'name': name})}"
