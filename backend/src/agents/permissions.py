@@ -93,10 +93,11 @@ SHELL_TOOL = "bash"
 SELF_DECIDING_TOOLS = frozenset({SHELL_TOOL})
 
 PERMISSION_TOOLS: tuple = (
-    # The shell's four keys: no tool name maps to them (the shell decides
+    # The shell's five keys: no tool name maps to them (the shell decides
     # which applies from what a command does, ``src.shell.effects``).
     PermissionTool("files.read", (), RULE_ALLOW, GROUP_FILES, kind=KIND_COMMAND),
     PermissionTool("files.create", (), RULE_ALLOW, GROUP_FILES, kind=KIND_COMMAND),
+    PermissionTool("files.move", (), RULE_ASK, GROUP_FILES, kind=KIND_COMMAND),
     PermissionTool("files.overwrite", (), RULE_ASK, GROUP_FILES, kind=KIND_COMMAND),
     PermissionTool("files.delete", (), RULE_ASK, GROUP_FILES, kind=KIND_COMMAND),
     PermissionTool("web_search", ("web_search",), RULE_ALLOW, GROUP_SEARCH, "query"),

@@ -79,7 +79,13 @@ from typing import Callable, Optional
 
 from src.core.logging import logger
 from src.shell import applies, cow, folders, mirrors
-from src.shell.effects import FILES_READ, ShellEffects, destroyed_subtree, folder_file_counts
+from src.shell.effects import (
+    FILES_READ,
+    ShellEffects,
+    destroyed_subtree,
+    folder_file_counts,
+    moved_folders,
+)
 from src.shell.fallback import RESERVED, classify
 from src.shell.reads import reads_only, reads_widely, refused_a_write
 from src.utils import trash
@@ -557,6 +563,7 @@ class ShellSession:
             measured=plan.effects,
             folder_files=folder_file_counts(plan.effects, measured.R0),
             subtree=destroyed_subtree(plan.effects, measured.R0),
+            moved_folders=moved_folders(plan.effects, measured.R0),
         )
 
     async def _execute(self, command: str, bash):

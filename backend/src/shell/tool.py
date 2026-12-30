@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -73,6 +74,7 @@ from src.shell import cow, mirrors
 from src.shell.effects import (
     WHERE_CONVERSATION,
     WHERE_FOLDER,
+    FILES_MOVE,
     ShellEffects,
     auto_paths,
     created_changes,
@@ -89,7 +91,7 @@ BASH_DESCRIPTION = (
     "(each run of yours starts there). It is a sandboxed bash: the usual commands "
     "(ls, cat, grep, find, sed, awk, sort, mkdir, cp, mv, rm, tar...) and python3 "
     "without packages; no network. Files you write stay in this folder, which the "
-    "user can open. Deleting or overwriting a file may need the user's approval: "
+    "user can open. Moving, deleting or overwriting a file of the user's may need their approval: "
     "the command then waits for it. Run one command per call (chain steps with && "
     "in one command). Each call stops after 30 seconds; a long output is cut in the "
     "middle."
@@ -100,8 +102,8 @@ BASH_FOLDER_DESCRIPTION = (
     "conversation, mounted at /workspace (each run of yours starts there). The files are "
     "the user's own: change only what they ask for. It is a sandboxed bash: the usual "
     "commands (ls, cat, grep, find, sed, awk, sort, mkdir, cp, mv, rm, tar...) and python3 "
-    "without packages; no network; nothing outside the folder is reachable. Deleting or "
-    "overwriting a file may need the user's approval: the command then waits for it. Run "
+    "without packages; no network; nothing outside the folder is reachable. Moving, "
+    "deleting or overwriting a file may need the user's approval: the command then waits for it. Run "
     "one command per call (chain steps with && in one command), and keep a command that "
     "only reads apart from one that writes: it is faster. Each call stops after 30 "
     "seconds; a long output is cut in the middle."
@@ -173,6 +175,10 @@ def _within_approval(keys: dict, asking: list, effects: ShellEffects, approved: 
     for key in asking:
         if key not in granted or not set(keys.get(key, [])) <= set(granted[key]):
             return False
+    if FILES_MOVE in asking and effects.measured is not None:
+        # Each item to the place the card said, not only the same places.
+        shown = {tuple(pair) for pair in (approved.get("effects") or {}).get("moved") or []}
+        return set(effects.moves()[0]) <= shown
     return True
 
 
@@ -276,6 +282,13 @@ class ShellTurn:
             self._log(measured, "not applied")
             return measured.error
         settings: PermissionSettings = await self.store.settings(self.conversation_id)
+        effects = measured.effects.measured
+        if effects is not None and effects.moved:
+            # Moving what the agent made here is no move of the user's items.
+            created = await self.store.created_paths(self.conversation_id)
+            measured.effects = replace(
+                measured.effects, agents=_still_the_agents(created, measured.R0)
+            )
         keys = keys_of(measured.effects)
         rules = {
             key: effective_rule(key, settings.conversation_rules, settings.global_rules)

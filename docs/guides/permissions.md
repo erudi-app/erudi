@@ -19,21 +19,27 @@ waits for your approval on a card, or it is refused. Two settings decide.
 | Tool | Rule key | Default |
 |---|---|---|
 | Shell: a command that only reads | `files.read` | Allow |
-| Shell: new files and folders, moves and renames | `files.create` | Allow |
+| Shell: new files and folders | `files.create` | Allow |
+| Shell: files and folders of yours moved or renamed | `files.move` | Ask |
 | Shell: a file's content replaced (to the Trash, but see below) | `files.overwrite` | Ask |
 | Shell: a file or folder deleted (to the Trash, but see below) | `files.delete` | Ask |
 | Web search | `web_search` | Allow |
 | Knowledge base search | `knowledge_base` | Allow |
 | Calculator | `calculator` | Allow |
 
-The shell's four keys are decided from what a command **does**, measured on a copy of the
+The shell's five keys are decided from what a command **does**, measured on a copy of the
 work folder before anything is applied, never from its text ([The agent's shell](shell.md)),
 except in the fallback mode (a folder on a volume that allows no copy, such as a USB or
 network drive, or one with too many files, [How large a folder](shell.md#a-folder-of-yours)), where only a command proven by its text to only read escapes the rules and
-every other one falls under both `files.overwrite` and `files.delete`. Otherwise a
+every other one falls under `files.move`, `files.overwrite` and `files.delete` together. Otherwise a
 command falls under every key its effects touch, and the strictest of their rules
-decides. With the defaults, a card shows only when something would be deleted or replaced;
-a move or a rename never asks. What is deleted or replaced goes to the Trash, except a file
+decides. With the defaults, a card shows only when something of yours would be moved or
+renamed, or something would be deleted or replaced. **A move** is one of yours unless the
+agent created the item in this conversation (and, for a folder, everything in it), by the
+identity Auto mode uses, below: the agent's own files move under `files.create`, without a
+card. A command that moves many items shows one card with their count; a folder counts as one
+item, said with the number of files it takes along. Approved, a move is applied only as the
+card said it: each item to the same place. What is deleted or replaced goes to the Trash, except a file
 a command rewrote while keeping it on a hard-link copy (Windows, Linux: the card says its
 earlier content cannot be recovered) and every write in the fallback mode, which acts on the folder
 itself ([The agent's shell](shell.md)).

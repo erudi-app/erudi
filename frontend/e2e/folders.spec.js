@@ -1,6 +1,6 @@
 /**
  * folders: a conversation that works in a folder of the user's
- * (QA-SCENARIOS.md, "The agent's shell"; CH-S9 to CH-S13). The system's folder
+ * (QA-SCENARIOS.md, "The agent's shell"; CH-S9 to CH-S14). The system's folder
  * dialog cannot be driven, so the folder enters by the route the dialog's
  * answer takes (`POST /conversations/` with `folder_path`); the home page then
  * offers it as a recent folder, which the spec picks like a user. The folders
@@ -82,6 +82,16 @@ test("a conversation started in a recent folder reads it, and changes it (CH-S9)
     appPage,
     "mkdir sorted && mv report.txt sorted/ [MOCK:tool=bash][MOCK:tokens=2]"
   );
+  // A file of the user's: its move waits on a card (CH-S14).
+  await expect(appPage.getByTestId("approval-card")).toBeVisible({ timeout: 30_000 });
+  await expect(appPage.getByTestId("approval-card-explanation")).toHaveText(
+    await say(appPage, "permissions:explain.shell.moved_one", {
+      name: "report.txt",
+      to: "sorted/report.txt",
+    })
+  );
+  expect(fs.readdirSync(folder)).toEqual(["report.txt"]);
+  await appPage.getByTestId("approval-allow-once").click();
   await pollUntil(async () => fs.existsSync(path.join(folder, "sorted", "report.txt")) || null, {
     timeoutMs: 30_000,
     what: "the file moved in the user's folder",

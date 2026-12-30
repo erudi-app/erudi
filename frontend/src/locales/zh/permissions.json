@@ -49,7 +49,11 @@
       },
       "create": {
         "label": "创建文件",
-        "hint": "新建文件和文件夹、移动和重命名"
+        "hint": "新建文件和文件夹"
+      },
+      "move": {
+        "label": "移动或重命名",
+        "hint": "您的文件和文件夹，文件夹连同其中的全部内容"
       },
       "overwrite": {
         "label": "覆盖文件",
@@ -93,8 +97,12 @@
       "created_many_other": "在{{where}}创建 {{count}} 个文件或文件夹。",
       "created_unknown": "在{{where}}创建新文件。",
       "moved_one": "将 {{name}} 移到 {{to}}。",
+      "moved_folder_one": "将文件夹 {{name}} 及其中的 {{count}} 个文件移到 {{to}}。",
+      "moved_folder_other": "将文件夹 {{name}} 及其中的 {{count}} 个文件移到 {{to}}。",
       "moved_many_one": "移动或重命名{{where}}的 {{count}} 个文件或文件夹。",
       "moved_many_other": "移动或重命名{{where}}的 {{count}} 个文件或文件夹。",
+      "moved_items_one": "移动或重命名{{where}}的 {{count}} 个项目（共 {{files}} 个文件）。",
+      "moved_items_other": "移动或重命名{{where}}的 {{count}} 个项目（共 {{files}} 个文件）。",
       "linked_one": "为{{where}}的现有文件添加 {{count}} 个名称。",
       "linked_other": "为{{where}}的现有文件添加 {{count}} 个名称。",
       "metadata_one": "更改{{where}} {{count}} 个文件的日期或权限。",

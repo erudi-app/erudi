@@ -137,7 +137,8 @@ A command never acts on the work folder directly (`backend/src/shell/cow.py`):
    keep that attribute gets the fallback mode, below. A swap, a chain of renames, a case-only or
    a Unicode-normalisation rename are moves, never a delete and a create.
 4. **The permissions decide** from those effects ([Permissions](permissions.md)): created
-   files, moves and renames fall under `files.create`, replaced content under
+   files, and moves of what the agent itself created here, under `files.create`, your items
+   moved or renamed under `files.move`, replaced content under
    `files.overwrite`, deleted files under `files.delete`, and a command that changed
    nothing under `files.read`.
 5. **The effects are applied** to the work folder, all or nothing, in four journaled phases
@@ -247,7 +248,7 @@ outside quotes (bash expands them after the check: `find . {-delete,-print}` or 
 `-delete` matched by `-dele?e` would become an option), no function or alias definition, no
 variable assignment, no command substitution, and a `cd` only to a literal relative path.
 **Every write follows the rules**: anything else, a new file or folder included, falls under
-both `files.overwrite` and `files.delete`, and the card says Erudi cannot foresee its
+`files.move`, `files.overwrite` and `files.delete` together, and the card says Erudi cannot foresee its
 effects. Once a command outside the proof ran in the answer (it may have defined a function
 or an alias, or set `CDPATH`), and while an alias or `CDPATH` is set, no command is proven
 any more: every one follows the rules until the answer ends or pauses on a card. Where the

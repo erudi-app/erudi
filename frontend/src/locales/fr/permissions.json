@@ -49,7 +49,11 @@
       },
       "create": {
         "label": "Créer des fichiers",
-        "hint": "nouveaux fichiers et dossiers, déplacements et renommages"
+        "hint": "nouveaux fichiers et dossiers"
+      },
+      "move": {
+        "label": "Déplacer ou renommer",
+        "hint": "vos fichiers et vos dossiers, un dossier avec tout ce qu'il contient"
       },
       "overwrite": {
         "label": "Écraser des fichiers",
@@ -93,8 +97,12 @@
       "created_many_other": "Crée {{count}} fichiers ou dossiers {{where}}.",
       "created_unknown": "Crée de nouveaux fichiers {{where}}.",
       "moved_one": "Déplace {{name}} vers {{to}}.",
+      "moved_folder_one": "Déplace le dossier {{name}} et {{count}} fichier qu'il contient vers {{to}}.",
+      "moved_folder_other": "Déplace le dossier {{name}} et ses {{count}} fichiers vers {{to}}.",
       "moved_many_one": "Déplace ou renomme {{count}} fichier ou dossier {{where}}.",
       "moved_many_other": "Déplace ou renomme {{count}} fichiers ou dossiers {{where}}.",
+      "moved_items_one": "Déplace ou renomme {{count}} élément {{where}} (fichiers en tout : {{files}}).",
+      "moved_items_other": "Déplace ou renomme {{count}} éléments {{where}} (fichiers en tout : {{files}}).",
       "linked_one": "Ajoute {{count}} nom à un fichier existant {{where}}.",
       "linked_other": "Ajoute {{count}} noms à des fichiers existants {{where}}.",
       "metadata_one": "Change la date ou les droits de {{count}} fichier {{where}}.",

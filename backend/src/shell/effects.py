@@ -3,13 +3,15 @@
 The shell's calls are decided from what they DO, measured on the mirror
 (``src.shell.cow.Effects``), never from the command's text:
 
-* each effect falls under one of the four file rule keys (``keys_of``):
+* each effect falls under one of the five file rule keys (``keys_of``):
   ``files.read`` (nothing changed), ``files.create`` (new files and folders,
-  moves and renames, new hard links, a ``touch``/``chmod``),
+  new hard links, a ``touch``/``chmod``, and the moves of what the agent
+  itself created in this conversation), ``files.move`` (an item of the user's
+  moved or renamed, a folder with what it holds),
   ``files.overwrite`` (a file's content replaced: ``sed -i``, ``>``, ``cp``
   over it, ``mv`` over it) and ``files.delete`` (removed). With the default
-  rules (read and create Allow, overwrite and delete Ask) a card shows only
-  when something goes to the Trash; moves and renames never ask;
+  rules (read and create Allow; move, overwrite and delete Ask) a card shows
+  only when something of the user's moves, or something goes to the Trash;
 * the card's sentences (``sentences_of``) are built here, deterministically,
   one template key per effect (``permissions:explain.shell.<key>``), with the
   paths whole (beyond one, a count), where they happen, and what happens to
@@ -19,7 +21,7 @@ The shell's calls are decided from what they DO, measured on the mirror
   created in this conversation or one the user named (``named_paths``).
 
 In the fallback mode (no mirror is possible: ``src.shell.fallback``) the
-effects are unknown before the command runs: the call falls under
+effects are unknown before the command runs: the call falls under move,
 overwrite and delete, and the card says Erudi cannot foresee them.
 """
 
@@ -33,10 +35,11 @@ from src.shell.cow import Effects, _descendants
 
 FILES_READ = "files.read"
 FILES_CREATE = "files.create"
+FILES_MOVE = "files.move"
 FILES_OVERWRITE = "files.overwrite"
 FILES_DELETE = "files.delete"
 # Strictest last: the key a card is filed under when several ask.
-FILE_KEYS = (FILES_READ, FILES_CREATE, FILES_OVERWRITE, FILES_DELETE)
+FILE_KEYS = (FILES_READ, FILES_CREATE, FILES_MOVE, FILES_OVERWRITE, FILES_DELETE)
 
 # Where a command runs, as the card names it: the conversation's own work
 # folder, or the folder the user chose, named.
@@ -59,21 +62,37 @@ class ShellEffects:
     # Every path the folder held under a destroyed or replaced folder: what
     # Auto mode must find in its scope too.
     subtree: tuple = ()
+    # Each folder the command moved: its former path, the files it held and
+    # every path under it (``moved_folders``).
+    moved_folders: tuple = ()
+    # The paths that are the agent's own, created in this conversation and
+    # still its version (``tool._still_the_agents``).
+    agents: frozenset = frozenset()
+
+    def moves(self) -> tuple:
+        """``(the user's, the agent's)`` moves, each ``(from, to)``: a folder
+        is the agent's only when everything it held is."""
+        held = {src: paths for src, _files, paths in self.moved_folders}
+        users, agents = [], []
+        for src, dst in (self.measured or Effects()).moved:
+            own = src in self.agents and all(p in self.agents for p in held.get(src, ()))
+            (agents if own else users).append((src, dst))
+        return users, agents
 
 
 def keys_of(effects: ShellEffects) -> dict:
     """The rule keys a command falls under, each with the paths its effects
     touch under it (empty for ``files.read``)."""
     if effects.unknown:
-        return {FILES_OVERWRITE: [], FILES_DELETE: []}
+        return {FILES_MOVE: [], FILES_OVERWRITE: [], FILES_DELETE: []}
     if effects.safe is not None:
         return {effects.safe: []}
     e = effects.measured or Effects()
     keys: dict = {}
+    users, agents = effects.moves()
     create = [
         *e.created,
-        *(dst for _src, dst in e.moved),
-        *(src for src, _dst in e.moved),
+        *(path for pair in agents for path in pair),
         *(dst for _carrier, dst in e.linked),
         *e.metadata_only,
     ]
@@ -81,6 +100,7 @@ def keys_of(effects: ShellEffects) -> dict:
     delete = [*e.deleted, *e.unlinked]
     for key, paths in (
         (FILES_CREATE, create),
+        (FILES_MOVE, [path for pair in users for path in pair]),
         (FILES_OVERWRITE, overwrite),
         (FILES_DELETE, delete),
     ):
@@ -96,14 +116,19 @@ def strictest(keys: Iterable[str]) -> str:
 
 
 def auto_paths(effects: ShellEffects, asking_keys: Iterable[str]) -> Optional[frozenset]:
-    """The paths the asking effects touch, for Auto mode -- a destroyed or
-    replaced folder with everything it held; None when they cannot be known
+    """The paths the asking effects touch, for Auto mode -- a destroyed,
+    replaced or moved folder with everything it held, and a moved item by
+    where it was, never by where it goes; None when they cannot be known
     (the fallback mode) or touch no path (a read)."""
     if effects.unknown or effects.safe is not None:
         return None
     asking = set(asking_keys)
     keys = keys_of(effects)
-    paths = {p for key in asking for p in keys.get(key, [])}
+    paths = {p for key in asking - {FILES_MOVE} for p in keys.get(key, [])}
+    if FILES_MOVE in asking:
+        held = {src: under for src, _files, under in effects.moved_folders}
+        for src, _dst in effects.moves()[0]:
+            paths |= {src, *held.get(src, ())}
     if asking & {FILES_OVERWRITE, FILES_DELETE}:
         paths |= set(effects.subtree)
     return frozenset(paths) or None
@@ -125,6 +150,18 @@ def folder_file_counts(effects: Effects, R0: dict) -> tuple:
         node = R0.get(path)
         if node is not None and node.kind == "d":
             out.append((path, sum(1 for q in _descendants(paths, path) if R0[q].kind == "f")))
+    return tuple(out)
+
+
+def moved_folders(effects: Effects, R0: dict) -> tuple:
+    """For each folder moved: its former path, how many files it held, and
+    every path under it. O(n log n)."""
+    paths = sorted(R0)
+    out = []
+    for src, _dst in effects.moved:
+        if src in R0 and R0[src].kind == "d":
+            under = tuple(_descendants(paths, src))
+            out.append((src, sum(1 for q in under if R0[q].kind == "f"), under))
     return tuple(out)
 
 
@@ -233,6 +270,24 @@ def _one_or_many(paths: list, one_key: str, many_key: str, **one_params) -> dict
     return {"key": many_key, "params": {"count": len(paths)}}
 
 
+def _moved(moves: list, effects: ShellEffects) -> list:
+    """The sentence of ``moves``: one item by its name, several by their
+    count; a folder is one item, said with the files it takes along."""
+    if not moves:
+        return []
+    files = {src: count for src, count, _under in effects.moved_folders}
+    if len(moves) == 1:
+        src, dst = moves[0]
+        if src in files:
+            params = {"name": src, "to": dst, "count": files[src]}
+            return [{"key": "moved_folder", "params": params}]
+        return [{"key": "moved_one", "params": {"name": src, "to": dst}}]
+    if any(src in files for src, _dst in moves):
+        total = sum(files.get(src, 1) for src, _dst in moves)
+        return [{"key": "moved_items", "params": {"count": len(moves), "files": total}}]
+    return [{"key": "moved_many", "params": {"count": len(moves)}}]
+
+
 def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
     """The card's sentences, one per kind of effect under an asking key,
     most destructive first: ``{"key", "params"}`` each, the template key
@@ -244,6 +299,7 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
     if effects.safe is not None:
         return [{"key": "read" if effects.safe == FILES_READ else "created_unknown", "params": {}}]
     e = effects.measured or Effects()
+    users, agents = effects.moves()
     out = []
     if FILES_DELETE in asking:
         folders = dict(effects.folder_files)
@@ -279,14 +335,12 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
             # A hard-link mirror shares the file: such a write reached it
             # before any decision, and its previous content is gone.
             out.append({"key": "modified_in_place", "params": {"count": len(e.inplace_writes)}})
+    if FILES_MOVE in asking:
+        out.extend(_moved(users, effects))
     if FILES_CREATE in asking:
         if e.created:
             out.append(_one_or_many(e.created, "created_file", "created_many"))
-        if len(e.moved) == 1:
-            src, dst = e.moved[0]
-            out.append({"key": "moved_one", "params": {"name": src, "to": dst}})
-        elif e.moved:
-            out.append({"key": "moved_many", "params": {"count": len(e.moved)}})
+        out.extend(_moved(agents, effects))
         if e.linked:
             out.append({"key": "linked", "params": {"count": len(e.linked)}})
         if e.metadata_only:
@@ -314,7 +368,9 @@ SENTENCE_KEYS = (
     "created_many",
     "created_unknown",
     "moved_one",
+    "moved_folder",
     "moved_many",
+    "moved_items",
     "linked",
     "metadata",
     "read",
@@ -331,7 +387,9 @@ COUNTED_KEYS = frozenset(
         "modified_many",
         "modified_in_place",
         "created_many",
+        "moved_folder",
         "moved_many",
+        "moved_items",
         "linked",
         "metadata",
     }

@@ -909,12 +909,6 @@ class Effects:
     )  # same inode, size changed: reached the real file
 
     @property
-    def needs_approval(self) -> bool:
-        """Whether anything the folder held is lost from it (to the Trash),
-        or was written in place: what the default rules ask about."""
-        return bool(self.trashed or self.inplace_writes)
-
-    @property
     def any(self) -> bool:
         return any(getattr(self, name) for name in _EFFECT_FIELDS)
 
