@@ -126,7 +126,7 @@ from src.domains.llms.schemas import (
     ConversationDefaultsUpdate,
 )
 from src.domains.llms.conversation_defaults import read_conversation_defaults
-from src.domains.llms.updates import update_states
+from src.domains.llms.updates import catalog_facts_for_link, update_states
 from src.domains.llms.download_errors import (
     HOSTILE_DOWNLOAD_CODES,
     REFUSED_DOWNLOAD_CODES,
@@ -1416,6 +1416,9 @@ async def download_huggingface_route(
             job_repo=job_repo,
             db=db,
             background_tasks=background_tasks,
+            # A catalog row's own repository fetched by link is that catalog
+            # model: its facts (and so its Update state) ride along.
+            catalog_facts=catalog_facts_for_link(db, payload.link),
         )
     except (FileSystemException, InvalidInputException):
         raise

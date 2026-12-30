@@ -146,7 +146,9 @@ def test_backfill_completes_installed_rows(test_db_session, tmp_path):
     unreadable = _installed("Qwen/Qwen2-7B", str(tmp_path / "missing"))
     # A gated base behind a GGUF quant: copied facts without an architecture.
     gated = _installed(
-        "Qwen/Qwen3-30B-A3B-Instruct-2507", str(mlx_dir), {"base_repo": "x", "moe": None}
+        "Qwen/Qwen3-30B-A3B-Instruct-2507",
+        str(mlx_dir),
+        {"base_repo": "Qwen/Qwen3-30B-A3B-Instruct-2507", "moe": None},
     )
     # Weights gone, but the name states experts.
     named = _installed("Qwen/Qwen3-235B-A22B", str(tmp_path / "missing"))
@@ -156,10 +158,12 @@ def test_backfill_completes_installed_rows(test_db_session, tmp_path):
     assert backfill_local_catalog_facts(db) == 4
 
     assert legacy.catalog_facts["base_repo"] == "Qwen/Qwen3-4B"
-    assert legacy.catalog_facts["downloads"] == 100
+    assert legacy.catalog_facts["moe"] is False
+    assert legacy.catalog_facts["release_date"] == "2026-02-01T00:00:00+00:00"
     assert dropped.catalog_facts == {"base_repo": "Qwen/Qwen3-30B-A3B", "moe": True}
     assert community.catalog_facts is None
-    assert unreadable.catalog_facts is None
+    # Unknown, and marked as read by this reader: not read again at each start.
+    assert unreadable.catalog_facts == {"base_repo": "Qwen/Qwen2-7B", "architecture_read_by": 1}
     assert gated.catalog_facts["moe"] is True
     assert named.catalog_facts == {"base_repo": "Qwen/Qwen3-235B-A22B", "moe": True}
     # Every row it could complete is complete: a second boot writes nothing.
@@ -207,3 +211,139 @@ def test_model_id_of_reads_the_metadata_line():
     )
     assert model_id_of(row) == "Qwen/Qwen3-4B"
     assert model_id_of(Llm(name="x", local=1, type="qwen")) is None
+
+
+def _gguf_header(monkeypatch, fields_by_name):
+    from types import SimpleNamespace
+
+    from src.engines import gguf_header
+
+    read = []
+
+    def fake_read_header(path):
+        read.append(path.name)
+        return SimpleNamespace(fields=fields_by_name[path.name])
+
+    monkeypatch.setattr(gguf_header, "read_header", fake_read_header)
+    return read
+
+
+def test_a_split_gguf_is_read_from_its_first_part(tmp_path, monkeypatch):
+    sub = tmp_path / "UD-Q4_K_M"
+    sub.mkdir()
+    for part in (3, 1, 2):
+        (sub / f"M-UD-Q4_K_M-0000{part}-of-00003.gguf").write_bytes(b"")
+    first = "M-UD-Q4_K_M-00001-of-00003.gguf"
+    later = {"split.no": 1}  # a later part carries the split keys only
+    read = _gguf_header(
+        monkeypatch,
+        {
+            first: {"general.architecture": "qwen3moe", "qwen3moe.expert_count": 128},
+            "M-UD-Q4_K_M-00002-of-00003.gguf": later,
+            "M-UD-Q4_K_M-00003-of-00003.gguf": later,
+        },
+    )
+    assert moe_from_local_artifact(tmp_path) is True
+    assert read == [first]
+
+
+def test_a_header_without_an_architecture_is_unknown(tmp_path, monkeypatch):
+    (tmp_path / "model-Q4_K_M.gguf").write_bytes(b"")
+    _gguf_header(monkeypatch, {"model-Q4_K_M.gguf": {"split.no": 1}})
+    assert moe_from_local_artifact(tmp_path) is None
+
+
+def test_weights_that_contradict_the_name_leave_the_architecture_unknown(
+    test_db_session, tmp_path, monkeypatch
+):
+    (tmp_path / "model-Q4_K_M.gguf").write_bytes(b"")
+    _gguf_header(monkeypatch, {"model-Q4_K_M.gguf": {"general.architecture": "qwen3"}})
+    row = _installed("Qwen/Qwen3-30B-A3B", str(tmp_path))
+    test_db_session.add(row)
+    test_db_session.commit()
+
+    assert backfill_local_catalog_facts(test_db_session) == 0
+    assert row.catalog_facts.get("moe") is None
+
+
+def test_a_failed_backfill_query_leaves_the_session_usable(test_db_session, monkeypatch):
+    from sqlalchemy import text
+
+    from src.domains.llms import updates
+
+    db = test_db_session
+    db.add(_installed("Qwen/Qwen3-4B", "/models/1"))
+    db.commit()
+
+    def broken(_db):
+        _db.execute(text("SELECT * FROM no_such_table"))
+
+    monkeypatch.setattr(updates, "_catalog_candidates", broken)
+    assert backfill_local_catalog_facts(db) == 0
+    # The next startup step reads on the same session.
+    assert db.query(HardwareProfile).count() == 0
+
+
+def test_a_backfill_that_does_nothing_logs_nothing(test_db_session, caplog):
+    import logging
+
+    with caplog.at_level(logging.INFO):
+        assert backfill_local_catalog_facts(test_db_session) == 0
+    assert "Catalog facts backfill" not in caplog.text
+
+
+def test_a_by_link_download_of_a_catalog_quant_carries_its_facts(
+    client, test_db_session, tmp_path, monkeypatch
+):
+    from src.core import config
+    from src.domains.llms import endpoints as llm_endpoints
+
+    monkeypatch.setattr(config, "LLM_DIR", tmp_path)
+    monkeypatch.setattr(llm_endpoints, "_run_download_task", lambda *args: None)
+    catalog = _catalog("Qwen/Qwen3-4B", "unsloth/Qwen3-4B-GGUF")
+    test_db_session.add(catalog)
+    test_db_session.commit()
+
+    response = client.post(
+        "/erudi/llms/download/huggingface", json={"link": "unsloth/Qwen3-4B-GGUF"}
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    placeholder = test_db_session.query(Llm).filter(Llm.local == 2).one()
+    assert placeholder.catalog_facts == catalog.catalog_facts
+
+
+def test_an_installed_multimodal_model_keeps_image_input(client, test_db_session):
+    db = test_db_session
+    db.add(_profile(32.0))
+    text_only = _catalog("Qwen/Qwen3.5-4B", "q/4")
+    text_only.catalog_facts = {**text_only.catalog_facts, "multimodal": False}
+    db.add(text_only)
+    seen = _installed(
+        "Qwen/Qwen3-4B",
+        "/models/1",
+        {"base_repo": "Qwen/Qwen3-4B", "moe": False, "multimodal": True},
+    )
+    db.add(seen)
+    db.commit()
+
+    assert _local_by_id(client)[seen.id]["update"]["state"] == "no_fit"
+
+
+def test_the_degradation_is_logged_once(client, test_db_session, monkeypatch, caplog):
+    import logging
+
+    from src.domains.llms import updates
+
+    test_db_session.add(_installed("Qwen/Qwen3-4B", "/models/1", {"base_repo": "Qwen/Qwen3-4B"}))
+    test_db_session.commit()
+    monkeypatch.setattr(updates, "_degradation_logged", False)
+
+    def broken(*_args):
+        raise TypeError("unexpected facts")
+
+    monkeypatch.setattr(updates, "compute_updates", broken)
+    with caplog.at_level(logging.WARNING):
+        _local_by_id(client)
+        _local_by_id(client)
+    assert caplog.text.count("Update states unavailable") == 1
