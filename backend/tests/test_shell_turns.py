@@ -1052,3 +1052,16 @@ async def test_the_fallback_reads_where_bashkit_stands_not_what_pwd_prints(monke
     assert measured.effects.unknown
     await session.run_on_folder(measured, lambda path: None)
     assert session.pwd == "/workspace/dirA"
+
+
+async def test_a_resume_whose_folder_is_gone_stands_where_the_shell_really_is(monkeypatch, home):
+    # N3 (round 2): a cd back to a folder removed while the card waited
+    # fails; the fallback mode then classifies from where the shell really
+    # is, /workspace.
+    _fallback(monkeypatch)
+    shell = Shell(home, _Store())
+    shell.user_file("keep.txt")
+    session = shell.turn.session
+    session.restore_pwd("/workspace/gone")
+    await session.measure("ls")
+    assert session.pwd == "/workspace"
