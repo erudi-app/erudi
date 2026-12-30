@@ -319,18 +319,19 @@ _PHASES = {
 
 @posix
 @pytest.mark.parametrize(
-    ("phase", "signum"),
+    ("phase", "name"),
     [
-        ("build", signal.SIGINT),
-        ("build", signal.SIGTERM),
-        ("app-coming-up", signal.SIGINT),
-        ("suite", signal.SIGINT),
-        ("suite", signal.SIGTERM),
-        ("suite", signal.SIGHUP),
-        ("app-closing", signal.SIGINT),
+        ("build", "SIGINT"),
+        ("build", "SIGTERM"),
+        ("app-coming-up", "SIGINT"),
+        ("suite", "SIGINT"),
+        ("suite", "SIGTERM"),
+        ("suite", "SIGHUP"),
+        ("app-closing", "SIGINT"),
     ],
 )
-def test_an_interrupted_run_leaves_no_process_no_folder_and_no_lock(driven, phase, signum):
+def test_an_interrupted_run_leaves_no_process_no_folder_and_no_lock(driven, phase, name):
+    signum = getattr(signal, name)  # Windows has no SIGHUP: never at import
     environment, ready = _PHASES[phase]
     proc = driven.start(**environment)
     _wait_for(driven.dir / ready, proc)

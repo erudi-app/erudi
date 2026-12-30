@@ -254,7 +254,7 @@ def processes_using(folder: pathlib.Path) -> list:
     """`(pid, command)` of the other processes whose command line names the
     folder. Read only: nothing is stopped from this list."""
     output = subprocess.run(
-        ["ps", "-axwwo", "pid=,command="], check=True, capture_output=True, text=True
+        ["ps", "-A", "-ww", "-o", "pid=,command="], check=True, capture_output=True, text=True
     ).stdout
     found = []
     for line in output.splitlines():
