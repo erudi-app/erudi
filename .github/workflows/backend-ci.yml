@@ -320,7 +320,8 @@ jobs:
   # not a required check), never on a pull request, in the merge queue or on a push to main:
   # GitHub's hosted macOS runners are scarce, and a job that gets none is
   # cancelled and turns its run red, `continue-on-error` or not. Before queuing
-  # a pull request, the maintainer runs the full backend suite on a Mac (and
+  # a pull request, the maintainer runs the full backend suite on a Mac, resolves
+  # the macOS lock there (`check_backend_lock.py resolution`; and runs
   # `pytest tests/ -m mlx_only` when the change touches the MLX engine) and
   # notes the run, with its commit, on the pull request; nothing in CI enforces
   # it. GitHub cannot drop one `include` entry by event, and a job-level `if`

@@ -335,7 +335,9 @@ nothing else.
    when a requirement file changed without the locks being regenerated, or a
    lock was edited by hand (`backend/tests/test_requirements_lock.py`), and when
    a lock does not resolve on its own OS (`scripts/ci/check_backend_lock.py
-   resolution`).
+   resolution`). backend-ci resolves the macOS lock at a release tag or on
+   dispatch only: on a pull request, run it on a Mac
+   (`python scripts/ci/check_backend_lock.py resolution backend/requirements/entrypoints/prod/mac-silicon-prod.txt`).
 
 Dependabot does not open version updates for the backend's Python requirements
 (`.github/dependabot.yml` explains why). A security alert on a backend package
@@ -416,9 +418,11 @@ GitHub's hosted ones are scarce, so the `macos-15` leg runs at release tags and 
 dispatch only (`gh workflow run backend-ci.yml --ref <branch>`, how to run a branch
 on macOS without a Mac).
 Before queuing a pull request, the maintainer runs the full backend suite on a
-Mac, plus `pytest tests/ -m mlx_only` when the change touches the MLX surface
-(below), and notes the run, with its commit, in a comment on the pull request.
-Nothing in CI enforces that run. A macOS job that GitHub never gave a runner (cancelled with "The job
+Mac and resolves the macOS lock there
+(`python scripts/ci/check_backend_lock.py resolution backend/requirements/entrypoints/prod/mac-silicon-prod.txt`),
+plus `pytest tests/ -m mlx_only` when the change touches the MLX surface (below),
+and notes the run, with its commit, in a comment on the pull request. Nothing in
+CI enforces that run. A macOS job that GitHub never gave a runner (cancelled with "The job
 was not acquired by Runner") is re-run on its own, at most until the fourth attempt
 (`retry-unscheduled-jobs.yml`), with the `annotate` jobs that failed for it; any
 other failure is yours to read. The release's mac leg is the exception: re-run it by

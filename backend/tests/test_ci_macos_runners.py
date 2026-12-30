@@ -234,6 +234,28 @@ def test_each_required_check_of_main_reports(check, event):
     assert "needs" not in job, name
 
 
+MAC_LOCK_CHECK = (
+    "python scripts/ci/check_backend_lock.py resolution "
+    "backend/requirements/entrypoints/prod/mac-silicon-prod.txt"
+)
+
+
+@pytest.mark.parametrize("document", ["AGENTS.md", "CONTRIBUTING.md"])
+def test_the_maintainers_local_run_resolves_the_macos_lock(document):
+    # No run before a release tag resolves it on macOS.
+    assert MAC_LOCK_CHECK in (ROOT / document).read_text(encoding="utf-8")
+
+
+def test_the_release_checklist_builds_main_on_macos_before_the_tag():
+    text = (ROOT / "docs" / "dev" / "release-qa-checklist.md").read_text(encoding="utf-8")
+    section = text.split("## Before tagging", 1)[1].split("\n## ", 1)[0]
+    for command in (
+        "gh workflow run app-build-smoke.yml --ref main",
+        "gh workflow run quality.yml --ref main -f purpose=run",
+    ):
+        assert command in section
+
+
 def test_backend_ci_cancels_a_superseded_pull_request_run_and_no_other():
     # A tag's group carries the commit: a tag deleted and pushed again starts
     # its run beside the old commit's, never behind it.
