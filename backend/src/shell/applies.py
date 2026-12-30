@@ -77,23 +77,41 @@ def pending() -> list[tuple[Path, Optional[str], str]]:
     return found
 
 
+# What was said of an apply left as it is: each command tries it again.
+_said: set = set()
+
+
+def _say_once(message: str) -> None:
+    if message not in _said:
+        _said.add(message)
+        logger.warning(message)
+
+
 def finish(folder: Path, trash) -> int:
     """Complete the applies recorded in ``folder`` and in the folders inside
-    it; returns how many were completed. One inside that cannot be read
-    keeps its record, and never holds a command back."""
+    it; returns how many were completed. One that is not there, or does not
+    answer in time (a share whose server is gone), keeps its record and is
+    not touched; nor does one inside that cannot be read hold a command back."""
+    found = [entry for entry in pending() if folders.names_inside(entry[0], folder)]
+    if not found:
+        return 0
+    away = set(folders.missing_among((place, volume) for place, volume, _token in found))
     done = 0
-    for place, volume, token in pending():
-        if not folders.names_inside(place, folder):
+    for i, (place, volume, token) in enumerate(found):
+        if i in away:
             continue
         try:
             lines = cow.recover(place, trash, tokens={token})
         except OSError as exc:
             if place == folder:
                 raise
-            logger.warning(f"Folder {place.name}: apply {token} not finished: {type(exc).__name__}")
+            _say_once(f"Folder {place.name}: apply {token} not finished: {type(exc).__name__}")
             continue
         for line in lines:
-            (logger.warning if "left" in line else logger.info)(f"Folder {place.name}: {line}")
+            if "left" in line:
+                _say_once(f"Folder {place.name}: {line}")
+            else:
+                logger.info(f"Folder {place.name}: {line}")
         settle(place, volume, token)
         done += not (_root() / f"{token}.json").exists()
     return done

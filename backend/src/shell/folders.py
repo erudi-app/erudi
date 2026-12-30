@@ -418,13 +418,15 @@ class _Question:
     when it is missing, else what is Erudi's in it (``erudi_parts``)."""
 
     # The one question under way per folder: whoever asks meanwhile waits for
-    # its answer, so a folder that never answers holds one thread.
+    # its answer, so a folder that never answers holds one thread, and is
+    # waited for once: the wait counts from the question.
     _asked: dict = {}
     _lock = threading.Lock()
 
     def __init__(self):
         self.parts: Optional[ErudiParts] = None
         self.done = threading.Event()
+        self.asked_at = time.monotonic()
 
     @classmethod
     def of(cls, path: Path, volume: Optional[str]) -> "_Question":
@@ -446,32 +448,34 @@ class _Question:
             self.done.set()
 
     def answer(self, timeout: float) -> Optional[ErudiParts]:
-        return self.parts if self.done.wait(max(0.0, timeout)) else None
+        left = self.asked_at + timeout - time.monotonic()
+        return self.parts if self.done.wait(max(0.0, left)) else None
 
 
 def look(
-    path: Path, volume: Optional[str], timeout: float = REACH_TIMEOUT_S
+    path: Path, volume: Optional[str], timeout: Optional[float] = None
 ) -> Optional[ErudiParts]:
-    """The folder, if ``folder_state`` is ``ok`` within ``timeout`` seconds:
+    """The folder, if ``folder_state`` is ``ok`` within ``timeout`` seconds
+    (``REACH_TIMEOUT_S``):
     what is Erudi's in it (``erudi_parts``); else None. A network folder
     whose server is gone can hold a system call for minutes: it counts as
     missing."""
-    return _Question.of(path, volume).answer(timeout)
+    return _Question.of(path, volume).answer(REACH_TIMEOUT_S if timeout is None else timeout)
 
 
-def reachable(path: Path, volume: Optional[str], timeout: float = REACH_TIMEOUT_S) -> bool:
+def reachable(path: Path, volume: Optional[str], timeout: Optional[float] = None) -> bool:
     """Whether ``look`` finds the folder."""
     return look(path, volume, timeout) is not None
 
 
 def missing_among(
-    folders: Iterable[tuple[Path, Optional[str]]], timeout: float = REACH_TIMEOUT_S
+    folders: Iterable[tuple[Path, Optional[str]]], timeout: Optional[float] = None
 ) -> list[int]:
     """The indexes of the folders that are missing, all asked at once and
     waited for ``timeout`` seconds together."""
     questions = [_Question.of(path, volume) for path, volume in folders]
-    deadline = time.monotonic() + timeout
-    answers = [q.answer(deadline - time.monotonic()) for q in questions]
+    limit = REACH_TIMEOUT_S if timeout is None else timeout
+    answers = [question.answer(limit) for question in questions]
     return [i for i, parts in enumerate(answers) if parts is None]
 
 

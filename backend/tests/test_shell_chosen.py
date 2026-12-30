@@ -475,6 +475,85 @@ async def test_an_apply_left_in_a_folder_inside_is_finished_first(
     assert applies.pending() == []
 
 
+@pytest.fixture
+def dead_share(folder, home, monkeypatch):
+    """An apply recorded in a folder inside, on a share that answers no more."""
+    import threading
+
+    share, answers, asked = folder / "share", threading.Event(), []
+    share.mkdir()
+    applies.record(share, folders.mount_point(share), "0123456789ab")
+    state, recover = folders.folder_state, cow.recover
+
+    def stuck(path, volume):
+        if path == share:
+            asked.append(path)
+            answers.wait(20)
+        return state(path, volume)
+
+    def never(real, *a, **k):
+        assert real != share, "touched"
+        return recover(real, *a, **k)
+
+    monkeypatch.setattr(folders, "folder_state", stuck)
+    monkeypatch.setattr(cow, "recover", never)
+    monkeypatch.setattr(folders, "REACH_TIMEOUT_S", 0.5)
+    yield asked
+    answers.set()
+
+
+async def test_a_dead_share_inside_holds_no_command_back(folder, home, play, dead_share):
+    import time
+
+    started = time.monotonic()
+    _events, results = await play(Chosen(folder, home), *["cat report.txt"] * 5)
+    assert all("the user's report" in r for r in results)
+    assert time.monotonic() - started < 5  # waited for once, not at each command
+    assert len(applies.pending()) == 1 and len(dead_share) == 1
+
+
+def test_the_start_waits_for_a_dead_share_no_longer(folder, home, dead_share):
+    import time
+
+    applies.record(folder, folders.mount_point(folder), "aaaaaaaaaaaa")
+    started = time.monotonic()
+    recover_at_start()
+    assert time.monotonic() - started < 5
+    assert [token for _f, _v, token in applies.pending()] == ["0123456789ab"]
+
+
+def test_nothing_is_finished_where_the_disk_is_not(folder, home, monkeypatch):
+    """The path inside is there, its disk is not: something else stands there."""
+    applies.record(folder / "sub", str(folder / "sub"), "0123456789ab")
+    monkeypatch.setattr(cow, "recover", lambda *a, **k: pytest.fail("touched"))
+    assert applies.finish(folder, lambda p: None) == 0
+    assert len(applies.pending()) == 1
+
+
+def test_a_folder_inside_that_cannot_be_read_holds_nothing_back(folder, home, monkeypatch):
+    applies.record(folder / "sub", folders.mount_point(folder), "0123456789ab")
+
+    def unreadable(*_a, **_k):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(cow, "recover", unreadable)
+    assert applies.finish(folder, lambda p: None) == 0
+    assert len(applies.pending()) == 1
+    with pytest.raises(PermissionError):  # the folder worked in: said to the model
+        applies.finish(folder / "sub", lambda p: None)
+
+
+def test_an_apply_that_cannot_be_finished_is_said_once(folder, home, caplog):
+    applies.record(folder, folders.mount_point(folder), "0123456789ab")
+    left = folder / ".erudi-apply-0123456789ab"
+    left.mkdir()
+    (left / "journal.json").write_text("not a journal")
+    with caplog.at_level("INFO"):
+        for _ in range(3):
+            applies.finish(folder, lambda p: None)
+    assert len([r for r in caplog.records if "0123456789ab" in r.getMessage()]) == 1
+
+
 # ------------------------------------------------- large, elsewhere, partly Erudi's
 
 
