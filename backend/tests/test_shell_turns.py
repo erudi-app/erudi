@@ -1357,3 +1357,40 @@ async def test_ln_makes_a_link_or_fails_never_an_empty_file(monkeypatch, home):
         assert made.read_text() == "mine"
     else:
         assert not os.path.lexists(made)
+
+
+@pytest.mark.parametrize("saved", ["longer than before", "the same!!"])
+async def test_a_stop_never_puts_back_the_date_of_a_file_the_user_saved(monkeypatch, home, saved):
+    # N2 (round 4): the user saves the file in place while the stopped
+    # command still runs. Its new date stays; its mode, the command's doing,
+    # goes back; a date the command itself set goes back too.
+    from src.shell import session as session_module
+
+    monkeypatch.setattr(session_module, "probe_mode", lambda *a: session_module.MODE_HARDLINKS)
+    shell = Shell(home, _Store())
+    path, other = shell.user_file("a.txt"), shell.user_file("other.txt")
+    before = _with_known_metadata(path)
+    other_before = _with_known_metadata(other)
+    _model(
+        monkeypatch,
+        AIMessage(
+            content="",
+            tool_calls=[_bash("touch a.txt other.txt; chmod 640 a.txt other.txt; sleep 2", "c1")],
+        ),
+    )
+    task = asyncio.ensure_future(_turn(AgentRunner(checkpointer=InMemorySaver()), shell))
+    await asyncio.sleep(1.0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.1)
+    with open(path, "r+") as f:
+        f.write(saved)
+    mine = os.stat(path)
+
+    await mirrors.drain(timeout=10)
+
+    after = os.stat(path)
+    assert after.st_mtime_ns == mine.st_mtime_ns != before.st_mtime_ns
+    assert after.st_mode == before.st_mode
+    assert _metadata(os.stat(other)) == _metadata(other_before)

@@ -40,14 +40,15 @@ class PendingRestore:
     by the shutdown's drain, whichever comes first (``take``), never for a
     path a later command applied a change to meanwhile (``skip``)."""
 
-    def __init__(self, workdir: Path, R0: dict, restore):
+    def __init__(self, workdir: Path, R0: dict, restore, ended_ns: int):
         self.workdir = workdir
         self.R0 = R0
         self.skip: set = set()
         self._restore = restore
+        self._ended_ns = ended_ns
 
     def run(self) -> None:
-        self._restore(self.workdir, self.R0, frozenset(self.skip))
+        self._restore(self.workdir, self.R0, self._ended_ns, frozenset(self.skip))
 
 
 _restores: list = []

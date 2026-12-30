@@ -52,6 +52,7 @@ import asyncio
 import os
 import shlex
 import stat
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -360,7 +361,7 @@ class ShellSession:
         and nothing of it is applied (the fallback mode: it acts on the
         folder, which a Stop cannot hold back)."""
         mirror = self.mirror
-        pending = self._pending_restore(self._R0)
+        pending = self._pending_restore(self._R0, time.time_ns())
         # The command's own reference: gone with it, before its mirror goes
         # (Windows deletes no folder an instance still has open).
         running, self._bash = [self._bash], None
@@ -403,19 +404,19 @@ class ShellSession:
         moved included (only the same object, checked by inode)."""
         if self.mode != MODE_HARDLINKS or not measured.R0:
             return
-        await asyncio.to_thread(_restore_metadata, self.workdir, measured.R0)
+        await asyncio.to_thread(_restore_metadata, self.workdir, measured.R0, time.time_ns())
 
-    def _pending_restore(self, R0: dict):
+    def _pending_restore(self, R0: dict, stopped_ns: int):
         """A hard-link mirror's stopped command: the restore of the real
         files' metadata it owes, registered until it runs."""
         if self.mode != MODE_HARDLINKS or not R0:
             return None
-        pending = mirrors.PendingRestore(self.workdir, R0, _restore_metadata)
+        pending = mirrors.PendingRestore(self.workdir, R0, _restore_metadata, stopped_ns)
         mirrors.add_restore(pending)
         return pending
 
     def _restore_later(self, R0: dict) -> None:
-        pending = self._pending_restore(R0)
+        pending = self._pending_restore(R0, time.time_ns())
         if pending is None:
             return
 
@@ -518,11 +519,15 @@ def _reserved_names(folder: Path) -> set:
     }
 
 
-def _restore_metadata(folder: Path, R0: dict, skip=frozenset()) -> None:
+def _restore_metadata(folder: Path, R0: dict, ended_ns: int, skip=frozenset()) -> None:
     """Every original file of ``R0`` still at its place gets its mode and
     date back where they differ (one ``lstat`` each; a file the command
     moved or deleted is at its place in the real folder all the same),
-    except the ``skip`` paths, which a later command changed."""
+    except the ``skip`` paths, which a later command changed. A file whose
+    size changed, or saved since ``ended_ns`` (when the command ended or was
+    stopped), keeps its date: the user saved it. A file that refuses is left
+    as it is."""
+    now = time.time_ns()
     for rel, node in R0.items():
         if node.kind != "f" or rel in skip:
             continue
@@ -530,7 +535,11 @@ def _restore_metadata(folder: Path, R0: dict, skip=frozenset()) -> None:
         st = cow._lstat(target)
         if st is None or st.st_ino != node.ino or not stat.S_ISREG(st.st_mode):
             continue
-        if stat.S_IMODE(st.st_mode) != stat.S_IMODE(node.mode):
-            os.chmod(target, stat.S_IMODE(node.mode))
-        if st.st_mtime_ns != node.mtime_ns:
-            os.utime(target, ns=(st.st_atime_ns, node.mtime_ns))
+        saved = st.st_size != node.size or ended_ns < st.st_mtime_ns <= now
+        try:
+            if stat.S_IMODE(st.st_mode) != stat.S_IMODE(node.mode):
+                os.chmod(target, stat.S_IMODE(node.mode))
+            if st.st_mtime_ns != node.mtime_ns and not saved:
+                os.utime(target, ns=(st.st_atime_ns, node.mtime_ns))
+        except OSError as exc:
+            logger.warning(f"Shell: a file's date or mode not restored: {type(exc).__name__}")
