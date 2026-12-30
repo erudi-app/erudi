@@ -447,10 +447,12 @@ def test_only_the_named_groups_run_in_the_manifest_order(tmp_path, monkeypatch):
         "chat": _group("chat.spec.js"),
         "kb": _group("kb.spec.js"),
     }
-    code, root, runs, _ = _run(
+    code, root, runs, summary = _run(
         tmp_path, monkeypatch, groups, extra=("--group", "kb", "--group", "fresh-install")
     )
     assert code == 0
+    # Its last line says the run was partial.
+    assert summary.rstrip().endswith("2 groups, all passed (partial: 2 of 3; not run: chat)")
     outcomes = json.loads((root / suite.RESULT_FILE).read_text(encoding="utf-8"))["groups"]
     assert [o["name"] for o in outcomes] == ["fresh-install", "kb"]
     assert len(runs) == 2

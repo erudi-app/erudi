@@ -441,6 +441,7 @@ def run(args, launcher_options, command) -> int:
         print(text, flush=True)
         _append(args.summary_file, text)
         return 1
+    not_run = []
     if args.group:
         unknown = [name for name in args.group if name not in groups]
         if unknown:
@@ -451,6 +452,7 @@ def run(args, launcher_options, command) -> int:
             print(text, flush=True)
             _append(args.summary_file, text)
             return 1
+        not_run = [name for name in groups if name not in args.group]
         groups = {name: group for name, group in groups.items() if name in args.group}
     root = pathlib.Path(args.root)
     root.mkdir(parents=True, exist_ok=True)
@@ -489,8 +491,14 @@ def run(args, launcher_options, command) -> int:
         outcomes.append(outcome)
     (root / RESULT_FILE).write_text(json.dumps({"groups": outcomes}, indent=2), encoding="utf-8")
     failed = [o["name"] for o in outcomes if o["exit"] != 0]
+    partial = ""
+    if not_run:
+        partial = (
+            f" (partial: {len(outcomes)} of {len(outcomes) + len(not_run)};"
+            f" not run: {', '.join(not_run)})"
+        )
     line = f"\n### End-to-end suite: {len(outcomes)} groups, " + (
-        f"failed: {', '.join(failed)}\n" if failed else "all passed\n"
+        f"failed: {', '.join(failed)}{partial}\n" if failed else f"all passed{partial}\n"
     )
     print(line, flush=True)
     _append(args.summary_file, line)
@@ -562,4 +570,9 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    launch.interrupt_on_signals()
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        launch.log("interrupted")
+        sys.exit(130)
