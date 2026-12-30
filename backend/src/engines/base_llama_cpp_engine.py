@@ -386,6 +386,19 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
         integrity.validate_gguf_file(chosen)
 
     @classmethod
+    def assert_complete_artifact(cls, local_path: Union[str, Path]) -> None:
+        """The GGUF gate, plus every part of a split file and a header our
+        reader reads. Whether this llama.cpp build knows the architecture the
+        header names is not told by any file: only a load says so."""
+        from src.engines import integrity
+
+        cls.validate_local_artifact(local_path)
+        path = Path(local_path)
+        chosen = path if path.is_file() else cls._select_gguf(path)
+        integrity.check_every_part(chosen)
+        integrity.check_gguf_header(chosen)
+
+    @classmethod
     def _load_capability_tokenizer(cls, llm_local_path: Union[str, Path]):
         """Chat-template view of the GGUF, for the static capability probes.
 

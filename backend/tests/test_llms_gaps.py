@@ -260,9 +260,7 @@ class TestRebind:
             monkeypatch.setattr(CPU_Engine, name, value)
         assert client.get("/erudi/llms/loaded").json()["llm_id"] == assistant.id
 
-        resp = client.post(
-            f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": base.id}
-        )
+        resp = client.post(f"/erudi/llms/{assistant.id}/rebind", json={"new_base_llm_id": base.id})
 
         assert resp.status_code == 200
         assert client.get("/erudi/llms/loaded").json() is None

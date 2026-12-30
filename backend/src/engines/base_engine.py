@@ -1053,6 +1053,13 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         raise NotImplementedError
 
     @classmethod
+    def assert_complete_artifact(cls, local_path: Union[str, Path]) -> None:
+        """Raise ``EngineException`` unless the model on disk has everything a
+        load needs, as far as its files tell: asked before it replaces another
+        model, which is then deleted (``src.domains.llms.update_steps``).
+        Loads nothing. The base accepts everything; the engines override it."""
+
+    @classmethod
     def compute_supports_tools(cls, local_path: Union[str, Path]) -> bool:
         """Static tool-calling capability of the model at ``local_path``.
 
