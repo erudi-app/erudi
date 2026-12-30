@@ -50,7 +50,7 @@ const toModel = (hit) => ({
  * under the box in place of `children` (the models of the moment) until they
  * are closed: what runs on this computer first, whatever the sort.
  *
- * `domains` is `groupByCategory` over the official catalog rows.
+ * `domains` is `groupByCategory` over the catalog rows.
  */
 export default function HuggingFaceSearchPanel({
   range,

@@ -22,7 +22,7 @@ from src.core import catalog_trust as trust
 pytestmark = pytest.mark.unit
 
 ROWS = {
-    fmt: [{"name": "Qwen3 8B", "link": link, "type": "qwen", "is_base": True}]
+    fmt: [{"name": "Qwen3 8B", "link": link, "type": "qwen"}]
     for fmt, link in (("mlx", "mlx-community/Qwen3-8B-4bit"), ("gguf", "Qwen/Qwen3-8B-GGUF"))
 }
 ROW = ROWS["gguf"][0]
@@ -350,7 +350,6 @@ def test_a_signed_payload_that_is_no_catalog_is_refused(signer, data):
         ("link", 3),
         ("link", ""),
         ("type", None),
-        ("is_base", 1),
         ("quantized", "yes"),
         ("model_metadata", {}),
         ("param_size", "8"),

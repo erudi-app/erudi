@@ -177,7 +177,7 @@ def _apply(
 
 
 def _verify_and_apply(signed: bytes, manifest: trust.Manifest, payload: bytes, tag: str) -> None:
-    rows = catalog_store.rows_of(trust.open_payload(manifest, payload), tag)
+    rows = trust.open_payload(manifest, payload)[tag]
     _apply(signed, manifest, payload, rows)
 
 

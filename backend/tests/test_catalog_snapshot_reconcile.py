@@ -26,7 +26,7 @@ class _Eng:
     FORMAT_TAG = "gguf"
 
 
-def _entry(link, name=None, is_base=True, **overrides):
+def _entry(link, name=None, **overrides):
     """Fabricate a snapshot entry the way catalog_snapshot.llm_to_dict writes them."""
     entry = {
         "name": name or link.split("/")[-1],
@@ -36,7 +36,6 @@ def _entry(link, name=None, is_base=True, **overrides):
         "model_metadata": None,
         "param_size": 1.0,
         "supports_tools": None,
-        "is_base": is_base,
         "category": "general",
     }
     entry.update(overrides)
@@ -47,7 +46,6 @@ def _llm(**kw):
     kw.setdefault("type", "x")
     kw.setdefault("quantized", False)
     kw.setdefault("param_size", 1.0)
-    kw.setdefault("is_base", False)
     return Llm(**kw)
 
 
@@ -86,20 +84,18 @@ class TestReconcileCatalogFromSnapshot:
         _use_snapshot(
             monkeypatch,
             [
-                _entry("org/base-GGUF", is_base=True),
-                _entry("org/derived-GGUF", is_base=False),
+                _entry("org/a-GGUF"),
+                _entry("org/b-GGUF"),
             ],
         )
 
         res = Database_Seeder().reconcile_catalog_from_snapshot(db)
 
         assert res["resynced"] is True
-        assert res["base_models_added"] == 2  # 2 inserted
-        assert res["derived_models_added"] == 0  # 0 updated
+        assert res["models_added"] == 2  # 2 inserted
+        assert res["models_updated"] == 0  # 0 updated
         rows = {r.link: r for r in db.query(Llm).filter(Llm.local == 0).all()}
-        assert set(rows) == {"org/base-GGUF", "org/derived-GGUF"}
-        assert rows["org/base-GGUF"].is_base is True
-        assert rows["org/derived-GGUF"].is_base is False
+        assert set(rows) == {"org/a-GGUF", "org/b-GGUF"}
 
     def test_changed_entry_updates_in_place_same_pk(self, test_db_session, monkeypatch):
         db = test_db_session
@@ -125,7 +121,7 @@ class TestReconcileCatalogFromSnapshot:
         db = test_db_session
         db.add_all(
             [
-                _llm(name="Gemma 2B Instruct", local=0, link="google/gemma-2b-it", is_base=True),
+                _llm(name="Gemma 2B Instruct", local=0, link="google/gemma-2b-it"),
                 _llm(name="Gemma 2B Instruct", local=1, link="/data/models/gemma-2b-it"),
                 _llm(name="Qwen", local=0, link="org/base-GGUF"),
             ]
@@ -399,7 +395,7 @@ class TestPopulateStartupData:
         res = asyncio.run(Database_Seeder().populate_startup_data(db=db))
 
         assert "needs_background_refresh" not in res
-        assert res["base_models_added"] == 1
+        assert res["models_added"] == 1
         assert res["models_seeded"] is True
         sv = db.query(StartupVariables).first()
         assert sv is not None
@@ -425,4 +421,4 @@ class TestPopulateStartupData:
         res = asyncio.run(Database_Seeder().populate_startup_data(db=db))
 
         assert "needs_background_refresh" not in res
-        assert res["base_models_added"] == 7  # minimal offline fallback used
+        assert res["models_added"] == 7  # minimal offline fallback used

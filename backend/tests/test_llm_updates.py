@@ -38,7 +38,6 @@ def _catalog(repo, link, *, moe=False, size=4.0, artifact=None):
         local=0,
         type="qwen",
         link=link,
-        is_base=True,
         param_size=size,
         artifact_size_bytes=artifact,
         model_metadata=f"Model ID: {repo}",

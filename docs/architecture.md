@@ -492,11 +492,11 @@ python -m src.database.catalog_snapshot --format mlx                 # or gguf
 python -m src.database.catalog_snapshot --format mlx --ranking-only  # rank again only
 ```
 
-Each curated base row carries its structured facts (`catalog_facts`: family, line, kind,
+Each catalog row carries its structured facts (`catalog_facts`: family, line, kind,
 generation, total parameters, architecture, release date, downloads, likes), built by
 `src/database/catalog_facts.py` during the same run; installed models read their Update state from
 them on `GET /erudi/llms/local` (see [LLMs](guides/llms.md#catalog-facts)).
-The same run reads the official card of every general base row of the retained families and
+The same run reads the official card of every general row of the retained families and
 ranks them by a league of duels on the benchmarks the cards publish
 (`src/database/catalog_ranking.py`, stored as `catalog_facts.benchmarks` and
 `catalog_facts.ranking`); it compares the result with the snapshot on disk and writes nothing
@@ -700,7 +700,7 @@ One database, three tenants:
 ### Main entities
 
 - **Llm** — catalog and local models (name, link, `local`, `quantized`, `param_size`,
-  `is_base`, `supports_tools`, `catalog_facts`, KB binding)
+  `supports_tools`, `catalog_facts`, KB binding)
 - **Conversation** — chat sessions (llm_id, temperature, top_p, max_tokens, custom_prompt)
 - **Message** — individual messages (conversation_id, sender, content, starred, client_turn_id;
   `attachments` on a user row: what its question carried — the words as typed, the images' and

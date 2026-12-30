@@ -43,8 +43,7 @@ from src.core.logging import logger
 #
 # Deliberately excluded because they are identity/state, not description, and
 # must stay assistant-specific: id (fresh pk), name/description (the assistant's
-# own), local (forced to 1 -- the assistant is ready to use), is_base (a catalog
-# flag; an assistant is a derived row, never a curated base), is_attached_to_kb
+# own), local (forced to 1 -- the assistant is ready to use), is_attached_to_kb
 # and kb_id (the KB wiring set below).
 COPIED_FIELDS = (
     "link",

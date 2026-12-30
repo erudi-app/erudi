@@ -5,7 +5,7 @@ No I/O, no SQLAlchemy, no huggingface_hub — every function takes plain data
 wires these to live ``ModelInfo`` fields during discovery.
 
 Why this exists: the old discovery marked any top ``text-generation`` repo from a
-foundation org as ``is_base`` and parsed param size from the slug with a 7.0
+foundation org as a base model and parsed param size from the slug with a 7.0
 fallback. That surfaced intermediate artifacts (``-assistant`` distillates,
 ``-qat-unquantized``), quant-of-quant derivatives, and mislabeled sizes as base
 foundation models (#122). These helpers add the missing signals:
@@ -80,7 +80,7 @@ NONCHAT_FAMILIES = frozenset(
 )
 
 # HF pipeline tags whose primary task is not text/chat. Used as a denylist on the
-# community-search path, which (unlike org discovery) is not constrained to a
+# Hugging Face search, which (unlike org discovery) is not constrained to a
 # text pipeline. Complements NONCHAT_FAMILIES: it catches task models with a
 # clean name (snowflake-arctic-embed -> sentence-similarity), while the name
 # filter catches the ~26% of repos that report pipeline_tag=None. Chat pipelines
