@@ -23,7 +23,7 @@ export const APPROVAL_ANSWERS = Object.freeze({
 
 // The stored content of an answer paused on a card (backend contract): never
 // shown, the card stands in its place.
-export const WAITING_FOR_APPROVAL_MARKER = "[Waiting for the user's approval.]";
+const WAITING_FOR_APPROVAL_MARKER = "[Waiting for the user's approval.]";
 
 /**
  * Whether a stored answer is paused on a card: it ends with the pending line,
@@ -84,7 +84,7 @@ export function explanationText(call) {
 }
 
 /** One argument's value as text: strings as they are, anything else as JSON. */
-export function argumentText(value) {
+function argumentText(value) {
   if (typeof value === "string") return value;
   if (value === undefined) return "";
   return JSON.stringify(value);

@@ -412,6 +412,46 @@ describe("a Stop that lands as the answer pauses", () => {
   });
 });
 
+describe("a Stop that lands as the answer pauses, with a message queued", () => {
+  it("holds the queued message until the card is refused, so the refusal says Stop", async () => {
+    const query = controlledStream();
+    let queries = 0;
+    let refuse = null;
+    const fetcher = makeFetcher([
+      [
+        "/query",
+        (options) => {
+          queries += 1;
+          if (queries > 1) return linesResponse([{ t: "answer", text: "next" }, { t: "done" }]);
+          query.bind(options.signal);
+          return query.response;
+        },
+      ],
+      [
+        "/approvals/ap-1/stop",
+        () =>
+          new Promise((resolve) => {
+            refuse = () => resolve({ ok: true, json: async () => ({ status: "refused" }) });
+          }),
+      ],
+    ]);
+    configureTurnStore({ fetcher });
+    send("7", { question: "search it" });
+    await vi.waitFor(() => expect(getSnapshot("7").live).not.toBe(null));
+    query.push(PAUSED[0]);
+    query.push(REQUEST);
+    await vi.waitFor(() => expect(getSnapshot("7").live.userMessageId).toBe(10));
+    expect(send("7", { question: "queued meanwhile" })).toBe("queuedHere");
+    stop("7");
+
+    await vi.waitFor(() => expect(refuse).not.toBe(null));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(queries).toBe(1);
+    refuse();
+    await vi.waitFor(() => expect(queries).toBe(2));
+  });
+});
+
 describe("what the backend says of the waiting card", () => {
   it("takes the card a read of the conversation found, and drops it when none waits", () => {
     configureTurnStore({ fetcher: makeFetcher([]) });

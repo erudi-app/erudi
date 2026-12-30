@@ -79,7 +79,7 @@ const isApprovalDecision = (e) =>
 
 // What a tool call's `permission` says when it ran or was refused without a
 // card; any other value (or none) is a call the default rules let through.
-export const TOOL_PERMISSION_NOTES = Object.freeze(["never_ask", "auto", "refused_by_rule"]);
+const TOOL_PERMISSION_NOTES = Object.freeze(["never_ask", "auto", "refused_by_rule"]);
 
 /** The permission events of a trace, in order: a note per tool call that ran
  * or was refused without a card (`{kind: "note", permission, event}`), and

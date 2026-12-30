@@ -1526,6 +1526,9 @@ function finalizeTurn(record, item, aborted) {
       mode: stoppedOnCard.mode ?? null,
       calls: Array.isArray(stoppedOnCard.calls) ? stoppedOnCard.calls : [],
     };
+    // The queued messages wait for the refusal (`stopApproval` releases them):
+    // one sent first would refuse the card as a new message, not as the Stop.
+    closeApprovalHold(record);
     void stopApproval(record.id);
   }
   if (restartCut) {
