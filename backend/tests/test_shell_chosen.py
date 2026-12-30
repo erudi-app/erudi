@@ -135,6 +135,24 @@ async def test_a_read_that_writes_is_refused_by_the_mount_and_asks(
         assert events[-1]["t"] == "approval_request"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find . -dele?e 2>/dev/null; echo ok",
+        "find . -dele?e 2>&1 | wc -l",
+        "find . -dele[t]e &>/dev/null; true",
+    ],
+)
+async def test_a_write_whose_refusal_is_hidden_is_not_taken_for_a_read(
+    folder, home, play, command
+):
+    (folder / "-delete").write_text("x")
+    before = _tree(folder)
+    events, _results = await play(Chosen(folder, home), command)
+    assert _tree(folder) == before
+    assert events[-1]["t"] == "approval_request"
+
+
 def test_the_mount_refuses_every_write(folder, home):
     """bashkit's own refusal, which ``refused_a_write`` recognises."""
     session = ShellSession(
@@ -180,6 +198,10 @@ def test_the_mount_refuses_every_write(folder, home):
         ("cat $(ls)", False),
         ("cat <<E\nx\nE", False),
         ("ls() { rm a; }; ls", False),
+        ("find . -dele?e", True),  # the mount answers for it
+        ("find . -dele?e 2>/dev/null", False),
+        ("find . -name '*.pdf' 2>/dev/null", True),
+        ("cat *.txt 2>/dev/null | sort", True),
     ],
 )
 def test_which_commands_look_like_reads(command, read):

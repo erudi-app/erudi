@@ -5,7 +5,10 @@ the folder: it runs on the folder mounted READ-ONLY, whose every write bashkit
 refuses at the file system. That mount is the protection; ``reads_only`` only
 saves the copy, by recognising the usual reads from the command's text. A
 command it takes for a read and that writes fails on its first write
-(``refused_a_write``), having changed nothing, and runs again as any other.
+(``refused_a_write``), having changed nothing, and runs again as any other. A
+glob may expand into an option that writes (a file named ``-delete``): with
+its errors sent elsewhere, such a command could hide that refusal and pass
+for done, so it is not taken for a read (``_could_hide_a_refusal``).
 
 ``reads_widely`` tells the reads that open whatever the folder holds (a
 recursive search, a glob): in a folder with files that are only online, one
@@ -37,6 +40,9 @@ _WRITING_OPTION = {
 }
 # A redirection that writes no file: to nowhere, or one stream onto another.
 _HARMLESS_REDIRECT = re.compile(r"(?:[012&]?>>?\s*/dev/null|[012]?>&[012])(?=[\s;|&)]|$)")
+# The errors of a command sent anywhere but where they are read.
+_ERRORS_ELSEWHERE = re.compile(r"2>|&>|\|&|>&")
+_GLOB = set("*?[{")
 _QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.")
 
 # What bashkit answers to any write in a read-only mount
@@ -46,6 +52,16 @@ READONLY_ERROR = "mounted readonly"
 
 def _unquoted(command: str) -> str:
     return _QUOTED.sub("q", command)
+
+
+def _could_hide_a_refusal(command: str, analysis) -> bool:
+    bare = _unquoted(command)
+    return bool(_GLOB & set(bare) and _ERRORS_ELSEWHERE.search(bare)) and any(
+        _GLOB & set(arg or "")
+        for simple in analysis.commands
+        if simple.name in _WRITING_OPTION
+        for arg in simple.args
+    )
 
 
 def reads_only(command: str, analysis) -> bool:
@@ -59,6 +75,7 @@ def reads_only(command: str, analysis) -> bool:
         or analysis.functions
         or not analysis.commands
         or set("<>") & set(_HARMLESS_REDIRECT.sub("", _unquoted(command)))
+        or _could_hide_a_refusal(command, analysis)
     ):
         return False
     for simple in analysis.commands:
@@ -76,7 +93,7 @@ def reads_only(command: str, analysis) -> bool:
 
 def reads_widely(command: str, analysis) -> bool:
     """Whether a command that only reads opens files it does not name."""
-    if set("*?[{") & set(_unquoted(command)):
+    if _GLOB & set(_unquoted(command)):
         return True
     for simple in analysis.commands:
         args = [a or "" for a in simple.args]

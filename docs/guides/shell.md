@@ -75,7 +75,8 @@ point of a disk taken away, is not your folder.
 **read-only**: bashkit refuses every write there at the file system, whatever the command
 says. `src/shell/reads.py` recognises such commands from their text, which only saves the
 copy: one it takes for a read and that writes is refused by the mount, changes nothing, and
-runs again on a copy like any other. The shell stands at the same place, with the same
+runs again on a copy like any other; one that could hide that refusal (a glob where an option
+could write, its errors sent to `/dev/null`) is never taken for a read. The shell stands at the same place, with the same
 variables and the same `/tmp`, on both sides.
 
 **How large a folder.** Every other command runs on a copy, whose cost grows with the number
