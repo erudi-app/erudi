@@ -1,4 +1,4 @@
-"""Benchmark reader: an official model card -> readings (benchmark, value, mode, shots, source).
+"""Benchmark reader: an official model card -> readings (benchmark, value, mode, source).
 
 Standard library only, and deterministic: the same card text and the same publisher
 context always give the same readings. The catalog build fetches the cards
