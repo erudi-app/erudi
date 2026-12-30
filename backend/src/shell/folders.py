@@ -7,8 +7,8 @@ refused folder has no other spelling. Refused, each with its reason:
 
 * the root of the computer's disk (``root``) and the system's folders
   (``system``);
-* Erudi's data and log folders and the agent's home, what they hold
-  (``erudi``), and the folders that hold them (``holds_erudi``), except the
+* Erudi's data and log folders, the interface's own (Electron's) and the
+  agent's home, what they hold (``erudi``), and the folders that hold them (``holds_erudi``), except the
   user's home folder: chosen whole, it is allowed, and Erudi's own folders in
   it are kept out of the agent's reach (``erudi_parts``).
 
@@ -166,7 +166,7 @@ def _user_home() -> Path:
 def _erudi_folders() -> list[Path]:
     """The folders that hold Erudi's own data: never worked in."""
     paths = ensure_runtime_paths_initialized()
-    folders = [paths.data_dir, paths.log_dir, home_dir()]
+    folders = [paths.data_dir, paths.log_dir, home_dir(), *paths.electron_dirs]
     return [Path(os.path.realpath(f)) for f in folders]
 
 

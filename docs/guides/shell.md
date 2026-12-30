@@ -55,8 +55,8 @@ header names it and opens it; Recents and the search show an icon and its name.
 checks it itself, when you pick it and again when the conversation is created
 (`src/shell/folders.py`). It refuses, saying why: the root of the computer's disk (on
 Windows, of any fixed disk), the system's folders (`/System`, `/usr`, `C:\Windows`,
-`C:\Program Files`…), Erudi's data and log folders and the agent's home with all they hold,
-and the folders that contain Erudi's data. **Your home folder can be chosen whole**: Erudi's
+`C:\Program Files`…), Erudi's data and log folders, the folder of its interface (Electron's)
+and the agent's home with all they hold, and the folders that contain Erudi's data. **Your home folder can be chosen whole**: Erudi's
 own folders in it are then left out of what the agent sees, and a command that would move or
 delete a folder holding one is not applied. A network folder or a removable disk, its root
 included, can be chosen.

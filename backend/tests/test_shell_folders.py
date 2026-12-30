@@ -27,12 +27,16 @@ def places(tmp_path, monkeypatch):
     data = home / "Library" / "App" / "erudi" / "data"
     logs = home / "Library" / "Logs" / "erudi"
     agent = home / ".erudi"
-    for folder in (data, logs, agent / "conversations", home / "Documents" / "Rapport-Q4"):
+    electron = home / "Config" / "erudi"
+    documents = home / "Documents" / "Rapport-Q4"
+    for folder in (data, logs, agent / "conversations", electron / "Storage", documents):
         folder.mkdir(parents=True)
     monkeypatch.setattr(
         rp,
         "_RUNTIME_PATHS",
-        rp.RuntimePaths("prod", tmp_path, data_dir=data, log_dir=logs, home_dir=agent),
+        rp.RuntimePaths(
+            "prod", tmp_path, data_dir=data, log_dir=logs, home_dir=agent, electron_dirs=(electron,)
+        ),
     )
     monkeypatch.setattr(folders, "_user_home", lambda: home)
     return home
@@ -56,18 +60,27 @@ def test_the_whole_home_folder_is_accepted_and_erudis_parts_are_named(places):
         ".erudi",
         "Library/App/erudi/data",
         "Library/Logs/erudi",
+        "Config/erudi",
     }
     assert folders.erudi_parts(places / "Documents") == frozenset()
 
 
 @pytest.mark.parametrize(
-    "inside", [".erudi", ".erudi/conversations", "Library/App/erudi/data", "Library/Logs/erudi"]
+    "inside",
+    [
+        ".erudi",
+        ".erudi/conversations",
+        "Library/App/erudi/data",
+        "Library/Logs/erudi",
+        "Config/erudi",
+        "Config/erudi/Storage",
+    ],
 )
 def test_erudis_own_folders_are_refused_with_what_they_hold(places, inside):
     assert _reason(places / inside) == folders.REFUSED_ERUDI
 
 
-@pytest.mark.parametrize("above", ["Library", "Library/App", "Library/App/erudi"])
+@pytest.mark.parametrize("above", ["Library", "Library/App", "Library/App/erudi", "Config"])
 def test_a_folder_that_holds_erudis_data_is_refused(places, above):
     assert _reason(places / above) == folders.REFUSED_HOLDS_ERUDI
 

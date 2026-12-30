@@ -73,6 +73,10 @@ class RuntimePaths:
     log_dir: Path
     # The agent's home (see the module docstring); not created at start.
     home_dir: Optional[Path] = None
+    # Where the Electron side keeps its own files (its userData: the
+    # interface's storage, what Clear All Data has left to do). The backend
+    # only keeps the agent's shell out of them (src.shell.folders).
+    electron_dirs: tuple[Path, ...] = ()
 
 
 _RUNTIME_PATHS: Optional[RuntimePaths] = None
@@ -228,6 +232,7 @@ def _compute_runtime_paths(
 ) -> RuntimePaths:
     """Resolve runtime paths based on mode and platform."""
     paths = _compute_storage_paths(mode, backend_root, packaged_data_dir)
+    paths = replace(paths, electron_dirs=_electron_dirs())
     if paths.mode == "prod" and _data_root_override() is None:
         return _with_home(paths, Path.home() / HOME_FOLDER_NAME)
     return _with_home(paths, paths.data_dir / DATA_HOME_FOLDER)
@@ -277,6 +282,23 @@ def _compute_storage_paths(
     return RuntimePaths(
         mode=normalized_mode, backend_root=backend_root, data_dir=data_dir, log_dir=log_dir
     )
+
+
+def _electron_dirs() -> tuple[Path, ...]:
+    """Electron's userData folder: ``<root>/electron`` under ERUDI_DATA_ROOT,
+    else in the platform's folder for settings, named after the app
+    (``Erudi`` installed, ``erudi`` from source: two folders on Linux)."""
+    root = _data_root_override()
+    if root is not None:
+        return (root / "electron",)
+    system = platform.system()
+    if system == "Darwin":
+        place = Path.home() / "Library" / "Application Support"
+    elif system == "Windows":
+        place = _env_dir("APPDATA", Path.home() / "AppData" / "Roaming")
+    else:
+        place = _env_dir("XDG_CONFIG_HOME", Path.home() / ".config")
+    return (place / "Erudi", place / APP_NAME)
 
 
 def _claim_folder(folder: Path, owned: bool) -> None:
