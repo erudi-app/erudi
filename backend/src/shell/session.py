@@ -637,7 +637,10 @@ class ShellSession:
 
     def _measure_effects(self, measured: Measured, M0: dict, clone: bool) -> None:
         """In a thread: scan the mirror, diff it, and what the card needs."""
-        measured.M1 = cow.scan(self.mirror, skip_reserved=False)
+        after = cow.scan(self.mirror, skip_reserved=False)
+        measured.M1 = cow.without_identical_rewrites(
+            self.mirror, self.workdir, measured.R0, M0, after
+        )
         changed = cow.content_changed_in(self.mirror, self.workdir) if clone else None
         plan = cow.diff(measured.R0, M0, measured.M1, None, changed)
         measured.plan = plan

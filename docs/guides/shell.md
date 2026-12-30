@@ -190,6 +190,10 @@ A command never acts on the work folder directly (`backend/src/shell/cow.py`):
    (`user.erudi.mirror`), which a folder the command makes lacks; a volume that does not
    keep that attribute gets the fallback mode, below. A swap, a chain of renames, a case-only or
    a Unicode-normalisation rename are moves, never a delete and a create.
+   A file written again with the bytes it already held (a `sed -i` that matches nothing) is
+   not modified: it is compared by size, then by bytes, with your file as the command read it
+   (`cow.without_identical_rewrites`), and yours stays, with its date. Other rights, or a file
+   you save during the comparison, make it a change like any other.
 4. **The permissions decide** from those effects ([Permissions](permissions.md)): created
    files, and moves of what the agent itself created here, under `files.create`, your items
    moved or renamed under `files.move`, replaced content under

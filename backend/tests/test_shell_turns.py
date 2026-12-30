@@ -1207,7 +1207,7 @@ async def test_the_fallback_never_proves_what_a_brace_or_a_glob_expands(monkeypa
     [
         "sed -i 's/work/play/' thesis.txt",
         "echo more >> thesis.txt",
-        "cp thesis.txt t && mv t thesis.txt",
+        "cp thesis.txt t && echo more >> t && mv t thesis.txt",
     ],
 )
 async def test_a_file_of_the_user_s_an_approved_edit_rewrote_stays_theirs(monkeypatch, home, edit):

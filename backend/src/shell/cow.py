@@ -909,6 +909,95 @@ def empty_folder(folder: Path, into: Path) -> None:
             os.rename(src, dst)
 
 
+# --------------------------------------------------------------------------- identical rewrites
+
+
+def _open_to_compare(path: str) -> int:
+    """``path`` itself, never what a link put at its place leads to."""
+    return os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+
+
+def _same_bytes(new: str, old: str, node: Node) -> bool:
+    """Whether the file ``new`` holds what ``old`` holds, ``old`` being the
+    version ``node`` describes from the first byte to the last: the user may
+    save it meanwhile. A file that cannot be read is not the same."""
+
+    def as_read(fd: int) -> bool:
+        st = os.fstat(fd)
+        return (st.st_ino, st.st_size, st.st_mtime_ns) == (node.ino, node.size, node.mtime_ns)
+
+    try:
+        a = _open_to_compare(new)
+        try:
+            b = _open_to_compare(old)
+            try:
+                if not as_read(b) or os.fstat(a).st_size != node.size:
+                    return False
+                while True:
+                    block = os.read(a, 1 << 20)
+                    if block != os.read(b, 1 << 20):
+                        return False
+                    if not block:
+                        return as_read(b)
+            finally:
+                os.close(b)
+        finally:
+            os.close(a)
+    except OSError:
+        return False
+
+
+def without_identical_rewrites(
+    mirror: Path, real: Path, R0: Snapshot, M0: Snapshot, M1: Snapshot
+) -> Snapshot:
+    """``M1`` where a file the command wrote again with the bytes it already
+    held (a ``sed -i`` that matches nothing) is the original it stands for:
+    ``diff`` then sees nothing done to it, so nothing asks, nothing goes to
+    the Trash and the user's file stays, with its date and attributes.
+
+    Only a file at its own path, in the same folders, with the same size and
+    rights, whose original is nowhere else in the mirror and which is no
+    other original put there. Compared by size first, then by bytes with the
+    user's file, still the version the command read (``_same_bytes``).
+
+    This only ever takes an effect away. Taken for the same or not, nothing
+    is written without the rules having seen it: a file the user saves right
+    after the comparison is left as they saved it."""
+    originals = {n.ino for n in M0.values()}
+    there: dict[int, int] = defaultdict(int)
+    for n in M1.values():
+        there[n.ino] += 1
+
+    def same_folders(q: str) -> bool:
+        while q := _parent(q):
+            a, b = M0.get(q), M1[q]
+            if a is None or a.ino != b.ino or (a.marked and not b.marked):
+                return False
+        return True
+
+    same = {}
+    for q, n in M1.items():
+        was = M0.get(q)
+        if (
+            was is not None
+            and n.kind == was.kind == "f"
+            and (n.size, n.mode) == (was.size, was.mode)
+            and n.ino not in originals
+            and there[n.ino] == 1
+            and was.ino not in there
+            and q not in R0.online
+            and same_folders(q)
+            and _same_bytes(_abs(mirror, q), _abs(real, q), R0[q])
+        ):
+            same[q] = was
+    if not same:
+        return M1
+    out = Snapshot(M1, erudi=M1.erudi)
+    out.hidden, out.online = M1.hidden, M1.online
+    out.update(same)
+    return out
+
+
 # --------------------------------------------------------------------------- diff
 
 
