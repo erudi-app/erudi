@@ -37,6 +37,7 @@ would ask is refused, never run.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Optional, Protocol
 
@@ -67,6 +68,10 @@ REFUSED_BY_USER = "Refused by the user."
 REFUSED_BY_USER_WITH_REASON = "Refused by the user: {reason}"
 REFUSED_BY_RULE = "Refused: the user's permission settings do not allow this tool."
 NOT_AUTHORIZED = "Refused: this tool call was not authorized."
+REFUSED_SHARED_ID = (
+    "Refused: several tool calls of this step share one id; "
+    "call each tool with an id of its own."
+)
 
 # The ``permission`` a ``tool_call`` event carries for a call that ran or
 # was refused without a card (the screens show a discreet line for it).
@@ -184,11 +189,15 @@ class _PermissionMiddleware(AgentMiddleware):
             await self._from_rows(calls, rows, message_id)
             return None
         settings = await self.store.settings(self.conversation_id)
-        # Each call's verdict, by the id its row is recorded under: two calls
-        # under one id (the step's unique key) share one row and the stricter
-        # fate (refuse, then ask, then run), so neither runs unasked.
+        # Each call's verdict, by the id its row is recorded under (the step's
+        # unique key). Calls under one id that all run, or that a rule
+        # refuses, share one row and the stricter fate; when any of them
+        # would ask, a card could show only one, so all are refused
+        # (``_shared_and_asked``): no call ever runs that the card did not
+        # show.
         chosen: dict = {}
         fates: dict = {}
+        actions: dict = {}
         for call in calls:
             name = call.get("name") or ""
             call_id = call.get("id") or ""
@@ -213,10 +222,15 @@ class _PermissionMiddleware(AgentMiddleware):
             ):
                 chosen[row_id] = (call, verdict)
             fates.setdefault(row_id, []).append(call_id)
+            actions.setdefault(row_id, []).append(verdict.action)
         asked = []
         recorded = []
         for row_id, (call, verdict) in chosen.items():
             name = call.get("name") or ""
+            if len(fates[row_id]) > 1 and VERDICT_ASK in actions[row_id]:
+                for call_id in fates[row_id]:
+                    self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
+                continue
             if verdict.action == VERDICT_ASK:
                 asked.append(call)
                 status, by, fate = APPROVAL_PENDING, None, None
@@ -264,6 +278,11 @@ class _PermissionMiddleware(AgentMiddleware):
 
     async def _from_rows(self, calls: list, rows: list, message_id: str) -> None:
         by_call = {row.tool_call_id: row for row in rows}
+        # The ids several offered calls share: never recorded when one of
+        # them asked (see ``aafter_model``), so their calls are refused here.
+        shared = Counter(
+            recorded_id(c.get("id")) for c in calls if self._offered(c.get("name") or "")
+        )
 
         def row_of(call):
             return by_call.get(recorded_id(call.get("id")))
@@ -285,11 +304,12 @@ class _PermissionMiddleware(AgentMiddleware):
                 # No row: a name the turn does not offer goes to the agent's
                 # unknown-tool error; an offered call nobody decided is
                 # refused (fail closed).
-                self.verdicts[call_id] = (
-                    CallVerdict(VERDICT_RUN, unknown=True)
-                    if not self._offered(call.get("name") or "")
-                    else CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
-                )
+                if not self._offered(call.get("name") or ""):
+                    self.verdicts[call_id] = CallVerdict(VERDICT_RUN, unknown=True)
+                elif shared[recorded_id(call_id)] > 1:
+                    self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, REFUSED_SHARED_ID)
+                else:
+                    self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
                 continue
             rule = effective_rule(
                 tool_key_of(call.get("name") or ""),

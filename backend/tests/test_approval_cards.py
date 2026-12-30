@@ -448,24 +448,30 @@ async def test_a_rule_is_never_written_for_a_key_that_cannot_hold_one(test_db_se
     assert "my tool" not in repo.global_rules()
 
 
-async def test_a_step_with_long_and_repeated_call_ids_still_pauses_and_resumes(
+async def test_a_step_with_long_and_repeated_call_ids_never_fails_the_turn(
     test_db_session, mock_llm, monkeypatch
 ):
-    """B1: the strings a model writes are bounded and a call id is recorded
-    once, so recording the step never fails the turn."""
+    """B1/R2-S1: the strings a model writes are bounded, so recording the step
+    never fails the turn; two calls whose ids are the same once bounded would
+    ask on one card row, so both are refused and only the shown call runs."""
+    from src.agents.permission_middleware import REFUSED_SHARED_ID
+
     service, cid, checkpointer = _setup(test_db_session, mock_llm)
-    long_id = "x" * 300
     calls = [
-        {"name": "calculator", "args": {"expression": "6*7"}, "id": long_id},
-        {"name": "calculator", "args": {"expression": "6*7"}, "id": long_id},
+        {"name": "calculator", "args": {"expression": "6*7"}, "id": "x" * 300},
+        {"name": "calculator", "args": {"expression": "1+1"}, "id": "z" * 130 + "1"},
+        {"name": "calculator", "args": {"expression": "2+2"}, "id": "z" * 130 + "2"},
     ]
     _events, card = await _paused(
         service, cid, monkeypatch, [AIMessage("", tool_calls=calls), AIMessage("42.")]
     )
 
+    assert [c["args"]["expression"] for c in card["calls"]] == ["6*7"]
     assert [s[1] for s in _statuses(test_db_session, cid)] == ["pending"]
     events = await _answer(service, cid, card["approval_id"], "allow_once")
     assert "".join(e["text"] for e in events if e["t"] == "answer") == "42."
+    results = [m.content for m in (await _thread(checkpointer, cid))[2:5]]
+    assert results == ["42", REFUSED_SHARED_ID, REFUSED_SHARED_ID]
 
 
 async def test_a_card_lists_its_calls_in_call_order(test_db_session, mock_llm, monkeypatch):
@@ -753,3 +759,17 @@ async def test_a_refuse_rule_on_the_knowledge_base_stops_its_systematic_retrieva
     await _send(service, cid, "hello")
 
     assert seen["excerpts"] == retrieved
+
+
+async def test_a_settle_gives_its_cause_to_a_call_whose_id_is_longer_than_recorded(
+    test_db_session, mock_llm, monkeypatch
+):
+    """R2 nit: the rows hold ids cut at 128 characters; the closure compares
+    in that form, so the model reads the cause, never "not run"."""
+    service, cid, checkpointer = _setup(test_db_session, mock_llm)
+    call = {"name": "calculator", "args": {"expression": "6*7"}, "id": "y" * 300}
+    _events, card = await _paused(service, cid, monkeypatch, [AIMessage("", tool_calls=[call])])
+
+    await service.stop_approval(cid, card["approval_id"])
+
+    assert (await _thread(checkpointer, cid))[2].content == approvals.SETTLE_RESULTS["stop"]

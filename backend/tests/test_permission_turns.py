@@ -28,6 +28,7 @@ from src.agents import runner as runner_module
 from src.agents.permission_middleware import (
     NOT_AUTHORIZED,
     REFUSED_BY_RULE,
+    REFUSED_SHARED_ID,
     _PermissionMiddleware,
 )
 from src.agents.permissions import (
@@ -440,17 +441,19 @@ async def test_a_mixed_step_asks_only_about_its_offered_calls(monkeypatch):
     assert messages[3].content == "deleted x.txt"
 
 
-async def test_a_step_records_each_call_id_once(monkeypatch):
-    """Two calls under one id would break the step's unique key: the step
-    records the first and both share its fate."""
+async def test_a_repeated_id_never_runs_a_call_the_card_did_not_show(monkeypatch):
+    """R2-S1: two calls under one id that would ask cannot both be shown on
+    one card row: every call under that id is refused (fail closed), and
+    the card shows the other asked calls of the step, which alone run."""
     model = ToolableFakeChatModel(
         messages=iter(
             [
                 AIMessage(
                     content="",
                     tool_calls=[
-                        _call("delete_file", "x.txt", "same"),
-                        _call("delete_file", "y.txt", "same"),
+                        _call("delete_file", "shown.txt", "same"),
+                        _call("delete_file", "unseen.txt", "same"),
+                        _call("delete_file", "own.txt", "own"),
                     ],
                 ),
                 AIMessage(content="Done."),
@@ -458,17 +461,24 @@ async def test_a_step_records_each_call_id_once(monkeypatch):
         )
     )
     _patch_model(monkeypatch, model)
+    checkpointer = InMemorySaver()
+    runner = AgentRunner(checkpointer=checkpointer)
     store = _Store()
+    card = (await _turn(runner, store))[-1]
 
-    card = (await _turn(AgentRunner(checkpointer=InMemorySaver()), store))[-1]
+    assert [c["args"] for c in card["calls"]] == [{"path": "own.txt"}]
+    assert [c.tool_call_id for c in store.recorded] == ["own"]
+    store.answer(card["approval_id"], "approved")
+    await _turn(runner, store, resume={"approval_id": card["approval_id"]})
 
-    assert [c.tool_call_id for c in store.recorded] == ["same"]
-    assert [c["tool_call_id"] for c in card["calls"]] == ["same"]
+    assert RUNS == [("delete_file", "own.txt")]
+    results = [m.content for m in (await _messages(checkpointer))[2:5]]
+    assert results == [REFUSED_SHARED_ID, REFUSED_SHARED_ID, "deleted own.txt"]
 
 
-async def test_two_calls_under_one_id_take_the_strictest_fate(monkeypatch):
-    """A call that asks never runs unasked because another call of the step
-    reused its id with a rule that allows."""
+async def test_a_repeated_id_with_a_call_that_asks_is_refused_without_a_card(monkeypatch):
+    """R2-S1: an allowed call sharing its id with an asked one is refused
+    with it; with nothing else to ask, no card shows."""
     model = ToolableFakeChatModel(
         messages=iter(
             [
@@ -484,14 +494,43 @@ async def test_two_calls_under_one_id_take_the_strictest_fate(monkeypatch):
         )
     )
     _patch_model(monkeypatch, model)
+    checkpointer = InMemorySaver()
     store = _Store(rules={"read_file": "allow"})
 
-    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), store)
+    events = await _turn(AgentRunner(checkpointer=checkpointer), store)
 
-    assert events[-1]["t"] == "approval_request"
-    assert [c["tool"] for c in events[-1]["calls"]] == ["delete_file"]
-    assert [(c.tool_name, c.status) for c in store.recorded] == [("delete_file", "pending")]
+    assert not any(e["t"] == "approval_request" for e in events)
+    assert store.rows == {}
     assert RUNS == []
+    results = [m.content for m in (await _messages(checkpointer))[2:4]]
+    assert results == [REFUSED_SHARED_ID, REFUSED_SHARED_ID]
+    assert _answer(events) == "Done."
+
+
+async def test_calls_that_all_run_may_share_an_id(monkeypatch):
+    """A repeated id with no call to ask about runs as before."""
+    model = ToolableFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        _call("read_file", "a.txt", "same"),
+                        _call("read_file", "b.txt", "same"),
+                    ],
+                ),
+                AIMessage(content="Done."),
+            ]
+        )
+    )
+    _patch_model(monkeypatch, model)
+
+    events = await _turn(
+        AgentRunner(checkpointer=InMemorySaver()), _Store(rules={"read_file": "allow"})
+    )
+
+    assert RUNS == [("read_file", "a.txt"), ("read_file", "b.txt")]
+    assert _answer(events) == "Done."
 
 
 async def test_a_refuse_rule_set_while_the_card_waits_wins_at_the_resume(monkeypatch):

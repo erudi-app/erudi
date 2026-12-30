@@ -4568,12 +4568,15 @@ class AgentRunner:
         """Close the step a paused turn left open, as the ``model`` node,
         without running anything (the settle of a card, #902): one error
         result per unanswered call -- ``refusal`` for the asked ones
-        (``asked_ids``), ``NOT_RUN_TOOL_RESULT`` for the others -- then
+        (``asked_ids``, the ids as ``tool_approvals`` records them,
+        ``recorded_id``), ``NOT_RUN_TOOL_RESULT`` for the others -- then
         ``answer``. Decided on the COMMITTED thread, whose pending step the
         new checkpoint leaves behind with its interrupt. Only a thread whose
         last AI message has unanswered calls is written; returns whether one
         was. Raises when the checkpointer cannot write."""
         from langchain_core.messages import AIMessage, ToolMessage
+
+        from src.agents.permissions import recorded_id
 
         committed = await self._committed_messages({"configurable": {"thread_id": thread_id}})
         caller = next(
@@ -4589,7 +4592,9 @@ class AgentRunner:
         answered = {getattr(m, "tool_call_id", None) for m in committed[caller + 1 :]}
         closing = [
             ToolMessage(
-                content=refusal if call.get("id") in asked_ids else NOT_RUN_TOOL_RESULT,
+                content=(
+                    refusal if recorded_id(call.get("id")) in asked_ids else NOT_RUN_TOOL_RESULT
+                ),
                 tool_call_id=call.get("id"),
                 name=call.get("name"),
                 status="error",
