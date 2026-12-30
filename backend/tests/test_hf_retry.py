@@ -6,7 +6,7 @@ methods are stubbed."""
 
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import HfHubHTTPError
 
@@ -14,7 +14,9 @@ from src.core import config as cfg
 
 
 def _http_error(status: int) -> HfHubHTTPError:
-    resp = httpx.Response(status, request=httpx.Request("GET", "https://huggingface.co/api/models"))
+    resp = httpx2.Response(
+        status, request=httpx2.Request("GET", "https://huggingface.co/api/models")
+    )
     return HfHubHTTPError("boom", response=resp)
 
 

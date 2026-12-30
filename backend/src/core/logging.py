@@ -450,6 +450,8 @@ def get_logger(name: str = "erudi") -> logging.Logger:
 # ----------------------------
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("httpx2").setLevel(logging.WARNING)
+logging.getLogger("httpcore2").setLevel(logging.WARNING)
 logging.getLogger("huggingface_hub").setLevel(logging.WARNING)
 # uvicorn's per-request access log is replaced by the request-logging
 # middleware (src.core.api.RequestLoggingMiddleware); run.py also passes

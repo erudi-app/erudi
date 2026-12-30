@@ -2,12 +2,12 @@
 
 The shared client
 -----------------
-huggingface_hub keeps ONE ``httpx.Client`` for the whole process
+huggingface_hub keeps ONE ``httpx2.Client`` for the whole process
 (``huggingface_hub.utils.get_session``), shared by every thread: the shards of a
 model download fetched side by side, the embedding model's snapshot workers, the
 catalog's metadata calls, the Hugging Face search, the sampling hints. Its retry
 loop (``_http_backoff_base``) closes that client when a request meets an
-``httpx.ConnectError`` (``close_session``; a timeout or a cut-off read is
+``httpx2.ConnectError`` (``close_session``; a timeout or a cut-off read is
 retried on the same client) and retries on a new one. A request another thread
 had already started on the old client, between ``get_session()`` and the
 client's own closed check, then fails with ``RuntimeError: Cannot send a
@@ -18,7 +18,7 @@ catch, so a flaky network killed a download as if Erudi were broken.
 closing thread has already swapped it in (``close_session`` clears the global
 before it closes the old one), so the request goes out on the client a retry
 would use. A request already inside the transport when the client closes loses
-its connection, which httpx raises as a network error the retry loop does retry.
+its connection, which httpx2 raises as a network error the retry loop does retry.
 
 It also bounds how long a server can make the retry loop wait: the loop sleeps
 for a 429's ``RateLimit`` reset or any retried response's ``Retry-After``
@@ -36,7 +36,7 @@ embedding model) use to tell a network failure from a defect.
 import re
 from typing import Optional
 
-import httpx
+import httpx2
 from huggingface_hub.errors import OfflineModeIsEnabled
 from huggingface_hub.utils import get_session, set_client_factory
 
@@ -55,7 +55,7 @@ _RATELIMIT_RESET = re.compile(r"(;\s*t\s*=\s*)(\d+)")
 _hub_settings: dict = {"event_hooks": {}}
 
 
-def cap_server_wait(response: httpx.Response) -> None:
+def cap_server_wait(response: httpx2.Response) -> None:
     """Clamp the response's Retry-After and RateLimit reset to the cap.
 
     Only the numeric forms are touched, the ones huggingface_hub reads (an
@@ -74,7 +74,7 @@ def cap_server_wait(response: httpx.Response) -> None:
         )
 
 
-class HubClient(httpx.Client):
+class HubClient(httpx2.Client):
     """huggingface_hub's default client, plus the closed-client handover and
     the server-wait cap (see the module docstring)."""
 
@@ -92,7 +92,7 @@ class HubClient(httpx.Client):
                 kwargs.setdefault(name, _hub_settings[name])
         super().__init__(**kwargs)
 
-    def send(self, request: httpx.Request, **kwargs) -> httpx.Response:
+    def send(self, request: httpx2.Request, **kwargs) -> httpx2.Response:
         if self.is_closed:
             # Another thread's retry loop closed this shared client after this
             # thread took it: the live one goes in its place.
@@ -102,7 +102,7 @@ class HubClient(httpx.Client):
         return super().send(request, **kwargs)
 
 
-def hub_client_factory() -> httpx.Client:
+def hub_client_factory() -> httpx2.Client:
     """The factory huggingface_hub builds its shared client with."""
     return HubClient()
 
@@ -149,7 +149,7 @@ def install_client_factory() -> bool:
 
 
 # Lowercased substrings marking a no-network failure anywhere in the exception
-# chain, for the shapes huggingface_hub wraps without keeping the httpx error
+# chain, for the shapes huggingface_hub wraps without keeping the httpx2 error
 # as a cause. Mirrored by OFFLINE_NETWORK_MARKERS in
 # frontend/src/utils/bugCounter.js.
 OFFLINE_MESSAGE_MARKERS = (
@@ -171,9 +171,9 @@ OFFLINE_MESSAGE_MARKERS = (
 # spent: the connection let the transfer down, not Erudi.
 NETWORK_ERRORS = (
     OfflineModeIsEnabled,
-    httpx.TimeoutException,
-    httpx.NetworkError,
-    httpx.RemoteProtocolError,
+    httpx2.TimeoutException,
+    httpx2.NetworkError,
+    httpx2.RemoteProtocolError,
 )
 
 

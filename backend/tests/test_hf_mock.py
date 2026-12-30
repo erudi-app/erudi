@@ -569,7 +569,7 @@ def test_a_hold_longer_than_the_clients_read_timeout_completes_after_release(ser
     # that long would make it give up and retry. While held, the mock trickles
     # the range's bytes, so a client with a 3 s read timeout held for 10 s
     # still gets the whole range once released.
-    import httpx
+    import httpx2
 
     location, weights = _slow_location(server, hf)
     _get(location, headers={"Range": "bytes=0-1023"})  # a transfer starts
@@ -578,7 +578,7 @@ def test_a_hold_longer_than_the_clients_read_timeout_completes_after_release(ser
     answer = {}
 
     def fetch():
-        with httpx.Client(timeout=httpx.Timeout(3.0)) as client:
+        with httpx2.Client(timeout=httpx2.Timeout(3.0)) as client:
             response = client.get(location, headers={"Range": "bytes=1024-9999"})
             answer.update(status=response.status_code, body=response.content)
 
