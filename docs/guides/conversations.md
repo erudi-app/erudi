@@ -1803,7 +1803,8 @@ The home page (`/erudi/chat`, `frontend/src/pages/ChatPage.jsx`) is a new conver
 page the app opens on: `/`, `/erudi` and any unknown route lead there (`HOME_PATH` in
 `frontend/src/utils/routes.js`, where every route path lives). It has no header: a greeting by the
 time of day (`chat:home.greeting.<morning|afternoon|evening>`, from 5:00, 12:00 and 18:00 local
-time, `utils/greeting.js`), the composer, and under it one discreet line
+time, `utils/greeting.js`; it takes the page's width, not the composer's column, so it stays on one
+line whenever the window has room for it), the composer, and under it one discreet line
 (`frontend/src/components/HomeModelLine.jsx`, `data-testid="home-model-line"`): the model's name, the
 same picker as a conversation's header; a laptop icon and "On this computer"; the reasoning effort
 ("Medium effort"), which opens the effort popup (`/effort`); and the settings icon
@@ -1889,8 +1890,10 @@ curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/e
 ```
 
 Streams `text/plain` (not NDJSON) — the title, sent once generation ends. The result is sanitized before use:
-code fences, backticks, wrapping quotes and list markers are stripped, only the first line is kept,
-a leading label is dropped (the word "title" in a language a title prompt asks for, as a whole word
+code fences, backticks, wrapping quotes and list markers are stripped, only the first line is kept
+(a sentence announcing the title, "Here is a title", "Voici un titre", "以下是标题", gives what follows
+its colon or else the next line, and a line ending with a colon is skipped when another one follows),
+a colon after the title is dropped, a leading label is dropped (the word "title" in a language a title prompt asks for, as a whole word
 at the start, with at most one of the few words that make a label of it, then a colon: "Titre : Les
 Volcans" gives "Les Volcans", and so do "Suggested title:", "Titre proposé :", "Título sugerido:"
 and "建议标题："; "Title IX: ...", "Job Title: ..." and "Subtitle: ..." keep the word), French
@@ -1988,7 +1991,7 @@ opened by the sidebar's **Search** and by ⌘K (macOS) or Ctrl+K (Windows, Linux
 keyboard layout, a held key opens it once, Ctrl+K on macOS stays the text fields' own (delete to
 the end of the line), and it does nothing while another dialog is open (the welcome dialog, a
 confirmation), so Escape keeps closing that dialog. While the palette is open the sidebar and the
-page are inert and Tab keeps the focus in its field; any change of page closes it (a link, the back
+page are inert and Tab keeps the focus in its field (the line under it shows the focus); any change of page closes it (a link, the back
 button, a notification's click). With nothing typed it lists the 8 most recent conversations (the
 sidebar's list), or says the list is being read before its first read. Typing asks `GET /erudi/conversations/search?q=<text>&limit=20`
 after a pause of 200 ms; each result shows the conversation's title in bold, the excerpt below it,

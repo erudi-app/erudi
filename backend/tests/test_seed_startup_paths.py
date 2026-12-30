@@ -999,33 +999,21 @@ class TestCatalogSnapshotHelpers:
         monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
         assert snapshot_mod.load_catalog_snapshot("gguf") == []
 
-    def test_generate_snapshot_requires_format_tag(self, monkeypatch):
+    def test_generate_snapshot_refuses_a_format_no_engine_loads(self, monkeypatch):
         monkeypatch.setattr(config, "LLM_Engine", None)
-        with pytest.raises(RuntimeError, match="FORMAT_TAG"):
-            snapshot_mod.generate_snapshot()
+        with pytest.raises(ValueError, match="onnx"):
+            snapshot_mod.generate_snapshot("onnx")
 
     def test_generate_snapshot_writes_catalog_json(self, monkeypatch, tmp_path):
         target = tmp_path / "src" / "database"
         target.mkdir(parents=True)
         monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngineType)
+        monkeypatch.setattr(config, "LLM_Engine", None)
         monkeypatch.setattr(config, "get_hf_api", lambda: MagicMock(), raising=False)
         base = [Llm(name="Base", local=0, link="a/base-gguf", type="x", is_base=True)]
         derived = [Llm(name="Derived", local=0, link="b/derived-gguf", type="x")]
         with patch.object(Database_Seeder, "build_fresh_catalog", return_value=(base, derived)):
-            path = snapshot_mod.generate_snapshot()
+            path = snapshot_mod.generate_snapshot("gguf")
         data = json.loads(Path(path).read_text())
         assert [e["link"] for e in data] == ["a/base-gguf", "b/derived-gguf"]
         assert data[0]["is_base"] is True
-
-    def test_main_selects_engine_when_missing(self, monkeypatch, capsys):
-        monkeypatch.setattr(config, "LLM_Engine", None)
-        from src.engines.base_engine import BaseEngine
-
-        monkeypatch.setattr(BaseEngine, "get_engine", classmethod(lambda cls: _FakeEngineType))
-        monkeypatch.setattr(
-            snapshot_mod, "generate_snapshot", lambda _accept: Path("/tmp/snap.json")
-        )
-        snapshot_mod.main([])
-        assert config.LLM_Engine is _FakeEngineType
-        assert "snap.json" in capsys.readouterr().out

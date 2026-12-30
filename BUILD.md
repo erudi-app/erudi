@@ -119,7 +119,7 @@ Every spec freezes one of two builds, and compiles which one into the backend.
 
 | | Release build | Smoke (test) build |
 |---|---|---|
-| Built by | the release workflows, `release.yml` and `release-cuda.yml` (variable pinned to `0` in `.github/actions/release-build`), and the local build scripts | `app-build-smoke.yml`, and the macOS test app of a release tag (`e2e-mac.yml`) |
+| Built by | the release workflows, `release.yml` and `release-cuda.yml` (variable pinned to `0` in `.github/actions/release-build`), and the local build scripts | `app-build-smoke.yml`, the macOS test app of a release tag (`e2e-mac.yml`), and the same build on a developer's Mac (`scripts/dev/mac_e2e.sh`) |
 | `ERUDI_SMOKE_BUILD` at build time | unset, empty or `0` | `1` |
 | `_erudi_build_flags.SMOKE_BUILD` in the PYZ | `False` | `True` |
 | `src.seams` | excluded from the analysis | hidden-imported, with what its modules and the inference mock import |
@@ -173,8 +173,10 @@ before they package anything.
 The packaged app carries the same distinction. The smoke gate runs electron-builder with
 `-c.extraMetadata.erudiSmokeBuild=true`, which writes the key into the `package.json` packed
 in the asar. `backend/tests/test_spec_files.py` scans every workflow, every script,
-`electron-builder.yml` and `package.json`: only `app-build-smoke.yml` and the packaging step
+`electron-builder.yml` and `package.json`: only `app-build-smoke.yml`, the packaging step
 of `e2e-mac.yml`'s one job (a read-only job that publishes and uploads nothing of the app)
+and `scripts/dev/mac_e2e.py`, behind `mac_e2e.sh` (an unpacked app it never publishes, which no
+workflow runs)
 may name the key, never a release file, and only `app-build-smoke.yml` and the end-to-end launcher (`scripts/ci/launch_packaged_app.py`, which sets the
 variable for the app it starts) may name `ERUDI_DISABLE_AUTOUPDATE`. Electron reads it (`frontend/src/utils/smokeBuild.js`)
 for one switch: started with `ERUDI_DISABLE_AUTOUPDATE=1`, a smoke app never loads its

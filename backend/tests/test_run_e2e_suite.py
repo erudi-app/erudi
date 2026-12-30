@@ -441,6 +441,46 @@ def test_the_run_refuses_a_manifest_that_misses_a_spec(tmp_path):
     assert "arena.spec.js" in (tmp_path / "summary.md").read_text(encoding="utf-8")
 
 
+def test_only_the_named_groups_run_in_the_manifest_order(tmp_path, monkeypatch):
+    groups = {
+        "fresh-install": _group("boot.spec.js"),
+        "chat": _group("chat.spec.js"),
+        "kb": _group("kb.spec.js"),
+    }
+    code, root, runs, summary = _run(
+        tmp_path, monkeypatch, groups, extra=("--group", "kb", "--group", "fresh-install")
+    )
+    assert code == 0
+    # Its last line says the run was partial.
+    assert summary.rstrip().endswith("2 groups, all passed (partial: 2 of 3; not run: chat)")
+    outcomes = json.loads((root / suite.RESULT_FILE).read_text(encoding="utf-8"))["groups"]
+    assert [o["name"] for o in outcomes] == ["fresh-install", "kb"]
+    assert len(runs) == 2
+
+
+def test_an_unknown_group_name_launches_nothing(tmp_path, capsys):
+    groups = {"fresh-install": _group("boot.spec.js")}
+    e2e = _specs(tmp_path, "boot.spec.js")
+    code = suite.main(
+        [
+            "run",
+            sys.executable,
+            "--root",
+            str(tmp_path / "root"),
+            "--groups",
+            str(_manifest(tmp_path, groups)),
+            "--e2e-dir",
+            str(e2e),
+            "--group",
+            "shell",
+        ]
+    )
+    assert code == 1
+    assert not (tmp_path / "root").exists()
+    out = capsys.readouterr().out
+    assert "shell" in out and "fresh-install" in out
+
+
 def test_the_default_command_runs_playwright_with_the_suite_config():
     command = suite.default_command()
     assert command[0] == "node"

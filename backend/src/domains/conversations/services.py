@@ -396,9 +396,37 @@ _TITLE_LABEL_RE = re.compile(
     r")\s*[:：]\s*",
     re.IGNORECASE,
 )
+# A sentence announcing the title instead of being it ("Sure! Here is a title
+# for you", "Voici un titre court :", "以下是标题："): it opens with a "here is"
+# and speaks of a title, or of its being short (a sentence the token cap cut
+# before the word "title"). "Voici Les Volcans" announces nothing.
+_TITLE_ANNOUNCEMENT_RE = re.compile(
+    r"^(?:(?:sure|certainly|of course|okay|ok|bien sûr|claro|好的|当然)[\s,.!，。！]*)?"
+    r"(?:(?:here(?:['’]s| is| are)\b|voici\b|voilà\b|aquí (?:está|tienes|va)\b|以下是|这是|這是)"
+    rf".*?(?:\b(?:{'|'.join(_TITLE_LABEL_WORDS)}|short|concise|brief|descriptive|court|bref"
+    rf"|concis|corto|breve)\b|{'|'.join(_TITLE_LABEL_CJK)})"
+    rf"|(?:{'|'.join(_TITLE_LABEL_CJK)})如下)",
+    re.IGNORECASE,
+)
+_TITLE_COLONS = (":", "：")
 # What wraps a title: quotes (ASCII, French and CJK), heading and list
 # markers, bold markers.
 _TITLE_WRAPPING = " \"'#*-•.«»《》「」"
+
+
+def _title_line(lines: list[str]) -> str:
+    """The title among the lines a model wrote. An announcement gives what
+    follows its colon, if anything does; otherwise it is skipped, as is a line
+    ending with a colon when another line follows."""
+    for index, line in enumerate(lines):
+        head = line.lstrip(_TITLE_WRAPPING)
+        if _TITLE_ANNOUNCEMENT_RE.match(head):
+            rest = re.split("[:：]", head, maxsplit=1)[1:]
+            if rest and rest[0].strip(_TITLE_WRAPPING):
+                return rest[0]
+        elif index + 1 == len(lines) or not line.rstrip(_TITLE_WRAPPING).endswith(_TITLE_COLONS):
+            return line
+    return ""
 
 
 def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str:
@@ -407,7 +435,8 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
     Tiny local models occasionally emit markdown noise on instruction-style first
     messages (e.g. a repeated ```json fence). Strip code fences / backticks /
     wrapping quotes / list markers and a leading label ("Titre :", "Title:"),
-    keep the first line, collapse consecutive duplicate words, and cap length.
+    keep the line that is the title (``_title_line``) without a colon after
+    it, collapse consecutive duplicate words, and cap length.
     Returns "" when nothing usable remains so the caller can fall back to the
     default name.
     """
@@ -415,13 +444,13 @@ def _sanitize_title(raw: str, *, max_words: int = 6, max_chars: int = 48) -> str
         return ""
     # Remove fenced-code markers (```lang) and stray backticks.
     text = re.sub(r"```[a-zA-Z0-9]*", " ", raw).replace("`", " ")
-    # Titles are single-line; keep the first non-empty line.
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    text = lines[0] if lines else ""
+    # Titles are single-line.
+    text = _title_line([ln.strip() for ln in text.splitlines() if ln.strip()])
     # Drop wrapping quotes and leading list/heading punctuation, then a
     # leading label and what wrapped it ("**Titre :** Les Volcans").
     text = text.strip(_TITLE_WRAPPING).strip()
-    text = _TITLE_LABEL_RE.sub("", text, count=1).strip(_TITLE_WRAPPING).strip()
+    text = _TITLE_LABEL_RE.sub("", text, count=1).strip(_TITLE_WRAPPING)
+    text = text.rstrip("".join(_TITLE_COLONS)).strip(_TITLE_WRAPPING).strip()
     # Collapse consecutive duplicate words ("json json json" -> "json").
     out: list[str] = []
     for word in text.split():

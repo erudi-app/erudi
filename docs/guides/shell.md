@@ -166,9 +166,6 @@ it directly, each asking first, and there:
   file of another account on Linux, an agent's home on another disk), cannot be read, nor can a
   folder that is only online: the model reads which.
 
-On Windows, one log is outside those folders: the app's own, `erudi-backend.log`, is in the
-temporary folder (`%TEMP%`), where it is a file like another.
-
 Composing costs about 0.1 s per command for 320 folders (measured on an M-series laptop). Each
 mounted folder takes one of the files the process may open: Erudi raises that limit when it is
 too low (256 for a graphical macOS app), and refuses the command when the system does not let it.

@@ -174,12 +174,6 @@ MACOS_JOBS = {
     ("release-quality-rehearsal.yml", "quality-cudabundle"): (DISPATCH, None),
     ("release-quality-rehearsal.yml", "e2e-mac"): (DISPATCH, None),
 }
-# The one exception, on a schedule: the weekly catalogue refresh generates the
-# MLX snapshot on macOS. Its macOS leg goes with the next catalogue change, which
-# generates both formats on Linux.
-EXCEPTIONS = {
-    ("catalog-snapshot.yml", "generate"): ({"workflow_dispatch": None, "schedule": None}, None),
-}
 
 
 def test_every_job_that_can_take_a_macos_runner_is_listed():
@@ -188,7 +182,7 @@ def test_every_job_that_can_take_a_macos_runner_is_listed():
         (name, job_id): (_events(workflows[name]), workflows[name]["jobs"][job_id].get("if"))
         for name, job_id in _macos_jobs(workflows)
     }
-    assert found == {**MACOS_JOBS, **EXCEPTIONS}
+    assert found == MACOS_JOBS
 
 
 # The required checks of `main` (branch protection).
