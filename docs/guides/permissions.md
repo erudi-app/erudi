@@ -20,8 +20,8 @@ waits for your approval on a card, or it is refused. Two settings decide.
 |---|---|---|
 | Shell: a command that only reads | `files.read` | Allow |
 | Shell: new files and folders, moves and renames | `files.create` | Allow |
-| Shell: a file's content replaced (to the Trash) | `files.overwrite` | Ask |
-| Shell: a file or folder deleted (to the Trash) | `files.delete` | Ask |
+| Shell: a file's content replaced (to the Trash, but see below) | `files.overwrite` | Ask |
+| Shell: a file or folder deleted (to the Trash, but see below) | `files.delete` | Ask |
 | Web search | `web_search` | Allow |
 | Knowledge base search | `knowledge_base` | Allow |
 | Calculator | `calculator` | Allow |
@@ -29,8 +29,11 @@ waits for your approval on a card, or it is refused. Two settings decide.
 The shell's four keys are decided from what a command **does**, measured on a copy of the
 work folder before anything is applied, never from its text ([The agent's shell](shell.md)):
 a command falls under every key its effects touch, and the strictest of their rules
-decides. With the defaults, a card shows only when something would go to the Trash; a move
-or a rename never asks.
+decides. With the defaults, a card shows only when something would be deleted or replaced;
+a move or a rename never asks. What is deleted or replaced goes to the Trash, except a file
+a command rewrote while keeping it on a hard-link copy (Windows, Linux: the card says its
+earlier content cannot be recovered) and every write in the fallback mode, which acts on the folder
+itself ([The agent's shell](shell.md)).
 
 The web search switch of a conversation still says whether the tool is offered to the
 model at all; its rule says whether a call needs your approval. Only the calls of the tools a
@@ -53,9 +56,10 @@ The decision for one call (`decide`, `backend/src/agents/permissions.py`):
 | Ask | card | runs without a card only when the call's file effects touch nothing but files the agent created in this conversation or files you named in your messages; card otherwise | runs |
 
 Auto decides from what the call is measured to touch before it runs, deterministically,
-no model judging it (`in_auto_scope`): a call measured to touch no file runs, a call whose
-effects are not measured is asked as in Ask mode, and a call measured to touch files runs
-without a card only when every one is in its scope:
+no model judging it (`in_auto_scope`): a call whose effects are not measured is asked as in
+Ask mode, and a call measured to touch files runs without a card only when every one is in
+its scope (a shell command that only reads falls under `files.read`, which is Allow by
+default and so never reaches Auto):
 
 - **the files the agent created in this conversation** are kept by path, each with the
   identity of the agent's version (`agent_created_paths`: its inode, and a file's size and

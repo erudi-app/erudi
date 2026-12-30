@@ -3,7 +3,9 @@
 In a conversation whose model can use tools, the agent has one tool on files, `bash`: a
 sandboxed bash shell on the conversation's own **work folder**. It lists, reads, searches,
 creates, moves, renames, edits and deletes files there; what it destroys or replaces goes
-to the Trash, and what your permissions ask about waits for your answer on a card
+to the Trash (except a write that keeps the file on a hard-link mirror and every write in
+the fallback mode, below),
+and what your permissions ask about waits for your answer on a card
 ([Permissions of the agent's tools](permissions.md)).
 
 ## Where it works
@@ -21,8 +23,9 @@ to the Trash, and what your permissions ask about waits for your answer on a car
   Finder or the Explorer (`GET /erudi/conversations/{id}/workdir`; the Electron side opens
   only a work folder of the home).
 - The agent sees it at `/workspace`, where the answer's first command starts. A `cd` lasts
-  for the rest of the answer, across a card too: the card's row keeps where the shell
-  stood, and the resumed answer starts there again. A variable lasts until the answer
+  for the rest of the answer, across an approved card too: the card's row keeps where the
+  shell stood, and the answer resumed after an approval starts there again (after a refusal
+  it starts at `/workspace`). A variable lasts until the answer
   ends or pauses on a card. Nothing
   outside it is reachable: absolute host paths, `..`, symbolic links that leave the folder
   are refused by bashkit's file system (cap-std); paths outside `/workspace` (`/tmp`,
@@ -40,8 +43,7 @@ description to the request: the system prompt is the same as without it.
 
 ## Every command runs on a copy first
 
-A command never acts on the work folder directly (`backend/src/shell/cow.py`, ported from
-the 1.6.0 trial):
+A command never acts on the work folder directly (`backend/src/shell/cow.py`):
 
 1. **The mirror.** The folder is mirrored into a folder of the home
    (`mirrors/<instance id>/`): an APFS clone of each entry on macOS (separate files, blocks
@@ -75,16 +77,24 @@ the 1.6.0 trial):
 
 **Hard links and metadata.** On a hard-link mirror (Windows, Linux) a file of the mirror
 is the real file: bashkit replaces the file on every content write (pinned by the tests),
-so no content reaches it before the apply, but a `touch` or a `chmod` does. When the command
-is not applied (a card that waits or is refused, a change, a conflict), each such file gets
-its mode and date back.
+so no content reaches it before the apply, but a `touch` or a `chmod` does, and so does a
+write that keeps the file (embedded Python opening it for update): the card then says the
+file's earlier content cannot be recovered, and it never goes to the Trash. When the
+command is not applied (a card that waits or is refused, a change, a conflict, a Stop once
+the command returns), every original file gets its mode and date back, one the command
+also deleted or moved included.
 
 What can stop an apply:
 
 - **The folder changed during the command** (you edited a file it moves, created a path it
   writes): nothing is applied, and the model reads that it may run the command again.
-- **An error before the Trash phase** (a file in use on Windows) rolls back what was done;
-  **a crash** leaves the journal, and the next start finishes it (`recover`, below).
+- **An error before the Trash phase** (a file in use on Windows) rolls back what was done,
+  and the model reads that nothing was applied; a rollback that cannot finish leaves the
+  journal, and the model reads that the next start completes the command.
+- **An error in the Trash phase** (the Trash refuses an item): every rename and creation is
+  already done, so the command counts as applied; the model reads which removed paths are
+  not in the Trash yet, and the next start sends them there.
+- **A crash** leaves the journal, and the next start finishes it (`recover`, below).
 - **A Stop during the apply** waits for it: the apply and the record of what the agent
   created finish whole (a short, journaled step) before the answer ends, and the mirror is
   emptied only after.
@@ -157,7 +167,7 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/startup.py` | at start: `recover` on every work folder, then the mirror sweep |
 | `backend/src/utils/trash.py` | the one door to the system's Trash (`send2trash`) |
 
-The tests hold the copy-on-write to the trial's corpus (`tests/test_shell_cow.py`: 61 cases
+The tests hold the copy-on-write to a corpus of cases (`tests/test_shell_cow.py`: 61 cases
 on hard links, and on the APFS clone on macOS, each with its crash, rollback and conflict
 sweeps), the turns and the permissions to real bashkit runs (`tests/test_shell_turns.py`,
 `tests/test_shell_conversations.py`), and bashkit 0.25's behaviour the design relies on

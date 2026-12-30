@@ -262,7 +262,8 @@ Tool calls are decided by the conversation's permissions
 ([Permissions](guides/permissions.md)); the shell (`src/shell`, [The agent's
 shell](guides/shell.md)) runs each command on a mirror of the conversation's work folder
 in the agent's home and applies only its measured effects, journaled, what it destroys or
-replaces going to the Trash.
+replaces going to the Trash (except a write that keeps the file on a hard-link mirror, and the
+fallback mode, which runs on the folder itself).
 
 Conversations and Arena share one streaming primitive, `AgentRunner`
 (`backend/src/agents/runner.py`), built on LangChain's `create_agent`:
