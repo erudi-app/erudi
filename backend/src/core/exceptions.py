@@ -20,6 +20,7 @@ Exception Hierarchy:
     ├── NothingIndexedException (422, NOTHING_INDEXED)
     ├── UnreadableDocumentException (422, DOCUMENT_UNREADABLE)
     ├── ConversationNotFoundException (404, CONVERSATION_NOT_FOUND)
+    ├── FolderRefusedException (422, FOLDER_REFUSED)
     ├── MessageNotFoundException (404, MESSAGE_NOT_FOUND)
     ├── InsufficientMemoryException (507, INSUFFICIENT_MEMORY)
     ├── UnsupportedPlatformException (501, UNSUPPORTED_PLATFORM)
@@ -597,6 +598,22 @@ class EmbeddingModelMissingException(AppBaseException):
 # extension says. Shared with the job status route, which names each file
 # under its reason.
 USER_FILE_REASONS = ("pending_vision", "empty", "unreadable")
+
+
+class FolderRefusedException(AppBaseException):
+    """The folder chosen for a conversation cannot be worked in (#541).
+
+    ``detail.reason`` says why (``src.shell.folders.REFUSALS``); the
+    interface has one sentence per reason.
+    """
+
+    def __init__(self, reason: str):
+        super().__init__(
+            message=f"This folder cannot be used ({reason})",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            erudi_code="FOLDER_REFUSED",
+            detail={"reason": reason},
+        )
 
 
 class NothingIndexedException(AppBaseException):

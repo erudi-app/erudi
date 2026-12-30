@@ -3,6 +3,7 @@ import { API_BASE_URL } from "../../config/api.js";
 import apiClient, { tracedFetch } from "../../services/api/client";
 import { useConversationList } from "../conversationList";
 import { useBackendReadyCount } from "../hooks/useBackendReadyCount";
+import useConversationFolder from "../hooks/useConversationFolder";
 import { responseError } from "../../utils/apiErrors";
 import { markEphemeral } from "../../utils/ephemeralConversations";
 import { createLogger } from "../../utils/logger";
@@ -50,7 +51,8 @@ const SETTLED_POLL_GIVE_UP_MS = 120000;
  *
  * Returns `turnSnapshot` (the store's), `messages` (the rows), what to draw
  * (`displayedMessages`, `movedSeparator`), the stars, `loadFailed` and
- * `conversationGone`, `reload()` (reads the conversation again) and
+ * `conversationGone`, the folder the user chose for it (`folder`, null for its
+ * own work folder, and `folderMissing`), `reload()` (reads the conversation again) and
  * `fetchMessages()` (its rows only), and the gestures that need nothing but
  * the thread: `pickModel`, `decideApproval`, `toggleStar`, `openWorkFolder`.
  */
@@ -78,6 +80,9 @@ export default function useConversationThread(id, { adopt, loadStamp, flush, cha
   const [loadAttempt, setLoadAttempt] = useState(0);
   // An ephemeral conversation (#428): badged, never exported, never titled.
   const [ephemeral, setEphemeral] = useState(false);
+  // The folder the conversation works in (#541), and whether it is there.
+  const [folder, setFolder] = useState(null);
+  const { missing: folderMissing, check: checkFolder } = useConversationFolder(id, folder);
   // A backend restarted under this page (the inference-engine switch) was
   // gone for a while: what the page read meanwhile failed, and the answer it
   // cut was saved by the backend as it stopped (#817). Each time the new
@@ -106,6 +111,7 @@ export default function useConversationThread(id, { adopt, loadStamp, flush, cha
     setLoadFailed(false);
     setConversationGone(false);
     setEphemeral(false);
+    setFolder(null);
   }
 
   useEffect(() => {
@@ -475,6 +481,7 @@ export default function useConversationThread(id, { adopt, loadStamp, flush, cha
         setPendingApproval(id, conversation.pending_approval ?? null, { since: approvalsSince });
         if (conversation.ephemeral) markEphemeral(id);
         setEphemeral(Boolean(conversation.ephemeral));
+        setFolder(conversation.folder ?? null);
         setLoadFailed(false);
       } catch (err) {
         log.error("Failed to load the conversation", err);
@@ -569,14 +576,16 @@ export default function useConversationThread(id, { adopt, loadStamp, flush, cha
   };
 
   // "Open the folder" (#541): the conversation's work folder in the OS file
-  // manager, read from the backend (it exists once the agent wrote a file);
-  // resolves false when it does not exist yet.
+  // manager. Resolves false when it does not exist yet (it is made at the
+  // agent's first file), "missing" when the folder the user chose is gone.
   const openWorkFolder = useCallback(async () => {
-    const workdir = await apiClient.get(`/conversations/${id}/workdir`);
-    if (!workdir?.exists) return false;
-    await window.workdirAPI?.open(workdir.path);
-    return true;
-  }, [id]);
+    const answer = await window.workdirAPI?.open(Number(id));
+    if (!answer?.opened && answer?.chosen) {
+      checkFolder();
+      return "missing";
+    }
+    return Boolean(answer?.opened);
+  }, [id, checkFolder]);
 
   // The card's four answers: a turn of the conversation (the store's), which
   // continues the paused answer whose trace holds the card.
@@ -612,6 +621,8 @@ export default function useConversationThread(id, { adopt, loadStamp, flush, cha
     loadFailed,
     conversationGone,
     ephemeral,
+    folder,
+    folderMissing,
     reload,
     idRef,
     liveTurnId,

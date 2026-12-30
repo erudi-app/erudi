@@ -50,6 +50,7 @@ substitute: the specs test what ships.
 | `shutdown.spec.js`        | a quit while an answer is being written leaves no ERROR nor WARN from the window (checked where the quit leaves the window up: macOS)                                                       |
 | `arena.spec.js`           | two panels, each a conversation: one answers after the other, history, settings of one panel, commands for every panel, a narrow window, a card per panel, own work folders, listed nowhere |
 | `kb.spec.js`              | an assistant made from a document; agentic turns calling the knowledge base and the calculator                                                                                              |
+| `folders.spec.js`         | a conversation in a folder of the user's: picked on the home page, read, changed, a delete refused, moved away and back, kept when the conversation is deleted                              |
 | `approvals.spec.js`       | approval cards answered (once, refused with a reason, stopped, always), the Settings card and `/permissions`; a card left at the quit, interrupted                                          |
 | `helpers/environment.js`  | the app under test, from the launcher's environment                                                                                                                                         |
 | `helpers/groups.js`       | the group's specs as Playwright's `testMatch`, its global timeout                                                                                                                           |
@@ -378,6 +379,7 @@ starts from its run on a development machine and is revisited from its first
 job summaries. Today `fresh-install` and `downloads` come from the hosted
 runners (10.5 s and 20.2 s on Windows); `conversations`, `errors`, `gestures`
 and `assistants` from a development machine (about 21 s, 95 s, 9 s and 24 s,
+`conversations` before `folders.spec.js` joined it, estimated at 25 s more;
 `assistants` before `shell.spec.js` joined it, estimated at 30 s more, its Stop
 included, and before `arena.spec.js` asked three prompts of two panels and compacted both, a model
 swap for each answer, estimated at 25 s more;

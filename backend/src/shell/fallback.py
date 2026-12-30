@@ -16,8 +16,8 @@ before it runs (``classify``), by a strict allowlist:
   ``cd`` only to a literal plain relative path;
 * everything else -- a write, a new file or folder included, a command
   outside the list, an opaque or dynamic script, embedded Python always --
-  "may overwrite or delete": it falls under both keys and the rules decide,
-  with a card that says Erudi cannot foresee its effects.
+  may create, move, overwrite or delete: it falls under those four keys and
+  the rules decide, with a card that says Erudi cannot foresee its effects.
 
 The session adds what the text cannot show (``ShellSession.measure``): once
 a command that is not a proven read ran in the instance (it may have defined

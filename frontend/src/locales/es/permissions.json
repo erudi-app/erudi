@@ -49,7 +49,11 @@
       },
       "create": {
         "label": "Crear archivos",
-        "hint": "archivos y carpetas nuevos, movimientos y cambios de nombre"
+        "hint": "archivos y carpetas nuevos"
+      },
+      "move": {
+        "label": "Mover o cambiar el nombre",
+        "hint": "sus archivos y carpetas, una carpeta con todo lo que contiene"
       },
       "overwrite": {
         "label": "Sobrescribir archivos",
@@ -68,7 +72,8 @@
     "generic": "Usa la herramienta «{{tool}}» con los argumentos de arriba.",
     "shell": {
       "where": {
-        "conversation": "en la carpeta de esta conversación"
+        "conversation": "en la carpeta de esta conversación",
+        "folder": "en la carpeta {{folder}}"
       },
       "deleted_file": "Elimina {{name}}, que irá a la Papelera.",
       "deleted_folder_one": "Elimina la carpeta {{name}} y {{count}} archivo que contiene, que irán a la Papelera.",
@@ -92,14 +97,19 @@
       "created_many_other": "Crea {{count}} archivos o carpetas {{where}}.",
       "created_unknown": "Crea archivos nuevos {{where}}.",
       "moved_one": "Mueve {{name}} a {{to}}.",
+      "moved_folder_one": "Mueve la carpeta {{name}} y {{count}} archivo que contiene a {{to}}.",
+      "moved_folder_other": "Mueve la carpeta {{name}} y sus {{count}} archivos a {{to}}.",
       "moved_many_one": "Mueve o cambia el nombre de {{count}} archivo o carpeta {{where}}.",
       "moved_many_other": "Mueve o cambia el nombre de {{count}} archivos o carpetas {{where}}.",
+      "moved_items_one": "Mueve o cambia el nombre de {{count}} elemento {{where}} (archivos en total: {{files}}).",
+      "moved_items_other": "Mueve o cambia el nombre de {{count}} elementos {{where}} (archivos en total: {{files}}).",
       "linked_one": "Añade {{count}} nombre a un archivo existente {{where}}.",
       "linked_other": "Añade {{count}} nombres a archivos existentes {{where}}.",
       "metadata_one": "Cambia la fecha o los permisos de {{count}} archivo {{where}}.",
       "metadata_other": "Cambia la fecha o los permisos de {{count}} archivos {{where}}.",
       "read": "Lee archivos {{where}} sin modificarlos.",
-      "unknown": "Ejecuta un comando cuyos efectos Erudi no puede prever: podría modificar o eliminar archivos {{where}}.",
+      "unknown": "Ejecuta un comando cuyos efectos Erudi no puede prever: podría modificar o eliminar archivos {{where}}, que no irían a la Papelera.",
+      "may_download": "Puede que algunos archivos {{where}} estén solo en línea: el comando podría descargarlos.",
       "changes": "Modifica archivos {{where}}."
     }
   },

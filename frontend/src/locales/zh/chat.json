@@ -341,7 +341,8 @@
     "hide": "隐藏推理过程",
     "truncated": "（已省略较早的步骤）",
     "openFolder": "打开文件夹",
-    "noFolderYet": "此对话的文件夹中还没有文件。"
+    "noFolderYet": "此对话的文件夹中还没有文件。",
+    "folderGone": "此对话的文件夹已不在原处。"
   },
   "download": {
     "confirmTitle": "确定要下载 <model>{{name}}</model> 吗？",
@@ -422,5 +423,27 @@
     "failed": "搜索失败，请重试。",
     "empty": "还没有对话。",
     "loading": "正在读取您的对话…"
+  },
+  "folder": {
+    "where": "对话的工作位置",
+    "workIn": "在文件夹“{{name}}”中工作",
+    "free": "自由对话",
+    "freeHint": "无法访问您的文件",
+    "inAFolder": "在文件夹中工作",
+    "choose": "选择文件夹…",
+    "open": "打开文件夹“{{name}}”",
+    "missing": "找不到文件夹：{{name}}",
+    "missingNotice": "找不到文件夹：{{path}}。它已被移动、删除，或位于未连接的磁盘上。您可以继续对话，但无法使用这些文件；文件夹恢复后，文件也会恢复可用。",
+    "keptOnDelete": "文件夹“{{name}}”及其中的文件会保留在原处。",
+    "refused": {
+      "invalid": "这不是文件夹的路径。",
+      "not_found": "此文件夹已不存在。",
+      "not_a_folder": "这是文件，不是文件夹。",
+      "unreadable": "Erudi 无权读取此文件夹。",
+      "root": "不能选择整个磁盘。请选择其中的一个文件夹。",
+      "system": "此文件夹属于系统。请选择您自己的文件夹。",
+      "erudi": "Erudi 将自己的数据保存在此文件夹中。请选择其他文件夹。",
+      "holds_erudi": "此文件夹包含 Erudi 的数据。请选择其他文件夹，或其中的某个文件夹。"
+    }
   }
 }

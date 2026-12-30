@@ -191,6 +191,21 @@ describe("the panels", () => {
     expect(second.permissions.mode).toBe(null);
   });
 
+  it("offers no folder of the computer", async () => {
+    await openArena();
+    await openSettings(0);
+    for (const testId of ["folder-picker", "conversation-folder", "folder-missing"]) {
+      expect(screen.queryByTestId(testId)).toBe(null);
+    }
+    const created = backend.calls.filter(
+      (c) => c.method === "POST" && c.path === "/conversations/"
+    );
+    expect(created).toHaveLength(2);
+    expect(created.some((c) => "folder" in c.body)).toBe(false);
+    // Nor does it look for one, as a conversation in a folder does.
+    expect(backend.calls.some((c) => c.path.endsWith("/workdir"))).toBe(false);
+  });
+
   it("offers no model whose weights are gone", async () => {
     await openArena([...MODELS, { id: 4, name: "orphan", weights_available: false }]);
     fireEvent.click(inPanel(0).getByRole("button", { name: "alpha" }));

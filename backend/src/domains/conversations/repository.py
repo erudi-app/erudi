@@ -127,6 +127,24 @@ class ConversationRepository:
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve conversations", trace=str(e))
 
+    def get_recent_folders(self, limit: int) -> List[Tuple[str, Optional[str]]]:
+        """The folders the listed conversations work in, each with its
+        volume, the most recently used first (#541). An ephemeral
+        conversation leaves no trace here either."""
+        last = func.max(_last_activity())
+        try:
+            rows = (
+                self.db.query(Conversation.folder_path, func.max(Conversation.folder_volume))
+                .filter(Conversation.folder_path.isnot(None), Conversation.ephemeral.is_(False))
+                .group_by(Conversation.folder_path)
+                .order_by(last.desc(), Conversation.folder_path)
+                .limit(limit)
+                .all()
+            )
+            return [(path, volume) for path, volume in rows]
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve the recent folders", trace=str(e))
+
     def search_conversations(
         self, query: str, limit: int = SEARCH_LIMIT
     ) -> List[Tuple[Conversation, Optional[str]]]:
@@ -259,6 +277,8 @@ class ConversationRepository:
         reasoning_effort: str = DEFAULT_REASONING_EFFORT,
         compaction_threshold: int = DEFAULT_COMPACTION_THRESHOLD,
         ephemeral: bool = False,
+        folder_path: Optional[str] = None,
+        folder_volume: Optional[str] = None,
     ) -> Conversation:
         """
         Create a new conversation.
@@ -278,6 +298,8 @@ class ConversationRepository:
             compaction_threshold: Per-conversation compaction threshold in
                 percent (#607), same lifecycle
             ephemeral: Deleted when the user leaves it (#428), set here only
+            folder_path, folder_volume: The folder it works in (#541), checked
+                by the service, set here only; None: a free conversation
 
         Returns:
             The created Conversation
@@ -297,6 +319,8 @@ class ConversationRepository:
                 reasoning_effort=reasoning_effort,
                 compaction_threshold=compaction_threshold,
                 ephemeral=ephemeral,
+                folder_path=folder_path,
+                folder_volume=folder_volume,
             )
             self.db.add(conversation)
             self.db.flush()  # Flush to get ID, no commit

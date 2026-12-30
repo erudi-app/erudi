@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { FolderX } from "lucide-react";
 import QuestionInput from "../components/QuestionInput";
 import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
@@ -67,7 +68,8 @@ export default function ConversationPage() {
   // This conversation's thread: its rows and its turn (shared/turns), which
   // keeps running when the page shows another conversation.
   const thread = useConversationThread(id, conversationSettings);
-  const { turnSnapshot, displayedMessages, ephemeral } = thread;
+  const { turnSnapshot, displayedMessages, ephemeral, folder, folderMissing, openWorkFolder } =
+    thread;
   const liveHere = turnSnapshot.live !== null;
   // The answer paused on a permission card: nothing is sent until the user
   // answers it (the composer stays editable, Stop refuses the card).
@@ -195,6 +197,9 @@ export default function ConversationPage() {
             // Every command waits while /compact runs, the settings with them.
             settingsDisabled={compacting}
             ephemeral={ephemeral}
+            folder={folder}
+            folderMissing={folderMissing}
+            onOpenFolder={openWorkFolder}
             saveFailed={conversationSettings.saveFailed}
           />
         </div>
@@ -226,6 +231,18 @@ export default function ConversationPage() {
             {/* Where a message that did not start at once waits. One per
                 conversation: coming back to one shows only a recent notice. */}
             <QueueNotice key={id} notice={turnSnapshot.queueNotice} />
+            {folderMissing && (
+              <div
+                role="status"
+                data-testid="folder-missing"
+                className="mb-3 flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+              >
+                <FolderX aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 break-words">
+                  {t("chat:folder.missingNotice", { path: folder.path })}
+                </span>
+              </div>
+            )}
             <QuestionInput
               draftKey={id}
               onSend={sendMessage}

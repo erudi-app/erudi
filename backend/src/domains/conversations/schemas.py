@@ -294,6 +294,31 @@ class ConversationCreate(ConversationBase):
     # The permission mode the draft's settings window set (#902); None: the
     # conversation follows the global mode.
     permission_mode: Optional[PermissionMode] = None
+    # The folder of the computer the conversation works in (#541), set here
+    # only. The backend resolves and checks it (``src.shell.folders``).
+    folder_path: Optional[str] = Field(
+        default=None,
+        description=(
+            "Absolute path of the folder the conversation works in; None: a free "
+            "conversation. A folder that cannot be worked in is refused (422 "
+            "FOLDER_REFUSED, ``detail.reason``); it never changes afterwards."
+        ),
+    )
+
+
+class FolderInfo(BaseModel):
+    """A folder of the computer a conversation works in: its path, its name
+    and where it is (the user's home written ``~``)."""
+
+    path: str
+    name: str
+    parent: str
+
+
+class FolderCheck(BaseModel):
+    """A folder the user picked, to check before a conversation starts in it."""
+
+    path: str
 
 
 class ConversationUpdate(ConversationBase):
@@ -352,6 +377,7 @@ class ConversationResponse(ConversationBase):
             it follows the global one (#902).
         approval_pending: Whether an approval card waits in it (the history's
             indicator).
+        folder: The folder it works in, or None for a free conversation.
     """
 
     id: int
@@ -372,6 +398,7 @@ class ConversationResponse(ConversationBase):
     ephemeral: bool
     permission_mode: Optional[PermissionMode] = None
     approval_pending: bool = False
+    folder: Optional[FolderInfo] = None
 
     class Config:
         from_attributes = True
@@ -776,7 +803,9 @@ class ContextUsageResponse(BaseModel):
 
 
 class WorkdirResponse(BaseModel):
-    """A conversation's work folder in the agent's home (#541)."""
+    """Where a conversation's shell works (#541): the folder the user chose
+    (``chosen``), or its own work folder in the agent's home."""
 
     path: str
     exists: bool
+    chosen: bool = False

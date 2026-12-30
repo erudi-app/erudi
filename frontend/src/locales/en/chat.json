@@ -341,7 +341,8 @@
     "hide": "Hide reasoning",
     "truncated": "(earlier steps elided)",
     "openFolder": "Open the folder",
-    "noFolderYet": "No file in this conversation's folder yet."
+    "noFolderYet": "No file in this conversation's folder yet.",
+    "folderGone": "This conversation's folder is not at its place any more."
   },
   "download": {
     "confirmTitle": "Are you sure you want to download <model>{{name}}</model>?",
@@ -422,5 +423,27 @@
     "failed": "The search failed. Try again.",
     "empty": "No conversation yet.",
     "loading": "Reading your conversations…"
+  },
+  "folder": {
+    "where": "Where the conversation works",
+    "workIn": "Works in the folder {{name}}",
+    "free": "Free conversation",
+    "freeHint": "No access to your files",
+    "inAFolder": "Work in a folder",
+    "choose": "Choose a folder…",
+    "open": "Open the folder {{name}}",
+    "missing": "Folder not found: {{name}}",
+    "missingNotice": "Folder not found: {{path}}. It was moved, deleted, or is on a disk that is not connected. You can go on talking, without the files; they come back with the folder.",
+    "keptOnDelete": "The folder {{name}} and its files stay where they are.",
+    "refused": {
+      "invalid": "This is not the path of a folder.",
+      "not_found": "This folder does not exist any more.",
+      "not_a_folder": "This is a file, not a folder.",
+      "unreadable": "Erudi is not allowed to read this folder.",
+      "root": "A whole disk cannot be chosen. Choose a folder in it.",
+      "system": "This folder belongs to the system. Choose one of yours.",
+      "erudi": "Erudi keeps its own data in this folder. Choose another one.",
+      "holds_erudi": "This folder contains Erudi's own data. Choose another one, or a folder inside it."
+    }
   }
 }

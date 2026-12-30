@@ -341,7 +341,8 @@
     "hide": "Masquer le raisonnement",
     "truncated": "(étapes précédentes omises)",
     "openFolder": "Ouvrir le dossier",
-    "noFolderYet": "Le dossier de cette conversation ne contient encore aucun fichier."
+    "noFolderYet": "Le dossier de cette conversation ne contient encore aucun fichier.",
+    "folderGone": "Le dossier de cette conversation n'est plus à sa place."
   },
   "download": {
     "confirmTitle": "Voulez-vous vraiment télécharger <model>{{name}}</model> ?",
@@ -422,5 +423,27 @@
     "failed": "La recherche a échoué. Réessayez.",
     "empty": "Aucune conversation pour l'instant.",
     "loading": "Lecture de vos conversations…"
+  },
+  "folder": {
+    "where": "Où travaille la conversation",
+    "workIn": "Travaille dans le dossier {{name}}",
+    "free": "Conversation libre",
+    "freeHint": "Sans accès à vos fichiers",
+    "inAFolder": "Travailler dans un dossier",
+    "choose": "Choisir un dossier…",
+    "open": "Ouvrir le dossier {{name}}",
+    "missing": "Dossier introuvable : {{name}}",
+    "missingNotice": "Dossier introuvable : {{path}}. Il a été déplacé, supprimé, ou se trouve sur un disque qui n'est pas branché. Vous pouvez continuer à discuter, sans les fichiers ; ils reviennent avec le dossier.",
+    "keptOnDelete": "Le dossier {{name}} et ses fichiers restent à leur place.",
+    "refused": {
+      "invalid": "Ce n'est pas le chemin d'un dossier.",
+      "not_found": "Ce dossier n'existe plus.",
+      "not_a_folder": "C'est un fichier, pas un dossier.",
+      "unreadable": "Erudi n'a pas le droit de lire ce dossier.",
+      "root": "Un disque entier ne peut pas être choisi. Choisissez un dossier qu'il contient.",
+      "system": "Ce dossier appartient au système. Choisissez l'un des vôtres.",
+      "erudi": "Erudi garde ses propres données dans ce dossier. Choisissez-en un autre.",
+      "holds_erudi": "Ce dossier contient les données d'Erudi. Choisissez-en un autre, ou un dossier qu'il contient."
+    }
   }
 }
