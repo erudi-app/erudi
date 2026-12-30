@@ -121,6 +121,20 @@ def test_a_round_is_shared_by_the_share_of_benchmarks_won_and_a_missing_one_coun
     assert CODE not in {r.capability for r in rounds}
 
 
+def test_equal_strengths_share_a_position():
+    same = {"MMLU-Pro": 80.0, "IFEval": 80.0, "AIME 2025": 80.0}
+    low = {b: v - 10 for b, v in same.items()}
+    standings = cr.league(
+        {
+            "z": dict(same),
+            "a": dict(same),
+            "m": dict(low),
+            "top": {b: v + 10 for b, v in same.items()},
+        }
+    )
+    assert {m: s.position for m, s in standings.items()} == {"top": 1, "a": 2, "z": 2, "m": 4}
+
+
 def test_a_model_without_a_shared_benchmark_sits_at_the_prior():
     standings = cr.league(
         {
@@ -561,7 +575,10 @@ def test_the_shipped_snapshots_carry_the_ranking_of_their_base_rows(fmt):
     assert base and all("benchmarks" in f and "ranking" in f for f in base)
     ranked = [f for f in base if f["ranking"]]
     assert ranked, "no ranked model"
-    assert sorted(f["ranking"]["position"] for f in ranked) == list(range(1, len(ranked) + 1))
+    positions = sorted(f["ranking"]["position"] for f in ranked)
+    # 1, 2, 2, 4: a position is one more than the number of stronger models
+    assert positions[0] == 1
+    assert all(p == positions.index(p) + 1 for p in positions)
     for f in base:
         if not cr.ranked_scope(f):
             assert f["benchmarks"] is None and f["ranking"] is None

@@ -66,11 +66,9 @@ def is_eligible(values: Mapping[str, float]) -> bool:
 
 @dataclass(frozen=True)
 class Round:
-    """One capability of a match: the duels on the benchmarks both published, and the
-    share of the round's point the first model wins."""
+    """One capability of a match, and the share of its point the first model wins."""
 
     capability: str
-    duels: Tuple[Tuple[str, float, float], ...]  # (benchmark, first's value, second's value)
     share: float
 
 
@@ -78,21 +76,17 @@ def play_match(a: Mapping[str, float], b: Mapping[str, float]) -> List[Round]:
     """The rounds ``a`` plays against ``b``, in capability order."""
     rounds: List[Round] = []
     for capability in CAPABILITIES:
-        duels = tuple(
-            (bench, a[bench], b[bench])
-            for bench in sorted(a)
-            if bench in b and CAP_OF.get(bench) == capability
-        )
-        if not duels:
+        shared = [bench for bench in a if bench in b and CAP_OF.get(bench) == capability]
+        if not shared:
             continue
-        won = sum(1.0 if va > vb else 0.0 if va < vb else 0.5 for _bench, va, vb in duels)
-        rounds.append(Round(capability, duels, won / len(duels)))
+        won = sum(1.0 if a[x] > b[x] else 0.0 if a[x] < b[x] else 0.5 for x in shared)
+        rounds.append(Round(capability, won / len(shared)))
     return rounds
 
 
 @dataclass(frozen=True)
 class Standing:
-    position: int  # 1 = the strongest
+    position: int  # 1 = the strongest; equal strengths share a position (1, 2, 2, 4)
     rating: int
     points: float  # round points won
     rounds: int  # rounds played
@@ -110,6 +104,7 @@ class Standing:
 _PRIOR = 0.5
 _MAX_ITERATIONS = 10000
 _TOLERANCE = 1e-12
+_EQUAL_DIGITS = 8
 
 
 def league(values: Mapping[str, Mapping[str, float]]) -> Dict[str, Standing]:
@@ -149,10 +144,11 @@ def league(values: Mapping[str, Mapping[str, float]]) -> Dict[str, Standing]:
         strength = new
         if change < _TOLERANCE:
             break
-    order = sorted(models, key=lambda m: (-strength[m], m))
+    # Strengths the fit cannot tell apart are equal: they share the best position.
+    order = {m: round(math.log(strength[m]), _EQUAL_DIGITS) for m in models}
     return {
         m: Standing(
-            position=order.index(m) + 1,
+            position=1 + sum(1 for other in models if order[other] > order[m]),
             rating=round(1000 + 400 * math.log10(strength[m])),
             points=sum(wins[(m, j)] for j in opponents[m]),
             rounds=sum(games[(m, j)] for j in opponents[m]),
