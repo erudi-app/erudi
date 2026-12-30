@@ -15,11 +15,14 @@
     "created_many",
     "created_unknown",
     "moved_one",
+    "moved_folder",
     "moved_many",
+    "moved_items",
     "linked",
     "metadata",
     "read",
-    "unknown"
+    "unknown",
+    "may_download"
   ],
   "counted": [
     "deleted_folder",
@@ -30,9 +33,11 @@
     "modified_many",
     "modified_in_place",
     "created_many",
+    "moved_folder",
     "moved_many",
+    "moved_items",
     "linked",
     "metadata"
   ],
-  "where": ["conversation"]
+  "where": ["conversation", "folder"]
 }

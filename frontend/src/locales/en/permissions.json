@@ -49,7 +49,11 @@
       },
       "create": {
         "label": "Create files",
-        "hint": "new files and folders, moves and renames"
+        "hint": "new files and folders"
+      },
+      "move": {
+        "label": "Move or rename",
+        "hint": "files and folders of yours, a folder with all it holds"
       },
       "overwrite": {
         "label": "Overwrite files",
@@ -68,7 +72,8 @@
     "generic": "Uses the tool “{{tool}}” with the arguments above.",
     "shell": {
       "where": {
-        "conversation": "in this conversation's folder"
+        "conversation": "in this conversation's folder",
+        "folder": "in the folder {{folder}}"
       },
       "deleted_file": "Deletes {{name}}, which will go to the Trash.",
       "deleted_folder_one": "Deletes the folder {{name}} and its {{count}} file, which will go to the Trash.",
@@ -92,14 +97,19 @@
       "created_many_other": "Creates {{count}} files or folders {{where}}.",
       "created_unknown": "Creates new files {{where}}.",
       "moved_one": "Moves {{name}} to {{to}}.",
+      "moved_folder_one": "Moves the folder {{name}} and the {{count}} file in it to {{to}}.",
+      "moved_folder_other": "Moves the folder {{name}} and its {{count}} files to {{to}}.",
       "moved_many_one": "Moves or renames {{count}} file or folder {{where}}.",
       "moved_many_other": "Moves or renames {{count}} files or folders {{where}}.",
+      "moved_items_one": "Moves or renames {{count}} item {{where}} (files in all: {{files}}).",
+      "moved_items_other": "Moves or renames {{count}} items {{where}} (files in all: {{files}}).",
       "linked_one": "Adds {{count}} name to an existing file {{where}}.",
       "linked_other": "Adds {{count}} names to existing files {{where}}.",
       "metadata_one": "Changes the date or the permissions of {{count}} file {{where}}.",
       "metadata_other": "Changes the date or the permissions of {{count}} files {{where}}.",
       "read": "Reads files {{where}} without changing them.",
-      "unknown": "Runs a command whose effects Erudi cannot foresee: it could modify or delete files {{where}}.",
+      "unknown": "Runs a command whose effects Erudi cannot foresee: it could modify or delete files {{where}}, which would not go to the Trash.",
+      "may_download": "Some files {{where}} may be only online: the command could download them.",
       "changes": "Changes files {{where}}."
     }
   },

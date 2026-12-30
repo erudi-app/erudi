@@ -13,6 +13,7 @@ import QuestionInput from "../components/QuestionInput";
 import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
 import { markEphemeral } from "../utils/ephemeralConversations";
+import useConversationFolder from "../shared/hooks/useConversationFolder";
 import useConversationTurn from "../shared/turns/useConversationTurn";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
 import { composerContentOf, queueRestore } from "../shared/composerDrafts";
@@ -67,6 +68,7 @@ import {
   RotateCcw,
   Star,
   Trash2,
+  FolderX,
 } from "lucide-react";
 import TypingIndicator from "../components/TypingIndicator";
 import MarkdownRenderer from "../components/MarkdownRenderer";
@@ -611,6 +613,9 @@ export default function ConversationPage() {
   // An ephemeral conversation (#428): badged, never exported, never titled,
   // deleted when the route leaves it (EphemeralConversationGuard).
   const [ephemeral, setEphemeral] = useState(false);
+  // The folder the conversation works in (#541), and whether it is there.
+  const [folder, setFolder] = useState(null);
+  const { missing: folderMissing, check: checkFolder } = useConversationFolder(id, folder);
   // The amber memory warning (1.1.2): the LATEST turn's `memory_warning`
   // stream event, or null. Transient by design — never persisted, never in
   // the message content — held per conversation by the turn store, cleared
@@ -669,6 +674,7 @@ export default function ConversationPage() {
     setCommandNotice(null);
     setContextPanels([]);
     setEphemeral(false);
+    setFolder(null);
     setEditing(null);
     setConfirming(null);
   }
@@ -1188,6 +1194,7 @@ export default function ConversationPage() {
         setPendingApproval(id, conversation.pending_approval ?? null, { since: approvalsSince });
         if (conversation.ephemeral) markEphemeral(id);
         setEphemeral(Boolean(conversation.ephemeral));
+        setFolder(conversation.folder ?? null);
         setLoadFailed(false);
       } catch (err) {
         log.error("Failed to load the conversation", err);
@@ -1402,14 +1409,16 @@ export default function ConversationPage() {
   const errorNotice = (key) => ({ tone: "error", text: t(key) });
 
   // "Open the folder" (#541): the conversation's work folder in the OS file
-  // manager, read from the backend (it exists once the agent wrote a file);
-  // resolves false when it does not exist yet.
+  // manager. Resolves false when it does not exist yet (it is made at the
+  // agent's first file), "missing" when the folder the user chose is gone.
   const openWorkFolder = useCallback(async () => {
-    const workdir = await apiClient.get(`/conversations/${id}/workdir`);
-    if (!workdir?.exists) return false;
-    await window.workdirAPI?.open(workdir.path);
-    return true;
-  }, [id]);
+    const answer = await window.workdirAPI?.open(Number(id));
+    if (!answer?.opened && answer?.chosen) {
+      checkFolder();
+      return "missing";
+    }
+    return Boolean(answer?.opened);
+  }, [id, checkFolder]);
 
   // /context (#608): GET the usage of the next request and draw it at the end
   // of the thread. Never loads the model. An answer for a conversation the
@@ -1911,6 +1920,9 @@ export default function ConversationPage() {
             // Every command waits while /compact runs, the settings with them.
             settingsDisabled={compactingHere}
             ephemeral={ephemeral}
+            folder={folder}
+            folderMissing={folderMissing}
+            onOpenFolder={openWorkFolder}
             saveFailed={conversationSettings.saveFailed}
           />
         </div>
@@ -2491,6 +2503,18 @@ export default function ConversationPage() {
             {/* Where a message that did not start at once waits. One per
                 conversation: coming back to one shows only a recent notice. */}
             <QueueNotice key={id} notice={turnSnapshot.queueNotice} />
+            {folderMissing && (
+              <div
+                role="status"
+                data-testid="folder-missing"
+                className="mb-3 flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+              >
+                <FolderX aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                <span className="min-w-0 break-words">
+                  {t("chat:folder.missingNotice", { path: folder.path })}
+                </span>
+              </div>
+            )}
             <QuestionInput
               draftKey={id}
               onSend={sendMessage}

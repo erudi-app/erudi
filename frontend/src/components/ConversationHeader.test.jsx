@@ -20,6 +20,36 @@ const MODELS = [
 const noop = () => {};
 
 describe("ConversationHeader", () => {
+  it("names the folder the conversation works in and opens it; missing, it says so", () => {
+    const folder = {
+      path: "/Users/u/Documents/Rapport-Q4",
+      name: "Rapport-Q4",
+      parent: "~/Documents",
+    };
+    const onOpenFolder = vi.fn();
+    const header = (more) => (
+      <ConversationHeader
+        modelName="Qwen3-4B"
+        onOpenSettings={noop}
+        models={MODELS}
+        onPickModel={noop}
+        onOpenFolder={onOpenFolder}
+        {...more}
+      />
+    );
+    const { rerender } = render(header({ folder }));
+    expect(screen.getByTestId("conversation-folder").textContent).toBe("Rapport-Q4 ~/Documents");
+    fireEvent.click(screen.getByTestId("conversation-folder"));
+    expect(onOpenFolder).toHaveBeenCalledTimes(1);
+
+    rerender(header({ folder, folderMissing: true }));
+    expect(screen.getByTestId("conversation-folder").textContent).toContain("Folder not found");
+    expect(screen.getByTestId("conversation-folder").disabled).toBe(true);
+
+    rerender(header({}));
+    expect(screen.queryByTestId("conversation-folder")).toBeNull();
+  });
+
   it("picks a model from the name, through onPickModel", () => {
     const onPickModel = vi.fn();
     render(

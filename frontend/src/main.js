@@ -24,7 +24,7 @@ const os = require("os");
 
 // Pure, unit-tested startup helpers (shared with the renderer).
 const { confirmBackendHealth } = require("./utils/backendHealth");
-const { classifyStderrLine } = require("./utils/backendStderr");
+const { classifyStderrLine, withoutMountNotices } = require("./utils/backendStderr");
 const { isWaitedOutStartupError } = require("./utils/backendRetry");
 const {
   createBackendSupervisor,
@@ -66,6 +66,7 @@ const {
   LAST_SEEN_VERSION_FILE,
 } = require("./utils/dataLocations");
 const { createClearAllDataFlow, PENDING_CLEAR_FILE } = require("./utils/clearAllData");
+const { createWorkdirOpener } = require("./utils/openWorkdir");
 const { claimFolder, isOwnedFolder } = require("./utils/folderOwnership");
 const {
   isClearAllDataAvailable,
@@ -659,7 +660,7 @@ const startRealBackend = () => {
     });
 
     backendProcess.stderr.on("data", (data) => {
-      const output = stripAnsi(data.toString()).trim();
+      const output = withoutMountNotices(stripAnsi(data.toString())).trim();
       if (!output) return;
       log(`Backend stderr: ${output}`);
       // stderr is advisory only. The backend emits authoritative startup_error
@@ -1071,20 +1072,25 @@ ipcMain.handle("logs:reveal", (_event, filePath) => {
 });
 
 // "Open the folder" (#541): a conversation's work folder in the OS file
-// manager. The path comes from an HTTP response, so it is opened only when it
-// is a work folder of the agent's home (utils/dataLocations.js).
-ipcMain.handle("workdir:open", async (_event, folderPath) => {
-  if (!isConversationWorkdir(folderPath, dataLocations, { lstat: fs.lstatSync })) {
-    logWarn(`Refused to open a folder outside the work folders: ${folderPath}`);
-    return { success: false };
-  }
-  const failure = await shell.openPath(folderPath);
-  if (failure) {
-    logWarn(`Could not open the work folder: ${failure}`);
-    return { success: false, error: failure };
-  }
-  return { success: true };
+// manager: the folder the user chose, or its work folder in the agent's home.
+// The window names the conversation; main reads the path from the backend
+// (utils/openWorkdir.js).
+const openWorkdir = createWorkdirOpener({
+  readWorkdir: async (id) => {
+    const answer = await fetch(
+      `http://127.0.0.1:${resolvedPort}/erudi/conversations/${id}/workdir`,
+      { headers: backendRequestHeaders }
+    );
+    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+    return answer.json();
+  },
+  isOwnWorkdir: (target) => isConversationWorkdir(target, dataLocations, { lstat: fs.lstatSync }),
+  lstat: fs.lstatSync,
+  shell,
+  platform: process.platform,
+  logWarn,
 });
+ipcMain.handle("workdir:open", (_event, conversationId) => openWorkdir(conversationId));
 
 // Renderer log bridge: the renderer forwards its logger calls here (fire-and-
 // forget ipcRenderer.send, see preload.js logAPI) so they persist in the same
@@ -1152,9 +1158,11 @@ ipcMain.on("language:set", (_event, code) => {
 });
 
 ipcMain.handle("dialog:openDirectory", async () => {
-  const result = await dialog.showOpenDialog({
-    properties: ["openDirectory"],
-  });
+  const options = { properties: ["openDirectory", "createDirectory"] };
+  // Attached to the window: it cannot be lost behind it.
+  const result = mainWindow
+    ? await dialog.showOpenDialog(mainWindow, options)
+    : await dialog.showOpenDialog(options);
   return result.filePaths[0];
 });
 
