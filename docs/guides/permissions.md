@@ -18,9 +18,19 @@ waits for your approval on a card, or it is refused. Two settings decide.
 
 | Tool | Rule key | Default |
 |---|---|---|
+| Shell: a command that only reads | `files.read` | Allow |
+| Shell: new files and folders, moves and renames | `files.create` | Allow |
+| Shell: a file's content replaced (to the Trash) | `files.overwrite` | Ask |
+| Shell: a file or folder deleted (to the Trash) | `files.delete` | Ask |
 | Web search | `web_search` | Allow |
 | Knowledge base search | `knowledge_base` | Allow |
 | Calculator | `calculator` | Allow |
+
+The shell's four keys are decided from what a command **does**, measured on a copy of the
+work folder before anything is applied, never from its text ([The agent's shell](shell.md)):
+a command falls under every key its effects touch, and the strictest of their rules
+decides. With the defaults, a card shows only when something would go to the Trash; a move
+or a rename never asks.
 
 The web search switch of a conversation still says whether the tool is offered to the
 model at all; its rule says whether a call needs your approval.
@@ -33,7 +43,22 @@ The decision for one call (`decide`, `backend/src/agents/permissions.py`):
 | Allow | runs | runs | runs |
 | Ask | card | runs without a card only when the call's file effects touch nothing but files the agent created in this conversation or files you named in your messages; card otherwise | runs |
 
-No tool of this version touches files, so Auto shows the card wherever Ask would. A
+Auto's rule is deterministic, no model judges the call (`in_auto_scope`):
+
+- **the files the agent created in this conversation** are kept by path
+  (`agent_created_paths`), in step with every command applied: what a command creates, and
+  every path inside it, joins; what it replaces holds the agent's content and joins too;
+  what it deletes leaves; a move takes its paths along. A folder the agent made does not
+  cover a file of yours moved into it: each path is judged on its own, and a deleted folder
+  is judged with every path it held;
+- **the files you named** are read from your messages: a span in quotes or backticks, and
+  a word that looks like a file name (a dot and an extension) or a path (a slash),
+  relative to the work folder. A name covers a path equal to it, a path inside it (a folder
+  you named), or a file of that name.
+
+Only the shell's calls have file effects: the web search, the knowledge base and the
+calculator show the card in Auto wherever Ask would, and so does a shell command whose
+effects cannot be measured (the fallback mode) or that only reads. A
 refused call never reaches its tool: the model reads that it was refused, and goes on.
 A call that ran or was refused without a card because of the mode or a Refuse rule shows
 a discreet note in the answer's steps ("Ran without asking", "Refused by a rule"); a call a
@@ -48,11 +73,24 @@ the screens take it as it is. A tool with no entry is decided under its own name
 
 When a step of the answer holds a call the rules ask about, the answer pauses on one card
 for the whole step, "Allow this tool?" ("Allow this command?" when a call is a command, the
-`kind` of its registry entry), with the exact call (the tool and every argument, never cut)
-and one sentence saying what it does. The sentence is never written by a model: the backend sends
+`kind` of its registry entry), with the exact call (the tool and every argument, never cut;
+a shell command alone, as it runs) and one sentence saying what it does (a shell command:
+one sentence per kind of effect, below). The sentence is never written by a model: the backend sends
 a template key and its parameters (`explanation`), and the interface fills the template
 of that key in its language (`permissions:explain.<key>`, a generic sentence naming the
 tool for a key without one).
+
+A shell command's card (`explanation.key` `shell`) carries one sentence per kind of effect
+under a key that asked, most destructive first (`sentences`, built by
+`backend/src/shell/effects.py` from the measured effects): one file names the file, whole
+(never cut in the middle); more than one gives a count and the folder; and every sentence
+that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
+"Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",
+"Modifies 12 files in this conversation's folder; their previous versions will go to the
+Trash."). The templates live under `permissions:explain.shell`, one per key in
+`backend/tests/fixtures/shell_sentences.json`, which both sides are held to; the interface
+renders the whole matrix in each language in its tests. **In this conversation** and
+**Always allow** on a shell card set Allow for every key the command asked under.
 
 The answers:
 
@@ -88,7 +126,7 @@ Taking the message back removes the paused turn with its card; while the card wa
 window disables Regenerate and Edit (the backend supersedes the card if one arrives anyway),
 and the queued messages are not sent before the conversation's waiting card is known.
 
-The Arena never pauses: it cannot show a card, so it has no permission step, and Ask and
+The Arena never pauses: it cannot show a card, so it has no permission step and no shell, and Ask and
 the modes do not apply there. A global **Refuse** rule does: the refused tool is not offered
 to the Arena's models (a refused web search turns the panel's search off).
 
@@ -104,6 +142,17 @@ to the Arena's models (a refused web search turns the panel's search off).
   start, takes each call's fate from its row, and calls `interrupt()` again only while a row
   is still `pending`. The step refuses to run without a checkpointer (the Arena never
   builds it).
+- **The shell decides its own calls** (`SELF_DECIDING_TOOLS`): its effects exist only once
+  its command ran on a mirror, so the permission step lets the call through, and the `bash`
+  tool (`backend/src/shell/tool.py`) decides from the measured effects, records its own row
+  (with the effects, the keys that asked and the card's sentences, `tool_approvals.effects`)
+  and pauses on its own `interrupt()`, in the tools node. Resumed, the call runs again from
+  its start, on a fresh mirror, and is applied only when what it does is still within what
+  the card approved; otherwise nothing is applied and the model is told. The shell calls of
+  one step run one at a time, in order; only the first one that needs a card may ask, before
+  any other shell call of its step changed the folder (a later one that would ask is not
+  run, and the model is told to call it on its own), so a settled card never hides a change
+  another call of its step applied.
 - **The pause** ends the turn: the stream sends `approval_request` (the card) then `done`,
   the generation lock is released, and the answer row holds the pending line
   (`[Waiting for the user's approval.]`, never shown) with the card in its trace. Nothing

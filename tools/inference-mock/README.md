@@ -238,6 +238,10 @@ A tool call's id is nine alphanumeric characters (the strict templates'
 rule), derived from the request. Its arguments come from the tool's schema:
 `expression` gets `6*7`, every other string the user's words (the paragraph
 holding the directive, without the directives), numbers `1`, booleans `true`.
+So `[MOCK:tool=bash]` runs the user's words as the shell's command:
+`rm notes.txt [MOCK:tool=bash]` calls `bash` with `{"command": "rm notes.txt"}`,
+which the backend runs for real (bashkit, on a mirror of the conversation's work
+folder: `frontend/e2e/shell.spec.js`).
 
 ### Holds and the control directory
 

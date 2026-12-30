@@ -88,7 +88,8 @@ conversation is never touched. A window reloaded on an ephemeral conversation th
 says the conversation cannot be read.
 
 The delete removes the row, its messages, its checkpointer thread and its pasted images (see
-[Delete](#delete)). It waits for the turn in flight: the renderer's abort reaches the backend as a
+[Delete](#delete)), and deletes its work folder for good ([The agent's shell](shell.md); a
+regular conversation's goes to the Trash). It waits for the turn in flight: the renderer's abort reaches the backend as a
 disconnect, possibly after the DELETE, and the turn persists its partial answer in its `finally`,
 after the generation lock is released. Each turn, title, manual compaction and take-back is
 registered as work on its conversation from its first statement to its last write
@@ -2482,7 +2483,7 @@ curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182
 
 Permanent. The app's history row aborts the answer the conversation is streaming before it sends
 the DELETE, and sends no second DELETE of a conversation while the first is on its way. It removes, in order, the conversation's row, its messages and its queued messages (they cascade), its
-checkpointer thread, and its pasted images (those of its queued messages included). It first waits for a turn, a title or a manual
+checkpointer thread, its pasted images (those of its queued messages included), and last its work folder in the agent's home when the agent wrote one: to the Trash, or deleted for good for an ephemeral conversation; one that cannot be disposed of is left to the next start's sweep, with one WARNING ([The agent's shell](shell.md)). It first waits for a turn, a title or a manual
 compaction still writing to the conversation (see [Ephemeral
 conversations](#ephemeral-conversations)), so a delete sent during an answer returns once that
 answer has ended.

@@ -19,6 +19,7 @@ network ([below](#hugging-face-mock-contract)).
 | `backend/tests/fixtures/db_schema.json` | the whole database schema | `test_db_schema_snapshot.py` | `db-schema` |
 | `backend/tests/fixtures/wire_contract.json` | what the backend sends its inference children and reads back | `contract/test_wire_contract.py`, `contract/test_wire_field_reads.py` | `wire-contract` |
 | `tools/inference-mock/CONTRACT` | the hash of the wire contract the inference mock implements | `contract/test_wire_contract.py` | hand |
+| `backend/tests/fixtures/shell_sentences.json` | every sentence key of a shell command's approval card, the counted ones, the places a command runs in | `test_shell_effects.py`, `frontend/src/utils/shellSentences.test.js` | hand |
 
 The generated files come from one script, run from the repository root with the
 backend's venv active (it imports the backend):
