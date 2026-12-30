@@ -61,3 +61,20 @@ def test_what_cannot_be_deleted_is_said_or_left_as_asked(tmp_path, monkeypatch):
     delete_tree(tree, ignore_errors=True)
     with pytest.raises(OSError, match="held"):
         delete_tree(tree)
+
+
+def test_a_link_given_as_the_folder_goes_alone(tmp_path):
+    mine = tmp_path / "mine"
+    (mine / "sub").mkdir(parents=True)
+    (mine / "sub" / "f.txt").write_text("mine")
+    os.chmod(mine / "sub", 0o500)
+    link = tmp_path / "link"
+    link.symlink_to(mine, target_is_directory=True)
+    before = stat.S_IMODE(os.stat(mine / "sub").st_mode)
+
+    delete_tree(link)
+
+    assert not os.path.lexists(link)
+    assert (mine / "sub" / "f.txt").read_text() == "mine"
+    assert stat.S_IMODE(os.stat(mine / "sub").st_mode) == before
+    os.chmod(mine / "sub", 0o700)

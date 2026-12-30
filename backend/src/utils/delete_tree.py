@@ -75,8 +75,15 @@ def _unlock_tree(path: str) -> None:
 
 def delete_tree(path: Path | str, *, ignore_errors: bool = False) -> None:
     """Delete the folder ``path`` and all it holds; a symbolic link goes,
-    never what it leads to. Raises the first ``OSError`` that left something
-    behind, unless ``ignore_errors``."""
+    never what it leads to, ``path`` itself included. Raises the first
+    ``OSError`` that left something behind, unless ``ignore_errors``."""
+    if os.path.islink(path) or os.path.isjunction(path):
+        try:
+            os.unlink(path)
+        except OSError:
+            if not ignore_errors:
+                raise
+        return
     left: list[OSError] = []
 
     def failed(function, name, exc) -> None:
