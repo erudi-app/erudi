@@ -24,10 +24,11 @@ effects exist only once the command ran on a mirror of the work folder
 decides from the measured effects, under the four file keys, pausing on its
 own card when one asks (``src.shell.tool``).
 
-``PERMISSION_TOOLS`` is data: a tool that joins the agent (the shell, MCP,
+``PERMISSION_TOOLS`` is data: a tool that joins the agent (the shell,
 memory, skills) adds its entry -- its rule key, the tool names under it, its
 default and its group -- and the decision, the routes and the screens take it
-as it is. A tool with no entry is under its own name with an ``ask`` default:
+as it is. The tools of the MCP servers are not known here: a turn brings their
+entries with it (``permission_of``; ``src.mcp_client.views``). A tool with no entry is under its own name with an ``ask`` default:
 nothing new ever runs unasked by omission.
 
 The sentence a card explains a call with is never written by a model: the
@@ -77,7 +78,9 @@ class PermissionTool:
     """One rule key: the tool names it covers, its default rule, the group
     the screens list it under, the argument its card explanation names
     (``None``: the generic sentence), and the kind of call it is (the card's
-    title: "Allow this tool?" or "Allow this command?")."""
+    title: "Allow this tool?" or "Allow this command?"). ``origin``: for a tool
+    of an MCP server, the ``server``'s name and the server's own name for the
+    ``tool``, which the screens show."""
 
     key: str
     tools: tuple
@@ -85,6 +88,7 @@ class PermissionTool:
     group: str
     explained_by: Optional[str] = None
     kind: str = KIND_TOOL
+    origin: Optional[Mapping[str, str]] = None
 
 
 # The shell's tool: decided by its own measured effects, under the file keys.
@@ -127,16 +131,19 @@ def recorded_id(value: Any) -> str:
 
 def tool_key_of(tool_name: str) -> str:
     """The rule key a tool is decided under: its entry's, else its own name
-    (lowercased and cut at 64 characters, so two long names can share a key;
-    an exact name match takes the entry's key, so a later MCP tool named like
-    a built-in one inherits its rule until the reserved names of the MCP
-    work separate them). Only a tool the turn offers is ever decided: a name
+    (lowercased and cut at 64 characters, so two long names can share a key).
+    An MCP tool never has a built-in's name (``src.mcp_client.views``). Only a tool the turn offers is ever decided: a name
     the model invented gets no key, no card and no rule (B1). The shell has
     no single key: its calls carry the key their effects fall under."""
     entry = _BY_TOOL.get(tool_name)
     if entry is not None:
         return entry.key
     return (tool_name or "").strip().lower()[:64] or "unknown"
+
+
+def permission_of(tool: Any) -> Optional[PermissionTool]:
+    """The entry a tool of the turn carries itself (an MCP one), or None."""
+    return (getattr(tool, "metadata", None) or {}).get("permission")
 
 
 def call_kind(tool_name: str) -> str:
@@ -206,14 +213,16 @@ def effective_rule(
     tool_key: str,
     conversation_rules: Mapping[str, str],
     global_rules: Mapping[str, str],
+    default: Optional[str] = None,
 ) -> str:
     """The conversation's rule for the key when it set one, else the global
-    one, else the key's default."""
+    one, else the key's default (``default``, for a key the registry does not
+    know)."""
     for rules in (conversation_rules, global_rules):
         decision = rules.get(tool_key)
         if decision in RULE_DECISIONS:
             return decision
-    return default_rule(tool_key)
+    return default or default_rule(tool_key)
 
 
 # The verdicts ``decide`` returns.
@@ -338,7 +347,8 @@ class RecordedCall:
     status: str
     decided_by: Optional[str]
     position: int = 0
-    # A shell command's measured effects (``ToolApproval.effects``).
+    # A shell command's measured effects, or what an MCP tool's sentence names
+    # (``ToolApproval.effects``).
     effects: Optional[dict] = None
 
 
@@ -352,7 +362,8 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
     (``params.folder``: the name of the folder the user chose; ``tool_keys``:
     every rule key it asks under, when there are several, since "Always
     allow" answers for all of them; ``memories``: the memories it adds or
-    forgets, with the very text it would keep)."""
+    forgets, with the very text it would keep). An MCP tool's names the tool
+    and its server (``effects["mcp"]``, the entry's ``origin``)."""
     if tool_name in SELF_DECIDING_TOOLS and isinstance(effects, Mapping):
         params = {"where": effects.get("where") or ""}
         if effects.get("folder"):
@@ -367,6 +378,8 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
         if len(effects.get("asked_keys") or []) > 1:
             said["tool_keys"] = list(effects["asked_keys"])
         return said
+    if isinstance(effects, Mapping) and "mcp" in effects:
+        return {"key": "mcp", "params": dict(effects["mcp"])}
     entry = _BY_TOOL.get(tool_name)
     if entry is not None and entry.explained_by and isinstance(args, Mapping):
         value = args.get(entry.explained_by)
@@ -375,11 +388,15 @@ def explanation(tool_name: str, args: Any, effects: Optional[Mapping] = None) ->
     return {"key": "generic", "params": {"tool": tool_name or ""}}
 
 
-def rules_listing(stored: Mapping[str, str], *, include_defaults: bool) -> list:
-    """The rules a screen lists: every registered key (its stored rule, else
-    its default) when ``include_defaults``, then the stored keys of tools
-    with no entry; only the stored ones otherwise. Registry order first."""
-    keys: list = list(registered_keys()) if include_defaults else []
+def rules_listing(
+    stored: Mapping[str, str], *, include_defaults: bool, more: Iterable[PermissionTool] = ()
+) -> list:
+    """The rules a screen lists: every registered key and those of ``more``
+    (the MCP tools) with its stored rule, else its default, when
+    ``include_defaults``, then the stored keys of tools with no entry; only
+    the stored ones otherwise. Registry order first."""
+    entries = {entry.key: entry for entry in more}
+    keys: list = [*registered_keys(), *entries] if include_defaults else []
     keys += [key for key in _ordered(stored) if key not in keys]
     listing = []
     for key in keys:
@@ -387,8 +404,16 @@ def rules_listing(stored: Mapping[str, str], *, include_defaults: bool) -> list:
         if decision not in RULE_DECISIONS:
             if not include_defaults:
                 continue
-            decision = default_rule(key)
-        listing.append({"tool_key": key, "group": group_of(key), "decision": decision})
+            decision = entries[key].default if key in entries else default_rule(key)
+        entry = entries.get(key)
+        listing.append(
+            {
+                "tool_key": key,
+                "group": entry.group if entry else group_of(key),
+                "decision": decision,
+                "origin": entry.origin if entry else None,
+            }
+        )
     return listing
 
 

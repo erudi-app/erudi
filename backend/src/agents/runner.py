@@ -3545,6 +3545,7 @@ class AgentRunner:
                     middleware = [*middleware, _AskAgainMiddleware()]
                 if permissions is not None and (effective_tools or resume):
                     from src.agents.permission_middleware import _PermissionMiddleware
+                    from src.agents.permissions import permission_of
 
                     permission_step = permissions
                     # The shell decides its own calls (``src.shell.tool``):
@@ -3561,6 +3562,11 @@ class AgentRunner:
                             max_hops=MAX_TOOL_HOPS,
                             verdicts=verdicts,
                             offered=frozenset(getattr(t, "name", None) for t in effective_tools),
+                            entries={
+                                t.name: entry
+                                for t in effective_tools
+                                if (entry := permission_of(t)) is not None
+                            },
                         ),
                         *middleware,
                     ]

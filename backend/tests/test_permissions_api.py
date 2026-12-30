@@ -31,16 +31,21 @@ def test_the_global_permissions_list_every_registered_tool_with_its_default(clie
     assert body == {
         "mode": "ask",
         "rules": [
-            {"tool_key": "files.read", "group": "files", "decision": "allow"},
-            {"tool_key": "files.create", "group": "files", "decision": "allow"},
-            {"tool_key": "files.move", "group": "files", "decision": "ask"},
-            {"tool_key": "files.overwrite", "group": "files", "decision": "ask"},
-            {"tool_key": "files.delete", "group": "files", "decision": "ask"},
-            {"tool_key": "web_search", "group": "search", "decision": "allow"},
-            {"tool_key": "knowledge_base", "group": "search", "decision": "allow"},
-            {"tool_key": "memory.conversation", "group": "search", "decision": "allow"},
-            {"tool_key": "memory.global", "group": "search", "decision": "ask"},
-            {"tool_key": "calculator", "group": "other", "decision": "allow"},
+            {"tool_key": "files.read", "group": "files", "decision": "allow", "origin": None},
+            {"tool_key": "files.create", "group": "files", "decision": "allow", "origin": None},
+            {"tool_key": "files.move", "group": "files", "decision": "ask", "origin": None},
+            {"tool_key": "files.overwrite", "group": "files", "decision": "ask", "origin": None},
+            {"tool_key": "files.delete", "group": "files", "decision": "ask", "origin": None},
+            {"tool_key": "web_search", "group": "search", "decision": "allow", "origin": None},
+            {"tool_key": "knowledge_base", "group": "search", "decision": "allow", "origin": None},
+            {
+                "tool_key": "memory.conversation",
+                "group": "search",
+                "decision": "allow",
+                "origin": None,
+            },
+            {"tool_key": "memory.global", "group": "search", "decision": "ask", "origin": None},
+            {"tool_key": "calculator", "group": "other", "decision": "allow", "origin": None},
         ],
     }
 
@@ -89,7 +94,9 @@ def test_a_conversation_has_its_own_mode_and_rules(client, mock_llm):
         "never_ask",
         False,
     )
-    assert body["rules"] == [{"tool_key": "calculator", "group": "other", "decision": "refuse"}]
+    assert body["rules"] == [
+        {"tool_key": "calculator", "group": "other", "decision": "refuse", "origin": None}
+    ]
 
     body = client.put(
         url, json={"mode": None, "rules": [{"tool_key": "calculator", "decision": None}]}

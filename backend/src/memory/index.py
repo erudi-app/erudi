@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 
+from src.agents.plain_text import one_line
 from src.agents.token_accounting import counter_text_tokens
 from src.memory import files
 from src.memory.access import MemoryAccess
@@ -33,7 +34,6 @@ INDEX_TOKENS = {"tiny": 200, "small": 300, "medium": 500, "large": 800, "xlarge"
 TITLE_CHARS = 120
 # An id the model may copy as it is; a user's file may have any other name.
 _PLAIN_ID = re.compile(r"[\w .,()+-]{1,60}")
-_MARKERS = str.maketrans({"<": "(", ">": ")", "[": "(", "]": ")", "|": "/", "`": "'"})
 
 _REMEMBER = (
     '- `remember "title" "detail"` keeps a lasting fact or preference of the user for every '
@@ -47,9 +47,7 @@ _FORGET = "- `forget <id>` deletes one."
 
 
 def index_line(entry: files.Entry) -> str:
-    title = files.visible(files.title_of(entry)).translate(_MARKERS)
-    if len(title) > TITLE_CHARS:
-        title = title[: TITLE_CHARS - 3].rstrip() + "..."
+    title = one_line(files.title_of(entry), TITLE_CHARS)
     # A name that would not be the file's once cleaned is left to ``ls``.
     known = entry.id if _PLAIN_ID.fullmatch(entry.id) else "(see ls)"
     return f"- {known}: {title}"

@@ -46,7 +46,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol
+from typing import Any, Mapping, Optional, Protocol
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
@@ -55,6 +55,7 @@ from src.agents.permissions import (
     RULE_REFUSE,
     SELF_DECIDING_TOOLS,
     PermissionSettings,
+    PermissionTool,
     RecordedCall,
     StepRow,
     VERDICT_ASK,
@@ -160,6 +161,7 @@ class _PermissionMiddleware(AgentMiddleware):
         *,
         max_hops: int,
         offered: frozenset,
+        entries: Optional[Mapping[str, PermissionTool]] = None,
         verdicts: Optional[dict] = None,
     ):
         super().__init__()
@@ -170,6 +172,27 @@ class _PermissionMiddleware(AgentMiddleware):
         # The names of the tools the turn offers; a call of any other name is
         # no permission matter.
         self.offered = offered
+        # The offered tools whose rule is not in the registry (the MCP ones),
+        # by name.
+        self.entries = entries or {}
+
+    def _key(self, name: str) -> str:
+        entry = self.entries.get(name)
+        return entry.key if entry is not None else tool_key_of(name)
+
+    def _rule(self, name: str, settings: PermissionSettings) -> str:
+        entry = self.entries.get(name)
+        return effective_rule(
+            self._key(name),
+            settings.conversation_rules,
+            settings.global_rules,
+            entry.default if entry is not None else None,
+        )
+
+    def _shown(self, name: str) -> Optional[dict]:
+        """What the card's sentence needs beside the call (``explanation``)."""
+        entry = self.entries.get(name)
+        return {"mcp": dict(entry.origin)} if entry is not None and entry.origin else None
 
     def after_model(self, state, runtime):
         raise NotImplementedError("The permission step runs on async turns only")
@@ -219,9 +242,7 @@ class _PermissionMiddleware(AgentMiddleware):
                 # The shell decides it from the command's measured effects.
                 self.verdicts.pop(call_id, None)
                 continue
-            rule = effective_rule(
-                tool_key_of(name), settings.conversation_rules, settings.global_rules
-            )
+            rule = self._rule(name, settings)
             verdict = decide(rule, settings.mode)
             row_id = recorded_id(call_id)
             if (
@@ -259,11 +280,12 @@ class _PermissionMiddleware(AgentMiddleware):
                 RecordedCall(
                     row_id,
                     recorded_id(name),
-                    tool_key_of(name),
+                    self._key(name),
                     dict(call.get("args") or {}),
                     status,
                     by,
                     position=len(recorded),
+                    effects=self._shown(name),
                 )
             )
         if not asked:
@@ -347,11 +369,7 @@ class _PermissionMiddleware(AgentMiddleware):
                 else:
                     self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
                 continue
-            rule = effective_rule(
-                tool_key_of(call.get("name") or ""),
-                settings.conversation_rules,
-                settings.global_rules,
-            )
+            rule = self._rule(call.get("name") or "", settings)
             refused_by_rule = row.decided_by == "rule" and row.status != APPROVAL_APPROVED
             if refused_by_rule or (row.status == APPROVAL_APPROVED and rule == RULE_REFUSE):
                 # A Refuse rule refuses in every mode, also one set while
@@ -378,10 +396,14 @@ class _PermissionMiddleware(AgentMiddleware):
                     {
                         "tool_call_id": call.get("id") or "",
                         "tool": call.get("name") or "",
-                        "tool_key": tool_key_of(call.get("name") or ""),
+                        "tool_key": self._key(call.get("name") or ""),
                         "kind": call_kind(call.get("name") or ""),
                         "args": dict(call.get("args") or {}),
-                        "explanation": explanation(call.get("name") or "", call.get("args")),
+                        "explanation": explanation(
+                            call.get("name") or "",
+                            call.get("args"),
+                            self._shown(call.get("name") or ""),
+                        ),
                     }
                     for call in asked
                 ],

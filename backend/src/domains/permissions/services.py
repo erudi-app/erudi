@@ -10,6 +10,7 @@ from __future__ import annotations
 from src.agents.permissions import effective_mode, rules_listing
 from src.core.logging import logger
 from src.domains.conversations.repository import ConversationRepository
+from src.domains.mcp.repository import McpRepository
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.schemas import (
     ConversationPermissionsResponse,
@@ -21,9 +22,12 @@ from src.domains.permissions.schemas import (
 
 def global_permissions(db) -> PermissionsResponse:
     repo = PermissionRepository(db)
+    stored = repo.global_rules()
     return PermissionsResponse(
         mode=repo.global_mode(),
-        rules=rules_listing(repo.global_rules(), include_defaults=True),
+        rules=rules_listing(
+            stored, include_defaults=True, more=McpRepository(db).permission_entries(stored)
+        ),
     )
 
 
@@ -50,10 +54,13 @@ def conversation_permissions(db, conversation_id: int) -> ConversationPermission
     conversation = ConversationRepository(db).get_conversation_by_id(conversation_id)
     repo = PermissionRepository(db)
     pending = repo.pending(conversation_id)
+    stored = repo.conversation_rules(conversation_id)
     return ConversationPermissionsResponse(
         mode=conversation.permission_mode,
         effective_mode=effective_mode(conversation.permission_mode, repo.global_mode()),
-        rules=rules_listing(repo.conversation_rules(conversation_id), include_defaults=False),
+        rules=rules_listing(
+            stored, include_defaults=False, more=McpRepository(db).permission_entries(stored)
+        ),
         pending_approval_id=pending[0].approval_id if pending else None,
     )
 

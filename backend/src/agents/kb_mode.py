@@ -8,7 +8,8 @@ The KB mode is DERIVED from the model, never a user toggle:
   - KB attached & tier allows & not verified -> SYSTEMATIC: excerpts retrieved
     up front and merged request-time (unchanged).
   - otherwise -> PLAIN: zero tools (#129), unless the conversation's web
-    toggle (#310) or its shell (#541) adds its tool on a wire-capable model.
+    toggle (#310), its shell (#541) or its MCP servers (#543) add their tools
+    on a wire-capable model.
 
 Agentic gating (#298): tool-calling reliability is a per-model WIRE property
 (#273 matrix — same server, some templates parse, others leak raw JSON or get
@@ -57,6 +58,8 @@ class TurnPlan:
     # The systematic KB path: its excerpts are merged into the request,
     # never part of the conversation.
     systematic_kb: bool = False
+    # The MCP tools the turn had no room for, by the name the model would call.
+    mcp_left_out: tuple = ()
 
 
 def _param_size(llm) -> float:
@@ -82,6 +85,8 @@ def plan_turn(
     context_count: bool = False,
     shell: Optional[Any] = None,
     memory_section: Optional[Callable[[str], str]] = None,
+    mcp: Optional[Any] = None,
+    window: Optional[int] = None,
 ) -> TurnPlan:
     """Decide the turn's mode and build the runner bundle.
 
@@ -124,6 +129,12 @@ def plan_turn(
     ``memory_section`` builds the memory's section of the system prompt for a
     size of model (#578, ``src.memory.index``). It goes with the shell, whose
     commands read and write the memories: a turn without it has none.
+
+    ``mcp`` is what the conversation may use of the MCP servers
+    (``src.mcp_client.turn.McpOffer``): their tools join the turn under the same
+    gate and on the same paths as the shell, in the room their share of the
+    prompt leaves (``window``: the model's, when it is known), with their
+    section of the system prompt.
     """
     # Deferred (#160): importing the tools module pulls the LangChain ``@tool``
     # machinery, needed on turns only — never at boot. Deterministic tools are
@@ -166,6 +177,14 @@ def plan_turn(
         else None
     )
 
+    size_category = get_prompting_strategy(_param_size(llm))["system_prompt_size_category"]
+    external = mcp.turn(size_category, window) if mcp is not None and wire_capable else None
+    mcp_tools = external.tools if external is not None else []
+    mcp_section = external.section if external is not None else None
+    left_out = tuple(external.left_out) if external is not None else ()
+    if left_out and not context_count:
+        logger.info(f"Turn tools: {len(left_out)} MCP tool(s) left out, no room for them")
+
     def _log_web(mode_allows_tools: bool) -> None:
         if not web_search_enabled or context_count:
             return
@@ -196,7 +215,7 @@ def plan_turn(
             logger.info(
                 f"Turn mode: agentic KB (kb_id={getattr(llm, 'kb_id', None)}, "
                 f"decided_by={decided_by}, web_search={'on' if web else 'off'}, "
-                f"shell={'on' if shell_tools else 'off'})"
+                f"shell={'on' if shell_tools else 'off'}, mcp_tools={len(mcp_tools)})"
             )
         return TurnPlan(
             system_prompt=build_kb_agentic_system_prompt(
@@ -205,6 +224,7 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
+                mcp_section=mcp_section,
                 memory_section=memory,
             ),
             tools=[
@@ -212,6 +232,7 @@ def plan_turn(
                 search_knowledge_base,
                 *([web_search] if web else []),
                 *shell_tools,
+                *mcp_tools,
             ],
             kb_context_block=None,
             kb_language_line="",
@@ -221,6 +242,7 @@ def plan_turn(
                 web_token_budget=budget,
                 shell=shell_context if shell_tools else None,
             ),
+            mcp_left_out=left_out,
         )
 
     if context_count and should_use_kb(llm):
@@ -284,14 +306,14 @@ def plan_turn(
     if not context_count:
         logger.info(
             f"Turn mode: plain (reason={plain_reason}, web_search={'on' if web else 'off'}, "
-            f"shell={'on' if shell_tools else 'off'})"
+            f"shell={'on' if shell_tools else 'off'}, mcp_tools={len(mcp_tools)})"
         )
     # Zero tools in plain mode (#129): the calculator was a demo tool whose
     # scaffolding cost hurt every model (and wrecked small ones) for no product
-    # value outside KB turns. Two exceptions, on a wire-capable model: the
-    # web toggle (#310) carries web_search, and a conversation's shell (#541)
-    # carries bash.
-    if web or shell_tools:
+    # value outside KB turns. Three exceptions, on a wire-capable model: the
+    # web toggle (#310) carries web_search, a conversation's shell (#541)
+    # carries bash, and the MCP servers (#543) carry their tools.
+    if web or shell_tools or mcp_tools:
         budget = get_prompting_strategy(_param_size(llm))["kb_token_budget"]
         return TurnPlan(
             system_prompt=build_agent_system_prompt(
@@ -300,14 +322,16 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
+                mcp_section=mcp_section,
                 memory_section=memory,
             ),
-            tools=[*([web_search] if web else []), *shell_tools],
+            tools=[*([web_search] if web else []), *shell_tools, *mcp_tools],
             kb_context_block=None,
             kb_language_line="",
             context=TurnToolContext(
                 web_token_budget=budget, shell=shell_context if shell_tools else None
             ),
+            mcp_left_out=left_out,
         )
     return TurnPlan(
         system_prompt=build_agent_system_prompt(
@@ -320,4 +344,5 @@ def plan_turn(
         kb_context_block=None,
         kb_language_line="",
         context=None,
+        mcp_left_out=left_out,
     )

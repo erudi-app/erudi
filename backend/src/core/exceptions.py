@@ -34,6 +34,9 @@ Exception Hierarchy:
     ├── LoadedModelChangedException (409, LOADED_MODEL_CHANGED)
     ├── CompactionFailedException (503, COMPACTION_FAILED)
     ├── CompactionSeparatorException (500, COMPACTION_SEPARATOR_NOT_SAVED)
+    ├── McpServerNotFoundException (404, MCP_SERVER_NOT_FOUND)
+    ├── McpAddressRefusedException (422, MCP_ADDRESS_REFUSED)
+    ├── McpCommandRefusedException (422, MCP_COMMAND_REFUSED)
     ├── SecretStoreUnavailableException (409, SECRET_STORE_UNAVAILABLE)
     ├── SecretStoreException (409, SECRET_STORE_LOCKED | 500, SECRET_STORE_ERROR)
     └── SessionTokenRefusedException (401, SESSION_TOKEN_REQUIRED |
@@ -1168,6 +1171,45 @@ class CompactionSeparatorException(AppBaseException):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             erudi_code="COMPACTION_SEPARATOR_NOT_SAVED",
             trace=trace,
+        )
+
+
+class McpServerNotFoundException(AppBaseException):
+    """No MCP server, or none of its tools, has this id (404)."""
+
+    def __init__(self, server_id: int, trace: Optional[str] = None):
+        super().__init__(
+            message=f"MCP server {server_id} not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="MCP_SERVER_NOT_FOUND",
+            trace=trace,
+        )
+
+
+class McpAddressRefusedException(AppBaseException):
+    """The address of an MCP server cannot be used (422); ``detail.reason``:
+    ``invalid``, ``insecure`` (``http`` outside the local network) or
+    ``credentials`` (a name and a password in it)."""
+
+    def __init__(self, reason: str):
+        super().__init__(
+            message=f"This address cannot be used ({reason})",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            erudi_code="MCP_ADDRESS_REFUSED",
+            detail={"reason": reason},
+        )
+
+
+class McpCommandRefusedException(AppBaseException):
+    """The command line of an MCP server starts nothing (422): it is empty, or
+    a quote in it is never closed."""
+
+    def __init__(self):
+        super().__init__(
+            message="This command cannot be used",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            erudi_code="MCP_COMMAND_REFUSED",
+            detail={"reason": "command"},
         )
 
 

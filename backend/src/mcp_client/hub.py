@@ -44,6 +44,7 @@ class Hub:
         self._connections: dict[int, Connection] = {}
         self._changing = asyncio.Lock()
         self._stopped = False
+        self._syncing: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
         """Connect every wanted server, and end what a killed backend left."""
@@ -78,10 +79,19 @@ class Hub:
             logger.warning(f"MCP server {server_id}: its secrets could not be read: {exc}")
             self._connections[server_id] = _Unreadable(server_id)
             return
-        if config is not None:
+        if config is not None and not self._stopped:
             connection = Connection(config, self._store.save_listing)
             self._connections[server_id] = connection
             connection.start()
+
+    def sync_soon(self) -> None:
+        """Stop, in the background, the servers nobody wants any more."""
+        if self._connections:
+            self._syncing = asyncio.create_task(self._sync())
+
+    async def _sync(self) -> None:
+        for server_id in set(self._connections) - await self._store.wanted():
+            await self.apply(server_id)
 
     def status(self, server_id: int) -> Status:
         connection = self._connections.get(server_id)

@@ -60,7 +60,12 @@ from src.agents.runner import (
     not_last_turn_conflict,
     without_retracted,
 )
-from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
+from src.core import config
+from src.database.generation_hints import (
+    FALLBACK_MAX_TOKENS,
+    resolve_sampling_defaults,
+    trained_context_window,
+)
 from src.agents.mid_turn import USER_INJECTED_EVENT
 from src.domains.conversations import approvals, workdirs
 from src.domains.conversations.attachments import (
@@ -83,6 +88,8 @@ from src.agents.permissions import (
     kb_retrieval_refused,
     shell_refused,
 )
+from src.domains.mcp.repository import McpRepository
+from src.domains.mcp.store import hub as mcp_hub
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.store import DbPermissionStore
 from src.domains.user_settings.repository import User_Settings_Repository
@@ -345,6 +352,10 @@ def _append_failure(partial: str, failure: str) -> str:
 
 def _error_detail_event(detail: str, request_id: Optional[str]) -> dict:
     return {"t": ERROR_DETAIL_EVENT, "text": detail, "request_id": request_id}
+
+
+# The stream and trace event that names the MCP servers a turn went without (#543).
+MCP_UNAVAILABLE_EVENT = "mcp_unavailable"
 
 
 def _cap_trace(events: list) -> Optional[list]:
@@ -762,6 +773,8 @@ class ConversationService:
             if images:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
             await run_in_threadpool(self._dispose_workdir, conversation_id, *workdir)
+        # A server it had on for itself alone has no reason left to run.
+        mcp_hub.sync_soon()
 
     def workdir_of(self, conversation_id: int) -> dict:
         """Where the conversation's shell works: the folder the user chose
@@ -2715,6 +2728,15 @@ class ConversationService:
                         vision=supports_vision is True,
                     )
                 )
+            mcp_offer = await run_in_threadpool(
+                functools.partial(
+                    self._mcp_offer_of,
+                    conversation_id,
+                    llm,
+                    resumed=resume is not None,
+                    vision=supports_vision is True,
+                )
+            )
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -2733,7 +2755,18 @@ class ConversationService:
                 # #541: the shell on the conversation's work folder.
                 shell=shell_turn,
                 memory_section=self._memory_section_of(conversation_id, shell_turn),
+                # #543: the tools of the MCP servers it has on.
+                mcp=mcp_offer,
+                window=_known_window_of(llm),
             )
+            if mcp_offer is not None and mcp_offer.unavailable and resume is None:
+                # Said in the answer's trace: the turn goes on without them.
+                event = {
+                    "t": MCP_UNAVAILABLE_EVENT,
+                    "servers": list(mcp_offer.unavailable),
+                }
+                trace.append(event)
+                yield _ndjson(event)
             if resume is not None and not plan.tools:
                 # The conversation no longer offers a tool (its web search was
                 # switched off while the card waited): the paused step cannot
@@ -3668,8 +3701,8 @@ class ConversationService:
         # Counted as a turn carries it: the tool's schema and the memory's
         # section. ``resumed``: without a look at the folder the user chose.
         shell = None
+        vision = await run_in_threadpool(detect_supports_vision, llm.link)
         if not await run_in_threadpool(self._shell_refused, conversation_id):
-            vision = await run_in_threadpool(detect_supports_vision, llm.link)
             shell = await run_in_threadpool(
                 functools.partial(
                     self._shell_turn_of, conversation, llm, resumed=True, vision=vision is True
@@ -3688,6 +3721,8 @@ class ConversationService:
             context_count=True,
             shell=shell,
             memory_section=self._memory_section_of(conversation_id, shell),
+            mcp=await run_in_threadpool(self._mcp_offer_of, conversation_id, llm),
+            window=_known_window_of(llm),
         )
         usage = await self.runner.acontext_usage(
             llm=llm,
@@ -3696,7 +3731,27 @@ class ConversationService:
             tools=plan.tools,
             compaction_threshold=conversation.compaction_threshold,
         )
-        return {**usage, "kb_excerpts_excluded": plan.systematic_kb}
+        return {
+            **usage,
+            "kb_excerpts_excluded": plan.systematic_kb,
+            "mcp_tools_left_out": list(plan.mcp_left_out),
+        }
+
+    def _mcp_offer_of(self, conversation_id: int, llm, *, resumed: bool = False, vision=False):
+        """What the conversation may use of the MCP servers
+        (``src.mcp_client.turn``), or None. Asks no server anything."""
+        servers = McpRepository(self.db).views(conversation_id)
+        if not servers:
+            return None
+        from src.mcp_client.turn import offer
+
+        return offer(
+            mcp_hub,
+            servers,
+            resumed=resumed,
+            vision=vision,
+            one_image=vision and detect_reads_one_image(llm.link),
+        )
 
     def _shell_turn_of(self, conversation, llm, *, vision: bool, resumed: bool = False):
         """The conversation's shell with the memory it may use, for the model
@@ -3801,6 +3856,20 @@ class _ConversationCompactionStore:
             await run_in_threadpool(self._service._append_to_answer_trace, self._answer_id, event)
         except Exception as exc:
             raise CompactionSeparatorException() from exc
+
+
+def _known_window_of(llm) -> Optional[int]:
+    """The window the next request of ``llm`` has at most, as far as it is known
+    without loading it: the loaded child's when it serves this model, else the
+    one it was trained with."""
+    engine = config.LLM_Engine
+    trained = trained_context_window(llm)
+    handle = getattr(engine, "_model", None)
+    if isinstance(handle, dict) and engine.loaded_child_serves(llm.id, llm.link):
+        loaded = handle.get("context_tokens")
+        if loaded:
+            return min(loaded, trained) if trained else loaded
+    return trained
 
 
 def _keep_attachments(keeper: AttachmentKeeper, payload: ConversationQuery):

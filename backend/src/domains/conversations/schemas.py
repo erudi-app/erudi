@@ -800,12 +800,14 @@ class ContextUsageResponse(BaseModel):
     ``kb_excerpts_excluded``: an assistant that searches its knowledge base on
     every question is counted without the excerpts a question retrieves.
     ``over_window``: the next request would not fit the window (it will be
-    summarized first).
+    summarized first). ``mcp_tools_left_out``: the MCP tools it has on that the
+    requests have no room for, by the name the model would call.
     """
 
     categories: ContextCategories
     window: ContextWindow
     kb_excerpts_excluded: bool
+    mcp_tools_left_out: List[str]
     over_window: bool
 
 

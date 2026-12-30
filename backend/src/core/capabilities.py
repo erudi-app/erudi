@@ -27,6 +27,7 @@ APP_CAPABILITIES: frozenset[str] = frozenset(
         "agent_memory",
         "edit_message",
         "image_memory",
+        "mcp",
         "mid_turn_insert",
         "model_recommendations",
         "model_update",
@@ -58,6 +59,8 @@ EVENT_CAPABILITIES: dict[str, str] = {
     # An approval card (stream and trace) and its decision (#902).
     "approval_request": "tool_permissions",
     "approval_decision": "tool_permissions",
+    # The MCP servers a turn went without (#543).
+    "mcp_unavailable": "mcp",
     # The stored trace only.
     "curated_error": BASE,
     "error_detail": BASE,
