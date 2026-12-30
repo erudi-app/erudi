@@ -1,0 +1,128 @@
+"""What a provider's error means for the user (``src.cloud.failures``)."""
+
+import pytest
+
+from src.cloud import failures
+from src.cloud.failures import failure_of
+
+pytestmark = pytest.mark.unit
+
+KEY = "sk-very-secret-key-1234"
+
+
+class SdkError(Exception):
+    """The shape both SDKs give their errors."""
+
+    def __init__(self, status=None, body=None, message=""):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status
+        self.body = body
+
+
+def openai_error(status, message="", **fields):
+    return SdkError(status, {"message": message, **fields}, message)
+
+
+def anthropic_error(status, type_name, message=""):
+    return SdkError(
+        status, {"type": "error", "error": {"type": type_name, "message": message}}, message
+    )
+
+
+@pytest.mark.parametrize(
+    "exc, kind",
+    [
+        (openai_error(401, "Incorrect API key", code="invalid_api_key"), failures.KEY_REFUSED),
+        (anthropic_error(401, "authentication_error"), failures.KEY_REFUSED),
+        (openai_error(403, "Country not supported"), failures.NOT_ALLOWED),
+        (openai_error(402, "Payment required"), failures.NO_CREDIT),
+        (openai_error(429, "", code="credit_balance_exhausted"), failures.NO_CREDIT),
+        (openai_error(429, "", type="insufficient_quota"), failures.NO_CREDIT),
+        (openai_error(429, "", code="project_spend_limit_exceeded"), failures.NO_CREDIT),
+        (anthropic_error(402, "billing_error"), failures.NO_CREDIT),
+        (
+            anthropic_error(400, "invalid_request_error", "Your credit balance is too low to..."),
+            failures.NO_CREDIT,
+        ),
+        # A sentence that says "quota" is not a code: this one is a rate limit.
+        (openai_error(429, "You exceeded your current quota per minute"), failures.RATE_LIMITED),
+        (anthropic_error(429, "rate_limit_error"), failures.RATE_LIMITED),
+        (anthropic_error(529, "overloaded_error"), failures.OVERLOADED),
+        (openai_error(503, "", code="server_is_overloaded"), failures.OVERLOADED),
+        (openai_error(404, "The model does not exist"), failures.MODEL_GONE),
+        (SdkError(302, None, "Redirect"), failures.UNREACHABLE),
+        (SdkError(message="Connection error."), failures.UNREACHABLE),
+        (ConnectionResetError(), failures.UNREACHABLE),
+        (openai_error(400, "Bad tool schema"), failures.REFUSED),
+        # Inside a stream that started with a 200.
+        (anthropic_error(200, "overloaded_error"), failures.OVERLOADED),
+        (openai_error(None, "Rate limit", code=429), failures.RATE_LIMITED),
+        (openai_error(None, "boom", type="server_error"), failures.OVERLOADED),
+    ],
+)
+def test_kinds(exc, kind):
+    assert failure_of(exc).kind == kind
+
+
+@pytest.mark.parametrize(
+    "exc, prompt, limit",
+    [
+        (
+            openai_error(
+                400,
+                "This model's maximum context length is 8192 tokens. However, your messages "
+                "resulted in 9001 tokens.",
+                code="context_length_exceeded",
+            ),
+            9001,
+            8192,
+        ),
+        (
+            anthropic_error(
+                400, "invalid_request_error", "prompt is too long: 210000 tokens > 200000 maximum"
+            ),
+            210000,
+            200000,
+        ),
+        (
+            openai_error(
+                400, "too big", type="exceed_context_size_error", n_prompt_tokens=5000, n_ctx=4096
+            ),
+            5000,
+            4096,
+        ),
+        (openai_error(400, "The context window was exceeded"), None, None),
+    ],
+)
+def test_an_overflow_carries_the_figures_the_provider_gave(exc, prompt, limit):
+    failure = failure_of(exc)
+    assert failure.kind == failures.CONTEXT_OVERFLOW
+    assert (failure.prompt_tokens, failure.context_tokens) == (prompt, limit)
+
+
+def test_images_are_refused_only_by_a_request_that_had_some():
+    exc = openai_error(400, "This model does not support image input")
+    assert failure_of(exc, has_images=True).kind == failures.IMAGES_REFUSED
+    assert failure_of(exc).kind == failures.REFUSED
+
+
+def test_the_optional_field_that_was_refused_is_named():
+    fields = ("stream_options", "reasoning_effort", "temperature")
+    by_param = openai_error(400, "Unsupported value", param="reasoning_effort")
+    by_sentence = openai_error(422, "Extra inputs are not permitted: stream_options")
+    nested = openai_error(400, "Unsupported", param="stream_options.include_usage")
+    assert failure_of(by_param, optional_fields=fields).refused_field == "reasoning_effort"
+    assert failure_of(by_sentence, optional_fields=fields).refused_field == "stream_options"
+    assert failure_of(nested, optional_fields=fields).refused_field == "stream_options"
+    assert failure_of(openai_error(400, "Bad tools"), optional_fields=fields).refused_field is None
+
+
+def test_the_key_is_taken_out_of_what_the_provider_says():
+    failure = failure_of(openai_error(401, f"Incorrect API key provided: {KEY}."), key=KEY)
+    assert KEY not in failure.message
+    assert "Incorrect API key provided" in failure.message
+
+
+def test_a_long_page_of_html_is_cut():
+    assert len(failure_of(openai_error(502, "<html>" + "x" * 5000)).message) <= 400

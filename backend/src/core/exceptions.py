@@ -475,6 +475,45 @@ class RunawayToolCallException(AppBaseException):
         self.dropped = dropped
 
 
+class CloudCallException(AppBaseException):
+    """A request to a provider of cloud models failed (#901).
+
+    Built by ``src.cloud.failures`` from whatever the provider's client raised,
+    and raised ``from None``: the client's own exceptions hold the request, and
+    its headers the key. ``message`` is the provider's sentence, bounded and
+    without the key.
+
+    Attributes:
+        kind: What it means for the user (``src.cloud.failures``).
+        http_status: The provider's HTTP status, None when it gave none.
+        refused_field: The optional field of the request it refused, if any.
+        prompt_tokens, context_tokens: The figures of a context overflow, each
+            None when the provider did not give it.
+    """
+
+    def __init__(
+        self,
+        kind: str,
+        message: str = "",
+        *,
+        http_status: Optional[int] = None,
+        refused_field: Optional[str] = None,
+        prompt_tokens: Optional[int] = None,
+        context_tokens: Optional[int] = None,
+    ):
+        super().__init__(
+            message=message or "The provider could not answer.",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            erudi_code="PROVIDER_ERROR",
+            detail={"reason": kind},
+        )
+        self.kind = kind
+        self.http_status = http_status
+        self.refused_field = refused_field
+        self.prompt_tokens = prompt_tokens
+        self.context_tokens = context_tokens
+
+
 class GenerationTimeoutException(AppBaseException):
     """Exception raised when a local model's stream stays silent past its budget.
 

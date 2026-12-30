@@ -49,4 +49,4 @@ class Provider(Base):
     @property
     def secret_name(self) -> str | None:
         """The name of its key in ``src.core.secret_store``."""
-        return f"provider/{self.key_ref}" if self.key_ref else None
+        return f"providers/{self.key_ref}" if self.key_ref else None
