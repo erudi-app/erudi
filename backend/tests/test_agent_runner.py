@@ -2497,6 +2497,7 @@ async def test_a_stop_while_the_answer_is_asked_for_again_leaves_a_cut_answer(mo
         system_prompt="s",
         params=_PARAMS,
         thread_id="r90-stop",
+        compaction_threshold=80,
         tools=[calculator],
     )
     async for event in stream:
