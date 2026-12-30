@@ -886,7 +886,8 @@ async def test_nothing_of_the_user_s_goes_to_the_trash_without_a_card(
         *[AIMessage(content="", tool_calls=[_bash(c, f"c{i}")]) for i, c in enumerate(commands)],
         AIMessage("Done."),
     )
-    store = _Store(mode=mode)
+    # The moves themselves allowed, so that the card is the deletion's.
+    store = _Store(mode=mode, rules={"files.move": "allow"})
     shell = Shell(home, store)
     for name, text in files.items():
         shell.user_file(name, text)
@@ -898,6 +899,90 @@ async def test_nothing_of_the_user_s_goes_to_the_trash_without_a_card(
     assert not any(
         precious in Path(t).read_text() for _o, t in fake_trash.items if Path(t).is_file()
     )
+
+
+@pytest.mark.parametrize("mode", [MODE_AUTO, MODE_ASK])
+async def test_moving_the_users_file_asks_and_the_agents_own_does_not(
+    monkeypatch, home, fake_trash, mode
+):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("echo x > made.txt", "c0")]),
+        AIMessage(content="", tool_calls=[_bash("mkdir d && mv made.txt d/ && mv d e", "c1")]),
+        AIMessage(content="", tool_calls=[_bash("mv thesis.txt e/", "c2")]),
+        AIMessage("Done."),
+    )
+    shell = Shell(home, _Store(mode=mode))
+    thesis = shell.user_file("thesis.txt", "months of work")
+    runner = AgentRunner(checkpointer=InMemorySaver())
+
+    card = (await _turn(runner, shell))[-1]
+
+    assert card["t"] == "approval_request"
+    assert (shell.folder / "e" / "made.txt").exists() and thesis.exists()
+    call = card["calls"][0]
+    assert call["args"]["command"] == "mv thesis.txt e/" and call["tool_key"] == "files.move"
+    assert call["explanation"]["sentences"] == [
+        {"key": "moved_one", "params": {"name": "thesis.txt", "to": "e/thesis.txt"}}
+    ]
+
+    shell.store.answer(card["approval_id"], "approved")
+    await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
+    assert (shell.folder / "e" / "thesis.txt").read_text() == "months of work"
+    assert "e/thesis.txt" not in shell.store.created  # it stays the user's
+
+
+async def test_a_folder_the_agent_made_asks_once_it_holds_the_users_file(monkeypatch, home):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("mkdir box && echo x > box/a", "c0")]),
+        AIMessage("Done."),
+    )
+    shell = Shell(home, _Store())
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    await _turn(runner, shell)
+    (shell.folder / "box" / "thesis.txt").write_text("the user's")
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("mv box kept", "c1")]),
+        AIMessage("Done."),
+    )
+    card = (await _turn(runner, shell))[-1]
+    assert card["t"] == "approval_request"
+    assert card["calls"][0]["explanation"]["sentences"] == [
+        {"key": "moved_folder", "params": {"name": "box", "to": "kept", "count": 2}}
+    ]
+
+
+async def test_auto_moves_what_the_user_named_without_a_card(monkeypatch, home):
+    _model(
+        monkeypatch,
+        AIMessage(content="", tool_calls=[_bash("mkdir old && mv photos old/", "c1")]),
+        AIMessage("Done."),
+    )
+    store = _Store(mode=MODE_AUTO)
+    store.texts = ['Range le dossier "photos" dans old']
+    shell = Shell(home, store)
+    shell.user_file("photos/p1.jpg", "p1")
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+    assert "approval_request" not in [e["t"] for e in events]
+    assert (shell.folder / "old" / "photos" / "p1.jpg").read_text() == "p1"
+
+
+async def test_a_move_approved_is_that_move_and_no_other(monkeypatch, home):
+    """The same two files, the same two places, crossed: not what the card said."""
+    command = "if [ -f flag ]; then mv a.txt y; mv b.txt x; else mv a.txt x; mv b.txt y; fi"
+    _model(
+        monkeypatch, AIMessage(content="", tool_calls=[_bash(command, "c1")]), AIMessage("Done.")
+    )
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    shell = Shell(home, _Store())
+    a, b = shell.user_file("a.txt", "A"), shell.user_file("b.txt", "B")
+    card = (await _turn(runner, shell))[-1]
+    shell.user_file("flag", "1")
+    shell.store.answer(card["approval_id"], "approved")
+    await _turn(runner, shell, resume={"approval_id": card["approval_id"]})
+    assert a.read_text() == "A" and b.read_text() == "B"
 
 
 async def test_a_refused_chmod_then_delete_gives_the_real_file_its_mode_back(monkeypatch, home):

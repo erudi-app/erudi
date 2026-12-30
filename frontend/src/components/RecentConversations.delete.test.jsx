@@ -49,6 +49,26 @@ afterEach(() => {
   cleanup();
 });
 
+describe("a conversation that works in a folder (#541)", () => {
+  const folder = { path: "/Users/u/Factures 2026", name: "Factures 2026" };
+
+  it("shows its folder in the list, and says the delete leaves the folder", () => {
+    render(<RecentConversations items={[...items, { id: "8", name: "Doublons", folder }]} />);
+    const [free, inFolder] = screen.getAllByTestId("conversation-row-name");
+    expect(free.textContent).toBe("My chat");
+    expect(free.querySelector("svg")).toBeNull();
+    expect(inFolder.textContent).toBe("Doublons · Factures 2026");
+    expect(inFolder.querySelector("svg")).not.toBeNull();
+
+    const remove = screen.getAllByRole("button", { name: "Delete conversation" });
+    fireEvent.click(remove[1]);
+    expect(screen.getByTestId("delete-keeps-folder").textContent).toContain("Factures 2026");
+    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(remove[0]);
+    expect(screen.queryByTestId("delete-keeps-folder")).toBeNull();
+  });
+});
+
 describe("RecentConversations delete (#228)", () => {
   it("drops the unsent draft of the deleted conversation, only once the delete succeeded", async () => {
     const empty = { images: [], imagePaths: [], attachments: [] };

@@ -258,7 +258,7 @@ export default function TraceStrip({ events, live, onOpenFolder }) {
               </button>
               {noFolder && (
                 <span data-testid="trace-no-folder" className="text-[var(--ink-faint)]">
-                  {t("chat:trace.noFolderYet")}
+                  {t(noFolder === "missing" ? "chat:trace.folderGone" : "chat:trace.noFolderYet")}
                 </span>
               )}
             </div>
@@ -278,7 +278,8 @@ TraceStrip.propTypes = {
   // flips to false on the first answer event to auto-collapse.
   live: PropTypes.bool,
   // Opens the conversation's work folder when the trace ran a shell command
-  // ("Open the folder"); resolves false when the folder holds no file yet.
+  // ("Open the folder"); resolves false when the folder holds
+  // no file yet, "missing" when the folder the user chose is not there.
   onOpenFolder: PropTypes.func,
 };
 
