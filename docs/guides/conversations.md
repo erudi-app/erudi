@@ -549,6 +549,14 @@ half-written. A call the server itself leaves unfinished (the completion reaches
 the model starts the next call) is handed on as written, as the stock client does, and LangChain
 repairs or rejects its arguments.
 
+A shell command is full of backslashes (`find . \( -name x \)`, `{} \;`), which JSON wants doubled and
+which small models write as they are. A call whose only fault is such a backslash is read, the
+backslash standing for itself; the escapes JSON knows (`\n`, `\t`, `\\`, `\uXXXX`) keep their meaning,
+valid JSON is never touched, and a call with any other fault is refused as before
+(`backend/src/core/json_escapes.py`). mlx_vlm.server drops such a call before the client sees it, so
+its parsers are patched in the child (`_patch_tool_call_escapes`); llama-server's tool grammar only
+lets a model write the escapes JSON knows, and the client repairs what reaches it all the same.
+
 An answer that opens with a tool call written as text, naming a tool the turn offers, is read as that
 call: closed by `</tool_call>` (`{"name": "web_search", ...}</tool_call>`, the request then closed),
 or ending the completion when the model stops right after it. Only an answer that opens with

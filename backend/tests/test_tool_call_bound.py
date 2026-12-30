@@ -440,3 +440,17 @@ async def test_the_longer_bound_is_the_shells_alone(server):
     with pytest.raises(RunawayToolCallException):
         await _shell_step(server, _fragments(0, endless))
     assert server.read * 7 < MAX_ARGUMENT_CHARS + 100
+
+
+@pytest.mark.parametrize("as_text", [False, True], ids=["call", "text"])
+async def test_a_backslash_json_does_not_know_loses_no_call(server, as_text):
+    command = r"find . \( -name '*.tmp' -o -name '*.bak' \) -exec rm {} \;"
+    args = '{"command": "' + command + '"}'
+    if as_text:
+        text = '{"name": "bash", "arguments": ' + args + "}\n</tool_call>"
+        hop = [_chunk({"content": text[i : i + 4]}) for i in range(0, len(text), 4)]
+    else:
+        hop = itertools.chain(_fragments(0, args, name="bash"), _ending())
+    step = await _shell_step(server, hop)
+    assert [c["args"] for c in step.tool_calls] == [{"command": command}]
+    assert not step.invalid_tool_calls

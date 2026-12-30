@@ -23,7 +23,9 @@ parse as JSON, then releases it whole, and asks for the stream to be cut on:
 A call whose arguments do not parse is still released as written when the
 server itself moves past it: the next call starts, or the completion ends (its
 length cap reached). That is the stock client's behaviour, LangChain repairing
-or rejecting the arguments, and the bound adds nothing to it.
+or rejecting the arguments, but for one repair: arguments whose only fault is
+a backslash JSON does not know (``\\(``, ``\\$``) are released as the JSON they
+stand for (``src.core.json_escapes``), or the whole call would be lost.
 
 A server that reports its calls once the generation is over (all of them in one
 chunk, or with the finish reason: mlx_vlm.server, whose calls carry an
@@ -54,6 +56,8 @@ import json
 import re
 import uuid
 from typing import Any, Iterable, Optional
+
+from src.core.json_escapes import loads_with_shell_escapes
 
 MAX_CALLS_PER_COMPLETION = 5
 #: Most tools take a query or an expression; about a thousand tokens is far past
@@ -104,6 +108,16 @@ def _json_object(raw: str) -> Optional[dict]:
     return value if isinstance(value, dict) else None
 
 
+def _repaired_object(raw: str) -> Optional[dict]:
+    """``_json_object``, reading a backslash JSON does not know as itself: for
+    a call that is over, never for one still being written."""
+    try:
+        value = loads_with_shell_escapes(raw)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def _text_bound(text: str) -> int:
     """How long an answer that opens like a call may be held back."""
     named = _NAME_VALUE.match(text)
@@ -126,10 +140,10 @@ def _names_no_offered_tool(text: str, names: frozenset) -> bool:
 def _call_in_text(text: str, names: frozenset) -> Optional[tuple]:
     """``(name, arguments)`` of the call ``text`` opens with, or ``None``."""
     body = _OPENING.sub("", text.split(_CLOSING_TAG, 1)[0], count=1).strip()
-    call = _json_object(body)
+    call = _repaired_object(body)
     if call is None and body.startswith("{{") and body.endswith("}}"):
         # The doubled braces Qwen2.5's own template shows (#721).
-        call = _json_object(body[1:-1]) or _json_object(body[1:])
+        call = _repaired_object(body[1:-1]) or _repaired_object(body[1:])
     if call is None or call.get("name") not in names:
         return None
     arguments = call.get("arguments")
@@ -291,6 +305,10 @@ class ToolCallBound:
         """Release ``call`` whole, or drop it if it was already made."""
         if call is None or call.settled:
             return []
+        if _json_object(call.args) is None:
+            repaired = _repaired_object(call.args)
+            if repaired is not None:
+                call.args = json.dumps(repaired, ensure_ascii=False)
         signature = call.signature()
         if signature in self._seen:
             self._drop(call, CUT_DUPLICATE, generating)

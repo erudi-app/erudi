@@ -21,7 +21,7 @@ unit tests that run on Linux CI where `mlx-vlm` is not installed.
 
 In-child patches (pinned mlx-vlm 0.6.17)
 ----------------------------------------
-Five monkeypatches are applied before the server starts (`_IN_CHILD_PATCHES`),
+Six monkeypatches are applied before the server starts (`_IN_CHILD_PATCHES`),
 each with the upstream version that makes it unnecessary:
 
   - `_patch_gemma3_tied_lm_head_quant`: quantized tied-embedding Gemma3
@@ -32,6 +32,8 @@ each with the upstream version that makes it unnecessary:
     (Neywa-Labs/mlx-vlm PR #2112); the named tokens are still needed on 0.8.0.
   - `_patch_json_tool_call_tolerance`: a tool call written with the doubled
     braces the Qwen2.5 template shows parses (#721). Still needed on 0.8.0.
+  - `_patch_tool_call_escapes`: a tool call whose only fault is a backslash JSON
+    does not know (a shell command's `\\(` or `\\$`) parses. Not checked on 0.8.0.
   - `_patch_granite_decode_embedding_multiplier`: Granite (dense and MoE)
     multiplies its embeddings while decoding too (#721). Still needed on 0.8.0.
   - `_patch_internlm2_output_head_sanitize`: InternLM2 checkpoints load their
@@ -121,6 +123,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from src.core.build_flags import smoke_build_enabled
+from src.core.json_escapes import double_unknown_escapes
 from src.core.logutils import install_data_url_record_factory
 from src.engines.mlx_child_log import child_warning, redirect_stdio_to, write_child_record
 
@@ -419,6 +422,66 @@ def _patch_json_tool_call_tolerance() -> bool:
     return True
 
 
+#: The tool parsers that read a call's arguments with a strict ``json.loads``
+#: (mlx-vlm 0.6.17): Qwen and Hermes, Mistral, Command. The others read them as
+#: raw text between tags, or fall back to the text themselves.
+_JSON_TOOL_PARSERS = ("json_tools", "mistral", "cohere2_moe")
+
+
+def _reading_shell_escapes(strict):
+    """Wrap ``parse_tool_call``: on a failure, once more with the backslashes
+    JSON does not know doubled."""
+
+    @functools.wraps(strict)
+    def parse_tool_call(text, tools=None):
+        try:
+            return strict(text, tools)
+        except ValueError:  # json.JSONDecodeError
+            doubled = double_unknown_escapes(text)
+            if doubled == text:
+                raise
+            return strict(doubled, tools)
+
+    return parse_tool_call
+
+
+def _patch_tool_call_escapes() -> bool:
+    """Read a tool call whose only fault is a backslash JSON does not know.
+
+    A shell command holds backslashes (``find . \\( -name x \\)``, ``\\$``), and
+    a small model writes them as they are where JSON wants them doubled. The
+    parsers of mlx-vlm 0.6.17 are strict, so ``process_tool_calls`` logs
+    "Invalid tool call" and drops the call; its text is already suppressed
+    from the stream, so the turn ends empty. Seen on Qwen3 4B, whose call was
+    a correct ``find``. No upstream issue found.
+
+    The strict parse runs first, so a valid call is parsed exactly as before
+    (``src.core.json_escapes``); any other fault still raises, and the call is
+    dropped. Applied after ``_patch_json_tool_call_tolerance``, whose doubled
+    braces it then forgives too. Idempotent.
+
+    Returns:
+        True if every parser is patched (or already was), False if one is not
+        where 0.6.17 has it (the others are still patched).
+    """
+    applied = True
+    for name in _JSON_TOOL_PARSERS:
+        try:
+            module = importlib.import_module(f"mlx_vlm.tool_parsers.{name}")
+        except Exception:
+            applied = False
+            continue
+        strict = getattr(module, "parse_tool_call", None)
+        if strict is None:
+            applied = False
+            continue
+        if getattr(module, "_erudi_escapes_patch", False):
+            continue
+        module.parse_tool_call = _reading_shell_escapes(strict)
+        module._erudi_escapes_patch = True
+    return applied
+
+
 #: The Granite decoder classes whose ``__call__`` multiplies the embeddings on
 #: the ``inputs_embeds`` path only (mlx-vlm 0.6.17, unchanged in 0.8.0).
 _GRANITE_DECODE_TARGETS = (
@@ -532,6 +595,8 @@ _IN_CHILD_PATCHES = (
     "_patch_turn_end_stop_tokens",
     # A tool call written with the Qwen2.5 template's doubled braces parses (#721).
     "_patch_json_tool_call_tolerance",
+    # A tool call whose only fault is a shell command's backslash parses.
+    "_patch_tool_call_escapes",
     # Granite keeps its embedding multiplier while decoding (#721).
     "_patch_granite_decode_embedding_multiplier",
     # InternLM2 checkpoints load their `output.*` head (#721).
