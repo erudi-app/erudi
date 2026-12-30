@@ -311,7 +311,8 @@ surface is run with `pytest tests/ -m mlx_only` on the maintainer's Mac (above).
 Its `n1` jobs play the N1 gate (`docs/dev/quality-gates.md`, "N1 in CI"), one leg per job, on
 a backend started from the sources: `ubuntu-cpu` and `windows-cpu` on pull
 requests that touch the engine surface (`scripts/ci/n1_surface.py`: narrow on
-purpose, the inference binary and its build, the locks, the engines, the model
+purpose, the inference binary and its build, the locks, the engines (not the
+files only the MLX engine runs), the model
 factory and chat model, the embedder children, the wire contract and the
 quality gate itself; anything else, this workflow included, runs N1 by a
 dispatch on its branch, `gh workflow run quality.yml --ref <branch> -f

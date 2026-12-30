@@ -57,8 +57,9 @@ leg_tool = _load("scripts/ci/n1_leg.py")
         "backend/requirements/lock/linux-cpu-prod.txt",
         "backend/requirements/lock/win-cpu-prod.txt",
         "backend/src/engines/cpu_engine.py",
-        "backend/src/engines/mlx_engine.py",
         "backend/src/agents/model_factory.py",
+        # Shared: the embedder children and the seams log through it.
+        "backend/src/engines/mlx_child_log.py",
         "backend/src/agents/chat_model.py",
         "backend/src/ingestion/embedder_child.py",
         "backend/src/ingestion/llama_embedder.py",
@@ -88,8 +89,12 @@ def test_the_engine_surface_holds(path):
 @pytest.mark.parametrize(
     "path",
     [
-        # MLX only: no leg of a pull request runs it.
+        # MLX only: no leg of a pull request runs them.
+        "backend/src/engines/mlx_engine.py",
+        "backend/src/engines/_mlx_vlm_server_runner.py",
+        "backend/src/engines/metal_oom.py",
         "backend/src/ingestion/mlx_embedder.py",
+        "backend/requirements/lock/mac-silicon-prod.txt",
         "backend/requirements/meta/base.txt",  # a requirement change regenerates a lock
         "backend/run.py",
         "backend/src/agents/runner.py",
@@ -193,12 +198,10 @@ def test_a_pull_request_on_the_cpu_engine_runs_the_cpu_legs(tmp_path, capsys):
     )
 
 
-def test_a_pull_request_on_the_mlx_engine_runs_no_macos_leg(tmp_path, capsys):
+def test_a_pull_request_on_the_mlx_engine_alone_runs_no_leg(tmp_path, capsys):
+    # The CPU legs cannot execute it, and no pull request takes a macOS runner.
     changed = _changed(tmp_path, "backend/src/engines/mlx_engine.py")
-    assert _legs(capsys, "--event", "pull_request", "--changed", changed) == (
-        ["ubuntu-cpu", "windows-cpu"],
-        "",
-    )
+    assert _legs(capsys, "--event", "pull_request", "--changed", changed) == ([], "")
 
 
 @pytest.mark.parametrize(

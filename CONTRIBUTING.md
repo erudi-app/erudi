@@ -504,7 +504,8 @@ in the same pull request. It also runs on every release tag and on demand.
 Locally: `cd backend && ERUDI_TEST_NETWORK=1 pytest tests/contract/test_hf_mock_contract.py -m network`.
 
 If your change touches the engine surface (how a model is served and read: the
-engines, the model factory and the chat model, the embedder children, the locks,
+engines, the model factory and the chat model, the embedder children, the locks
+(files only the MLX engine runs excepted),
 the llama.cpp submodule and its CPU build scripts, the quality session, plan and
 scenarios; listed in `scripts/ci/n1_surface.py`), **`quality.yml`** also runs
 the N1 gate on small real models: `n1 (ubuntu-cpu)` and `n1 (windows-cpu)`
