@@ -459,13 +459,14 @@ class GenerationException(AppBaseException):
 
 
 class RunawayToolCallException(AppBaseException):
-    """Exception raised when a model call was cut inside a tool call that never
-    ended, with no complete call to run (``src.agents.tool_call_bound``).
+    """Exception raised when a model call left no whole tool call to run: cut
+    by the bound, the token cap or the window, or not readable
+    (``src.agents.tool_call_bound``).
 
-    The runner ends the turn as it ends a tool-call loop: on the last tool
-    result, else on the curated ``loop_limit`` line. It writes the one record
-    of the cut, from ``reason`` (the bound's cut) and ``dropped`` (the calls
-    the bound dropped).
+    The model is told and asked again once (``_AskAgainMiddleware``); a second
+    one ends the turn on the curated ``tool_call_cut`` line. Whichever handles
+    it writes the record, from ``reason`` and ``dropped`` (the calls the bound
+    dropped).
     """
 
     def __init__(self, message: str, reason: str, dropped: int):

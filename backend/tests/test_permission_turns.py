@@ -377,7 +377,7 @@ async def test_the_tool_step_count_survives_the_resumes(monkeypatch):
 
     assert not any(e["t"] == "approval_request" for e in events)
     assert RUNS == [("delete_file", "f0"), ("delete_file", "f1")]
-    # The loop-limit ending of #277: the last tool result stands as the answer.
+    # The loop-limit ending of #277: a curated line, never the last tool result.
     assert _answer(events) == curated_text("loop_limit")
     messages = await _messages(checkpointer)
     assert messages[-1].type == "ai" and not messages[-1].tool_calls

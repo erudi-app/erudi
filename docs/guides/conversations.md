@@ -538,24 +538,32 @@ Tools run when the model's completion ends, and some models never end it: Qwen2.
 `web_search` call, then the same calls again and again. The chat client bounds the tool calls of one
 completion while they stream (`backend/src/agents/tool_call_bound.py`). It stops reading, and closes
 the request so the server stops generating, on a call already made in the completion (same tool, same
-arguments whatever the case and spacing), on a sixth call, or on arguments past 4,000 characters
-(20,000 for the shell's `bash`, whose command holds the file it writes: `TOOL_ARGUMENT_CHARS`). The
-complete calls received before the cut run, and the turn goes on with their results. With none to run,
-the turn ends on the `loop_limit` line. mlx_vlm.server reports its calls
-once the generation is over: the excess ones are dropped and nothing is cut.
+arguments whatever the case and spacing), on a sixth call, or on arguments past 4,000 characters. The
+shell's `bash`, whose command holds the file it writes, gets 20,000 characters, or a third of the
+model's window when that is less (`argument_bound`). The complete calls received before the cut run,
+and the turn goes on with their results. mlx_vlm.server reports its calls once the generation is
+over: the excess ones are dropped and nothing is cut.
 
-A call is handed on once its arguments are complete JSON, so the bound never runs a call it cut
-half-written. A call the server itself leaves unfinished (the completion reaches its token cap, or
-the model starts the next call) is handed on as written, as the stock client does, and LangChain
-repairs or rejects its arguments.
+**A tool call that is not whole never runs**, whatever ends it: the bound, the token cap or the
+window, a stream that breaks, a Stop, the model itself. LangChain would close its arguments into a
+runnable call, and a command cut in the middle of a path, or of the file it writes, would run. When a
+completion has no whole call to run, the model is asked again, once per run of the turn: the same
+request, whose last message ends with a line saying that its call was cut or could not be read, that
+nothing of it ran, and, with the shell, to write a long file with several smaller commands
+(`_AskAgainMiddleware`, `backend/src/agents/middleware.py`). Neither that line nor the cut call joins
+the thread. A second call that is not whole ends the turn on `tool_call_cut`. mlx_vlm.server says
+nothing of a call it could not read: the child is patched to report one (`_patch_unread_tool_calls`).
 
 A shell command is full of backslashes (`find . \( -name x \)`, `{} \;`), which JSON wants doubled and
-which small models write as they are. A call whose only fault is such a backslash is read, the
-backslash standing for itself; the escapes JSON knows (`\n`, `\t`, `\\`, `\uXXXX`) keep their meaning,
-valid JSON is never touched, and a call with any other fault is refused as before
-(`backend/src/core/json_escapes.py`). mlx_vlm.server drops such a call before the client sees it, so
-its parsers are patched in the child (`_patch_tool_call_escapes`); llama-server's tool grammar only
-lets a model write the escapes JSON knows, and the client repairs what reaches it all the same.
+which small models write as they are. A call whose only fault is such a backslash is read
+(`backend/src/core/json_escapes.py`); valid JSON is never touched. In that second reading a backslash
+JSON does not know is itself, and so is the one of `\b`, `\f` and `\/`: a command holds a word boundary
+or sed's escaped slash, never a backspace. `\n`, `\t`, `\r`, `\\`, `\"` and `\uXXXX` keep JSON's meaning.
+`\'` is read as the model means it in bash: a plain quote inside double quotes and for a pair that
+opens a word (`rm \'my file\'`), else bash's own (`'it'\''s'`). mlx_vlm.server drops such a call before
+the client sees it, so its parsers are patched in the child (`_patch_tool_call_escapes`);
+llama-server's tool grammar only lets a model write the escapes JSON knows, and the client repairs
+what reaches it all the same.
 
 An answer that opens with a tool call written as text, naming a tool the turn offers, is read as that
 call: closed by `</tool_call>` (`{"name": "web_search", ...}</tool_call>`, the request then closed),
@@ -565,7 +573,8 @@ waits to see which it is, and only until the value of `"name"` can no longer be 
 (`{"name": "Ada Lovelace", ...}` streams from its name on). A JSON answer whose `"name"` is an offered
 tool's (`{"name": "web_search", "description": ...}`) is held to its end, or to that tool's bound, and
 a Stop during that hold loses it; any other text, JSON included, streams as it comes and is the
-answer, untouched.
+answer, untouched. One that got to its `"arguments"` and stops there is a call that is not whole: it
+neither runs nor shows.
 
 ### How much the model may think: reasoning effort
 
@@ -638,14 +647,16 @@ model on the next turn:
 The model reads that English line back; the interface shows it in its own language (kinds
 `empty_answer_length` and `empty_answer_stop`, see [Curated turns](#curated-turns)).
 
-When a tool ran, the model is asked for its answer once more first (#90): some models end their turn
-empty after a tool result, or write the answer inside their reasoning. The same request goes again
-without reasoning (`_AnswerAfterToolsMiddleware`, `backend/src/agents/middleware.py`), so its prompt
-is still in the server's cache; the empty message leaves no trace in the thread. The model may
-answer, or call a tool and go on. It is asked once per run of the turn: a second empty answer ends
-the turn on `empty_answer_after_tools`:
-`The model used its tools, then finished its turn without writing an answer. What the tools did is kept. Send a follow-up asking what it did or found.`
-What a tool returned is in the steps of the answer and is never shown as the answer itself.
+When a tool was called, the model is asked for its answer once more first (#90): some models end their
+turn empty after a tool result, or write the answer inside their reasoning. The request goes again
+without reasoning, and its last tool result ends with a line asking for the answer now, then the
+answer-language line the search results carry (`_AskAgainMiddleware`): a model that knows no effort
+value gets something new all the same, and no message is added, which strict templates would refuse.
+What precedes that line is still in the server's cache, and the thread holds neither the line nor the
+empty message. The model may answer, or call a tool and go on. It is asked once per run of the turn:
+a second empty answer ends the turn on `empty_answer_after_tools`:
+`The model called its tools, then finished its turn without writing an answer. Anything they changed is kept. Send a follow-up asking what it did or found.`
+What a tool returned stays in the steps of the answer, and is never shown as the answer itself.
 
 ### When the prompt no longer fits the context window
 
@@ -734,14 +745,15 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `summary_failed` | `prompt_tokens`, `context_tokens` | The summary that would make room failed or was rejected, and the request does not fit; suggests a new conversation or Compact in the conversation's settings |
 | `prefill_timeout` | `minutes` | No first token within the budget |
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
-| `loop_limit` | — | The tool-loop limit, or a tool call whose arguments never end, with no answer written |
+| `loop_limit` | — | The tool-loop limit, with no answer written |
 | `metal_out_of_memory` | — | The MLX child's GPU ran out of memory (Metal); keeps its Details |
 | `empty_answer_length` | — | Cut during reasoning, no answer written (a normal answer, not red) |
 | `empty_answer_stop` | — | The turn closed without an answer (a normal answer, not red) |
-| `empty_answer_after_tools` | — | Tools ran, and the model wrote no answer, asked twice (a normal answer, not red) |
+| `empty_answer_after_tools` | — | Tools were called, and the model wrote no answer, asked twice (a normal answer, not red) |
+| `tool_call_cut` | — | A tool call cut before its end or not readable, twice; it did not run (a normal answer, not red) |
 
 The English line is what the database stores as the message content and what an older interface
-shows. The model reads back an English line too: the empty-answer line itself, and, for a red
+shows. The model reads back an English line too: the empty-answer or cut-call line itself, and, for a red
 curated turn, the generic apology the runner closes the thread state with. The answer event (and
 the wire `error` event of a red one) carries `curated_error: {"kind", "params", "text"}` beside
 the line, `text` being the English line itself without the sentinel, and the message's trace keeps

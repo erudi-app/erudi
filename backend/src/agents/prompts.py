@@ -436,6 +436,19 @@ def build_kb_context_block(
     return f"{scaffold['header']}\n\n{blocks}\n\n{scaffold['reminder']}"
 
 
+# What a request sent again ends with (``src.agents.middleware
+# ._AskAgainMiddleware``), before the answer-language line: never stored.
+ANSWER_NOW_LINE = "Write your answer to the user now, from the results above."
+CUT_CALL_LINE = (
+    "Your last tool call was cut before its end or could not be read, so nothing of it ran. "
+    "Make it again, shorter."
+)
+CUT_COMMAND_LINE = (
+    "To write a long file, use several smaller commands: the first with cat > file, the next "
+    "ones with cat >> file."
+)
+
+
 def answer_language_line(question: str) -> str:
     """The dynamic answer-language request, localized to the question's
     language (generic fallback when detection is unconfident). Appended

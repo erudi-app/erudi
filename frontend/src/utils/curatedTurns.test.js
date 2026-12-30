@@ -50,6 +50,7 @@ describe("curatedTurnText", () => {
       empty_answer_length: {},
       empty_answer_stop: {},
       empty_answer_after_tools: {},
+      tool_call_cut: {},
     };
     for (const [kind, params] of Object.entries(kinds)) {
       const text = curatedTurnText({ t: "curated_error", kind, params });

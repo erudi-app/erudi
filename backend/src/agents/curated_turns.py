@@ -146,11 +146,18 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "Send a follow-up asking it to continue.",
         error=False,
     ),
-    # The same after a tool ran, asked for once more in vain (#90): what the
-    # tools did (files the shell changed) stands.
+    # The same after a tool was called, asked for once more in vain (#90): the
+    # files the shell changed stay changed, if any.
     "empty_answer_after_tools": CuratedKind(
-        "The model used its tools, then finished its turn without writing an answer. "
-        "What the tools did is kept. Send a follow-up asking what it did or found.",
+        "The model called its tools, then finished its turn without writing an answer. "
+        "Anything they changed is kept. Send a follow-up asking what it did or found.",
+        error=False,
+    ),
+    # A tool call that never came whole, told once and written again so: not
+    # run. A normal line, its trace kept: earlier steps may have run.
+    "tool_call_cut": CuratedKind(
+        "The model's last tool call was cut before its end or could not be read, so it was not "
+        "run. Anything done before it is kept. Ask for the rest in smaller steps.",
         error=False,
     ),
 }

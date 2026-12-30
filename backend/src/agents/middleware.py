@@ -19,10 +19,18 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, ToolMessage
 from typing_extensions import NotRequired
 
-from src.agents.prompts import ANSWER_LANGUAGE_LINES
+from src.agents.permissions import SHELL_TOOL
+from src.agents.prompts import (
+    ANSWER_LANGUAGE_LINES,
+    ANSWER_NOW_LINE,
+    CUT_CALL_LINE,
+    CUT_COMMAND_LINE,
+    answer_language_line,
+)
 from src.agents.think_splitter import ThinkSplitter
 from src.agents.token_accounting import SUMMARY_SOURCE_MARKER, last_human_index
-from src.agents.tools import LIGHT_COPY_TOOLS, past_result_text
+from src.agents.tools import LIGHT_COPY_TOOLS, past_result_text, turn_question
+from src.core.exceptions import RunawayToolCallException
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 
@@ -752,9 +760,11 @@ class _AlternationSeparatorMiddleware(AgentMiddleware):
         return await handler(self._separate(request))
 
 
-# On the turn's custom stream, between an empty answer and the request that
-# asks for it again: what the runner reads next is another message.
-ANSWER_ASKED_AGAIN = {"answer_asked_again": True}
+# On the turn's custom stream, between a model call that gave nothing and the
+# request that follows it: what the runner reads next is another message.
+ASKED_AGAIN = "asked_again"
+EMPTY_ANSWER = "empty_answer"
+CUT_CALL = "cut_call"
 
 
 def _after_a_tool(messages) -> bool:
@@ -779,35 +789,84 @@ def _wrote_nothing(response) -> bool:
     return not any(e["t"] == "answer" and e["text"].strip() for e in events)
 
 
-class _AnswerAfterToolsMiddleware(AgentMiddleware):
-    """Ask a model that wrote nothing after its tools for its answer, once.
+def _with_line(request, line: str, *, on_result: bool):
+    """``request`` with ``line`` at the end of its last message, or of its
+    last tool result (``on_result``), followed by the answer-language line
+    the search results carry, in the user's language: small models read an
+    English line as a request for English. No message is added, so a strict
+    template keeps its alternation, and the thread never holds the line."""
+    messages = list(request.messages)
+    at = len(messages) - 1
+    while on_result and messages[at].type != "tool":
+        at -= 1
+    message = messages[at]
+    text = f"{line} {answer_language_line(turn_question(request.state))}"
+    if isinstance(message.content, str):
+        content = f"{message.content}\n\n{text}"
+    else:
+        content = [*message.content, {"type": "text", "text": text}]
+    messages[at] = message.model_copy(update={"content": content})
+    return request.override(messages=messages)
 
-    Some models end their turn empty after a tool result, or write the answer
-    inside their reasoning (#90: Gemma; Qwen3.5 4B on 4 file tasks of 20).
-    The result itself is no answer (``[exit code 0]``, a page of excerpts), so
-    the same request goes again with no reasoning
-    (``reasoning_effort="none"``, what titles and summaries use): the prompt
-    is in the server's cache, only the end of it differs. The model may answer
-    or call a tool and go on; the turn is bounded to one such request, and
-    one that is empty too ends it on the runner's curated line.
 
-    Innermost, on the request as it goes: the empty message never reaches the
-    thread, which holds the second one alone.
+class _AskAgainMiddleware(AgentMiddleware):
+    """Ask the model again when its call gave the turn nothing to go on with:
+    once for each of two cases, in one run of a turn.
+
+    * **Its tool call was not whole** (``RunawayToolCallException``: cut by
+      the token cap, the window or the bound of ``src.agents.tool_call_bound``,
+      or not readable). Nothing of it ran; the model reads so, and writes a
+      shorter one.
+    * **It wrote nothing after its tools**: some models end their turn empty
+      after a result, or write the answer inside their reasoning (#90: Gemma;
+      Qwen3.5 4B on 4 file tasks of 20). A result is no answer (``[exit code
+      0]``, a page of excerpts), so the model is asked for one, without
+      reasoning (``reasoning_effort="none"``, what titles and summaries use)
+      and with a line saying so, for the models no effort value reaches.
+
+    The request is the same but for its last lines (``_with_line``), so what
+    precedes them is still in the server's prompt cache. The model may answer
+    or call a tool and go on; the same case again ends the turn on the
+    runner's curated line. Innermost, on the request as it goes: neither the
+    empty message nor the cut call reaches the thread.
     """
 
     def __init__(self):
         super().__init__()
-        self._asked = False
+        self._asked: set = set()
+
+    def _ask(self, request, why: str) -> None:
+        self._asked.add(why)
+        request.runtime.stream_writer({ASKED_AGAIN: why})
+
+    async def _call(self, request, handler):
+        try:
+            return await handler(request)
+        except RunawayToolCallException as exc:
+            if CUT_CALL in self._asked:
+                raise
+            logger.warning(
+                f"Tool call not run, the model is told and asked again: "
+                f"reason={exc.reason}, dropped={exc.dropped}"
+            )
+            self._ask(request, CUT_CALL)
+            shell = any(getattr(t, "name", None) == SHELL_TOOL for t in request.tools)
+            line = f"{CUT_CALL_LINE} {CUT_COMMAND_LINE}" if shell else CUT_CALL_LINE
+            return await handler(_with_line(request, line, on_result=False))
 
     async def awrap_model_call(self, request, handler):
-        response = await handler(request)
-        if self._asked or not _after_a_tool(request.messages) or not _wrote_nothing(response):
+        response = await self._call(request, handler)
+        if (
+            EMPTY_ANSWER in self._asked
+            or not _after_a_tool(request.messages)
+            or not _wrote_nothing(response)
+        ):
             return response
-        self._asked = True
         logger.info("Empty answer after a tool result; asking for it again without reasoning")
-        request.runtime.stream_writer(ANSWER_ASKED_AGAIN)
+        self._ask(request, EMPTY_ANSWER)
         settings = {**request.model_settings, "reasoning_effort": "none"}
-        return await handler(request.override(model_settings=settings))
+        again = _with_line(request, ANSWER_NOW_LINE, on_result=True)
+        return await self._call(again.override(model_settings=settings), handler)
 
 
 class UnusedChatModel(BaseChatModel):

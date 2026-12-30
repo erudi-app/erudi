@@ -21,6 +21,7 @@ from src.engines.base_engine import ModelRef
 from src.agents import runner as runner_module
 from src.agents.chat_model import PHASE_FIRST_CHUNK, PHASE_INTER_CHUNK
 from src.agents.model_factory import build_chat_model
+from src.agents.prompts import ANSWER_NOW_LINE, answer_language_line
 from src.agents.runner import AgentRunner, GenParams, ERROR_SENTINEL
 from src.agents.curated_turns import curated_text
 from src.agents.tools import calculator
@@ -959,13 +960,19 @@ class _BoundKwargsModel(ToolableFakeChatModel):
         return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
 
 
-async def _after_a_tool(monkeypatch, *messages, checkpointer=None, thread_id="again"):
+async def _after_a_tool(
+    monkeypatch,
+    *messages,
+    checkpointer=None,
+    thread_id="again",
+    question="1240 + 1378 + 1456 ?",
+):
     _BoundKwargsModel.bound, _BoundKwargsModel.sent = [], []
     _patch_model(monkeypatch, _BoundKwargsModel(messages=iter(list(messages))))
     return await _events(
         AgentRunner(checkpointer=checkpointer),
         llm=_Llm(),
-        user_message="1240 + 1378 + 1456 ?",
+        user_message=question,
         system_prompt="s",
         params=_PARAMS,
         thread_id=thread_id if checkpointer else None,
@@ -982,8 +989,9 @@ async def test_an_empty_answer_after_a_tool_is_asked_for_again_without_reasoning
     monkeypatch, stateful, empty, thought
 ):
     """#90: a model that called its tool and then wrote nothing (or wrote its
-    answer in its reasoning) is asked once more, the same request without
-    reasoning. A tool's result is never its answer."""
+    answer in its reasoning) is asked once more, without reasoning and with a
+    line that says what is wanted: some models know no effort value, and the
+    same request would be empty again. A tool's result is never its answer."""
     checkpointer = InMemorySaver() if stateful else None
     events = await _after_a_tool(
         monkeypatch,
@@ -995,15 +1003,32 @@ async def test_an_empty_answer_after_a_tool_is_asked_for_again_without_reasoning
 
     assert _answers(events).strip() == "It is 4074 kg."
     assert _thinking(events) == thought
-    # The same request (its prompt stays cached), told not to reason.
+    # Told not to reason, and to answer: at the end of the last result, in no
+    # message of its own (strict templates), and never in the thread.
     assert [names for names, _ in _BoundKwargsModel.bound] == [["calculator"]] * 3
     assert [kw.get("reasoning_effort") for _, kw in _BoundKwargsModel.bound] == [None, None, "none"]
-    assert _BoundKwargsModel.sent[2] == _BoundKwargsModel.sent[1]
+    first, again = _BoundKwargsModel.sent[1:]
+    assert again[:-1] == first[:-1] and first[-1] == ("tool", "4074")
+    assert again[-1] == ("tool", f"4074\n\n{ANSWER_NOW_LINE} {answer_language_line('')}")
     if stateful:
         state = await checkpointer.aget({"configurable": {"thread_id": "again"}})
         messages = state["channel_values"]["messages"]
         assert [m.type for m in messages] == ["human", "ai", "tool", "ai"]
-        assert messages[-1].text == "It is 4074 kg."
+        assert messages[-1].text == "It is 4074 kg." and messages[-2].text == "4074"
+
+
+async def test_the_line_asks_for_the_users_language_like_the_search_results(monkeypatch):
+    question = "Combien font mille deux cent quarante plus mille quatre cents, en kilos ?"
+    await _after_a_tool(
+        monkeypatch,
+        _calculator_call(),
+        AIMessage(content=""),
+        AIMessage(content="4074 kg."),
+        question=question,
+    )
+    last = _BoundKwargsModel.sent[-1][-1][1]
+    assert answer_language_line(question) != answer_language_line("")
+    assert last.endswith(answer_language_line(question))
 
 
 async def test_the_answer_is_asked_for_again_once_and_then_the_turn_says_so(monkeypatch):

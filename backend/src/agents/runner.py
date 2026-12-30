@@ -3294,9 +3294,10 @@ class AgentRunner:
         from src.agents.permission_middleware import ToolHopLimitException
 
         from src.agents.middleware import (
-            ANSWER_ASKED_AGAIN,
+            ASKED_AGAIN,
+            CUT_CALL,
             _AlternationSeparatorMiddleware,
-            _AnswerAfterToolsMiddleware,
+            _AskAgainMiddleware,
             _FoldSystemIntoUserMiddleware,
             _ImageCostMiddleware,
             _KbBeforeWebMiddleware,
@@ -3548,7 +3549,7 @@ class AgentRunner:
                     middleware = [*middleware, _AlternationSeparatorMiddleware(alternation)]
                 if effective_tools:
                     # Innermost of all: it sends the final request again.
-                    middleware = [*middleware, _AnswerAfterToolsMiddleware()]
+                    middleware = [*middleware, _AskAgainMiddleware()]
                 if permissions is not None and (effective_tools or resume):
                     from src.agents.permission_middleware import _PermissionMiddleware
 
@@ -3690,7 +3691,7 @@ class AgentRunner:
                 char_count = 0
                 reasoning_chars = 0
                 # An empty final answer after a tool (#90) was asked for again
-                # (``_AnswerAfterToolsMiddleware``); one still empty ends on a
+                # (``_AskAgainMiddleware``); one still empty ends on a
                 # curated line. ``emitted_model_text`` tracks non-blank ANSWER
                 # text ONLY (post-splitter): a model that only thinks wrote
                 # nothing. ``tool_ran`` picks the line.
@@ -3769,14 +3770,18 @@ class AgentRunner:
                     try:
                         async for mode, payload in agent_stream:
                             if mode != "messages":
-                                if payload == ANSWER_ASKED_AGAIN:
-                                    # What follows is another message: an
-                                    # unclosed <think> or a call that could
-                                    # not be read ends here.
+                                if isinstance(payload, dict) and ASKED_AGAIN in payload:
+                                    # What follows is another message.
+                                    if payload[ASKED_AGAIN] == CUT_CALL:
+                                        # Its call never ran: no step to show,
+                                        # and what came before it is narration.
+                                        pending_tool_calls.clear()
+                                        retraction = _retract_hop()
+                                        if retraction is not None:
+                                            yield retraction
                                     for event in splitter.flush():
-                                        if event["t"] != "answer":
-                                            reasoning_chars += len(event["text"])
-                                        yield _record(event)
+                                        reasoning_chars += len(event["text"])
+                                        yield {"t": "thinking", "text": event["text"]}
                                     splitter = ThinkSplitter()
                                     for tc_event in _drain_tool_calls(pending_tool_calls, verdicts):
                                         yield tc_event
@@ -4041,27 +4046,37 @@ class AgentRunner:
                                     agent, run_config, refusal.state_update
                                 )
                         yield _record(curated_answer(refusal.kind, **refusal.params))
-                    except (
-                        GraphRecursionError,
-                        RunawayToolCallException,
-                        ToolHopLimitException,
-                    ) as exc:
+                    except RunawayToolCallException as exc:
+                        # A tool call that is not whole never runs
+                        # (``tool_call_bound``), and the model, told so once
+                        # (``_AskAgainMiddleware``), wrote another. What it
+                        # wrote before is narration: the answer is the line.
+                        logger.warning(
+                            f"Agent stopped on a tool call that never came whole: "
+                            f"reason={exc.reason}, kept=0, dropped={exc.dropped}, "
+                            f"llm={getattr(llm, 'id', '?')}, thread_id={thread_id}"
+                        )
+                        retraction = _retract_hop()
+                        if retraction is not None:
+                            yield retraction
+                        for event in splitter.flush():
+                            yield {"t": "thinking", "text": event["text"]}
+                        curated = curated_answer("tool_call_cut")
+                        if stateful:
+                            await self._repair_alternation(
+                                agent, run_config, slipped, text=curated["text"]
+                            )
+                        yield _record(curated)
+                    except (GraphRecursionError, ToolHopLimitException) as exc:
                         # #277: the agent hit its recursion limit (a small model looping
                         # on the same tool call). Degrade gracefully instead of surfacing a
                         # generic error after a long hang: keep the answer text streamed
                         # so far, or, if the model never produced usable text, a curated
                         # loop-limit turn; never a tool's result, which is no answer.
-                        # A single call whose arguments never end is cut by the chat
-                        # client (``tool_call_bound``) and ends the same way.
                         logger.warning(
-                            "%s: llm=%s, thread_id=%s",
-                            f"Agent stopped inside a tool call that never ended: "
-                            f"reason={exc.reason}, kept=0, dropped={exc.dropped}"
-                            if isinstance(exc, RunawayToolCallException)
-                            else f"Agent hit recursion limit ({MAX_TOOL_HOPS} tool steps) "
-                            f"-- likely a tool-call loop",
-                            getattr(llm, "id", "?"),
-                            thread_id,
+                            f"Agent hit recursion limit ({MAX_TOOL_HOPS} tool steps) -- likely "
+                            f"a tool-call loop: {type(exc).__name__}, "
+                            f"llm={getattr(llm, 'id', '?')}, thread_id={thread_id}"
                         )
                         # Deliver what was gathered: the text an interrupted hop
                         # streamed (#297) had no tool call yet, so it is answer.
@@ -5615,7 +5630,12 @@ class AgentRunner:
             )
 
     async def _repair_alternation(
-        self, agent, run_config, slipped: Optional[TurnSlipped] = None
+        self,
+        agent,
+        run_config,
+        slipped: Optional[TurnSlipped] = None,
+        *,
+        text: str = ERROR_MESSAGE,
     ) -> None:
         """Preserve role alternation in the checkpointer after a failed turn.
 
@@ -5625,15 +5645,13 @@ class AgentRunner:
         consecutive user messages (or unanswered calls) and the local chat
         template would 400 ("roles must alternate"). The messages that
         slipped into the turn and the committed thread lacks (a hook that
-        raised after taking them), the closing tool results and an error
-        ``AIMessage`` are appended (``_turn_closure``) so the thread stays
+        raised after taking them), the closing tool results and an
+        ``AIMessage`` (``text``: the generic error, or a curated line) are appended (``_turn_closure``) so the thread stays
         well-formed and holds every slipped message once. A turn already
         closed is left alone.
         """
         try:
-            closing = _turn_closure(
-                await self._committed_messages(run_config), ERROR_MESSAGE, slipped
-            )
+            closing = _turn_closure(await self._committed_messages(run_config), text, slipped)
             if closing:
                 # as_node="model" is required: updating a non-empty thread is
                 # otherwise "ambiguous". "model" is the create_agent node name.
