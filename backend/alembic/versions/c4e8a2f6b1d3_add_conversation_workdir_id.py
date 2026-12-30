@@ -9,7 +9,7 @@ a fresh database, a folder name never is. The server stamps a new row's id
 too (``gen_random_uuid()``), so a row inserted by SQL alone gets one.
 
 Revision ID: c4e8a2f6b1d3
-Revises: b9c4e1a7d3f2
+Revises: c5e2a8f4b7d1
 Create Date: 2026-12-30
 """
 
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 
 
 revision: str = "c4e8a2f6b1d3"
-down_revision: Union[str, Sequence[str], None] = "b9c4e1a7d3f2"
+down_revision: Union[str, Sequence[str], None] = "c5e2a8f4b7d1"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
