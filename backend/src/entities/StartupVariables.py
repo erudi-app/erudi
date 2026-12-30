@@ -14,7 +14,7 @@ Example:
     )
 """
 
-from sqlalchemy import Column, Integer, Boolean, DateTime
+from sqlalchemy import BigInteger, Column, Integer, Boolean, DateTime
 from sqlalchemy.orm import validates
 from src.database.core import Base
 
@@ -31,6 +31,9 @@ class StartupVariables(Base):
         models_seeded: Boolean - True if base/derived models have been seeded.
         last_seeded_at: DateTime - Timestamp of last successful model seeding.
         offline_mode: Boolean - True if last startup detected no internet connection.
+        catalog_sequence: BigInteger - The highest sequence of a model catalog ever
+            applied, 0 before the first. Kept when the saved catalog is lost, so an older
+            one, however well signed, is still refused (``src.database.catalog_refresh``).
 
     Constraints:
         - welcome_popup_has_already_displayed must be Boolean (enforced by validator).
@@ -60,6 +63,7 @@ class StartupVariables(Base):
     models_seeded = Column(Boolean, default=False, nullable=False)
     last_seeded_at = Column(DateTime, nullable=True)
     offline_mode = Column(Boolean, default=False, nullable=False)
+    catalog_sequence = Column(BigInteger, default=0, nullable=False)
 
     @validates("welcome_popup_has_already_displayed", "models_seeded", "offline_mode")
     def validate_boolean_flags(self, key, value):

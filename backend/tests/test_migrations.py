@@ -916,6 +916,57 @@ def test_system_notifications_land_on_for_a_populated_database_and_go_back_down(
 
 
 @pytest.mark.integration
+def test_the_catalog_refresh_lands_on_for_a_populated_database_and_goes_back_down(fresh_cluster):
+    # #403: an install updated from a version without the refresh gets it, and
+    # has accepted no catalog yet.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "d7f1b3e9a5c2")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("INSERT INTO user_settings (web_search_enabled) VALUES (true)"))
+            conn.execute(
+                text(
+                    "INSERT INTO startup_variables (welcome_popup_has_already_displayed, "
+                    "models_seeded, offline_mode) VALUES (true, true, false)"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    assert _alembic_version(url) == _head_revision(cfg)
+    command.check(cfg)
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            assert conn.execute(
+                text("SELECT catalog_refresh_enabled FROM user_settings")
+            ).scalars().all() == [True]
+            assert conn.execute(
+                text("SELECT catalog_sequence FROM startup_variables")
+            ).scalars().all() == [0]
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "d7f1b3e9a5c2")
+
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            for table, column in (
+                ("user_settings", "catalog_refresh_enabled"),
+                ("startup_variables", "catalog_sequence"),
+            ):
+                assert column not in {c["name"] for c in inspect(conn).get_columns(table)}
+            assert conn.execute(text("SELECT web_search_enabled FROM user_settings")).scalar()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
 def test_tool_permissions_land_on_a_populated_database_and_go_back_down(fresh_cluster):
     # #902: an install updated from a version without permissions asks
     # nothing new: the global mode is ``ask`` and no rule is stored (every

@@ -68,6 +68,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from starlette.datastructures import MutableHeaders
 from contextlib import asynccontextmanager
+from src.database.catalog_refresh import (
+    arm_catalog_seam,
+    request_catalog_refresh_stop,
+    start_catalog_refresh,
+    stop_catalog_refresh,
+)
 from src.database.core import init_database
 from src.database.migrations import run_migrations
 from src.database.seed import backfill_wire_tools_startup, startup_populate_database
@@ -498,9 +504,11 @@ async def _start_services(app: FastAPI, _phase) -> None:
     await run_in_threadpool(run_migrations, app.state.postgres)
     # await delete_all_data()
     # Startup data (vars, cleanup, hardware) + the catalog reconciled from the
-    # bundled snapshot — zero network, all inside startup_populate_database
-    # (#131, #163). The catalog follows app releases; no live HF resync exists.
+    # newest one on this computer, bundled or saved by the last refresh — zero
+    # network, all inside startup_populate_database (#131, #163). A newer one is
+    # looked for in the background, at the end of this function (#403).
     _phase("loading_catalog")
+    arm_catalog_seam()
     await startup_populate_database()
     # The user may have REFUSED the auto-detected GPU. The preference lives
     # in the database, so it can only be read here: `get_engine()` runs
@@ -575,6 +583,9 @@ async def _start_services(app: FastAPI, _phase) -> None:
         run_in_threadpool(backfill_wire_tools_startup)
     )
     app.state.wire_backfill_task.add_done_callback(_log_background_task_failure)
+    # The weekly published model catalog (#403): looked for shortly after the
+    # start, then once a day. The boot's own catalog write is over by now.
+    start_catalog_refresh(getattr(app.state, "emit_event", None) or emit_event)
     # Boot is over: park every object it built (catalog, ORM metadata, routers) in the
     # permanent generation so the collector never scans them again (fewer, shorter
     # full collections; no effect on resident memory) (#621).
@@ -671,15 +682,17 @@ async def lifespan(app: FastAPI):
            (sweep_at_start), then close
            the approval cards left waiting at the last quit
            (close_interrupted_at_start)
-        8. Start the cleanup background task (30s interval) and the memory
-           pressure monitor (60s interval)
+        8. Start the cleanup background task (30s interval), the memory
+           pressure monitor (60s interval) and the catalog refresh (its first
+           check a few seconds later, then daily)
         9. Freeze the GC generations (``gc.freeze()``): boot objects are never
            scanned again
         10. **[YIELD]** → Application handles requests
         11. Shutdown: conversation turns interrupted (each ends like a Stop),
-            the checkpoint prune cancelled, and every piece of conversation
-            work awaited (bounded) → active
-            downloads interrupted and their tasks awaited (bounded) → then,
+            the checkpoint prune and the catalog refresh cancelled, and every
+            piece of conversation work awaited (bounded) → active
+            downloads interrupted and their tasks awaited (bounded) → a
+            catalog being written awaited (bounded from its cancel) → then,
             in reverse order: cleanup task → pressure
             monitor (awaited) → pending prefix-cache reset drained → model
             load in progress stopped (bounded) → engine → the cancelled
@@ -783,6 +796,9 @@ async def _stop_services(app: FastAPI) -> None:
     # now, without waiting: its batch in flight rolls back while the drain
     # runs, and the wait for it below is counted from here.
     await step("request_checkpoint_prune_cancel", request_checkpoint_prune_cancel)
+    # So is the catalog refresh (#403): its transfer is dropped, and a catalog
+    # being written is waited for below, before the database stops.
+    await step("request_catalog_refresh_stop", request_catalog_refresh_stop)
     # The conversation work FIRST (#817): a turn interrupted by the shutdown
     # persists its answer, and closes its thread, before the engine, the
     # checkpointer and the database stop under it.
@@ -803,6 +819,7 @@ async def _stop_services(app: FastAPI) -> None:
         if task is not None and not task.done():
             task.cancel()
 
+    await step("stop_catalog_refresh", stop_catalog_refresh)
     await step("cancel_wire_backfill", cancel_wire_backfill)
     await step("stop_watchdog", stop_watchdog)
     await step("stop_cleanup_task", lambda: config.LLM_Engine.stop_cleanup_task())

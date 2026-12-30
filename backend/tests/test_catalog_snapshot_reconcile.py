@@ -3,8 +3,8 @@
 The live-HF background resync is gone: at every boot the catalog is reconciled
 from the snapshot that ships with the app, with the same in-place semantics as
 the old resync (#123) — match by link, stable ids, downloaded (local=1) and
-in-progress (local=2) rows never touched. The catalog follows app releases,
-needs zero network, and never mutates mid-session. Runs against the real
+in-progress (local=2) rows never touched. The boot needs zero network; a newer
+published catalog is saved by the refresh (test_catalog_refresh.py). Runs against the real
 pgserver test cluster (savepoint rollback per test).
 """
 

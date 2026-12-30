@@ -66,9 +66,11 @@ datas.append((str(spec_root / "src" / "ingestion" / "e5_tokenizer.json.gz"), "sr
 # engine format, so first boot loads it instantly (zero HF calls). The macOS bundle
 # uses the MLX snapshot. Guarded: a missing snapshot just falls back to the offline
 # JSON instead of breaking the build.
-_mlx_snapshot = spec_root / "src" / "database" / "catalog_snapshot_mlx.json"
-if _mlx_snapshot.exists():
-    datas.append((str(_mlx_snapshot), "src/database"))
+# Its version, written beside it by scripts/dev/pull_catalog.py, says whether a catalog
+# the app saved since is newer (src/database/catalog_store.py).
+for _catalog_file in ("catalog_snapshot_mlx.json", "catalog_snapshot_version.json"):
+    if (spec_root / "src" / "database" / _catalog_file).exists():
+        datas.append((str(spec_root / "src" / "database" / _catalog_file), "src/database"))
 # Alembic loads its dialect ddl (alembic.ddl.postgresql) and other submodules
 # dynamically — collect them so the startup migration runs in the frozen build.
 hiddenimports += collect_submodules("alembic")

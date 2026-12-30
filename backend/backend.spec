@@ -74,9 +74,11 @@ datas.append((str(spec_root / "src" / "ingestion" / "e5_tokenizer.json.gz"), "sr
 # engine format, so first boot loads it instantly (zero HF calls). Windows/Linux
 # bundles use the GGUF snapshot. Guarded: a missing snapshot just falls back to the
 # offline JSON instead of breaking the build.
-_gguf_snapshot = spec_root / "src" / "database" / "catalog_snapshot_gguf.json"
-if _gguf_snapshot.exists():
-    datas.append((str(_gguf_snapshot), "src/database"))
+# Its version, written beside it by scripts/dev/pull_catalog.py, says whether a catalog
+# the app saved since is newer (src/database/catalog_store.py).
+for _catalog_file in ("catalog_snapshot_gguf.json", "catalog_snapshot_version.json"):
+    if (spec_root / "src" / "database" / _catalog_file).exists():
+        datas.append((str(spec_root / "src" / "database" / _catalog_file), "src/database"))
 
 # pgserver: bundle the embedded PostgreSQL binaries (pginstall/bin). The
 # hiddenimport alone ships the Python module but NOT the postgres binaries it

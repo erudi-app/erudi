@@ -4,8 +4,8 @@ One singleton resource: the app-wide user settings. It carries the global
 web-search default (#310), the interface language (#385), the three update
 switches (check, download, install, #563), the inference backend, the default
 reasoning effort, the default compaction threshold (#607), the idle unload
-delay (#619) and the system notifications switch; new settings slot in as
-additional fields.
+delay (#619), the system notifications switch and the catalog refresh switch
+(#403); new settings slot in as additional fields.
 """
 
 from typing import Annotated, Literal, Optional
@@ -86,6 +86,9 @@ class UserSettingsResponse(BaseModel):
         system_notifications_enabled: "System notifications": whether the
             app shows a system notification when an answer ends in a
             conversation the user is not looking at. The badges ignore it.
+        catalog_refresh_enabled: "Refresh the model catalog": whether the
+            backend looks for a newer model catalog after the start, then
+            once a day. Off, it keeps the one it has and asks nothing.
     """
 
     web_search_enabled: bool = Field(
@@ -127,6 +130,10 @@ class UserSettingsResponse(BaseModel):
     system_notifications_enabled: bool = Field(
         ...,
         description="Whether an answer that ends out of sight shows a system notification",
+    )
+    catalog_refresh_enabled: bool = Field(
+        ...,
+        description="Whether the app looks for a newer model catalog on its own, once a day",
     )
 
     class Config:
@@ -180,6 +187,10 @@ class UserSettingsUpdate(BaseModel):
         None,
         description="Show or stop the system notifications of answers that end out of sight",
     )
+    catalog_refresh_enabled: Optional[bool] = Field(
+        None,
+        description="Allow or refuse the daily look for a newer model catalog",
+    )
 
     @model_validator(mode="after")
     def require_at_least_one_field(self):
@@ -194,6 +205,7 @@ class UserSettingsUpdate(BaseModel):
             and self.default_compaction_threshold is None
             and self.idle_unload_minutes is None
             and self.system_notifications_enabled is None
+            and self.catalog_refresh_enabled is None
         ):
             raise ValueError("At least one setting must be provided")
         return self

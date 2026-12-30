@@ -213,3 +213,58 @@ async def test_ephemeral_sweeps_run_while_the_checkpointer_is_open(monkeypatch):
     assert [r.getMessage() for r in errors] == [
         "Startup sweep of ephemeral conversations failed: sweep exploded"
     ]
+
+
+@pytest.mark.unit
+async def test_the_catalog_refresh_starts_after_the_boot_and_ends_before_the_database(monkeypatch):
+    """#403: the seam is armed before the first catalog is read, the refresh
+    starts once the boot has written its own, and its stop, asked for as the
+    shutdown begins, is waited for before PostgreSQL stops."""
+    calls: list[str] = []
+    handle = SimpleNamespace(sqlalchemy_url="postgresql+psycopg://x/e", psycopg_url="x")
+
+    def record(name, result=None):
+        def _call(*_a, **_k):
+            calls.append(name)
+            return result
+
+        return _call
+
+    async def _populate():
+        calls.append("catalog written")
+
+    async def _stopped():
+        calls.append("refresh stopped")
+
+    async def _work_stopped(_seconds):
+        calls.append("conversations stopped")
+
+    monkeypatch.setattr(api, "start_postgres", lambda *_: handle)
+    monkeypatch.setattr(api, "stop_postgres", record("database stopped"))
+    for name in ("init_database", "run_migrations", "init_kb_store", "close_kb_store"):
+        monkeypatch.setattr(api, name, lambda *_a, **_k: None)
+    monkeypatch.setattr(api, "open_checkpointer", lambda *_: _FakeCheckpointerCM())
+    for name in ("sweep_at_start", "purge_at_shutdown", "close_interrupted_at_start"):
+        monkeypatch.setattr(api, name, _no_sweep)
+    monkeypatch.setattr(api, "BaseEngine", SimpleNamespace(get_engine=lambda: _FakeEngine()))
+    monkeypatch.setattr(config, "LLM_Engine", None, raising=False)
+    monkeypatch.setattr(api, "startup_populate_database", _populate)
+    monkeypatch.setattr(api, "stop_conversation_work", _work_stopped)
+    monkeypatch.setattr(api, "arm_catalog_seam", record("seam"))
+    monkeypatch.setattr(api, "start_catalog_refresh", record("refresh started"))
+    monkeypatch.setattr(api, "request_catalog_refresh_stop", record("refresh told to stop"))
+    monkeypatch.setattr(api, "stop_catalog_refresh", _stopped)
+
+    async with api.lifespan(FastAPI()):
+        calls.append("serving")
+
+    assert calls == [
+        "seam",
+        "catalog written",
+        "refresh started",
+        "serving",
+        "refresh told to stop",
+        "conversations stopped",
+        "refresh stopped",
+        "database stopped",
+    ]

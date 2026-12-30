@@ -56,7 +56,7 @@ import shutil
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Dict, Any, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
@@ -110,6 +110,9 @@ from src.entities.KnowledgeDocument import KnowledgeDocument
 from src.entities.KnowledgeBase import KnowledgeBase
 from src.entities.KBJob import KBJobModel
 from src.entities.StartupVariables import StartupVariables
+
+if TYPE_CHECKING:
+    from src.database.catalog_store import Catalog
 
 
 def load_base_models_fallback() -> List[Dict[str, Any]]:
@@ -1546,7 +1549,11 @@ class Database_Seeder:
     _PRESERVE_ON_NONE = ("category", "generation_hints", "artifact_size_bytes", "catalog_facts")
 
     def reconcile_remote_catalog(
-        self, db: Session, fresh_base: List[Llm], fresh_derived: List[Llm]
+        self,
+        db: Session,
+        fresh_base: List[Llm],
+        fresh_derived: List[Llm],
+        before_commit: Callable[[], None] = lambda: None,
     ) -> Dict[str, Any]:
         """Reconcile the remote catalog (local=0) with a fresh model set IN PLACE (#123).
 
@@ -1556,7 +1563,8 @@ class Database_Seeder:
         IDs stay stable across restarts (the frontend's fetched IDs never go stale).
         Downloaded (local=1) and in-progress (local=2) models are NEVER touched. The
         fresh set is fully loaded BEFORE any write, so a missing/broken source leaves
-        the existing catalog intact.
+        the existing catalog intact. ``before_commit`` runs once the database took
+        every row: what it raises leaves the catalog as it was.
         """
         existing = {row.link: row for row in db.query(Llm).filter(Llm.local == 0).all()}
         added = updated = 0
@@ -1596,6 +1604,8 @@ class Database_Seeder:
             if link not in seen_links:  # gone from HF → drop the suggestion
                 db.delete(row)
                 removed += 1
+        db.flush()
+        before_commit()
         db.commit()
         logger.info(
             f"Remote catalog reconciled in place: {added} added, {updated} updated, "
@@ -1610,41 +1620,71 @@ class Database_Seeder:
         }
 
     def reconcile_catalog_from_snapshot(self, db: Session) -> Dict[str, Any]:
-        """Reconcile the remote catalog (local=0) with the BUNDLED snapshot (#131, #163).
+        """Reconcile the remote catalog (local=0) with the newest catalog on this computer.
 
-        Runs at every boot: the catalog follows app releases (the snapshot ships
-        with the build) instead of a live HF resync, so it is fully offline —
-        zero network calls, no HF client — and never mutates mid-session. Loads
-        the snapshot through the same mechanism as first-boot seeding
-        (``load_catalog_snapshot`` + ``dict_to_llm``), keeps the existing catalog
-        untouched when no snapshot (or a base-model-less one) is available, and
-        stamps ``StartupVariables`` (models_seeded / last_seeded_at / offline_mode)
-        on success.
+        Runs at every boot, fully offline: the last published catalog the background
+        refresh saved when it is newer than the one the app ships with
+        (``src.database.catalog_store``), else the bundled snapshot (#131, #163). A saved
+        one the database refuses is deleted and the bundled one applied, so no catalog
+        can keep the app from starting. The existing catalog is left untouched when no
+        snapshot (or a base-model-less one) is available.
         """
-        from src.database.catalog_snapshot import load_catalog_snapshot, dict_to_llm
+        from src.database import catalog_snapshot, catalog_store
 
         tag = getattr(config.LLM_Engine, "FORMAT_TAG", None)
-        entries = load_catalog_snapshot(tag) if tag else []
+        cached = catalog_store.cached_catalog(tag) if tag else None
+        if cached is not None:
+            try:
+                return self.apply_catalog(db, cached)
+            except Exception as e:
+                db.rollback()
+                logger.warning(
+                    f"The saved model catalog could not be applied and is deleted, "
+                    f"using the bundled one: {e}",
+                    exc_info=True,
+                )
+                catalog_store.discard()
+        entries = catalog_snapshot.load_catalog_snapshot(tag) if tag else []
         if not entries:
             logger.info("No bundled catalog snapshot - keeping the existing catalog")
             return {"resynced": False}
-        fresh = [dict_to_llm(e) for e in entries]
-        fresh_base = [m for m in fresh if m.is_base]
-        fresh_derived = [m for m in fresh if not m.is_base]
-        if not fresh_base:
+        if not any(e.get("is_base") for e in entries):
             logger.warning("Snapshot carries no base models - keeping the existing catalog")
             return {"resynced": False}
-        res = self.reconcile_remote_catalog(db, fresh_base, fresh_derived)
-        if res.get("resynced"):
+        return self.apply_catalog(
+            db, catalog_store.Catalog(entries, catalog_store.bundled_sequence())
+        )
+
+    def apply_catalog(
+        self,
+        db: Session,
+        catalog: "Catalog",
+        before_commit: Callable[[], None] = lambda: None,
+    ) -> Dict[str, Any]:
+        """Reconcile the remote catalog with ``catalog`` and stamp ``StartupVariables``
+        (models_seeded / last_seeded_at / offline_mode / the highest sequence applied), in
+        one transaction."""
+        from src.database.catalog_snapshot import dict_to_llm
+
+        def stamp() -> None:
             startup_vars = db.query(StartupVariables).first()
             if startup_vars:
                 startup_vars.models_seeded = True
                 startup_vars.last_seeded_at = datetime.now()
-                # The full snapshot is NOT the degraded JSON fallback: clear the
+                # A full catalog is NOT the degraded JSON fallback: clear the
                 # offline flag a fallback-only first boot may have left behind.
                 startup_vars.offline_mode = False
-                db.commit()
-        return res
+                startup_vars.catalog_sequence = max(startup_vars.catalog_sequence, catalog.sequence)
+                db.flush()
+            before_commit()
+
+        fresh = [dict_to_llm(e) for e in catalog.rows]
+        return self.reconcile_remote_catalog(
+            db,
+            [m for m in fresh if m.is_base],
+            [m for m in fresh if not m.is_base],
+            before_commit=stamp,
+        )
 
     def backfill_local_model_sizes(self, db: Session) -> int:
         """One-shot: correct already-downloaded models' displayed size from disk (#220).
@@ -1787,10 +1827,10 @@ class Database_Seeder:
                 db.commit()
                 db.refresh(startup_vars)
 
-            # Reconcile the catalog with the bundled snapshot at EVERY boot
-            # (#131, #163): zero network, so downloads are never starved by a
-            # live HF resync and the catalog never mutates mid-session — it
-            # follows app releases instead.
+            # Reconcile the catalog with the newest one on this computer (the
+            # bundled snapshot, or the last one published that the refresh
+            # saved) at EVERY boot (#131, #163): zero network. A newer one is
+            # looked for later, in the background (catalog_refresh.py, #403).
             reconcile = self.reconcile_catalog_from_snapshot(db)
             if reconcile.get("resynced"):
                 results["base_models_added"] = reconcile.get("base_models_added", 0)

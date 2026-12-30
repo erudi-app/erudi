@@ -401,6 +401,7 @@
     "public.startup_variables": {
       "kind": "table",
       "columns": {
+        "catalog_sequence": "bigint not null default '0'::bigint",
         "id": "integer not null default nextval('public.startup_variables_id_seq'::regclass)",
         "last_seeded_at": "timestamp without time zone",
         "models_seeded": "boolean not null",
@@ -459,6 +460,7 @@
         "auto_download_updates": "boolean not null default false",
         "auto_install_updates": "boolean not null default false",
         "auto_update_enabled": "boolean not null default true",
+        "catalog_refresh_enabled": "boolean not null default true",
         "default_compaction_threshold": "smallint not null default '80'::smallint",
         "default_reasoning_effort": "character varying(8) not null default 'medium'::character varying",
         "id": "integer not null default nextval('public.user_settings_id_seq'::regclass)",

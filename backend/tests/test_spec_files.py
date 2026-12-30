@@ -450,6 +450,7 @@ _SEAM_VARIABLES = (
     "ERUDI_MOCK_MLX_SERVER",
     "ERUDI_MOCK_MLX_EMBEDDER",
     "ERUDI_MOCK_EMBEDDER_ARGV",
+    "ERUDI_MOCK_CATALOG_URL",
 )
 
 _FLAGS_FILE = "_erudi_build_flags.py"
@@ -534,6 +535,35 @@ _SPECS = ("backend.spec", "backend-cpu.spec", "backend-mac-silicon.spec")
 # The specs that call Analysis themselves: backend-cpu.spec runs backend.spec's
 # code (pathex, the post-Analysis check), so its own rows are the two above.
 _ANALYSIS_SPECS = ("backend.spec", "backend-mac-silicon.spec")
+
+
+@pytest.fixture
+def catalog_version():
+    """`catalog_snapshot_version.json`, which `pull_catalog.py` writes: there from the first
+    published catalog the maintainer takes."""
+    path = _BACKEND / "src" / "database" / "catalog_snapshot_version.json"
+    if path.exists():
+        yield path
+        return
+    path.write_text('{"sequence": 1}\n', encoding="utf-8")
+    try:
+        yield path
+    finally:
+        path.unlink()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name", _SPECS)
+def test_every_spec_ships_the_catalog_with_its_version(
+    name, tmp_path, monkeypatch, catalog_version
+):
+    # The version says which of the bundled and the saved catalog is newer
+    # (src/database/catalog_store.py, #403): a bundle without it runs on an
+    # older saved catalog after an update.
+    datas = dict(_exec_spec(name, tmp_path, monkeypatch, smoke=False).kwargs["datas"])
+    fmt = "mlx" if "mac" in name else "gguf"
+    snapshot = catalog_version.with_name(f"catalog_snapshot_{fmt}.json")
+    assert datas[str(snapshot)] == datas[str(catalog_version)] == "src/database"
 
 
 @pytest.fixture
