@@ -59,12 +59,15 @@ without a card only when every one is in its scope:
 
 - **the files the agent created in this conversation** are kept by path, each with the
   identity of the agent's version (`agent_created_paths`: its inode, and a file's size and
-  date), in step with every command applied: what a command creates, and every path inside
-  it, joins; what it replaces holds the agent's content and joins too; what it deletes
-  leaves; a move takes its paths along. A path counts only while its object is still the
-  agent's version: a file you re-saved or replaced there is yours again. A folder the agent
-  made does not cover a file of yours moved into it: each path is judged on its own, and a
-  deleted folder is judged with every path it held;
+  date), in step with every command applied. Only new content joins: a file or folder the
+  command itself wrote (`Plan.new_paths`, the objects the measurement finds new), never an
+  object of yours that a command moved into a folder the agent made, renamed onto one of
+  its paths or put in place of one. A path whose object a command deletes or replaces
+  leaves, with what it held; a move takes the agent's paths along, and an object of yours
+  moved stays yours. A path counts only while its object is still the agent's version: a
+  file you re-saved or replaced there is yours again. Each path is judged on its own, and a
+  deleted folder is judged with every path it held, so a folder the agent made and then
+  filled with something of yours asks before it goes to the Trash;
 - **the files you named** are read from what you typed in the conversation (its stored
   questions: never an attached document's text, never a summary): a span in double quotes,
   guillemets or backticks, and a word that looks like a file name (a dot and an extension)

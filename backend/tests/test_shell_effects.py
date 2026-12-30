@@ -182,13 +182,21 @@ def test_the_created_paths_follow_what_a_command_did():
 
     f = Node("f", 1, 1, 0, 1)
     d = Node("d", 2, 0, 0, 1)
-    R0 = {"gone": d, "gone/x": f, "keep": f}
-    M1 = {"new": d, "new/a": f, "keep": f, "edited": f}
-    effects = Effects(created=["new"], modified=["edited"], deleted=["gone"], moved=[("p", "q")])
-    add, remove, moves = created_changes(effects, R0, M1)
+    R0 = {"gone": d, "gone/x": f, "keep": f, "edited": f, "over": d, "over/y": f}
+    effects = Effects(
+        created=["new"],
+        modified=["edited"],
+        deleted=["gone"],
+        overwritten=[("over", "p")],
+        moved=[("p", "over")],
+    )
+    # ``new_paths`` is ``diff``'s: what holds new content, never an original.
+    add, remove, moves = created_changes(effects, R0, {"new", "new/a", "edited"})
     assert add == {"new", "new/a", "edited"}
-    assert remove == {"gone", "gone/x"}
-    assert moves == (("p", "q"),)
+    # A replaced path's previous object is gone, with what it held; the
+    # original moved there keeps only its own scope.
+    assert remove == {"gone", "gone/x", "edited", "over", "over/y"}
+    assert moves == (("p", "over"),)
 
 
 # ------------------------------------------------------------ output and light copy
@@ -328,7 +336,7 @@ def test_the_effects_of_a_large_delete_are_computed_in_linear_time():
     started = _time.perf_counter()
     subtree = destroyed_subtree(effects, R0)
     counts = dict(folder_file_counts(effects, R0))
-    add, remove, _moves = created_changes(effects, R0, M1)
+    add, remove, _moves = created_changes(effects, R0, set(M1))
     elapsed = _time.perf_counter() - started
 
     assert elapsed < 2.0, elapsed

@@ -565,6 +565,9 @@ class Plan:
     touched0: dict[str, Node]  # S0 paths phase 1 detaches, with their real node (conflict check)
     destroyed_dirs: list[str]  # trashed dirs: their real subtree must still be what the mirror saw
     targets: list[str]  # produced S1 paths whose parent is already final in the real folder
+    # S1 paths whose object is new content (``diff``'s ``n*`` identities): what the
+    # command itself wrote, never an original moved, renamed or linked there
+    new_paths: frozenset = frozenset()
 
 
 def diff(
@@ -788,7 +791,8 @@ def diff(
         if not _parent(q) or _parent(q) in stable:
             stable.add(q)
     targets = [q for q in produced if not _parent(q) or _parent(q) in stable]
-    return Plan(token, eff, new_content, ops, touched0, destroyed_dirs, targets)
+    new_paths = frozenset(q for q, k in key1.items() if k[0].startswith("n"))
+    return Plan(token, eff, new_content, ops, touched0, destroyed_dirs, targets, new_paths)
 
 
 # --------------------------------------------------------------------------- apply

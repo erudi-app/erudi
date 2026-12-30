@@ -336,7 +336,7 @@ class ShellTurn:
         if effects is not None and effects.any:
             self._changed_steps.add(message_id)
             add, remove, moves = await asyncio.to_thread(
-                created_changes, effects, measured.R0, measured.M1
+                created_changes, effects, measured.R0, measured.plan.new_paths
             )
             identities = await asyncio.to_thread(_identities, self.workdir, add)
             await self.store.update_created_paths(self.conversation_id, identities, remove, moves)

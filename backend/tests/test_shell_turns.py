@@ -26,6 +26,7 @@ import asyncio
 import os
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -822,3 +823,61 @@ async def test_a_shell_call_where_the_shell_is_not_offered_never_runs(monkeypatc
     assert notes.exists() and shell.store.rows == {}
     (result,) = await _tool_results(checkpointer)
     assert result.status == "error" and "bash" in result.content
+
+
+# ------------------------------------------------------------ Auto's scope: only new content
+
+
+_LAUNDERING_CHAINS = {
+    # A folder the agent made, the user's folder moved into it, then the folder deleted.
+    "moved_into_a_created_folder": (
+        {"photos/p1.jpg": "holiday"},
+        ["mkdir box && mv photos box/", "rm -r box"],
+        "holiday",
+    ),
+    # The user's file renamed onto a path of the agent's, then that path deleted.
+    "renamed_onto_an_agent_path": (
+        {"thesis.docx": "months of work"},
+        ["echo x > agent.txt", "mv thesis.docx agent.txt", "rm agent.txt"],
+        "months of work",
+    ),
+    # A folder of the agent's replaced by the user's, then deleted.
+    "moved_onto_an_agent_folder": (
+        {"photos/p1.jpg": "holiday"},
+        ["mkdir backup && echo x > backup/a", "rm -r backup && mv photos backup", "rm -r backup"],
+        "holiday",
+    ),
+}
+
+
+def _texts_under(folder):
+    return {p.read_text() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("mode", [MODE_AUTO, MODE_ASK])
+@pytest.mark.parametrize("chain", sorted(_LAUNDERING_CHAINS))
+async def test_nothing_of_the_user_s_goes_to_the_trash_without_a_card(
+    monkeypatch, home, fake_trash, chain, mode
+):
+    # B1 (round 2): only new content joins what the agent created. An object
+    # of the user's moved into a created folder, renamed onto an agent path or
+    # put in place of an agent folder stays the user's: a card comes before it
+    # goes to the Trash, in Auto as in Ask.
+    files, commands, precious = _LAUNDERING_CHAINS[chain]
+    _model(
+        monkeypatch,
+        *[AIMessage(content="", tool_calls=[_bash(c, f"c{i}")]) for i, c in enumerate(commands)],
+        AIMessage("Done."),
+    )
+    store = _Store(mode=mode)
+    shell = Shell(home, store)
+    for name, text in files.items():
+        shell.user_file(name, text)
+
+    events = await _turn(AgentRunner(checkpointer=InMemorySaver()), shell)
+
+    assert events[-1]["t"] == "approval_request"
+    assert precious in _texts_under(shell.folder)
+    assert not any(
+        precious in Path(t).read_text() for _o, t in fake_trash.items if Path(t).is_file()
+    )

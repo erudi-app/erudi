@@ -622,6 +622,24 @@ def test_recover_never_follows_a_symlink_inside_the_folder(tmp_path):
 # ------------------------------------------------------------ round 2
 
 
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "script, new",
+    [
+        ("mkdir box && mv dirA box/", {"box"}),
+        ("mv a.txt b.txt", set()),
+        ("rm -r dirB && mv dirA dirB", set()),
+        ("mkdir n && echo x > n/f.txt && mv c.txt n/", {"n", "n/f.txt"}),
+    ],
+)
+async def test_the_plan_names_only_new_content(mode, tmp_path, script, new):
+    # B1 (round 2): an original moved into a new folder, renamed onto a path
+    # or put in place of a folder is never new content.
+    run = Run(tmp_path, mode)
+    plan = await run.measure(script)
+    assert set(plan.new_paths) == new
+
+
 def test_the_conflict_check_of_many_deleted_folders_is_not_quadratic(tmp_path):
     # S7 (round 2): one pass over the sorted paths, not one per folder.
     import time as _time

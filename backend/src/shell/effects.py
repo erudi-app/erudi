@@ -127,25 +127,27 @@ def folder_file_counts(effects: Effects, R0: dict) -> tuple:
     return tuple(out)
 
 
-def created_changes(effects: Effects, R0: dict, M1: dict) -> tuple:
+def created_changes(effects: Effects, R0: dict, new_paths) -> tuple:
     """How a command applied changes the files the agent created in this
-    conversation (Auto mode's scope): the paths that now hold the agent's
-    own content (``add``: what it created, every path inside, and what it
-    replaced), the paths gone (``remove``: deleted, with what they held),
-    and the moves (``moves``: a created path follows its object).
+    conversation (Auto mode's scope): the paths that now hold new content
+    (``add``: ``new_paths``, the objects the command itself wrote, which
+    ``cow.diff`` tells apart from the originals; never an object of the
+    user's moved into a created folder, renamed onto an agent path or put in
+    place of one), the paths whose object is gone (``remove``: deleted,
+    replaced or unlinked, with what they held), and the moves (``moves``: a
+    created path follows its object, an original only ever its own scope).
     O(n log n)."""
-    new_roots = {*effects.created, *effects.modified, *(p for p, _by in effects.overwritten)}
-    new_roots |= {dst for _carrier, dst in effects.linked}
-    m1 = sorted(M1)
-    add = {root for root in new_roots if root in M1}
-    for root in new_roots:
-        add.update(_descendants(m1, root))
-    gone = {*effects.deleted, *effects.unlinked}
+    gone = {
+        *effects.deleted,
+        *effects.unlinked,
+        *effects.modified,
+        *(p for p, _by in effects.overwritten),
+    }
     r0 = sorted(R0)
     remove = set(gone)
     for root in gone:
         remove.update(_descendants(r0, root))
-    return frozenset(add), frozenset(remove), tuple(effects.moved)
+    return frozenset(new_paths), frozenset(remove), tuple(effects.moved)
 
 
 def _ancestors(path: str):
