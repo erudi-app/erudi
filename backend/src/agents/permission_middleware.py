@@ -37,11 +37,9 @@ LangGraph's recursion budget starts again with every run: past
 ``max_hops`` it raises ``ToolHopLimitException``, which the runner ends like
 its recursion limit.
 
-The middleware takes the conversation's id (the Arena never builds it). A
-pausing step (``pausable``, a checkpointed turn) refuses to run without a
+The middleware takes the conversation's id. It refuses to run without a
 checkpointer: ``interrupt()`` without one ends the graph silently, with no
-answer. A turn that cannot pause builds it with ``pausable=False``: what
-would ask is refused, never run.
+answer.
 """
 
 from __future__ import annotations
@@ -163,7 +161,6 @@ class _PermissionMiddleware(AgentMiddleware):
         max_hops: int,
         offered: frozenset,
         verdicts: Optional[dict] = None,
-        pausable: bool = True,
     ):
         super().__init__()
         self.conversation_id = conversation_id
@@ -173,15 +170,12 @@ class _PermissionMiddleware(AgentMiddleware):
         # The names of the tools the turn offers; a call of any other name is
         # no permission matter.
         self.offered = offered
-        # Whether the turn can pause on a card (a checkpointed turn); a turn
-        # that cannot refuses what would ask (fail closed).
-        self.pausable = pausable
 
     def after_model(self, state, runtime):
         raise NotImplementedError("The permission step runs on async turns only")
 
     async def aafter_model(self, state, runtime):
-        if self.pausable and not _checkpointed():
+        if not _checkpointed():
             raise RuntimeError("PermissionMiddleware needs a checkpointed (conversation) turn")
         messages = list((state or {}).get("messages") or [])
         if not messages:
@@ -229,10 +223,6 @@ class _PermissionMiddleware(AgentMiddleware):
                 tool_key_of(name), settings.conversation_rules, settings.global_rules
             )
             verdict = decide(rule, settings.mode)
-            if verdict.action == VERDICT_ASK and not self.pausable:
-                # No checkpointer, no card: what would ask is refused (S7).
-                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
-                continue
             row_id = recorded_id(call_id)
             if (
                 row_id not in chosen

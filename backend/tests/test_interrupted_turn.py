@@ -69,7 +69,7 @@ async def _cancel_after(runner, ready_event, *, thread_id="1"):
     async def _consume():
         with anyio.CancelScope() as scope:
             holder["scope"] = scope
-            async for event in _stream(runner, thread_id=thread_id, summarize=False):
+            async for event in _stream(runner, thread_id=thread_id):
                 if event.get("t") == "answer":
                     ready_event.set()
 
@@ -112,7 +112,7 @@ async def test_an_answer_streamed_to_its_end_is_not_marked_as_cut(monkeypatch):
     the screen shows is the whole answer, not an unfinished one."""
     _patch_model(monkeypatch, _FinishedThenSilentModel(messages=iter([])))
     checkpointer = InMemorySaver()
-    gen = _stream(AgentRunner(checkpointer=checkpointer), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=checkpointer))
     text = ""
     while "answer." not in text:
         event = await gen.__anext__()
@@ -163,8 +163,8 @@ async def test_a_stop_after_a_retraction_closes_the_turn_without_the_narration(m
         system_prompt="s",
         params=_PARAMS,
         thread_id="1",
-        summarize=False,
         tools=[calculator],
+        compaction_threshold=80,
     )
     seen = []
     while not any(e.get("t") == "answer_retracted" for e in seen):
@@ -193,10 +193,7 @@ async def test_the_message_after_a_stop_mid_answer_reads_that_answer_as_cut(monk
     _patch_model(monkeypatch, model)
 
     _ = [
-        e
-        async for e in _stream(
-            AgentRunner(checkpointer=checkpointer), summarize=False, question="Reply only: END"
-        )
+        e async for e in _stream(AgentRunner(checkpointer=checkpointer), question="Reply only: END")
     ]
 
     (request,) = model.received
@@ -224,7 +221,7 @@ async def test_a_disconnect_before_any_token_closes_the_turn_with_the_curated_li
     async def _consume():
         with anyio.CancelScope() as scope:
             holder["scope"] = scope
-            async for _ in _stream(runner, summarize=False):
+            async for _ in _stream(runner):
                 pass
 
     task = asyncio.create_task(_consume())
@@ -259,7 +256,7 @@ async def _stop_before_any_token(runner, question, *, thread_id="1"):
     async def _consume():
         with anyio.CancelScope() as scope:
             holder["scope"] = scope
-            async for _ in _stream(runner, thread_id=thread_id, summarize=False, question=question):
+            async for _ in _stream(runner, thread_id=thread_id, question=question):
                 pass
 
     _RecEngine.events.clear()
@@ -283,10 +280,7 @@ async def test_the_message_after_a_stop_before_any_token_is_read_as_the_question
     _patch_model(monkeypatch, model)
 
     _ = [
-        e
-        async for e in _stream(
-            AgentRunner(checkpointer=checkpointer), summarize=False, question="Reply only: END"
-        )
+        e async for e in _stream(AgentRunner(checkpointer=checkpointer), question="Reply only: END")
     ]
 
     (request,) = model.received
@@ -310,7 +304,7 @@ async def test_the_write_happens_before_the_guard_is_released(monkeypatch):
         _RecEngine.events.append(("interrupted-written", None))
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _spy)
-    gen = _stream(AgentRunner(checkpointer=InMemorySaver()), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=InMemorySaver()))
     while (await gen.__anext__()).get("t") != "answer":
         pass
 
@@ -325,7 +319,7 @@ async def test_the_next_turn_alternates(monkeypatch):
     follows it."""
     checkpointer = InMemorySaver()
     _patch_model(monkeypatch, _SlowModel(messages=iter([]), first="cut "))
-    gen = _stream(AgentRunner(checkpointer=checkpointer), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=checkpointer))
     while (await gen.__anext__()).get("t") != "answer":
         pass
     await asyncio.wait_for(gen.aclose(), timeout=5)
@@ -354,7 +348,7 @@ async def test_a_failing_write_logs_one_warning_and_the_cancellation_still_propa
     got_first = asyncio.Event()
 
     async def _consume():
-        async for event in _stream(runner, summarize=False):
+        async for event in _stream(runner):
             if event.get("t") == "answer":
                 got_first.set()
 
@@ -369,26 +363,6 @@ async def test_a_failing_write_logs_one_warning_and_the_cancellation_still_propa
     assert len(warnings) == 1
     assert warnings[0].exc_info is not None
     assert ("guard-released", None) in _RecEngine.events
-
-
-async def test_the_arena_writes_nothing(monkeypatch):
-    _patch_model(monkeypatch, _SlowModel(messages=iter([])))
-    calls = []
-
-    async def _spy(self, *args, **kwargs):
-        calls.append(args)
-
-    monkeypatch.setattr(AgentRunner, "_write_interrupted_turn", _spy)
-    from tests.test_prefix_cache_turns import _PARAMS, _Llm
-
-    gen = AgentRunner().astream_text(
-        llm=_Llm(), user_message="hi", system_prompt="s", params=_PARAMS
-    )
-    while (await gen.__anext__()).get("t") != "answer":
-        pass
-    await asyncio.wait_for(gen.aclose(), timeout=5)
-
-    assert calls == []
 
 
 def test_an_interrupted_answer_is_costed_by_its_text():
@@ -442,7 +416,7 @@ async def test_a_node_that_finished_after_the_consumer_stopped_reading_is_still_
     _patch_model(monkeypatch, _QuickModel(messages=iter([])))
     checkpointer = InMemorySaver()
     config = {"configurable": {"thread_id": "1"}}
-    gen = _stream(AgentRunner(checkpointer=checkpointer), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=checkpointer))
     while (await gen.__anext__()).get("t") != "answer":
         pass
     for _ in range(250):
@@ -603,7 +577,7 @@ async def test_a_native_cancellation_during_the_write_is_re_raised(monkeypatch):
         await release.wait()
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _slow_closure)
-    gen = _stream(AgentRunner(checkpointer=InMemorySaver()), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=InMemorySaver()))
     while (await gen.__anext__()).get("t") != "answer":
         pass
 
@@ -628,7 +602,7 @@ async def test_a_write_that_hangs_is_cut_with_one_warning_and_the_guard_released
         await asyncio.sleep(30)
 
     monkeypatch.setattr(AgentRunner, "_append_closure", _hung_closure)
-    gen = _stream(AgentRunner(checkpointer=InMemorySaver()), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=InMemorySaver()))
     while (await gen.__anext__()).get("t") != "answer":
         pass
 
@@ -668,7 +642,7 @@ async def test_the_closure_against_the_postgres_checkpointer(monkeypatch, pg_tes
     _patch_model(monkeypatch, _SlowModel(messages=iter([]), first="Postgres partial "))
     config = {"configurable": {"thread_id": "pg-interrupt"}}
     async with open_checkpointer(pg_test_cluster.psycopg_url) as saver:
-        gen = _stream(AgentRunner(checkpointer=saver), thread_id="pg-interrupt", summarize=False)
+        gen = _stream(AgentRunner(checkpointer=saver), thread_id="pg-interrupt")
         while (await gen.__anext__()).get("t") != "answer":
             pass
         await asyncio.wait_for(gen.aclose(), timeout=10)

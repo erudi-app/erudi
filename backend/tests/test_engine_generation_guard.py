@@ -685,13 +685,13 @@ async def test_holder_is_cleared_when_the_holder_is_cancelled():
     inside = asyncio.Event()
 
     async def _hold():
-        async with _GuardEngine.generation_guard(GenerationHolder("arena")):
+        async with _GuardEngine.generation_guard(GenerationHolder("compact")):
             inside.set()
             await asyncio.sleep(60)
 
     task = asyncio.create_task(_hold())
     await inside.wait()
-    assert _GuardEngine.generation_status()["holder"]["kind"] == "arena"
+    assert _GuardEngine.generation_status()["holder"]["kind"] == "compact"
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task

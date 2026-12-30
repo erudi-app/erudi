@@ -16,7 +16,6 @@ Exception Hierarchy:
     ├── GenerationException (500, GENERATION_ERROR)
     ├── GenerationTimeoutException (504, GENERATION_TIMEOUT)
     ├── KnowledgeBaseNotFoundException (404, KB_NOT_FOUND)
-    ├── KnowledgeBaseCorruptedException (500, KB_CORRUPTED)
     ├── EmbeddingModelMissingException (409, EMBEDDING_MODEL_MISSING)
     ├── NothingIndexedException (422, NOTHING_INDEXED)
     ├── UnreadableDocumentException (422, DOCUMENT_UNREADABLE)
@@ -104,7 +103,6 @@ Exception Categories:
     - FileSystemException
     - ModelLoadingException
     - GenerationException
-    - KnowledgeBaseCorruptedException
     - TokenizationException
     - ConfigurationException
     - EngineException
@@ -459,13 +457,14 @@ class GenerationException(AppBaseException):
 
 
 class RunawayToolCallException(AppBaseException):
-    """Exception raised when a model call was cut inside a tool call that never
-    ended, with no complete call to run (``src.agents.tool_call_bound``).
+    """Exception raised when a model call left no whole tool call to run: cut
+    by the bound, the token cap or the window, or not readable
+    (``src.agents.tool_call_bound``).
 
-    The runner ends the turn as it ends a tool-call loop: on the last tool
-    result, else on the curated ``loop_limit`` line. It writes the one record
-    of the cut, from ``reason`` (the bound's cut) and ``dropped`` (the calls
-    the bound dropped).
+    The model is told and asked again once (``_AskAgainMiddleware``); a second
+    one ends the turn on the curated ``tool_call_cut`` line. Whichever handles
+    it writes the record, from ``reason`` and ``dropped`` (the calls the bound
+    dropped).
     """
 
     def __init__(self, message: str, reason: str, dropped: int):
@@ -560,35 +559,6 @@ class KnowledgeBaseNotFoundException(AppBaseException):
         )
 
 
-class KnowledgeBaseCorruptedException(AppBaseException):
-    """Exception raised when Knowledge Base retrieval is in a broken state.
-
-    Raised when hybrid retrieval over the KB's chunks fails unexpectedly
-    (vector store unreachable, inconsistent chunk data, …).
-
-    Examples:
-        from src.core.exceptions import KnowledgeBaseCorruptedException
-        raise KnowledgeBaseCorruptedException(kb_id, "retrieval error", trace=str(e))
-
-    """
-
-    def __init__(self, kb_id: int, reason: str, trace: Optional[str] = None):
-        """Initialize exception for corrupted KB.
-
-        Args:
-            kb_id: ID of the corrupted KB.
-            reason: Description of the corruption issue.
-            trace: Optional stack trace or additional context.
-
-        """
-        super().__init__(
-            message=f"Knowledge Base {kb_id} is corrupted: {reason}",
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            erudi_code="KB_CORRUPTED",
-            trace=trace,
-        )
-
-
 class EmbeddingModelMissingException(AppBaseException):
     """Exception raised when a KB operation needs the embedding model and its
     on-disk artifact is absent.
@@ -620,6 +590,46 @@ class EmbeddingModelMissingException(AppBaseException):
             ),
             status_code=status.HTTP_409_CONFLICT,
             erudi_code="EMBEDDING_MODEL_MISSING",
+            trace=trace,
+        )
+
+
+class EmbeddingModelConflictException(AppBaseException):
+    """The embedding model cannot be deleted now (409).
+
+    The code says why: ``EMBEDDING_MODEL_INDEXING`` (documents are being
+    indexed), ``EMBEDDING_MODEL_DOWNLOADING`` (the model is being
+    downloaded) or ``EMBEDDING_MODEL_BUNDLED`` (it ships with the app).
+    """
+
+    MESSAGES = {
+        "EMBEDDING_MODEL_INDEXING": (
+            "The embedding model cannot be deleted while documents are being indexed."
+        ),
+        "EMBEDDING_MODEL_DOWNLOADING": (
+            "The embedding model cannot be deleted while it is being downloaded."
+        ),
+        "EMBEDDING_MODEL_BUNDLED": (
+            "The embedding model ships with Erudi on this platform and cannot be deleted."
+        ),
+    }
+
+    def __init__(self, code: str):
+        super().__init__(
+            message=self.MESSAGES[code],
+            status_code=status.HTTP_409_CONFLICT,
+            erudi_code=code,
+        )
+
+
+class EmbeddingModelDeleteFailedException(AppBaseException):
+    """Some files of the embedding model could not be deleted."""
+
+    def __init__(self, trace: Optional[str] = None):
+        super().__init__(
+            message="Not every file of the embedding model could be deleted.",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            erudi_code="EMBEDDING_MODEL_DELETE_FAILED",
             trace=trace,
         )
 

@@ -40,10 +40,16 @@ agent created the item in this conversation (and, for a folder, everything in it
 identity Auto mode uses, below: the agent's own files move under `files.create`, without a
 card. A command that moves many items shows one card with their count; a folder counts as one
 item, said with the number of files it takes along. Approved, a move is applied only as the
-card said it: each item to the same place. What is deleted or replaced goes to the Trash, except a file
+card said it: each item to the same place; and a folder is deleted only with the files its card
+counted: one put there since is never taken along (those a system writes when a folder is opened,
+`.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, do not count). What is deleted or replaced goes to the Trash, except a file
 a command rewrote while keeping it on a hard-link copy (Windows, Linux: the card says its
 earlier content cannot be recovered) and every write in the fallback mode, which acts on the folder
 itself ([The agent's shell](shell.md)).
+
+When every one of the five file rules in effect is **Refuse**, the shell is not offered at all:
+the request no longer carries its description (about 250 tokens). A command whose card waited
+is still answered, by the rule.
 
 The web search switch of a conversation still says whether the tool is offered to the
 model at all; its rule says whether a call needs your approval. Only the calls of the tools a
@@ -55,7 +61,7 @@ A **Refuse** rule on the knowledge base also stops its systematic retrieval: a m
 tool calls are not verified gets excerpts of its knowledge base read before it answers, with
 no call to decide, and a Refuse rule (the conversation's, else the global one) keeps them
 out. Allow and Ask keep that retrieval: attaching the knowledge base is your consent, and
-there is no call to ask about. In the Arena the global rule applies the same way.
+there is no call to ask about.
 
 The decision for one call (`decide`, `backend/src/agents/permissions.py`):
 
@@ -122,7 +128,10 @@ under a key that asked, most destructive first (`sentences`, built by
 that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
 "Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",
 "Modifies 12 files in this conversation's folder; their previous versions will go to the
-Trash."). In a folder you chose, a sentence that
+Trash."). The sentence of a folder deleted or replaced is followed by your files inside, the visible ones
+first, five at most and then how many more ("Your files inside: archive/report.txt."), never
+those the agent created in this conversation nor those a system writes by itself. A folder whose
+rule is Allow has neither sentence. In a folder you chose, a sentence that
 counts files names it ("in the folder Rapport-Q4"). The templates live under `permissions:explain.shell`, one per key in
 `backend/tests/fixtures/shell_sentences.json`, which both sides are held to; the interface
 renders the whole matrix in each language in its tests. **In this conversation** and
@@ -184,9 +193,9 @@ Taking the message back removes the paused turn with its card; while the card wa
 window disables Regenerate and Edit (the backend supersedes the card if one arrives anyway),
 and the queued messages are not sent before the conversation's waiting card is known.
 
-The Arena never pauses: it cannot show a card, so it has no permission step and no shell, and Ask and
-the modes do not apply there. A global **Refuse** rule does: the refused tool is not offered
-to the Arena's models (a refused web search turns the panel's search off).
+Each panel of the [Arena](conversations.md#the-arena) is a conversation of its own: it pauses on
+its own card while the other panels answer, runs under its own mode and rules (the global ones
+until the user sets the panel's), and an answer "In this conversation" covers that panel only.
 
 ## How it works
 
@@ -199,9 +208,8 @@ to the Arena's models (a refused web search turns the panel's search off).
   The rows are the source of truth: when the turn resumes, the node runs again from its
   start, takes each call's fate from its row (and the rules in effect now: a Refuse rule
   wins over an `approved` row), and calls `interrupt()` again only while a row is still
-  `pending`. A turn without a checkpointer cannot pause: its step refuses what would ask
-  (`Refused: this tool call was not authorized.`) and what a rule refuses, and shows no
-  card. The Arena passes no permission step at all. The rows store the model's strings
+  `pending`. Without a checkpointer an interrupt would end the turn silently, so the step
+  refuses to run there. The rows store the model's strings
   bounded (128 characters) and each call id once, so recording a step never fails the
   turn; a card lists its calls in the order the model wrote them (`position`).
 - **The shell decides its own calls** (`SELF_DECIDING_TOOLS`): its effects exist only once
@@ -224,7 +232,7 @@ to the Arena's models (a refused web search turns the panel's search off).
   (`[Waiting for the user's approval.]`, never shown; a paragraph of its own after the notices
   that opened the answer) with the card in its trace. The card's rows name that row and the
   turn's question, which the resumed turn answers. Nothing
-  closes the turn in the thread: no fallback answer, no empty-answer line.
+  closes the turn in the thread: no second request for an answer, no empty-answer line.
 - **The answer** (`POST /erudi/conversations/{id}/approvals/{approval_id}`) checks that
   the card still waits (a 409 `approval_not_pending` otherwise, nothing changed), then
   streams the resumed turn like a turn (`turn` with `resumed: true`, `approval_decision`,
@@ -251,7 +259,7 @@ to the Arena's models (a refused web search turns the panel's search off).
   recursion limit is computed from the agent each turn builds (one superstep per node a
   step crosses), and since each resume starts that budget again, the permission step also
   counts the open turn's steps from the thread and ends the turn past the budget, like the
-  recursion limit (the last tool result, or the loop-limit line).
+  recursion limit (the loop-limit line).
 
 Routes: `GET`/`PUT /erudi/permissions/` (the global mode and rules), `GET`/`PUT
 /erudi/conversations/{id}/permissions` (a conversation's own mode and rules; a change of the

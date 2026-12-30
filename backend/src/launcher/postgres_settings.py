@@ -26,7 +26,7 @@ from __future__ import annotations
 # a QueuePool keeps up to `pool_size` connections open between requests and
 # opens up to `max_overflow` more while that many are checked out at once.
 # Each connection kept open is a server process of its own (5 to 9 MB), so
-# two are kept. A streamed answer (chat, arena, title) holds its request's
+# two are kept. A streamed answer (chat, title) holds its request's
 # session -- and its connection, `idle in transaction` -- for the whole
 # generation, waiting turns included. The worst one-user case measured (a
 # Knowledge Base ingestion, two arena answers, two titles and a chat answer

@@ -19,7 +19,7 @@ checks, downloads and installs nothing until a later launch reads them. The manu
 [What leaves your computer](../privacy.md).
 
 `default_reasoning_effort` (`none`, `low`, `medium`, `high`, `xhigh`, `medium` by default)
-is what a NEW conversation starts at and what an arena panel runs at, on every model that has
+is what a NEW conversation starts at, on every model that has
 no level saved as that model's defaults (the **Save as defaults** button of a conversation's settings window); an existing conversation keeps the level it started
 at. See
 [Conversations](../guides/conversations.md#how-much-the-model-may-think-reasoning-effort).
@@ -27,12 +27,12 @@ at. See
 `default_compaction_threshold` (a whole percent from 50 to 90 in steps of 5, 80 by
 default) is the share of the working context window at which a NEW conversation compacts,
 on every model that has no threshold saved as that model's defaults; the conversation copies
-it at creation and keeps it, so a later change never touches an existing conversation. Arena turns never compact and do not read it. A `PUT` carrying only
+it at creation and keeps it, so a later change never touches an existing conversation. A `PUT` carrying only
 this field is a valid update; a value off the scale is a 422. See
 [Conversations](../guides/conversations.md#how-conversation-state-is-kept).
 
 `web_search_enabled` is, the same way, the starting switch of a new conversation on a model
-without a saved one, and the switch every arena panel follows. The values saved per model
+without a saved one. The values saved per model
 are described in
 [Conversations](../guides/conversations.md#conversation-defaults-per-model).
 
@@ -53,7 +53,7 @@ other value, a boolean, a float or a numeric string is a 422. Nothing below five
 offered: the memory brake's idle timings are calibrated against a reap at five minutes or
 later. With Never the memory brake still frees memory when the computer runs short, and the
 Unload button of the conversation settings window still unloads the model. The delay does not apply to the knowledge-base
-embedding model, which, once used, stays loaded until the backend stops. See [LLMs](../guides/llms.md#memory-and-the-idle-unload).
+embedding model, which is released after a fixed 5 minutes unused. See [LLMs](../guides/llms.md#memory-and-the-idle-unload).
 
 `system_notifications_enabled` (`true` by default and `true` after the migration that added
 it) is the **System notifications** switch: whether the app shows a system notification

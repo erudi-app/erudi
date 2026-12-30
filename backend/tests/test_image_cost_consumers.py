@@ -325,7 +325,6 @@ async def test_a_photo_that_cannot_fit_the_window_alone_refuses_the_turn(monkeyp
             system_prompt="s",
             params=_PARAMS,
             thread_id="too-long",
-            summarize=True,
             compaction_threshold=80,
             supports_vision=True,
         )
@@ -568,8 +567,8 @@ async def test_the_cost_is_set_at_send_and_corrected_by_the_usage(monkeypatch, v
         system_prompt="s",
         params=_PARAMS,
         thread_id="corr",
-        summarize=False,
         supports_vision=True,
+        compaction_threshold=80,
     ):
         pass
 
@@ -588,8 +587,8 @@ async def test_the_cost_is_set_at_send_and_corrected_by_the_usage(monkeypatch, v
         system_prompt="s",
         params=_PARAMS,
         thread_id="corr",
-        summarize=False,
         supports_vision=True,
+        compaction_threshold=80,
     ):
         pass
 
@@ -616,8 +615,8 @@ async def test_a_new_image_correction_is_bounded_by_the_formula(monkeypatch, vis
         system_prompt="s",
         params=_PARAMS,
         thread_id="bound",
-        summarize=False,
         supports_vision=True,
+        compaction_threshold=80,
     ):
         pass
 
@@ -687,8 +686,8 @@ async def test_a_tool_turn_corrects_the_image_after_its_first_hop(monkeypatch, v
         params=_PARAMS,
         thread_id="tool-turn",
         tools=[calculator],
-        summarize=False,
         supports_vision=True,
+        compaction_threshold=80,
     ):
         pass
 
@@ -738,8 +737,8 @@ async def test_a_photo_measured_under_one_unknown_model_is_measured_again_under_
             system_prompt="s",
             params=_PARAMS,
             thread_id="two-unknown",
-            summarize=False,
             supports_vision=True,
+            compaction_threshold=80,
         ):
             pass
 
@@ -806,7 +805,6 @@ async def test_a_message_without_stored_costs_is_read_off_the_event_loop(
         system_prompt="s",
         params=_PARAMS,
         thread_id="legacy",
-        summarize=True,
         compaction_threshold=80,
         supports_vision=True,
     ):

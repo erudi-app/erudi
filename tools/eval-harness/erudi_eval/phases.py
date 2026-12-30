@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import app_control, lifecycle, machine, workload as workload_mod
-from .api import parse_ndjson
 from .discovery import take_snapshot
 from .model_match import ModelMatchError, pick_installed
 from .platform_info import conditions, disk_allows_download, free_disk_bytes, system_info
@@ -40,7 +39,6 @@ KB_QUESTIONS = [
     "Dans le tableau des responsabilités, qui est le RSSI et à quelle fréquence fait-il la revue ?",
 ]
 WEB_QUESTION = "Search the web: what is the most recent stable version of the Python programming language? Answer in one sentence."
-ARENA_QUESTION = "In one short sentence: what is photosynthesis?"
 
 UI_PAGES = [
     ("models", "#/erudi/models"),
@@ -653,43 +651,6 @@ def phase_web_search(run: Run) -> dict:
     return {"conversation_id": cid, "tool_calls": turn["tool_calls"]}
 
 
-def phase_arena(run: Run) -> dict:
-    run.require_app()
-    model = run.require_model()
-    sent = time.monotonic()
-    first = chars = None
-    total_chars = 0
-    # NDJSON: `answer` events, and one `error` event for a failed turn. The
-    # first item of stream_lines is the request id, not a line of the body.
-    lines = run.api.stream_lines(
-        f"/arena/{model['id']}/query",
-        {"question": ARENA_QUESTION},
-        read_timeout=run.cfg.turn_timeout,
-    )
-    next(lines, None)
-    for t, event in parse_ndjson(lines):
-        if event.get("t") == "error":
-            raise PhaseFailed(f"arena turn failed: {str(event.get('text', ''))[:200]}")
-        if event.get("t") != "answer":
-            continue
-        text = str(event.get("text") or "")
-        if first is None and text.strip():
-            first = t
-        total_chars += len(text)
-        chars = t
-    run.last_use_t = time.time()
-    if first is None:
-        raise PhaseFailed("arena stream returned no text")
-    data = {
-        "ttft_s": round(first - sent, 3),
-        "duration_s": round(chars - sent, 3),
-        "chars": total_chars,
-    }
-    run.event("arena_turn", **data)
-    run.settle(30)
-    return data
-
-
 def phase_idle_unload(run: Run) -> dict:
     run.require_app()
     if "inference" not in run.sampler.categories_present():
@@ -832,9 +793,8 @@ PHASES: list[tuple[str, Callable[[Run], dict | None]]] = [
     ("kb_query", phase_kb_query),
     ("kb_stress", phase_kb_stress),
     ("web_search", phase_web_search),
-    ("arena", phase_arena),
     ("idle_unload", phase_idle_unload),
-    # Deviation from the spec order (cleanup #17 after quit #16): deleting through the API needs the app up.
+    # Deviation from the spec order (cleanup after quit): deleting through the API needs the app up.
     ("cleanup", phase_cleanup),
     ("quit", phase_quit),
 ]

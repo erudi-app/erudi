@@ -231,21 +231,6 @@ async def test_a_middleware_at_50_compacts_a_state_the_default_does_not(window_e
     assert len(summary.prompts) == 1
 
 
-async def test_a_summarizing_turn_without_a_threshold_is_refused():
-    from src.agents.runner import GenParams
-
-    stream = AgentRunner().astream_text(
-        llm=object(),
-        user_message="hi",
-        system_prompt="s",
-        params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
-        thread_id="1",
-        summarize=True,
-    )
-    with pytest.raises(ValueError, match="compaction_threshold"):
-        await stream.__anext__()
-
-
 async def test_the_compaction_log_line_names_the_threshold(window_engine, caplog):
     import logging
 
@@ -453,5 +438,4 @@ async def test_the_turn_runs_at_the_conversations_threshold(test_db_session, moc
 
     stream_kwargs = await _stream_kwargs(service, conversation.id, monkeypatch)
 
-    assert stream_kwargs["summarize"] is True
     assert stream_kwargs["compaction_threshold"] == 60

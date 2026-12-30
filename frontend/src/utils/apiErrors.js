@@ -29,6 +29,11 @@ export const API_ERROR_KEYS = {
   MODEL_LOADING_ERROR: "errors:api.codes.modelLoading",
   INSUFFICIENT_MEMORY: "errors:api.codes.insufficientMemory",
   LLM_ENGINE_FAILURE: "errors:api.codes.engineFailure",
+  // Deleting the knowledge base's embedding model from the Settings.
+  EMBEDDING_MODEL_INDEXING: "errors:api.codes.embeddingIndexing",
+  EMBEDDING_MODEL_DOWNLOADING: "errors:api.codes.embeddingDownloading",
+  EMBEDDING_MODEL_BUNDLED: "errors:api.codes.embeddingBundled",
+  EMBEDDING_MODEL_DELETE_FAILED: "errors:api.codes.embeddingDeleteFailed",
   // An exception no handler expected (any route, 500).
   INTERNAL_SERVER_ERROR: "errors:api.codes.internal",
 };

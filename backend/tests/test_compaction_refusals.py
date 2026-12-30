@@ -348,7 +348,6 @@ async def test_a_hop_two_overflow_caused_by_a_big_tool_result_is_the_message_alo
             params=_PARAMS,
             thread_id="hop2",
             tools=[lookup],
-            summarize=True,
             compaction_threshold=80,
         )
     ]

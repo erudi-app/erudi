@@ -1235,7 +1235,6 @@ async def _turn(runner, thread_id, question="next question"):
             system_prompt="s",
             params=_PARAMS,
             thread_id=thread_id,
-            summarize=True,
             compaction_threshold=80,
         )
     ]

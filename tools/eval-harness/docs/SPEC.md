@@ -142,10 +142,9 @@ Each phase: mark start/end in `events.jsonl`, settle, sample continuously. Every
 | 11 | `kb_query` | conversation on the KB assistant; 2 questions whose answers are in the corpus; verify a `tool_call` or KB mode in the stream/log | 30 s |
 | 12 | `kb_stress` (opt-in) | ingest `corpus/stress/*` into a second assistant | 30 s |
 | 13 | `web_search` (opt-in, network) | enable web search on a conversation, one question needing fresh facts | 30 s |
-| 14 | `arena` (opt-in) | one arena query | 30 s |
-| 15 | `idle_unload` | no activity until the inference process exits (timeout 660 s); memory after unload | 60 s after exit |
-| 16 | `quit` | graceful quit; orphan check | — |
-| 17 | `cleanup` | only with `--cleanup`: delete conversations and KB assistants the harness created, and models it downloaded (never anything else); restore settings changed by the harness | — |
+| 14 | `idle_unload` | no activity until the inference process exits (timeout 660 s); memory after unload | 60 s after exit |
+| 15 | `quit` | graceful quit; orphan check | — |
+| 16 | `cleanup` | only with `--cleanup`: delete conversations and KB assistants the harness created, and models it downloaded (never anything else); restore settings changed by the harness | — |
 
 Default models (catalog `link`, override with `--model-link`):
 - macOS: `lmstudio-community/Qwen3-4B-MLX-4bit` (Qwen3 4B, thinking + tools, ~2.3 GB)

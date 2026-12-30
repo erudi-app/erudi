@@ -917,7 +917,7 @@ def test_the_window_stamps_the_threshold_beside_the_last_request(child, sensors)
 
 
 def test_a_turn_without_a_threshold_stamps_none(child, sensors):
-    # An arena turn: its request is judged at the default threshold.
+    # No threshold stamped: the request is judged at the default one.
     child["base_footprint_bytes"] = None
     child["last_request_threshold"] = 60
     token = MLX_Engine.begin_memory_window()

@@ -2,7 +2,7 @@
 
 Every image a turn sends goes through ``src.utils.model_images`` once, where
 the user message is built (``build_user_message``): a conversation send, a
-regenerate (its files read again from disk), an Arena panel. The copy is made
+regenerate (its files read again from disk). The copy is made
 from the original every time and the stored file is never rewritten, so it is
 never reduced twice, and the same original always gives the same bytes (the
 llama.cpp image cache keys on them).
@@ -439,54 +439,6 @@ class TestEveryEntryPoint:
         ]
         assert forwarded == [sent]
         assert _open(_decoded(forwarded[0])[1]).size == (200, 150)
-
-    async def test_an_arena_message_is_reduced_too(self, test_db_session, mock_llm, monkeypatch):
-        import src.agents.runner as agent_runner
-        from src.core import config
-        from src.domains.arena.schemas import ArenaQueryPayload
-        from src.domains.arena.services import ArenaService
-        from tests.test_arena import _FakeEngine, _fake_chat_model
-
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
-        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("A gradient."))
-        monkeypatch.setattr("src.domains.arena.services.detect_supports_vision", lambda _link: True)
-        service = ArenaService(test_db_session)
-        captured = _spy_user_message(monkeypatch, service)
-
-        original = _photo(400, 300)
-        payload = ArenaQueryPayload(
-            question="What is it?", images=[_data_url(original, "image/jpeg")]
-        )
-        [_ async for _ in service.query_llm_stream(mock_llm.id, payload)]
-
-        [sent] = _sent_images(captured)
-        assert _open(_decoded(sent)[1]).size == (200, 150)
-        assert sent == model_image_url(_data_url(original, "image/jpeg"))
-
-    async def test_an_arena_panel_without_vision_reduces_nothing(
-        self, test_db_session, mock_llm, monkeypatch
-    ):
-        # Its runner strips the images before the call, and a panel keeps nothing.
-        import src.agents.runner as agent_runner
-        from src.core import config
-        from src.domains.arena.schemas import ArenaQueryPayload
-        from src.domains.arena.services import ArenaService
-        from tests.test_arena import _FakeEngine, _fake_chat_model
-
-        monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
-        monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("Text only."))
-        monkeypatch.setattr("src.domains.arena.services.detect_supports_vision", lambda _link: None)
-        reductions: list = []
-        monkeypatch.setattr(model_images, "downscale_image", lambda data: reductions.append(1))
-        service = ArenaService(test_db_session)
-        captured = _spy_user_message(monkeypatch, service)
-
-        url = _data_url(_photo(400, 300), "image/jpeg")
-        payload = ArenaQueryPayload(question="What is it?", images=[url])
-        [_ async for _ in service.query_llm_stream(mock_llm.id, payload)]
-
-        assert _sent_images(captured) == [url]
-        assert reductions == []
 
 
 @pytest.mark.unit

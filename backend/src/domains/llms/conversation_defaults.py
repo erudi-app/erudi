@@ -23,8 +23,7 @@ per-model effort recommendation: a model without saved values opens at the
 Settings effort whether it reasons or not.
 
 Read by the conversation creation and the model switch
-(``src.domains.conversations.services``), the Arena
-(``src.domains.arena.services``) and ``GET|PUT
+(``src.domains.conversations.services``) and by ``GET|PUT
 /llms/{llm_id}/conversation_defaults``.
 """
 

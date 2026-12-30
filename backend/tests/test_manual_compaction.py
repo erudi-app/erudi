@@ -687,7 +687,6 @@ async def test_the_next_turn_on_a_tool_carrying_graph_after_a_compaction(monkeyp
             system_prompt="s",
             params=_PARAMS,
             thread_id="g1",
-            summarize=True,
             tools=[calculator],
             compaction_threshold=80,
         )
