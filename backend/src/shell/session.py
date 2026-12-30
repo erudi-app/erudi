@@ -639,11 +639,15 @@ class ShellSession:
             return self._refused(command, RESERVED_ERROR.format(detail=""))
         if self.hidden and await asyncio.to_thread(self._names_hidden, command, analysis):
             return self._refused(command, KEPT_ERROR)
+        recording = RECORDING_COMMANDS & set(analysis.command_names)
+        # One such command alone stays proven whatever ran before: bashkit's
+        # analysis tells when a function, an alias or a trap comes with it.
+        alone = bool(recording) and len(analysis.commands) == 1
         # In the user's folder a read ran above, read-only: what comes here
         # is left to the rules.
-        if self.chosen is not None or not self._proven_reads_hold():
+        if self.chosen is not None or not (alone or self._proven_reads_hold()):
             verdict = None
-        if verdict == FILES_READ and RECORDING_COMMANDS & set(analysis.command_names):
+        if verdict == FILES_READ and recording:
             # What it asks for is known only once it ran, and it writes
             # nothing else.
             self._open_recorders()

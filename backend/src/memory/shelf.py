@@ -13,12 +13,10 @@ under two rule keys and written with the files of its command, after them.
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from typing import Iterable
 
 from src.core.logging import logger
-from src.core.logutils import truncate_for_log
 from src.memory import files
 from src.memory.access import MemoryAccess
 from src.memory.index import NOTES_MOUNT, SHARED_MOUNT
@@ -108,14 +106,6 @@ def shown(changes: Iterable[Change], asking_keys: Iterable[str]) -> list:
             item = {"key": _SENTENCES[(change.key, change.forget)], "title": change.title}
             out.append(item if change.forget else {**item, "detail": change.detail})
     return out
-
-
-def loggable_command(command: str) -> str:
-    """A command for a log line: one that names a memory command by its
-    length alone, since its words are the memory."""
-    if MEMORY_COMMANDS & set(re.findall(r"\w+", command)):
-        return f"({len(command)} characters, with a memory command)"
-    return truncate_for_log(command, 200)
 
 
 class Shelf(Recorder):

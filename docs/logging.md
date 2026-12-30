@@ -261,8 +261,9 @@ once is one call and writes the single line of the attempt that answered. The li
 only, no content and no path; they are one per call, like the `ChatOpenAI built` line of each turn,
 and the summary and title clients write none. A memory kept or forgotten is one `INFO` line with
 its rule key and its id (`Memory kept: key=memory.global, id=k3f9qz`). **A memory's title, detail,
-search and file name reach no log**: the shell's line gives the length alone of a command that names
-a memory command, a request to `/erudi/memory/<id>` is logged with `<id>` (`loggable_path`), the
+search and file name reach no log**: the shell writes one line per command, with what it did
+to the files and the length of its text, never the text itself (it holds what the command writes: a file, a
+memory, a skill), a request to `/erudi/memory/<id>` is logged with `<id>` (`loggable_path`), the
 interface's client logs neither its body nor its query, and the interaction tracer names what is
 used in a part marked `data-private` by its test id, without its words. A
 skill installed, switched, deleted or forced is one `INFO` line with its name, never its description

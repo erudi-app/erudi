@@ -328,7 +328,9 @@ variable assignment, no command substitution, and a `cd` only to a literal relat
 `files.create`, `files.move`, `files.overwrite` and `files.delete` together, so a **Refuse** on any
 of them refuses it, and the card says Erudi cannot foresee its effects. Once a command outside the proof ran in the answer (it may have defined a function
 or an alias, or set `CDPATH`), and while an alias or `CDPATH` is set, no command is proven
-any more: every one follows the rules until the answer ends or pauses on a card. Where the
+any more: every one follows the rules until the answer ends or pauses on a card. A single command that only asks
+for a change (`remember`, `note`, `forget`, `install-skill`) is the exception, unless a function,
+an alias or a trap comes with it: its own rule decides. Where the
 shell stands is bashkit's own state (`shell_state().cwd`), never what a `pwd` prints. A command that names a
 `.erudi-` name at the folder's top is refused, like on a mirror; one that computed such a
 name and made it there gets it sent to the Trash at once, and is told so. There is no

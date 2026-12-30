@@ -523,6 +523,8 @@ class ShellTurn:
         return measured.output(*said) + note
 
     def _log(self, measured: Measured, outcome: str) -> None:
+        """One line per command: what it did, never its text, which holds what
+        it writes (a file, a memory, a skill); the conversation keeps it."""
         effects = measured.effects
         summary = (
             "unknown"
@@ -531,7 +533,7 @@ class ShellTurn:
         )
         logger.info(
             f"Shell command: conversation={self.conversation_id}, "
-            f"command={memory_shelf.loggable_command(measured.command)!r}, exit={measured.exit_code}, "
+            f"command_chars={len(measured.command)}, exit={measured.exit_code}, "
             f"effects={summary}, changes={len(measured.changes)}, outcome={outcome}"
         )
 
