@@ -106,7 +106,7 @@ def _candidate(row):
 
 @pytest.fixture(scope="module")
 def recorded():
-    data = json.loads((FIXTURES / "catalog_update_cases.json").read_text())
+    data = json.loads((FIXTURES / "catalog_update_cases.json").read_text(encoding="utf-8"))
     catalog = [_candidate(r) for r in data["catalog"]]
     known = {c.base_repo: c for c in catalog}
     known.update({r["base_repo"]: _candidate(r) for r in data["installed_only"]})
@@ -359,7 +359,7 @@ def test_bundled_snapshot_base_rows_get_a_line_and_kind(fmt):
     """Every base row of a retained family gets a line and a kind; a version
     only when its name states one (about 84 % of them: gpt-oss, the first
     medgemma, Hunyuan-*-Instruct, Kimi-VL or Muse-Glimmer-30B state none)."""
-    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text())
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
     lineages = [derive_lineage(r["catalog_facts"]["base_repo"]) for r in rows if r["is_base"]]
     in_family = [f for f in lineages if f.family]
     assert in_family and all(f.line and f.kind for f in in_family)
@@ -479,7 +479,9 @@ def test_an_implausible_hub_total_is_stored_as_missing():
 def _snapshot_candidates(fmt):
     rows = [
         r
-        for r in json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text())
+        for r in json.loads(
+            (SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8")
+        )
         if r["is_base"]
     ]
     out = []
@@ -528,19 +530,22 @@ def test_every_update_the_bundled_snapshot_offers_holds_the_invariants(fmt):
 
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
 def test_no_bundled_row_shows_a_download_lighter_than_any_quant(fmt):
-    """A download under 0.15 GB per billion parameters (about 1.2 bits per
-    weight) is a mismeasured selection (#922), never a real quant."""
-    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text())
+    """No row, base or derived, shows a download under 0.15 GB per billion
+    parameters (about 1.2 bits per weight): that measures an adapter, a draft
+    or a patch (#922), never a real quant, and the build leaves it out."""
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
     light = []
     for row in rows:
         total = (row.get("catalog_facts") or {}).get("params_total_b") or row["param_size"]
         size = row.get("artifact_size_bytes")
-        if row["is_base"] and size and total and size / 1e9 < 0.15 * total:
+        if size and total and size / 1e9 < 0.15 * total:
             light.append((row["link"], round(size / 1e9, 2), total))
     assert light == []
 
 
 def test_the_fit_constants_are_the_frontend_ones():
-    js = (SNAPSHOTS.parents[2] / "frontend" / "src" / "utils" / "hardwareFit.js").read_text()
+    js = (SNAPSHOTS.parents[2] / "frontend" / "src" / "utils" / "hardwareFit.js").read_text(
+        encoding="utf-8"
+    )
     assert f"GB_PER_BILLION_PARAMS_Q4 = {GB_PER_BILLION_PARAMS_Q4}" in js
     assert f"paramSize <= max * {FIT_GRACE}" in js

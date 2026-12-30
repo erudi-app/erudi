@@ -136,7 +136,7 @@
   "link": "lmstudio-community/Llama-3.2-3B-Instruct-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-3.2-3B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:19:20+00:00\nDownloads: 443395 \nLikes: 3299\nLibrary: transformers\nPipeline: text-generation\nSize: ~2.0 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0cb88a4f764b7a12671c53f0838cd831a0843b95\nLast Modified: 2024-10-24 15:07:29+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-3.2-3B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:19:20+00:00\nDownloads: 443395 \nLikes: 3300\nLibrary: transformers\nPipeline: text-generation\nSize: ~2.0 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0cb88a4f764b7a12671c53f0838cd831a0843b95\nLast Modified: 2024-10-24 15:07:29+00:00",
   "param_size": 3.21,
   "supports_tools": null,
   "is_base": true,
@@ -172,7 +172,7 @@
    "lineup": null,
    "release_date": "2024-09-18T15:19:20+00:00",
    "downloads": 443395,
-   "likes": 3299
+   "likes": 3300
   }
  },
  {
@@ -180,7 +180,7 @@
   "link": "lmstudio-community/Meta-Llama-3-8B-Instruct-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8454\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.9 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
+  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8458\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.9 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
   "param_size": 8.03,
   "supports_tools": null,
   "is_base": true,
@@ -215,7 +215,7 @@
    "lineup": null,
    "release_date": "2024-04-17T09:35:12+00:00",
    "downloads": 416951,
-   "likes": 8454
+   "likes": 8458
   }
  },
  {
@@ -519,7 +519,7 @@
   "link": "lmstudio-community/Llama-4-Scout-17B-16E-Instruct-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-4-Scout-17B-16E-Instruct\nAuthor: meta-llama\nCreated: 2025-04-02 13:34:17+00:00\nDownloads: 83575 \nLikes: 1424\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~69.3 GB\nParameters: 17B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama4, image-text-to-text, facebook, meta, pytorch, llama, conversational, ar...\nSHA: 92f3b1597a195b523d8d9e5700e57e4fbb8f20d3\nLast Modified: 2025-05-22 23:44:50+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-4-Scout-17B-16E-Instruct\nAuthor: meta-llama\nCreated: 2025-04-02 13:34:17+00:00\nDownloads: 83575 \nLikes: 1425\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~69.3 GB\nParameters: 17B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama4, image-text-to-text, facebook, meta, pytorch, llama, conversational, ar...\nSHA: 92f3b1597a195b523d8d9e5700e57e4fbb8f20d3\nLast Modified: 2025-05-22 23:44:50+00:00",
   "param_size": 17.0,
   "supports_tools": null,
   "is_base": true,
@@ -554,7 +554,7 @@
    "lineup": "llama:general:moe",
    "release_date": "2025-04-02T13:34:17+00:00",
    "downloads": 83575,
-   "likes": 1424
+   "likes": 1425
   }
  },
  {
@@ -562,7 +562,7 @@
   "link": "leafspark/Llama-3.2-11B-Vision-Instruct-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-3.2-11B-Vision-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 16:47:28+00:00\nDownloads: 44351 \nLikes: 1703\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~6.0 GB\nParameters: 11B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, mllama, image-text-to-text, facebook, meta, pytorch, llama, llama-3, conversational...\nSHA: 9eb2daaa8597bf192a8b0e73f848f3a102794df5\nLast Modified: 2024-12-04 01:35:48+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-3.2-11B-Vision-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 16:47:28+00:00\nDownloads: 44351 \nLikes: 1703\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~7.9 GB\nParameters: 11B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, mllama, image-text-to-text, facebook, meta, pytorch, llama, llama-3, conversational...\nSHA: 9eb2daaa8597bf192a8b0e73f848f3a102794df5\nLast Modified: 2024-12-04 01:35:48+00:00",
   "param_size": 10.67,
   "supports_tools": null,
   "is_base": true,
@@ -576,7 +576,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5963059723,
+  "artifact_size_bytes": 7901823307,
   "catalog_facts": {
    "base_repo": "meta-llama/Llama-3.2-11B-Vision-Instruct",
    "family": "Llama",
@@ -1045,7 +1045,7 @@
   "link": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen2.5-1.5B-Instruct\nAuthor: Qwen\nCreated: 2024-09-17 14:10:29+00:00\nDownloads: 3051359 \nLikes: 951\nLibrary: transformers\nPipeline: text-generation\nSize: ~1.1 GB\nParameters: 1.5B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen2, text-generation, chat, conversational, en, arxiv:2407.10671, base_model:Qwen/Qwen2.5-1.5B, base_model:finetune:Qwen/Qwen2.5-1.5B...\nSHA: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306\nLast Modified: 2024-09-25 12:32:50+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen2.5-1.5B-Instruct\nAuthor: Qwen\nCreated: 2024-09-17 14:10:29+00:00\nDownloads: 3051359 \nLikes: 952\nLibrary: transformers\nPipeline: text-generation\nSize: ~1.1 GB\nParameters: 1.5B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen2, text-generation, chat, conversational, en, arxiv:2407.10671, base_model:Qwen/Qwen2.5-1.5B, base_model:finetune:Qwen/Qwen2.5-1.5B...\nSHA: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306\nLast Modified: 2024-09-25 12:32:50+00:00",
   "param_size": 1.54,
   "supports_tools": null,
   "is_base": true,
@@ -1088,7 +1088,7 @@
    "lineup": "qwen:general:dense",
    "release_date": "2024-09-17T14:10:29+00:00",
    "downloads": 3051359,
-   "likes": 951
+   "likes": 952
   }
  },
  {
@@ -2076,7 +2076,7 @@
   "link": "mradermacher/Qwen3.5-2B-Base-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3.5-2B-Base\nAuthor: Qwen\nCreated: 2026-02-28 23:57:23+00:00\nDownloads: 206697 \nLikes: 107\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~1.3 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, endpoints_compatible, deploy:sagemaker, region:us\nSHA: b1485b2fa6dfa1287294f269f5fb618e03d52d7c\nLast Modified: 2026-04-23 11:13:46+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3.5-2B-Base\nAuthor: Qwen\nCreated: 2026-02-28 23:57:23+00:00\nDownloads: 206697 \nLikes: 107\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~1.9 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, endpoints_compatible, deploy:sagemaker, region:us\nSHA: b1485b2fa6dfa1287294f269f5fb618e03d52d7c\nLast Modified: 2026-04-23 11:13:46+00:00",
   "param_size": 2.27,
   "supports_tools": null,
   "is_base": true,
@@ -2090,7 +2090,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 1274403317,
+  "artifact_size_bytes": 1942630197,
   "catalog_facts": {
    "base_repo": "Qwen/Qwen3.5-2B-Base",
    "family": "Qwen",
@@ -2308,7 +2308,7 @@
   "link": "lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3181\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~58.6 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
+  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3182\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~58.6 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
   "param_size": 95.0,
   "supports_tools": null,
   "is_base": true,
@@ -2342,7 +2342,7 @@
    "lineup": null,
    "release_date": "2026-12-16T13:29:19+00:00",
    "downloads": 57587,
-   "likes": 3181
+   "likes": 3182
   }
  },
  {
@@ -3150,7 +3150,7 @@
   "link": "unsloth/medgemma-1.5-4b-it-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/medgemma-1.5-4b-it\nAuthor: google\nCreated: 2026-01-07 23:07:01+00:00\nDownloads: 133899 \nLikes: 1300\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: auto\nTags: transformers, safetensors, gemma3, image-text-to-text, medical, radiology, clinical-reasoning, dermatology, pathology, ophthalmology...\nSHA: 91850547d9f0b2fdd21aa7c5f4f3d1a8a52c243b\nLast Modified: 2026-04-13 23:20:55+00:00",
+  "model_metadata": "Model ID: google/medgemma-1.5-4b-it\nAuthor: google\nCreated: 2026-01-07 23:07:01+00:00\nDownloads: 133899 \nLikes: 1301\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: auto\nTags: transformers, safetensors, gemma3, image-text-to-text, medical, radiology, clinical-reasoning, dermatology, pathology, ophthalmology...\nSHA: 91850547d9f0b2fdd21aa7c5f4f3d1a8a52c243b\nLast Modified: 2026-04-13 23:20:55+00:00",
   "param_size": 4.3,
   "supports_tools": null,
   "is_base": true,
@@ -3186,7 +3186,7 @@
    "lineup": null,
    "release_date": "2026-01-07T23:07:01+00:00",
    "downloads": 133899,
-   "likes": 1300
+   "likes": 1301
   }
  },
  {
@@ -4042,7 +4042,7 @@
   "link": "unsloth/DeepSeek-V4.1-Flash-1017-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1017\nAuthor: deepseek-ai\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 388215 \nLikes: 6117\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~501.7 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 08c8657f02291e11b6f6b63e0e16014f8e748518\nLast Modified: 2026-11-10 02:22:56+00:00",
+  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1017\nAuthor: deepseek-ai\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 388215 \nLikes: 6118\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~501.7 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 08c8657f02291e11b6f6b63e0e16014f8e748518\nLast Modified: 2026-11-10 02:22:56+00:00",
   "param_size": 763.21,
   "supports_tools": null,
   "is_base": true,
@@ -4078,7 +4078,7 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-10-17T02:40:38+00:00",
    "downloads": 388215,
-   "likes": 6117
+   "likes": 6118
   }
  },
  {
@@ -4086,7 +4086,7 @@
   "link": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5565\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~507.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
+  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5570\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~507.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
   "param_size": 763.21,
   "supports_tools": null,
   "is_base": true,
@@ -4122,7 +4122,7 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-12-12T15:40:56+00:00",
    "downloads": 256332,
-   "likes": 5565
+   "likes": 5570
   }
  },
  {
@@ -4622,7 +4622,7 @@
   "link": "abetlen/Phi-3.5-vision-instruct-gguf",
   "type": "phi",
   "quantized": true,
-  "model_metadata": "Model ID: microsoft/Phi-3.5-vision-instruct\nAuthor: microsoft\nCreated: 2024-08-16 23:48:22+00:00\nDownloads: 180410 \nLikes: 737\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~4.1 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, phi3_v, text-generation, nlp, code, vision, image-text-to-text, conversational, custom_code...\nSHA: 12b77fb40b63a2c73c68243d3f767aab688a1b2a\nLast Modified: 2025-12-10 20:24:07+00:00",
+  "model_metadata": "Model ID: microsoft/Phi-3.5-vision-instruct\nAuthor: microsoft\nCreated: 2024-08-16 23:48:22+00:00\nDownloads: 180410 \nLikes: 737\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~4.7 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, phi3_v, text-generation, nlp, code, vision, image-text-to-text, conversational, custom_code...\nSHA: 12b77fb40b63a2c73c68243d3f767aab688a1b2a\nLast Modified: 2025-12-10 20:24:07+00:00",
   "param_size": 4.15,
   "supports_tools": null,
   "is_base": true,
@@ -4636,7 +4636,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 4061236295,
+  "artifact_size_bytes": 4713419303,
   "catalog_facts": {
    "base_repo": "microsoft/Phi-3.5-vision-instruct",
    "family": null,
@@ -4928,7 +4928,7 @@
   "link": "lmstudio-community/gpt-oss-20b-GGUF",
   "type": "gpt-oss",
   "quantized": true,
-  "model_metadata": "Model ID: openai/gpt-oss-20b\nAuthor: openai\nCreated: 2025-08-04 22:33:29+00:00\nDownloads: 4702337 \nLikes: 5396\nLibrary: transformers\nPipeline: text-generation\nSize: ~12.1 GB\nParameters: 20B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gpt_oss, text-generation, vllm, conversational, arxiv:2508.10925, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 6cee5e81ee83917806bbde320786a8fb61efebee\nLast Modified: 2025-08-26 17:25:47+00:00",
+  "model_metadata": "Model ID: openai/gpt-oss-20b\nAuthor: openai\nCreated: 2025-08-04 22:33:29+00:00\nDownloads: 4702337 \nLikes: 5397\nLibrary: transformers\nPipeline: text-generation\nSize: ~12.1 GB\nParameters: 20B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gpt_oss, text-generation, vllm, conversational, arxiv:2508.10925, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 6cee5e81ee83917806bbde320786a8fb61efebee\nLast Modified: 2025-08-26 17:25:47+00:00",
   "param_size": 20.91,
   "supports_tools": null,
   "is_base": true,
@@ -4957,7 +4957,7 @@
    "lineup": "gpt-oss:general:moe",
    "release_date": "2025-08-04T22:33:29+00:00",
    "downloads": 4702337,
-   "likes": 5396
+   "likes": 5397
   }
  },
  {
@@ -6470,7 +6470,7 @@
   "link": "bartowski/GLM-5.3-Flash-BF16-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3358\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~202.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
+  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3359\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~202.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
   "param_size": 321.32,
   "supports_tools": null,
   "is_base": true,
@@ -6510,7 +6510,7 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-08-25T06:43:14+00:00",
    "downloads": 2122332,
-   "likes": 3358
+   "likes": 3359
   }
  },
  {
@@ -7241,7 +7241,7 @@
   "link": "bartowski/nvidia_NVIDIA-Nemotron-Nano-9B-v2-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Nano-9B-v2\nAuthor: nvidia\nCreated: 2025-08-12 22:43:32+00:00\nDownloads: 136261 \nLikes: 535\nLibrary: transformers\nPipeline: text-generation\nSize: ~6.5 GB\nParameters: 9B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, pytorch, conversational, custom_code, en, es...\nSHA: 6533e8de2c68e4536bf7c411d7a3ce5734111476\nLast Modified: 2026-03-05 14:59:25+00:00",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Nano-9B-v2\nAuthor: nvidia\nCreated: 2025-08-12 22:43:32+00:00\nDownloads: 136261 \nLikes: 536\nLibrary: transformers\nPipeline: text-generation\nSize: ~6.5 GB\nParameters: 9B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, pytorch, conversational, custom_code, en, es...\nSHA: 6533e8de2c68e4536bf7c411d7a3ce5734111476\nLast Modified: 2026-03-05 14:59:25+00:00",
   "param_size": 8.89,
   "supports_tools": null,
   "is_base": true,
@@ -7276,7 +7276,7 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2025-08-12T22:43:32+00:00",
    "downloads": 136261,
-   "likes": 535
+   "likes": 536
   }
  },
  {
@@ -7428,7 +7428,7 @@
   "link": "mradermacher/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16\nAuthor: nvidia\nCreated: 2026-10-05 04:25:48+00:00\nDownloads: 26035 \nLikes: 100\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, nvidia, pytorch, nemotron-3.5, text-generation, conversational, en...\nSHA: 45cdd367821cb229f1484dfa665954f738f710dc\nLast Modified: 2026-12-04 18:28:16+00:00",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16\nAuthor: nvidia\nCreated: 2026-10-05 04:25:48+00:00\nDownloads: 26035 \nLikes: 100\nLibrary: transformers\nPipeline: text-generation\nSize: ~6.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, nvidia, pytorch, nemotron-3.5, text-generation, conversational, en...\nSHA: 45cdd367821cb229f1484dfa665954f738f710dc\nLast Modified: 2026-12-04 18:28:16+00:00",
   "param_size": 8.0,
   "supports_tools": null,
   "is_base": true,
@@ -7448,7 +7448,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 5335302862,
+  "artifact_size_bytes": 6325676494,
   "catalog_facts": {
    "base_repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
    "family": "NVIDIA Nemotron",
@@ -7478,7 +7478,7 @@
   "link": "bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1336\nLibrary: transformers\nPipeline: text-generation\nSize: ~24.7 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
+  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1338\nLibrary: transformers\nPipeline: text-generation\nSize: ~24.7 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
   "param_size": 31.58,
   "supports_tools": null,
   "is_base": true,
@@ -7507,7 +7507,7 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-12-18T05:31:50+00:00",
    "downloads": 25566,
-   "likes": 1336
+   "likes": 1338
   }
  },
  {
@@ -7636,7 +7636,7 @@
   "link": "mradermacher/Cosmos-Reason2-8B-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/Cosmos-Reason2-8B\nAuthor: nvidia\nCreated: 2025-12-12 17:50:27+00:00\nDownloads: 45275 \nLikes: 298\nLibrary: cosmos\nPipeline: image-text-to-text\nSize: ~5.0 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: auto\nTags: cosmos, safetensors, qwen3_vl, nvidia, conversational, image-text-to-text, arxiv:2503.06800, arxiv:2406.10721, arxiv:2603.18178, arxiv:2312.14115...\nSHA: a9fae2cf89dc64db96b12860417f0eb403013bb9\nLast Modified: 2026-04-30 03:16:12+00:00",
+  "model_metadata": "Model ID: nvidia/Cosmos-Reason2-8B\nAuthor: nvidia\nCreated: 2025-12-12 17:50:27+00:00\nDownloads: 45275 \nLikes: 298\nLibrary: cosmos\nPipeline: image-text-to-text\nSize: ~6.2 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: auto\nTags: cosmos, safetensors, qwen3_vl, nvidia, conversational, image-text-to-text, arxiv:2503.06800, arxiv:2406.10721, arxiv:2603.18178, arxiv:2312.14115...\nSHA: a9fae2cf89dc64db96b12860417f0eb403013bb9\nLast Modified: 2026-04-30 03:16:12+00:00",
   "param_size": 8.77,
   "supports_tools": null,
   "is_base": true,
@@ -7650,7 +7650,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5027799024,
+  "artifact_size_bytes": 6186829552,
   "catalog_facts": {
    "base_repo": "nvidia/Cosmos-Reason2-8B",
    "family": null,
@@ -7759,7 +7759,7 @@
   "link": "Vastined/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16\nAuthor: nvidia\nCreated: 2025-10-21 18:11:05+00:00\nDownloads: 15481 \nLikes: 90\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~7.5 GB\nParameters: 12B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nvidia, VLM, image-text-to-text, conversational, arxiv:2501.14818, arxiv:2511.03929, license:other, endpoints_compatible...\nSHA: ca9543b126e8bf3176916d3d305ccc415f89fd4d\nLast Modified: 2026-08-25 06:01:08+00:00",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16\nAuthor: nvidia\nCreated: 2025-10-21 18:11:05+00:00\nDownloads: 15481 \nLikes: 90\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~9.2 GB\nParameters: 12B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nvidia, VLM, image-text-to-text, conversational, arxiv:2501.14818, arxiv:2511.03929, license:other, endpoints_compatible...\nSHA: ca9543b126e8bf3176916d3d305ccc415f89fd4d\nLast Modified: 2026-08-25 06:01:08+00:00",
   "param_size": 13.18,
   "supports_tools": null,
   "is_base": true,
@@ -7773,7 +7773,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 7501774021,
+  "artifact_size_bytes": 9190925989,
   "catalog_facts": {
    "base_repo": "nvidia/NVIDIA-Nemotron-Nano-12B-v2-VL-BF16",
    "family": "NVIDIA Nemotron",
@@ -8515,7 +8515,7 @@
   "link": "internlm/CapRL-Qwen3VL-4B-GGUF",
   "type": "internlm",
   "quantized": true,
-  "model_metadata": "Model ID: internlm/CapRL-Qwen3VL-4B\nAuthor: internlm\nCreated: 2025-12-24 11:39:36+00:00\nDownloads: 4087 \nLikes: 15\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~2.7 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_vl, image-text-to-text, multimodal, image caption, captioning, conversational, en, dataset:internlm/CapRL-2M...\nSHA: 1db1c1dd241e2df95b59846a94cdee5300de9ef9\nLast Modified: 2026-04-16 13:44:34+00:00",
+  "model_metadata": "Model ID: internlm/CapRL-Qwen3VL-4B\nAuthor: internlm\nCreated: 2025-12-24 11:39:36+00:00\nDownloads: 4087 \nLikes: 15\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.6 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_vl, image-text-to-text, multimodal, image caption, captioning, conversational, en, dataset:internlm/CapRL-2M...\nSHA: 1db1c1dd241e2df95b59846a94cdee5300de9ef9\nLast Modified: 2026-04-16 13:44:34+00:00",
   "param_size": 4.44,
   "supports_tools": null,
   "is_base": true,
@@ -8535,7 +8535,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 2716074372,
+  "artifact_size_bytes": 3552255044,
   "catalog_facts": {
    "base_repo": "internlm/CapRL-Qwen3VL-4B",
    "family": null,
@@ -8595,7 +8595,7 @@
   "link": "mradermacher/Sage-Decision-1.5-27B-GGUF",
   "type": "internlm",
   "quantized": true,
-  "model_metadata": "Model ID: internlm/Sage-Decision-1.5-27B\nAuthor: internlm\nCreated: 2026-12-15 08:53:15+00:00\nDownloads: 2502 \nLikes: 8\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~16.8 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, decision-making, multimodal, structured-prediction, conversational, base_model:Qwen/Qwen3.8-27B, base_model:finetune:Qwen/Qwen3.8-27B...\nSHA: 455842e3e4e728536369920554037de8e3df6936\nLast Modified: 2026-12-16 02:54:21+00:00",
+  "model_metadata": "Model ID: internlm/Sage-Decision-1.5-27B\nAuthor: internlm\nCreated: 2026-12-15 08:53:15+00:00\nDownloads: 2502 \nLikes: 8\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.7 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, decision-making, multimodal, structured-prediction, conversational, base_model:Qwen/Qwen3.8-27B, base_model:finetune:Qwen/Qwen3.8-27B...\nSHA: 455842e3e4e728536369920554037de8e3df6936\nLast Modified: 2026-12-16 02:54:21+00:00",
   "param_size": 27.36,
   "supports_tools": null,
   "is_base": true,
@@ -8615,7 +8615,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 16775959086,
+  "artifact_size_bytes": 17703566414,
   "catalog_facts": {
    "base_repo": "internlm/Sage-Decision-1.5-27B",
    "family": null,
@@ -9672,7 +9672,7 @@
   "link": "mu2solutions/Molmo2-8B-GGUF",
   "type": "olmo",
   "quantized": true,
-  "model_metadata": "Model ID: allenai/Molmo2-8B\nAuthor: allenai\nCreated: 2025-12-14 22:59:12+00:00\nDownloads: 74939 \nLikes: 205\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~5.0 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo2, image-text-to-text, multimodal, olmo, molmo, conversational, custom_code, en...\nSHA: e28fa28597e5ec5e0cca2201dd8ab33d48bc4a1b\nLast Modified: 2026-01-23 01:02:55+00:00",
+  "model_metadata": "Model ID: allenai/Molmo2-8B\nAuthor: allenai\nCreated: 2025-12-14 22:59:12+00:00\nDownloads: 74939 \nLikes: 205\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~6.0 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo2, image-text-to-text, multimodal, olmo, molmo, conversational, custom_code, en...\nSHA: e28fa28597e5ec5e0cca2201dd8ab33d48bc4a1b\nLast Modified: 2026-01-23 01:02:55+00:00",
   "param_size": 8.66,
   "supports_tools": null,
   "is_base": true,
@@ -9686,7 +9686,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5027853516,
+  "artifact_size_bytes": 5971199852,
   "catalog_facts": {
    "base_repo": "allenai/Molmo2-8B",
    "family": null,
@@ -9709,7 +9709,7 @@
   "link": "mu2solutions/Molmo3-4B-GGUF",
   "type": "olmo",
   "quantized": true,
-  "model_metadata": "Model ID: allenai/Molmo3-4B\nAuthor: allenai\nCreated: 2026-11-24 19:35:50+00:00\nDownloads: 30330 \nLikes: 113\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~2.8 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo3, image-text-to-text, multimodal, olmo, molmo, spatial, 3d, grounding...\nSHA: 5df8da1a719944671ebdae201991efdde512662c\nLast Modified: 2026-12-17 21:06:47+00:00",
+  "model_metadata": "Model ID: allenai/Molmo3-4B\nAuthor: allenai\nCreated: 2026-11-24 19:35:50+00:00\nDownloads: 30330 \nLikes: 113\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.7 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo3, image-text-to-text, multimodal, olmo, molmo, spatial, 3d, grounding...\nSHA: 5df8da1a719944671ebdae201991efdde512662c\nLast Modified: 2026-12-17 21:06:47+00:00",
   "param_size": 4.88,
   "supports_tools": null,
   "is_base": true,
@@ -9723,7 +9723,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 2769383197,
+  "artifact_size_bytes": 3657241725,
   "catalog_facts": {
    "base_repo": "allenai/Molmo3-4B",
    "family": null,
@@ -9746,7 +9746,7 @@
   "link": "mu2solutions/Molmo2-4B-GGUF",
   "type": "olmo",
   "quantized": true,
-  "model_metadata": "Model ID: allenai/Molmo2-4B\nAuthor: allenai\nCreated: 2025-12-14 22:55:51+00:00\nDownloads: 18498 \nLikes: 56\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~2.7 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo2, image-text-to-text, multimodal, olmo, molmo, conversational, custom_code, en...\nSHA: 042abfa7a38879a376cec03d949eff0aefaa0600\nLast Modified: 2026-01-23 01:03:22+00:00",
+  "model_metadata": "Model ID: allenai/Molmo2-4B\nAuthor: allenai\nCreated: 2025-12-14 22:55:51+00:00\nDownloads: 18498 \nLikes: 56\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.6 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo2, image-text-to-text, multimodal, olmo, molmo, conversational, custom_code, en...\nSHA: 042abfa7a38879a376cec03d949eff0aefaa0600\nLast Modified: 2026-01-23 01:03:22+00:00",
   "param_size": 4.85,
   "supports_tools": null,
   "is_base": true,
@@ -9760,7 +9760,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 2716116313,
+  "artifact_size_bytes": 3596804089,
   "catalog_facts": {
    "base_repo": "allenai/Molmo2-4B",
    "family": null,
@@ -9783,7 +9783,7 @@
   "link": "mu2solutions/Molmo2-O-7B-GGUF",
   "type": "olmo",
   "quantized": true,
-  "model_metadata": "Model ID: allenai/Molmo2-O-7B\nAuthor: allenai\nCreated: 2025-12-14 23:29:19+00:00\nDownloads: 11524 \nLikes: 26\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~4.5 GB\nParameters: 7B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo2, image-text-to-text, multimodal, olmo, molmo, conversational, custom_code, en...\nSHA: 784410650d12be9bc086118fdefa32d2c3bced86\nLast Modified: 2026-01-23 01:04:05+00:00",
+  "model_metadata": "Model ID: allenai/Molmo2-O-7B\nAuthor: allenai\nCreated: 2025-12-14 23:29:19+00:00\nDownloads: 11524 \nLikes: 26\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~5.4 GB\nParameters: 7B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, molmo2, image-text-to-text, multimodal, olmo, molmo, conversational, custom_code, en...\nSHA: 784410650d12be9bc086118fdefa32d2c3bced86\nLast Modified: 2026-01-23 01:04:05+00:00",
   "param_size": 7.76,
   "supports_tools": null,
   "is_base": true,
@@ -9797,7 +9797,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 4471669157,
+  "artifact_size_bytes": 5398634277,
   "catalog_facts": {
    "base_repo": "allenai/Molmo2-O-7B",
    "family": null,
@@ -10131,7 +10131,7 @@
   "link": "openbmb/MiniCPM5-15B-A2.5B-GGUF",
   "type": "minicpm",
   "quantized": true,
-  "model_metadata": "Model ID: openbmb/MiniCPM5-15B-A2.5B\nAuthor: openbmb\nCreated: 2026-11-18 12:49:58+00:00\nDownloads: 206791 \nLikes: 1438\nLibrary: transformers\nPipeline: text-generation\nSize: ~9.1 GB\nParameters: 15B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, minicpm5_moe, text-generation, minicpm, minicpm5, moe, long-context, tool-calling, on-device...\nSHA: 060a32668a2363f99451509bac436c103e7c5268\nLast Modified: 2026-12-14 08:52:29+00:00",
+  "model_metadata": "Model ID: openbmb/MiniCPM5-15B-A2.5B\nAuthor: openbmb\nCreated: 2026-11-18 12:49:58+00:00\nDownloads: 206791 \nLikes: 1440\nLibrary: transformers\nPipeline: text-generation\nSize: ~9.1 GB\nParameters: 15B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, minicpm5_moe, text-generation, minicpm, minicpm5, moe, long-context, tool-calling, on-device...\nSHA: 060a32668a2363f99451509bac436c103e7c5268\nLast Modified: 2026-12-14 08:52:29+00:00",
   "param_size": 15.0,
   "supports_tools": null,
   "is_base": true,
@@ -10165,7 +10165,7 @@
    "lineup": null,
    "release_date": "2026-11-18T12:49:58+00:00",
    "downloads": 206791,
-   "likes": 1438
+   "likes": 1440
   }
  },
  {
@@ -11775,7 +11775,7 @@
   "link": "KarLexAI/Kimi-K3.1-Pro-GGUF",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2817\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~710.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
+  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2819\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~710.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
   "param_size": 2780.11,
   "supports_tools": null,
   "is_base": true,
@@ -11811,7 +11811,7 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2026-11-02T04:13:51+00:00",
    "downloads": 180421,
-   "likes": 2817
+   "likes": 2819
   }
  },
  {
@@ -11911,7 +11911,7 @@
   "link": "mradermacher/Kimi-VL-A3B-Instruct-GGUF",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: moonshotai/Kimi-VL-A3B-Instruct\nAuthor: moonshotai\nCreated: 2025-04-09 08:07:06+00:00\nDownloads: 34461 \nLikes: 288\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~10.5 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_vl, feature-extraction, agent, video, screenspot, long-context, image-text-to-text, conversational...\nSHA: 398eede0903cd983a2bfa0cc634e9ac1d843f375\nLast Modified: 2026-01-30 04:51:04+00:00",
+  "model_metadata": "Model ID: moonshotai/Kimi-VL-A3B-Instruct\nAuthor: moonshotai\nCreated: 2025-04-09 08:07:06+00:00\nDownloads: 34461 \nLikes: 288\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~11.4 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_vl, feature-extraction, agent, video, screenspot, long-context, image-text-to-text, conversational...\nSHA: 398eede0903cd983a2bfa0cc634e9ac1d843f375\nLast Modified: 2026-01-30 04:51:04+00:00",
   "param_size": 3.0,
   "supports_tools": null,
   "is_base": true,
@@ -11929,7 +11929,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 10540754836,
+  "artifact_size_bytes": 11446126740,
   "catalog_facts": {
    "base_repo": "moonshotai/Kimi-VL-A3B-Instruct",
    "family": "Kimi",
@@ -12410,7 +12410,7 @@
   "link": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2416\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
+  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2423\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
   "param_size": 29.78,
   "supports_tools": null,
   "is_base": true,
@@ -12452,7 +12452,7 @@
    "lineup": "muse:general:dense",
    "release_date": "2026-12-10T21:32:05+00:00",
    "downloads": 99263,
-   "likes": 2416
+   "likes": 2423
   }
  },
  {
@@ -12857,7 +12857,7 @@
   "link": "mradermacher/WeVisOne-VL-4B-GGUF",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/WeVisOne-VL-4B\nAuthor: tencent\nCreated: 2026-10-22 09:48:14+00:00\nDownloads: 87613 \nLikes: 142\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~2.7 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_vl, image-text-to-text, vision-language, object-detection, referring-expression-comprehension, object-counting, point-grounding, ocr...\nSHA: 6b44a45873b4bbc7dca383922504430dc60eca23\nLast Modified: 2026-10-27 04:23:41+00:00",
+  "model_metadata": "Model ID: tencent/WeVisOne-VL-4B\nAuthor: tencent\nCreated: 2026-10-22 09:48:14+00:00\nDownloads: 87613 \nLikes: 142\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.6 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_vl, image-text-to-text, vision-language, object-detection, referring-expression-comprehension, object-counting, point-grounding, ocr...\nSHA: 6b44a45873b4bbc7dca383922504430dc60eca23\nLast Modified: 2026-10-27 04:23:41+00:00",
   "param_size": 4.83,
   "supports_tools": null,
   "is_base": true,
@@ -12878,7 +12878,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 2718721872,
+  "artifact_size_bytes": 3554902480,
   "catalog_facts": {
    "base_repo": "tencent/WeVisOne-VL-4B",
    "family": null,
@@ -13044,7 +13044,7 @@
   "link": "AngelSlim/Hy4.1-flash-GGUF",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 687\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~169.4 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
+  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 691\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~169.4 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
   "param_size": 220.26,
   "supports_tools": null,
   "is_base": true,
@@ -13086,7 +13086,7 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-12-22T12:27:47+00:00",
    "downloads": 9351,
-   "likes": 687
+   "likes": 691
   }
  },
  {
@@ -13094,7 +13094,7 @@
   "link": "mradermacher/WeVisOne-VL-2B-GGUF",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/WeVisOne-VL-2B\nAuthor: tencent\nCreated: 2026-10-22 09:47:50+00:00\nDownloads: 7098 \nLikes: 97\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~1.3 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_vl, image-text-to-text, vision-language, object-detection, referring-expression-comprehension, object-counting, point-grounding, ocr...\nSHA: fcf8c8ca7fa481b514005ef591c8b72bed39618a\nLast Modified: 2026-10-28 13:18:05+00:00",
+  "model_metadata": "Model ID: tencent/WeVisOne-VL-2B\nAuthor: tencent\nCreated: 2026-10-22 09:47:50+00:00\nDownloads: 7098 \nLikes: 97\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~2.1 GB\nParameters: 2B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_vl, image-text-to-text, vision-language, object-detection, referring-expression-comprehension, object-counting, point-grounding, ocr...\nSHA: fcf8c8ca7fa481b514005ef591c8b72bed39618a\nLast Modified: 2026-10-28 13:18:05+00:00",
   "param_size": 2.44,
   "supports_tools": null,
   "is_base": true,
@@ -13115,7 +13115,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 1284565583,
+  "artifact_size_bytes": 2103960783,
   "catalog_facts": {
    "base_repo": "tencent/WeVisOne-VL-2B",
    "family": null,
@@ -13959,34 +13959,6 @@
   "catalog_facts": null
  },
  {
-  "name": "Qwen4 35B A3B Ik Llama GGUF",
-  "link": "ji-farthing/Qwen4-35B-A3B-ik-llama-GGUF",
-  "type": "llama",
-  "quantized": true,
-  "model_metadata": "Model ID: ji-farthing/Qwen4-35B-A3B-ik-llama-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 55915 \nLikes: 8\nLibrary: Unknown\nPipeline: text-generation\nSize: ~0.4 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, ik_llama, qwen4, imatrix, mtp, text-only, text-generation, base_model:Qwen/Qwen4-35B-A3B, base_model:quantized:Qwen/Qwen4-35B-A3B, license:apache-2.0...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 35.0,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": true,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "Qwen/Qwen4-35B-A3B",
-   "generation_config": {
-    "temperature": 1.0,
-    "top_p": 0.95,
-    "top_k": 20,
-    "do_sample": true
-   },
-   "supports_thinking": null,
-   "context_length": 1048576,
-   "captured_at": "2026-12-30",
-   "source_stage": "base_generation_config",
-   "evidence": null
-  },
-  "artifact_size_bytes": 431138690,
-  "catalog_facts": null
- },
- {
   "name": "Negative_LLAMA_70B GGUF",
   "link": "bartowski/Negative_LLAMA_70B-GGUF",
   "type": "llama",
@@ -14067,7 +14039,7 @@
   "link": "concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf\nAuthor: Unknown\nCreated: 2025-05-15 13:36:04+00:00\nDownloads: 43917 \nLikes: 79\nLibrary: Unknown\nPipeline: Unknown\nSize: ~4.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: concedo/llama-joycaption-beta-one-hf-llava-mmproj-gguf\nAuthor: Unknown\nCreated: 2025-05-15 13:36:04+00:00\nDownloads: 43917 \nLikes: 79\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.8 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -14081,7 +14053,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 4920738410,
+  "artifact_size_bytes": 5798510218,
   "catalog_facts": null
  },
  {
@@ -14111,7 +14083,7 @@
   "link": "mradermacher/Huihui-Mistral-Small-3.2-24B-Instruct-2506-abliterated-llamacppfixed-GGUF",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/Huihui-Mistral-Small-3.2-24B-Instruct-2506-abliterated-llamacppfixed-GGUF\nAuthor: Unknown\nCreated: 2025-07-07 15:02:45+00:00\nDownloads: 41141 \nLikes: 11\nLibrary: Unknown\nPipeline: Unknown\nSize: ~14.3 GB\nParameters: 24B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, en, fr, de, es, pt, it...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/Huihui-Mistral-Small-3.2-24B-Instruct-2506-abliterated-llamacppfixed-GGUF\nAuthor: Unknown\nCreated: 2025-07-07 15:02:45+00:00\nDownloads: 41141 \nLikes: 11\nLibrary: Unknown\nPipeline: Unknown\nSize: ~15.2 GB\nParameters: 24B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, en, fr, de, es, pt, it...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 24.0,
   "supports_tools": null,
   "is_base": false,
@@ -14129,7 +14101,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 14333932182,
+  "artifact_size_bytes": 15211986454,
   "catalog_facts": null
  },
  {
@@ -14231,7 +14203,7 @@
   "link": "unsloth/Qwen4-35B-A3B-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: unsloth/Qwen4-35B-A3B-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 48935010 \nLikes: 5237\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, qwen, qwen4_moe, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B, base_model:quantized:Qwen/Qwen4-35B-A3B, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: unsloth/Qwen4-35B-A3B-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 48935010 \nLikes: 5246\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, qwen, qwen4_moe, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B, base_model:quantized:Qwen/Qwen4-35B-A3B, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -14259,7 +14231,7 @@
   "link": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 21114061 \nLikes: 5340\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~39.5 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, safetensors, llama.cpp, qwen4, uncensored, abliteration, imatrix, atomic-chat, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 21114061 \nLikes: 5342\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~39.5 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, safetensors, llama.cpp, qwen4, uncensored, abliteration, imatrix, atomic-chat, image-text-to-text, base_model:Qwen/Qwen4-35B-A3B...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -14287,7 +14259,7 @@
   "link": "SC117/Qwen4-35B-A3B-abliterated-UD-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: SC117/Qwen4-35B-A3B-abliterated-UD-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 04:11:31+00:00\nDownloads: 12648693 \nLikes: 2230\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama-cpp, abliterated, uncensored, quantization, tensor-transplant, unsloth, dynamic, moe, mixture-of-experts...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: SC117/Qwen4-35B-A3B-abliterated-UD-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 04:11:31+00:00\nDownloads: 12648693 \nLikes: 2233\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama-cpp, abliterated, uncensored, quantization, tensor-transplant, unsloth, dynamic, moe, mixture-of-experts...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -14373,7 +14345,7 @@
   "link": "huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 5769394 \nLikes: 3007\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.5 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, qwen3, unsloth, ternary, 2-bit, llama-cpp...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 5769394 \nLikes: 3008\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.5 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, qwen3, unsloth, ternary, 2-bit, llama-cpp...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -14401,7 +14373,7 @@
   "link": "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 4832295 \nLikes: 919\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, unsloth, qwen, qwen4_moe, gsq, rco...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 4832295 \nLikes: 920\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~36.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, abliterated, uncensored, huihui, unsloth, qwen, qwen4_moe, gsq, rco...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -14513,7 +14485,7 @@
   "link": "DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 01:47:46+00:00\nDownloads: 3298403 \nLikes: 3952\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.0 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, fine tune, heretic, uncensored, abliterated, ara, MTP GGUF Quants, Regular GGUF Quants, qwen3_8...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: DavidAU/Qwen3.8-27B-TURBO-Fable-Cold-Fusion-735-882-Heretic-Uncensored-NEO-CODER-MAX-MTP-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 01:47:46+00:00\nDownloads: 3298403 \nLikes: 3953\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.0 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, unsloth, fine tune, heretic, uncensored, abliterated, ara, MTP GGUF Quants, Regular GGUF Quants, qwen3_8...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -14922,7 +14894,7 @@
   "link": "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/Ministral-3-8B-Instruct-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:43:35+00:00\nDownloads: 133694 \nLikes: 102\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.2 GB\nParameters: 8B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mistralai/Ministral-3-8B-Instruct-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:43:35+00:00\nDownloads: 133694 \nLikes: 102\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.1 GB\nParameters: 8B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 8.0,
   "supports_tools": null,
   "is_base": false,
@@ -14936,7 +14908,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5198916974,
+  "artifact_size_bytes": 6057200142,
   "catalog_facts": null
  },
  {
@@ -15015,7 +14987,7 @@
   "link": "mistralai/Ministral-3-3B-Instruct-2512-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/Ministral-3-3B-Instruct-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:43:46+00:00\nDownloads: 115240 \nLikes: 104\nLibrary: Unknown\nPipeline: Unknown\nSize: ~2.1 GB\nParameters: 3B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mistralai/Ministral-3-3B-Instruct-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:43:46+00:00\nDownloads: 115240 \nLikes: 104\nLibrary: Unknown\nPipeline: Unknown\nSize: ~3.0 GB\nParameters: 3B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 3.0,
   "supports_tools": null,
   "is_base": false,
@@ -15029,7 +15001,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 2147028079,
+  "artifact_size_bytes": 2988529935,
   "catalog_facts": null
  },
  {
@@ -15110,7 +15082,7 @@
   "link": "mistralai/Ministral-3-14B-Instruct-2512-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/Ministral-3-14B-Instruct-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:43:24+00:00\nDownloads: 83912 \nLikes: 92\nLibrary: Unknown\nPipeline: Unknown\nSize: ~8.2 GB\nParameters: 14B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mistralai/Ministral-3-14B-Instruct-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:43:24+00:00\nDownloads: 83912 \nLikes: 92\nLibrary: Unknown\nPipeline: Unknown\nSize: ~9.1 GB\nParameters: 14B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 14.0,
   "supports_tools": null,
   "is_base": false,
@@ -15124,7 +15096,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 8239598275,
+  "artifact_size_bytes": 9118857059,
   "catalog_facts": null
  },
  {
@@ -15179,7 +15151,7 @@
   "link": "bartowski/cognitivecomputations_Dolphin3.0-Mistral-24B-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: bartowski/cognitivecomputations_Dolphin3.0-Mistral-24B-GGUF\nAuthor: Unknown\nCreated: 2025-02-02 04:04:13+00:00\nDownloads: 53937 \nLikes: 26\nLibrary: Unknown\nPipeline: text-generation\nSize: ~14.3 GB\nParameters: 24B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, text-generation, en, dataset:OpenCoder-LLM/opc-sft-stage1, dataset:OpenCoder-LLM/opc-sft-stage2, dataset:microsoft/orca-agentinstruct-1M-v1, dataset:microsoft/orca-math-word-problems-200k, dataset:NousResearch/hermes-function-calling-v1, dataset:AI-MO/NuminaMath-CoT, dataset:AI-MO/NuminaMath-TIR...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: bartowski/cognitivecomputations_Dolphin3.0-Mistral-24B-GGUF\nAuthor: Unknown\nCreated: 2025-02-02 04:04:13+00:00\nDownloads: 53937 \nLikes: 27\nLibrary: Unknown\nPipeline: text-generation\nSize: ~14.3 GB\nParameters: 24B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, text-generation, en, dataset:OpenCoder-LLM/opc-sft-stage1, dataset:OpenCoder-LLM/opc-sft-stage2, dataset:microsoft/orca-agentinstruct-1M-v1, dataset:microsoft/orca-math-word-problems-200k, dataset:NousResearch/hermes-function-calling-v1, dataset:AI-MO/NuminaMath-CoT, dataset:AI-MO/NuminaMath-TIR...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 24.0,
   "supports_tools": null,
   "is_base": false,
@@ -15422,7 +15394,7 @@
   "link": "mistralai/Ministral-3-14B-Reasoning-2512-GGUF",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/Ministral-3-14B-Reasoning-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:42:28+00:00\nDownloads: 28136 \nLikes: 55\nLibrary: Unknown\nPipeline: Unknown\nSize: ~8.2 GB\nParameters: 14B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mistralai/Ministral-3-14B-Reasoning-2512-GGUF\nAuthor: Unknown\nCreated: 2025-10-31 08:42:28+00:00\nDownloads: 28136 \nLikes: 55\nLibrary: Unknown\nPipeline: Unknown\nSize: ~9.1 GB\nParameters: 14B\nQuantized: False\nPrivate: None\nGated: False\nTags: vllm, gguf, mistral-common, en, fr, es, de, it, pt, nl...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 14.0,
   "supports_tools": null,
   "is_base": false,
@@ -15436,7 +15408,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 8239596912,
+  "artifact_size_bytes": 9118855696,
   "catalog_facts": null
  },
  {
@@ -15681,7 +15653,7 @@
   "link": "HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive\nAuthor: Unknown\nCreated: 2026-04-02 22:29:19+00:00\nDownloads: 834747 \nLikes: 1775\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~6.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, uncensored, gemma4, abliterated, vision, multimodal, audio, image-text-to-text, en, multilingual...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: HauhauCS/Gemma-4-E4B-Uncensored-HauhauCS-Aggressive\nAuthor: Unknown\nCreated: 2026-04-02 22:29:19+00:00\nDownloads: 834747 \nLikes: 1776\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~6.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, uncensored, gemma4, abliterated, vision, multimodal, audio, image-text-to-text, en, multilingual...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -15708,7 +15680,7 @@
   "link": "google/gemma-4-E4B-it-qat-q4_0-gguf",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-E4B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-30 03:39:04+00:00\nDownloads: 805326 \nLikes: 211\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~5.2 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E4B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-E4B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: google/gemma-4-E4B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-30 03:39:04+00:00\nDownloads: 805326 \nLikes: 211\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~6.1 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E4B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-E4B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -15728,7 +15700,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 5154972278,
+  "artifact_size_bytes": 6146524534,
   "catalog_facts": null
  },
  {
@@ -15764,7 +15736,7 @@
   "link": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-26B-A4B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-29 21:55:52+00:00\nDownloads: 517316 \nLikes: 261\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~14.4 GB\nParameters: 26B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, image-text-to-text, arxiv:2607.02770, base_model:google/gemma-4-26B-A4B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-26B-A4B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: google/gemma-4-26B-A4B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-29 21:55:52+00:00\nDownloads: 517316 \nLikes: 261\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~15.6 GB\nParameters: 26B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, image-text-to-text, arxiv:2607.02770, base_model:google/gemma-4-26B-A4B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-26B-A4B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 26.0,
   "supports_tools": null,
   "is_base": false,
@@ -15784,7 +15756,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 14439394639,
+  "artifact_size_bytes": 15634222799,
   "catalog_facts": null
  },
  {
@@ -15792,7 +15764,7 @@
   "link": "google/gemma-4-E2B-it-qat-q4_0-gguf",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-E2B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-29 23:37:13+00:00\nDownloads: 427347 \nLikes: 186\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~3.3 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E2B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-E2B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: google/gemma-4-E2B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-29 23:37:13+00:00\nDownloads: 427347 \nLikes: 186\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~4.3 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, any-to-any, arxiv:2607.02770, base_model:google/gemma-4-E2B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-E2B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 2.0,
   "supports_tools": null,
   "is_base": false,
@@ -15812,7 +15784,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 3349547281,
+  "artifact_size_bytes": 4336380945,
   "catalog_facts": null
  },
  {
@@ -15848,7 +15820,7 @@
   "link": "llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-04-07 00:51:57+00:00\nDownloads: 380646 \nLikes: 237\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~16.8 GB\nParameters: 26B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, ara, image-text-to-text, base_model:llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic, base_model:quantized:llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-04-07 00:51:57+00:00\nDownloads: 380646 \nLikes: 237\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~18.0 GB\nParameters: 26B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, ara, image-text-to-text, base_model:llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic, base_model:quantized:llmfan46/gemma-4-26B-A4B-it-ultra-uncensored-heretic...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 26.0,
   "supports_tools": null,
   "is_base": false,
@@ -15868,7 +15840,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 16796050698,
+  "artifact_size_bytes": 17990878698,
   "catalog_facts": null
  },
  {
@@ -15904,7 +15876,7 @@
   "link": "llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-04-05 14:22:19+00:00\nDownloads: 330649 \nLikes: 449\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~5.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, gemma4, image-text-to-text, heretic, uncensored, decensored, abliterated, ara, any-to-any...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: llmfan46/gemma-4-E4B-it-ultra-uncensored-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-04-05 14:22:19+00:00\nDownloads: 330649 \nLikes: 450\nLibrary: Unknown\nPipeline: any-to-any\nSize: ~6.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, gemma4, image-text-to-text, heretic, uncensored, decensored, abliterated, ara, any-to-any...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -15924,7 +15896,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 5335324554,
+  "artifact_size_bytes": 6326876554,
   "catalog_facts": null
  },
  {
@@ -15932,7 +15904,7 @@
   "link": "culturerevolt/gemma-4-12b-heretic-abliterated-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: culturerevolt/gemma-4-12b-heretic-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-06-05 04:41:31+00:00\nDownloads: 292778 \nLikes: 141\nLibrary: Unknown\nPipeline: text-generation\nSize: ~7.4 GB\nParameters: 12B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gemma-4, abliterated, uncensored, heretic, imatrix, multi-quant, text-generation, base_model:culturerevolt/gemma-4-12b-heretic-abliterated, base_model:quantized:culturerevolt/gemma-4-12b-heretic-abliterated...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: culturerevolt/gemma-4-12b-heretic-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-06-05 04:41:31+00:00\nDownloads: 292778 \nLikes: 141\nLibrary: Unknown\nPipeline: text-generation\nSize: ~7.6 GB\nParameters: 12B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gemma-4, abliterated, uncensored, heretic, imatrix, multi-quant, text-generation, base_model:culturerevolt/gemma-4-12b-heretic-abliterated, base_model:quantized:culturerevolt/gemma-4-12b-heretic-abliterated...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 12.0,
   "supports_tools": null,
   "is_base": false,
@@ -15952,7 +15924,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 7381391334,
+  "artifact_size_bytes": 7556507174,
   "catalog_facts": null
  },
  {
@@ -15960,7 +15932,7 @@
   "link": "google/gemma-4-31B-it-qat-q4_0-gguf",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-31B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-28 20:55:54+00:00\nDownloads: 230200 \nLikes: 149\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.7 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, image-text-to-text, arxiv:2607.02770, base_model:google/gemma-4-31B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-31B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: google/gemma-4-31B-it-qat-q4_0-gguf\nAuthor: Unknown\nCreated: 2026-04-28 20:55:54+00:00\nDownloads: 230200 \nLikes: 149\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~18.9 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, image-text-to-text, arxiv:2607.02770, base_model:google/gemma-4-31B-it-qat-q4_0-unquantized, base_model:quantized:google/gemma-4-31B-it-qat-q4_0-unquantized, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 31.0,
   "supports_tools": null,
   "is_base": false,
@@ -15980,7 +15952,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 17651032603,
+  "artifact_size_bytes": 18851758971,
   "catalog_facts": null
  },
  {
@@ -15988,7 +15960,7 @@
   "link": "mradermacher/gemma-4-31B-it-ARA-heretic-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/gemma-4-31B-it-ARA-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-11-05 15:11:01+00:00\nDownloads: 227864 \nLikes: 280\nLibrary: Unknown\nPipeline: Unknown\nSize: ~18.7 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, reproducible, openrail++, en, base_model:richardyoung/gemma-4-31B-it-ARA-heretic...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/gemma-4-31B-it-ARA-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-11-05 15:11:01+00:00\nDownloads: 227864 \nLikes: 280\nLibrary: Unknown\nPipeline: Unknown\nSize: ~19.9 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, reproducible, openrail++, en, base_model:richardyoung/gemma-4-31B-it-ARA-heretic...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 31.0,
   "supports_tools": null,
   "is_base": false,
@@ -16002,7 +15974,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 18687072687,
+  "artifact_size_bytes": 19886029839,
   "catalog_facts": null
  },
  {
@@ -16066,7 +16038,7 @@
   "link": "llmfan46/gemma-4-31B-it-uncensored-heretic-v1-GGUF",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: llmfan46/gemma-4-31B-it-uncensored-heretic-v1-GGUF\nAuthor: Unknown\nCreated: 2026-04-03 22:23:19+00:00\nDownloads: 202379 \nLikes: 231\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~18.7 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, ara, image-text-to-text, base_model:llmfan46/gemma-4-31B-it-uncensored-heretic-v1, base_model:quantized:llmfan46/gemma-4-31B-it-uncensored-heretic-v1...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: llmfan46/gemma-4-31B-it-uncensored-heretic-v1-GGUF\nAuthor: Unknown\nCreated: 2026-04-03 22:23:19+00:00\nDownloads: 202379 \nLikes: 231\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.9 GB\nParameters: 31B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, heretic, uncensored, decensored, abliterated, ara, image-text-to-text, base_model:llmfan46/gemma-4-31B-it-uncensored-heretic-v1, base_model:quantized:llmfan46/gemma-4-31B-it-uncensored-heretic-v1...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 31.0,
   "supports_tools": null,
   "is_base": false,
@@ -16086,7 +16058,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 18687101535,
+  "artifact_size_bytes": 19887827743,
   "catalog_facts": null
  },
  {
@@ -16121,7 +16093,7 @@
   "link": "ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 3034979 \nLikes: 494\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, moe, deepseek, image-text-to-text, conversational...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 3034979 \nLikes: 496\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, moe, deepseek, image-text-to-text, conversational...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16143,7 +16115,7 @@
   "link": "mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-11-02 10:29:00+00:00\nDownloads: 1365196 \nLikes: 861\nLibrary: Unknown\nPipeline: Unknown\nSize: ~2.8 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, reasoning, distillation, deepseek, sft, mtp...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-11-02 10:29:00+00:00\nDownloads: 1365196 \nLikes: 861\nLibrary: Unknown\nPipeline: Unknown\nSize: ~3.5 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, reasoning, distillation, deepseek, sft, mtp...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -16157,7 +16129,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 2783456966,
+  "artifact_size_bytes": 3455880806,
   "catalog_facts": null
  },
  {
@@ -16165,7 +16137,7 @@
   "link": "mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-10-30 10:21:29+00:00\nDownloads: 1327919 \nLikes: 471\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.8 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, reasoning, distillation, deepseek, sft, rl...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/DeepSeek-V4-Pro-Qwen3.5-9B-UNCENSORED-heretic-GGUF\nAuthor: Unknown\nCreated: 2026-10-30 10:21:29+00:00\nDownloads: 1327919 \nLikes: 471\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.7 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, reasoning, distillation, deepseek, sft, rl...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -16179,7 +16151,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5780100625,
+  "artifact_size_bytes": 6698266993,
   "catalog_facts": null
  },
  {
@@ -16187,7 +16159,7 @@
   "link": "AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 1203756 \nLikes: 1225\nLibrary: Unknown\nPipeline: text-generation\nSize: ~223.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, deepseek, deepseek41, gsq, rco, uncensored, abliteration, refusal-direction, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/DeepSeek-V4.1-Flash-1214-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 1203756 \nLikes: 1228\nLibrary: Unknown\nPipeline: text-generation\nSize: ~223.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, deepseek, deepseek41, gsq, rco, uncensored, abliteration, refusal-direction, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16307,7 +16279,7 @@
   "link": "huihui-ai/Huihui-DeepSeek-V4.1-Flash-1017-abliterated-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: huihui-ai/Huihui-DeepSeek-V4.1-Flash-1017-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 364642 \nLikes: 360\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~1.8 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, deepseek, deepseek_v41, unsloth, abliterated, uncensored, huihui, gsq, rco...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: huihui-ai/Huihui-DeepSeek-V4.1-Flash-1017-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 364642 \nLikes: 360\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~2.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, deepseek, deepseek_v41, unsloth, abliterated, uncensored, huihui, gsq, rco...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16321,7 +16293,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 1774446857,
+  "artifact_size_bytes": 2130972905,
   "catalog_facts": null
  },
  {
@@ -16351,7 +16323,7 @@
   "link": "davidondrej/DeepSeek-V4.1-Flash-1214-Cloudroom-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: davidondrej/DeepSeek-V4.1-Flash-1214-Cloudroom-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 303312 \nLikes: 239\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama-cpp, deepseek, deepseek-v4.1, deepseek-v4.1-flash-1214, moe, uncensored, abliterated, obliterated, engram...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: davidondrej/DeepSeek-V4.1-Flash-1214-Cloudroom-GGUF\nAuthor: Unknown\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 303312 \nLikes: 240\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama-cpp, deepseek, deepseek-v4.1, deepseek-v4.1-flash-1214, moe, uncensored, abliterated, obliterated, engram...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16422,7 +16394,7 @@
   "link": "Lucebox/DeepSeek-V4.1-Flash-ROCMFP23-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: Lucebox/DeepSeek-V4.1-Flash-ROCMFP23-GGUF\nAuthor: Unknown\nCreated: 2026-09-10 02:17:58+00:00\nDownloads: 202324 \nLikes: 11\nLibrary: Unknown\nPipeline: Unknown\nSize: ~1.0 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, deepseek, lucebox, rocmfp, base_model:deepseek-ai/DeepSeek-V4.1-Flash, base_model:quantized:deepseek-ai/DeepSeek-V4.1-Flash, license:mit, region:us, imatrix\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: Lucebox/DeepSeek-V4.1-Flash-ROCMFP23-GGUF\nAuthor: Unknown\nCreated: 2026-09-10 02:17:58+00:00\nDownloads: 202324 \nLikes: 11\nLibrary: Unknown\nPipeline: Unknown\nSize: ~406.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, deepseek, lucebox, rocmfp, base_model:deepseek-ai/DeepSeek-V4.1-Flash, base_model:quantized:deepseek-ai/DeepSeek-V4.1-Flash, license:mit, region:us, imatrix\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16436,7 +16408,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 970611235,
+  "artifact_size_bytes": 406320470563,
   "catalog_facts": null
  },
  {
@@ -16565,7 +16537,7 @@
   "link": "pengsonal/DeepSeek-V4-All-Devices-GGUF",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: pengsonal/DeepSeek-V4-All-Devices-GGUF\nAuthor: Unknown\nCreated: 2026-11-12 17:17:41+00:00\nDownloads: 141760 \nLikes: 210\nLibrary: Unknown\nPipeline: text-generation\nSize: ~2.8 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, deepseek, deepseek-v4, uncensored, llama.cpp, local-llm, text-generation, base_model:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, base_model:quantized:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, license:other...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: pengsonal/DeepSeek-V4-All-Devices-GGUF\nAuthor: Unknown\nCreated: 2026-11-12 17:17:41+00:00\nDownloads: 141760 \nLikes: 211\nLibrary: Unknown\nPipeline: text-generation\nSize: ~3.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, deepseek, deepseek-v4, uncensored, llama.cpp, local-llm, text-generation, base_model:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, base_model:quantized:mradermacher/DeepSeek-V4-Pro-Qwen3.5-4B-UNCENSORED-heretic-GGUF, license:other...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -16579,7 +16551,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 2783464767,
+  "artifact_size_bytes": 3150359775,
   "catalog_facts": null
  },
  {
@@ -17766,28 +17738,6 @@
   "catalog_facts": null
  },
  {
-  "name": "Granitelib Rag R1.0",
-  "link": "ibm-granite/granitelib-rag-r1.0",
-  "type": "granite",
-  "quantized": true,
-  "model_metadata": "Model ID: ibm-granite/granitelib-rag-r1.0\nAuthor: Unknown\nCreated: 2025-09-16 19:47:09+00:00\nDownloads: 16743 \nLikes: 65\nLibrary: Unknown\nPipeline: Unknown\nSize: ~0.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: granite-library, safetensors, gguf, en, arxiv:2504.12397, base_model:ibm-granite/granite-4.0-micro, base_model:quantized:ibm-granite/granite-4.0-micro, license:apache-2.0, region:us\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": null,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": false,
-  "category": "reasoning",
-  "generation_hints": {
-   "base_repo": "ibm-granite/granite-4.0-micro",
-   "supports_thinking": false,
-   "context_length": 131072,
-   "captured_at": "2026-12-30",
-   "source_stage": null,
-   "evidence": null
-  },
-  "artifact_size_bytes": 320862027,
-  "catalog_facts": null
- },
- {
   "name": "Granite 4.0 1B GGUF",
   "link": "ibm-granite/granite-4.0-1b-GGUF",
   "type": "granite",
@@ -18030,11 +17980,33 @@
   "catalog_facts": null
  },
  {
+  "name": "Ibm Granite_granite 4.0 Tiny Preview GGUF",
+  "link": "bartowski/ibm-granite_granite-4.0-tiny-preview-GGUF",
+  "type": "granite",
+  "quantized": true,
+  "model_metadata": "Model ID: bartowski/ibm-granite_granite-4.0-tiny-preview-GGUF\nAuthor: Unknown\nCreated: 2025-04-30 04:15:15+00:00\nDownloads: 3795 \nLikes: 5\nLibrary: Unknown\nPipeline: text-generation\nSize: ~4.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, language, granite-4.0, text-generation, base_model:ibm-granite/granite-4.0-tiny-preview, base_model:quantized:ibm-granite/granite-4.0-tiny-preview, license:apache-2.0, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
+  "supports_tools": null,
+  "is_base": false,
+  "conversational": true,
+  "category": "general",
+  "generation_hints": {
+   "base_repo": "ibm-granite/granite-4.0-tiny-preview",
+   "supports_thinking": false,
+   "context_length": 1048576,
+   "captured_at": "2026-12-30",
+   "source_stage": null,
+   "evidence": null
+  },
+  "artifact_size_bytes": 4116059703,
+  "catalog_facts": null
+ },
+ {
   "name": "GLM 5.3 Flash Maya GGUF",
   "link": "peasantsmith/GLM-5.3-Flash-Maya-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: peasantsmith/GLM-5.3-Flash-Maya-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2493374 \nLikes: 167\nLibrary: Unknown\nPipeline: text-generation\nSize: ~1.8 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, imatrix, mixture-of-experts, glm, project-maya, vision, text-generation, base_model:zai-org/GLM-5.3-Flash, base_model:quantized:zai-org/GLM-5.3-Flash, license:mit...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: peasantsmith/GLM-5.3-Flash-Maya-GGUF\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2493374 \nLikes: 167\nLibrary: Unknown\nPipeline: text-generation\nSize: ~157.4 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, imatrix, mixture-of-experts, glm, project-maya, vision, text-generation, base_model:zai-org/GLM-5.3-Flash, base_model:quantized:zai-org/GLM-5.3-Flash, license:mit...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -18052,7 +18024,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 1815665936,
+  "artifact_size_bytes": 157447288432,
   "catalog_facts": null
  },
  {
@@ -18086,7 +18058,7 @@
   "link": "SyndicateLabs/GLM-5.3-Flash-CYBERSECURITY-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: SyndicateLabs/GLM-5.3-Flash-CYBERSECURITY-GGUF\nAuthor: Unknown\nCreated: Unknown\nDownloads: 287817 \nLikes: 63\nLibrary: Unknown\nPipeline: Unknown\nSize: ~151.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, glm, glm-5.3, glm-5.3-flash, cybersecurity, uncensored, abliterated, moe, imatrix, dynamic-quant...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: SyndicateLabs/GLM-5.3-Flash-CYBERSECURITY-GGUF\nAuthor: Unknown\nCreated: Unknown\nDownloads: 287817 \nLikes: 63\nLibrary: Unknown\nPipeline: Unknown\nSize: ~195.5 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, glm, glm-5.3, glm-5.3-flash, cybersecurity, uncensored, abliterated, moe, imatrix, dynamic-quant...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -18100,7 +18072,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 151263374798,
+  "artifact_size_bytes": 195512886766,
   "catalog_facts": null
  },
  {
@@ -18156,7 +18128,7 @@
   "link": "AtomicChat/GLM-5.4-Uncensored-GSQ-RCO-GGUF",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/GLM-5.4-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-01 12:45:26+00:00\nDownloads: 81931 \nLikes: 333\nLibrary: Unknown\nPipeline: text-generation\nSize: ~211.4 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, glm, glm-5.4, gsq-rco, gsq, rco, uncensored, moe, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/GLM-5.4-Uncensored-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-01 12:45:26+00:00\nDownloads: 81931 \nLikes: 334\nLibrary: Unknown\nPipeline: text-generation\nSize: ~211.4 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, atomic-chat, glm, glm-5.4, gsq-rco, gsq, rco, uncensored, moe, text-generation...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -18883,7 +18855,7 @@
   "link": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB\nAuthor: Unknown\nCreated: 2026-10-05 04:25:48+00:00\nDownloads: 210638 \nLikes: 822\nLibrary: Unknown\nPipeline: text-generation\nSize: ~6.2 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, nvidia, pytorch, nemotron-3.5, text-generation, en, ar, bg, cs...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB\nAuthor: Unknown\nCreated: 2026-10-05 04:25:48+00:00\nDownloads: 210638 \nLikes: 822\nLibrary: Unknown\nPipeline: text-generation\nSize: ~7.2 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, nvidia, pytorch, nemotron-3.5, text-generation, en, ar, bg, cs...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -18903,7 +18875,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 6180962081,
+  "artifact_size_bytes": 7172513921,
   "catalog_facts": null
  },
  {
@@ -18938,7 +18910,7 @@
   "link": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF\nAuthor: Unknown\nCreated: 2026-12-22 16:14:25+00:00\nDownloads: 173946 \nLikes: 634\nLibrary: Unknown\nPipeline: text-generation\nSize: ~8.2 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, nvidia, nemotron-labs, dory, text-generation, en, dataset:nvidia/nemotron-post-training-v3, dataset:nvidia/nemotron-pre-training-datasets, arxiv:2610.12582...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF\nAuthor: Unknown\nCreated: 2026-12-22 16:14:25+00:00\nDownloads: 173946 \nLikes: 638\nLibrary: Unknown\nPipeline: text-generation\nSize: ~8.2 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, nvidia, nemotron-labs, dory, text-generation, en, dataset:nvidia/nemotron-post-training-v3, dataset:nvidia/nemotron-pre-training-datasets, arxiv:2610.12582...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 4.0,
   "supports_tools": null,
   "is_base": false,
@@ -19992,7 +19964,7 @@
   "link": "internlm/CapRL-Qwen3VL-2B-GGUF",
   "type": "internlm",
   "quantized": true,
-  "model_metadata": "Model ID: internlm/CapRL-Qwen3VL-2B-GGUF\nAuthor: Unknown\nCreated: 2025-12-24 08:41:29+00:00\nDownloads: 1403 \nLikes: 6\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~1.3 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, multimodal, image caption, captioning, image-text-to-text, en, dataset:internlm/CapRL-2M, arxiv:2509.22647, base_model:internlm/CapRL-Qwen3VL-2B...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: internlm/CapRL-Qwen3VL-2B-GGUF\nAuthor: Unknown\nCreated: 2025-12-24 08:41:29+00:00\nDownloads: 1403 \nLikes: 6\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~2.1 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, multimodal, image caption, captioning, image-text-to-text, en, dataset:internlm/CapRL-2M, arxiv:2509.22647, base_model:internlm/CapRL-Qwen3VL-2B...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 2.0,
   "supports_tools": null,
   "is_base": false,
@@ -20012,7 +19984,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 1282445231,
+  "artifact_size_bytes": 2101840495,
   "catalog_facts": null
  },
  {
@@ -21197,7 +21169,7 @@
   "link": "Abiray/MiniCPM5-2B-heretic-abliterated-GGUF",
   "type": "minicpm",
   "quantized": true,
-  "model_metadata": "Model ID: Abiray/MiniCPM5-2B-heretic-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-09-06 11:12:19+00:00\nDownloads: 10649 \nLikes: 52\nLibrary: Unknown\nPipeline: text-generation\nSize: ~1.6 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, minicpm, minicpm5, llama.cpp, text-generation, abliterated, uncensored, on-device, edge-ai, en...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: Abiray/MiniCPM5-2B-heretic-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-09-06 11:12:19+00:00\nDownloads: 10649 \nLikes: 53\nLibrary: Unknown\nPipeline: text-generation\nSize: ~1.6 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, minicpm, minicpm5, llama.cpp, text-generation, abliterated, uncensored, on-device, edge-ai, en...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 2.0,
   "supports_tools": null,
   "is_base": false,
@@ -21273,7 +21245,7 @@
   "link": "saidutta69/MiniCPM-V-4.7-1B-heretic",
   "type": "minicpm",
   "quantized": true,
-  "model_metadata": "Model ID: saidutta69/MiniCPM-V-4.7-1B-heretic\nAuthor: Unknown\nCreated: 2026-10-06 17:40:13+00:00\nDownloads: 5066 \nLikes: 35\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~0.7 GB\nParameters: 1B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, gguf, minicpmv4_7, image-text-to-text, minicpm-v, minicpm, multimodal, vision-language, vlm...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: saidutta69/MiniCPM-V-4.7-1B-heretic\nAuthor: Unknown\nCreated: 2026-10-06 17:40:13+00:00\nDownloads: 5066 \nLikes: 35\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~1.8 GB\nParameters: 1B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, gguf, minicpmv4_7, image-text-to-text, minicpm-v, minicpm, multimodal, vision-language, vlm...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 1.0,
   "supports_tools": null,
   "is_base": false,
@@ -21295,7 +21267,7 @@
    "source_stage": "model_card",
    "evidence": "We recommend using the following set of sampling parameters for generation in instruct mode: `temperature=0.7`, `top_p=0.95`, `top_k=100`, `min_p=0.0`, `presence_penalty=0`, `repetition_penalty=1.03`."
   },
-  "artifact_size_bytes": 672996697,
+  "artifact_size_bytes": 1781759929,
   "catalog_facts": null
  },
  {
@@ -21349,34 +21321,6 @@
    "evidence": null
   },
   "artifact_size_bytes": 16950548365,
-  "catalog_facts": null
- },
- {
-  "name": "Qwen4 35B A3B Pi Hermes Concise LoRA",
-  "link": "dymoo/Qwen4-35B-A3B-Pi-Hermes-Concise-LoRA",
-  "type": "hermes",
-  "quantized": true,
-  "model_metadata": "Model ID: dymoo/Qwen4-35B-A3B-Pi-Hermes-Concise-LoRA\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 141890 \nLikes: 12\nLibrary: Unknown\nPipeline: text-generation\nSize: ~0.1 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: peft, safetensors, gguf, qwen4, qwen4-35b-a3b, lora, qlora, dpo, mtp, speculative-decoding...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 35.0,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": false,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "Qwen/Qwen4-35B-A3B",
-   "generation_config": {
-    "temperature": 1.0,
-    "top_p": 0.95,
-    "top_k": 20,
-    "do_sample": true
-   },
-   "supports_thinking": null,
-   "context_length": 1048576,
-   "captured_at": "2026-12-30",
-   "source_stage": "base_generation_config",
-   "evidence": null
-  },
-  "artifact_size_bytes": 101103484,
   "catalog_facts": null
  },
  {
@@ -21753,7 +21697,7 @@
   "link": "DJLougen/Harmonic-Hermes-9B-GGUF",
   "type": "hermes",
   "quantized": true,
-  "model_metadata": "Model ID: DJLougen/Harmonic-Hermes-9B-GGUF\nAuthor: Unknown\nCreated: 2026-04-04 21:04:45+00:00\nDownloads: 3525 \nLikes: 68\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.6 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: hermes, gguf, qwen3_5, qwen3.5, reasoning, chain-of-thought, self-correction, tool-calling, agent, llama.cpp...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: DJLougen/Harmonic-Hermes-9B-GGUF\nAuthor: Unknown\nCreated: 2026-04-04 21:04:45+00:00\nDownloads: 3525 \nLikes: 68\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.6 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: hermes, gguf, qwen3_5, qwen3.5, reasoning, chain-of-thought, self-correction, tool-calling, agent, llama.cpp...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -21767,7 +21711,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5629988120,
+  "artifact_size_bytes": 6551692696,
   "catalog_facts": null
  },
  {
@@ -21841,6 +21785,28 @@
   "catalog_facts": null
  },
  {
+  "name": "L3.1 Dark Reasoning Dark Planet Hermes R1 Uncensored Horror Imatrix MAX 8B GGUF",
+  "link": "DavidAU/L3.1-Dark-Reasoning-Dark-Planet-Hermes-R1-Uncensored-Horror-Imatrix-MAX-8B-GGUF",
+  "type": "hermes",
+  "quantized": true,
+  "model_metadata": "Model ID: DavidAU/L3.1-Dark-Reasoning-Dark-Planet-Hermes-R1-Uncensored-Horror-Imatrix-MAX-8B-GGUF\nAuthor: Unknown\nCreated: 2025-04-01 09:10:28+00:00\nDownloads: 2827 \nLikes: 10\nLibrary: Unknown\nPipeline: text-generation\nSize: ~5.5 GB\nParameters: 8B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, creative, creative writing, fiction writing, plot generation, sub-plot generation, llama 3.1, llama-3, llama3, llama-3.1...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": 8.0,
+  "supports_tools": null,
+  "is_base": false,
+  "conversational": true,
+  "category": "reasoning",
+  "generation_hints": {
+   "base_repo": "DavidAU/L3.1-Dark-Reasoning-Dark-Planet-Hermes-R1-Uncensored-Horror-Imatrix-MAX-8B-GGUF",
+   "supports_thinking": null,
+   "context_length": 131072,
+   "captured_at": "2026-12-30",
+   "source_stage": null,
+   "evidence": null
+  },
+  "artifact_size_bytes": 5540647416,
+  "catalog_facts": null
+ },
+ {
   "name": "Lucie 7B Instruct Human Data",
   "link": "OpenLLM-France/Lucie-7B-Instruct-human-data",
   "type": "lucie",
@@ -21898,7 +21864,7 @@
   "link": "mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF\nAuthor: Unknown\nCreated: 2026-09-16 11:03:13+00:00\nDownloads: 1863383 \nLikes: 39\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.8 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, agent, reasoning, coding, kimi-k3, distilled...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/Qwen3.5-9B-Kimi-k3-Distilled-GGUF\nAuthor: Unknown\nCreated: 2026-09-16 11:03:13+00:00\nDownloads: 1863383 \nLikes: 39\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.7 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, text-generation-inference, unsloth, qwen3_5, agent, reasoning, coding, kimi-k3, distilled...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -21912,7 +21878,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5780099003,
+  "artifact_size_bytes": 6698265403,
   "catalog_facts": null
  },
  {
@@ -22196,7 +22162,7 @@
   "link": "trjxter/Qwimi3.5-9B-Kimik2.6-Opus-Distill-MTP-GGUF",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: trjxter/Qwimi3.5-9B-Kimik2.6-Opus-Distill-MTP-GGUF\nAuthor: Unknown\nCreated: 2026-02-28 14:04:03+00:00\nDownloads: 6453 \nLikes: 7\nLibrary: Unknown\nPipeline: text-generation\nSize: ~5.8 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, qwen3_5, text-generation, llama.cpp, unsloth, qwen, qwen3.5, reasoning, distillation, sft...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: trjxter/Qwimi3.5-9B-Kimik2.6-Opus-Distill-MTP-GGUF\nAuthor: Unknown\nCreated: 2026-02-28 14:04:03+00:00\nDownloads: 6453 \nLikes: 7\nLibrary: Unknown\nPipeline: text-generation\nSize: ~6.7 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, qwen3_5, text-generation, llama.cpp, unsloth, qwen, qwen3.5, reasoning, distillation, sft...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -22218,7 +22184,7 @@
    "source_stage": "model_card",
    "evidence": "Thinking mode for general tasks: `temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0`"
   },
-  "artifact_size_bytes": 5782459292,
+  "artifact_size_bytes": 6704163868,
   "catalog_facts": null
  },
  {
@@ -22319,7 +22285,7 @@
   "link": "unsloth/MiniMax-H3-GGUF",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: unsloth/MiniMax-H3-GGUF\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 3632875 \nLikes: 506\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~18.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, text-to-video, image-to-video, video-generation, stable-diffusion.cpp, unsloth, minimax, multimodal, image-text-to-video, en...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: unsloth/MiniMax-H3-GGUF\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 3632875 \nLikes: 507\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~18.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, text-to-video, image-to-video, video-generation, stable-diffusion.cpp, unsloth, minimax, multimodal, image-text-to-video, en...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -22349,7 +22315,7 @@
   "link": "webmp3/Sakura-MiniMax-H3-Uncensored-GGUF",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: webmp3/Sakura-MiniMax-H3-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 241905 \nLikes: 102\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~15.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, sakura, stable-diffusion.cpp, minimax-h3, text-encoder, uncensored, abliterated, not-for-all-audiences, image-text-to-video, base_model:MiniMaxAI/MiniMax-H3...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: webmp3/Sakura-MiniMax-H3-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 241905 \nLikes: 103\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~15.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, sakura, stable-diffusion.cpp, minimax-h3, text-encoder, uncensored, abliterated, not-for-all-audiences, image-text-to-video, base_model:MiniMaxAI/MiniMax-H3...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -22401,7 +22367,7 @@
   "link": "llmfan46/MiniMax-M3-uncensored-heretic-aggressive-compressed-quants-pack-GGUF",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: llmfan46/MiniMax-M3-uncensored-heretic-aggressive-compressed-quants-pack-GGUF\nAuthor: Unknown\nCreated: 2026-06-16 01:27:39+00:00\nDownloads: 78172 \nLikes: 22\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~258.0 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, multimodal, moe, agent, coding, video, heretic, uncensored, decensored...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: llmfan46/MiniMax-M3-uncensored-heretic-aggressive-compressed-quants-pack-GGUF\nAuthor: Unknown\nCreated: 2026-06-16 01:27:39+00:00\nDownloads: 78172 \nLikes: 22\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~259.7 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, multimodal, moe, agent, coding, video, heretic, uncensored, decensored...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -22420,7 +22386,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 258011306912,
+  "artifact_size_bytes": 259746601824,
   "catalog_facts": null
  },
  {
@@ -22457,7 +22423,7 @@
   "link": "nif0/Qwen3-VL-32B-Instruct-MiniMax-H3-GGUF",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: nif0/Qwen3-VL-32B-Instruct-MiniMax-H3-GGUF\nAuthor: Unknown\nCreated: 2025-10-30 22:45:34+00:00\nDownloads: 48141 \nLikes: 28\nLibrary: Unknown\nPipeline: Unknown\nSize: ~14.9 GB\nParameters: 32B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, base_model:unsloth/Qwen3-VL-32B-Instruct-GGUF, base_model:quantized:unsloth/Qwen3-VL-32B-Instruct-GGUF, license:apache-2.0, endpoints_compatible, region:us, imatrix, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: nif0/Qwen3-VL-32B-Instruct-MiniMax-H3-GGUF\nAuthor: Unknown\nCreated: 2025-10-30 22:45:34+00:00\nDownloads: 48141 \nLikes: 28\nLibrary: Unknown\nPipeline: Unknown\nSize: ~16.1 GB\nParameters: 32B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, base_model:unsloth/Qwen3-VL-32B-Instruct-GGUF, base_model:quantized:unsloth/Qwen3-VL-32B-Instruct-GGUF, license:apache-2.0, endpoints_compatible, region:us, imatrix, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 32.0,
   "supports_tools": null,
   "is_base": false,
@@ -22471,7 +22437,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 14932214202,
+  "artifact_size_bytes": 16132548698,
   "catalog_facts": null
  },
  {
@@ -22628,7 +22594,7 @@
   "link": "mradermacher/m51Lab-MiniMax-M2.7-REAP-139B-A10B-i1-GGUF",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/m51Lab-MiniMax-M2.7-REAP-139B-A10B-i1-GGUF\nAuthor: Unknown\nCreated: 2026-04-15 14:11:14+00:00\nDownloads: 13340 \nLikes: 23\nLibrary: Unknown\nPipeline: text-generation\nSize: ~84.2 GB\nParameters: 139B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, minimax, moe, reap, pruning, text-generation, en, base_model:dervig/m51Lab-MiniMax-M2.7-REAP-139B-A10B, base_model:quantized:dervig/m51Lab-MiniMax-M2.7-REAP-139B-A10B...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/m51Lab-MiniMax-M2.7-REAP-139B-A10B-i1-GGUF\nAuthor: Unknown\nCreated: 2026-04-15 14:11:14+00:00\nDownloads: 13340 \nLikes: 24\nLibrary: Unknown\nPipeline: text-generation\nSize: ~84.2 GB\nParameters: 139B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, minimax, moe, reap, pruning, text-generation, en, base_model:dervig/m51Lab-MiniMax-M2.7-REAP-139B-A10B, base_model:quantized:dervig/m51Lab-MiniMax-M2.7-REAP-139B-A10B...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 139.0,
   "supports_tools": null,
   "is_base": false,
@@ -22710,7 +22676,7 @@
   "link": "EllaPriest45/MinimaxH3_base",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: EllaPriest45/MinimaxH3_base\nAuthor: Unknown\nCreated: 2026-08-03 14:06:34+00:00\nDownloads: 10719 \nLikes: 6\nLibrary: Unknown\nPipeline: Unknown\nSize: ~14.7 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: EllaPriest45/MinimaxH3_base\nAuthor: Unknown\nCreated: 2026-08-03 14:06:34+00:00\nDownloads: 10719 \nLikes: 6\nLibrary: Unknown\nPipeline: Unknown\nSize: ~15.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -22724,7 +22690,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 14707979514,
+  "artifact_size_bytes": 15908313306,
   "catalog_facts": null
  },
  {
@@ -22760,7 +22726,7 @@
   "link": "llmfan46/MiniMax-M3-uncensored-heretic-aggressive-high-precision-pack-GGUF",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: llmfan46/MiniMax-M3-uncensored-heretic-aggressive-high-precision-pack-GGUF\nAuthor: Unknown\nCreated: 2026-06-16 01:27:39+00:00\nDownloads: 5259 \nLikes: 9\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~350.5 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, multimodal, moe, agent, coding, video, heretic, uncensored, decensored...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: llmfan46/MiniMax-M3-uncensored-heretic-aggressive-high-precision-pack-GGUF\nAuthor: Unknown\nCreated: 2026-06-16 01:27:39+00:00\nDownloads: 5259 \nLikes: 9\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~352.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, multimodal, moe, agent, coding, video, heretic, uncensored, decensored...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -22779,7 +22745,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 350462408667,
+  "artifact_size_bytes": 352197703579,
   "catalog_facts": null
  },
  {
@@ -22942,38 +22908,11 @@
   "catalog_facts": null
  },
  {
-  "name": "Ergo Abliterated",
-  "link": "mrfakename/Ergo-Abliterated",
-  "type": "ergo",
-  "quantized": true,
-  "model_metadata": "Model ID: mrfakename/Ergo-Abliterated\nAuthor: Unknown\nCreated: 2026-11-23 19:59:25+00:00\nDownloads: 25583 \nLikes: 51\nLibrary: Unknown\nPipeline: text-generation\nSize: ~0.0 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, gguf, ergo, text-generation, conversational, moe, coding, en, base_model:Amazon-FMR/Ergo...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": null,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": true,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "Amazon-FMR/Ergo",
-   "generation_config": {
-    "temperature": 1.0,
-    "top_p": 0.99,
-    "do_sample": true
-   },
-   "supports_thinking": true,
-   "context_length": 1048576,
-   "captured_at": "2026-12-30",
-   "source_stage": "base_generation_config",
-   "evidence": null
-  },
-  "artifact_size_bytes": 14934819,
-  "catalog_facts": null
- },
- {
   "name": "ERGO 7B GGUF",
   "link": "mradermacher/ERGO-7B-GGUF",
   "type": "ergo",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/ERGO-7B-GGUF\nAuthor: Unknown\nCreated: 2025-10-02 01:08:09+00:00\nDownloads: 7101 \nLikes: 5\nLibrary: Unknown\nPipeline: Unknown\nSize: ~4.7 GB\nParameters: 7B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, en, base_model:nota-ai/ERGO-7B, base_model:quantized:nota-ai/ERGO-7B, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/ERGO-7B-GGUF\nAuthor: Unknown\nCreated: 2025-10-02 01:08:09+00:00\nDownloads: 7101 \nLikes: 5\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.0 GB\nParameters: 7B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, en, base_model:nota-ai/ERGO-7B, base_model:quantized:nota-ai/ERGO-7B, license:apache-2.0, endpoints_compatible, region:us, conversational\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 7.0,
   "supports_tools": null,
   "is_base": false,
@@ -22992,7 +22931,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 4683078848,
+  "artifact_size_bytes": 6037242080,
   "catalog_facts": null
  },
  {
@@ -23000,7 +22939,7 @@
   "link": "AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 5233017 \nLikes: 1391\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~20.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, imatrix, gsq, rco, mixed-precision, llama.cpp, speculative-decoding, dflash2, muse, muse-glimmer...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 5233017 \nLikes: 1394\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~20.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, imatrix, gsq, rco, mixed-precision, llama.cpp, speculative-decoding, dflash2, muse, muse-glimmer...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23028,7 +22967,7 @@
   "link": "ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 1600651 \nLikes: 713\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.3 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, dense, muse-glimmer, image-text-to-text, arxiv:2604.18556...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 1600651 \nLikes: 714\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.3 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq, rco, quantization, mixed-precision, ist-daslab, dense, muse-glimmer, image-text-to-text, arxiv:2604.18556...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23258,7 +23197,7 @@
   "link": "oracomputing/Muse-Glimmer-1.5-30B-Ora-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: oracomputing/Muse-Glimmer-1.5-30B-Ora-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 148178 \nLikes: 295\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~8.9 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, quantized, muse-glimmer, reasoning, tool-use, image-text-to-text, base_model:meta-models/Muse-Glimmer-1.5-30B, base_model:quantized:meta-models/Muse-Glimmer-1.5-30B, license:apache-2.0...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: oracomputing/Muse-Glimmer-1.5-30B-Ora-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 148178 \nLikes: 296\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~8.9 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, quantized, muse-glimmer, reasoning, tool-use, image-text-to-text, base_model:meta-models/Muse-Glimmer-1.5-30B, base_model:quantized:meta-models/Muse-Glimmer-1.5-30B, license:apache-2.0...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23301,7 +23240,7 @@
   "link": "Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF\nAuthor: Unknown\nCreated: 2026-12-18 22:10:22+00:00\nDownloads: 117377 \nLikes: 180\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.7 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, unsloth, finetune, muse-glimmer, abliterated, decensored, chips, text-generation, base_model:unsloth/Muse-Glimmer-1.5-30B-GGUF...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-V2-GGUF\nAuthor: Unknown\nCreated: 2026-12-18 22:10:22+00:00\nDownloads: 117377 \nLikes: 184\nLibrary: Unknown\nPipeline: text-generation\nSize: ~15.7 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, unsloth, finetune, muse-glimmer, abliterated, decensored, chips, text-generation, base_model:unsloth/Muse-Glimmer-1.5-30B-GGUF...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23326,7 +23265,7 @@
   "link": "OBLITERATUS/Muse-Glimmer-1.5-30B-OBLITERATED",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: OBLITERATUS/Muse-Glimmer-1.5-30B-OBLITERATED\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 109036 \nLikes: 91\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~21.1 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, gguf, muse_glimmer, image-text-to-text, muse-glimmer, reasoning, vision-language, obliteratus, obliterated...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: OBLITERATUS/Muse-Glimmer-1.5-30B-OBLITERATED\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 109036 \nLikes: 92\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~21.1 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, gguf, muse_glimmer, image-text-to-text, muse-glimmer, reasoning, vision-language, obliteratus, obliterated...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23376,7 +23315,7 @@
   "link": "Betelgeuse-AI/Muse-Glimmer-1.5-30B-Betelgeuse-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: Betelgeuse-AI/Muse-Glimmer-1.5-30B-Betelgeuse-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 87243 \nLikes: 29\nLibrary: Unknown\nPipeline: text-generation\nSize: ~0.2 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, betelgeuse, muse-glimmer, fq4-g256, mt12, dflash2, solospec, speculative-decoding, basinkv, cuda...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: Betelgeuse-AI/Muse-Glimmer-1.5-30B-Betelgeuse-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 87243 \nLikes: 29\nLibrary: Unknown\nPipeline: text-generation\nSize: ~14.4 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, betelgeuse, muse-glimmer, fq4-g256, mt12, dflash2, solospec, speculative-decoding, basinkv, cuda...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23396,7 +23335,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 235331730,
+  "artifact_size_bytes": 14381487730,
   "catalog_facts": null
  },
  {
@@ -23547,39 +23486,11 @@
   "catalog_facts": null
  },
  {
-  "name": "Muse Glimmer 1.5 30B Refusal Direction",
-  "link": "alesha-pro/Muse-Glimmer-1.5-30B-refusal-direction",
-  "type": "muse",
-  "quantized": true,
-  "model_metadata": "Model ID: alesha-pro/Muse-Glimmer-1.5-30B-refusal-direction\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 30258 \nLikes: 183\nLibrary: Unknown\nPipeline: Unknown\nSize: ~0.0 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, control-vector, abliteration, refusal-direction, tundra, base_model:meta-models/Muse-Glimmer-1.5-30B, base_model:quantized:meta-models/Muse-Glimmer-1.5-30B, license:apache-2.0, region:us\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 30.0,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": false,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "meta-models/Muse-Glimmer-1.5-30B",
-   "generation_config": {
-    "temperature": 1.0,
-    "top_p": 0.95,
-    "top_k": 64,
-    "do_sample": true
-   },
-   "supports_thinking": false,
-   "context_length": 1048576,
-   "captured_at": "2026-12-30",
-   "source_stage": "base_generation_config",
-   "evidence": null
-  },
-  "artifact_size_bytes": 1368561,
-  "catalog_facts": null
- },
- {
   "name": "Muse Glimmer 1.5 30B GSQ RCO Uncensored Abliterated GGUF",
   "link": "Abiray/Muse-Glimmer-1.5-30B-GSQ-RCO-Uncensored-abliterated-GGUF",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: Abiray/Muse-Glimmer-1.5-30B-GSQ-RCO-Uncensored-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-12-21 21:54:26+00:00\nDownloads: 29703 \nLikes: 23\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~0.0 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq-rco, imatrix, lora, llama-cpp, muse-glimmer, muse-glimmer-1.5, uncensored, abliterated, vision-language...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: Abiray/Muse-Glimmer-1.5-30B-GSQ-RCO-Uncensored-abliterated-GGUF\nAuthor: Unknown\nCreated: 2026-12-21 21:54:26+00:00\nDownloads: 29703 \nLikes: 23\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~14.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, gsq-rco, imatrix, lora, llama-cpp, muse-glimmer, muse-glimmer-1.5, uncensored, abliterated, vision-language...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -23593,7 +23504,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 3917531,
+  "artifact_size_bytes": 14848418427,
   "catalog_facts": null
  },
  {
@@ -23700,6 +23611,34 @@
    "evidence": null
   },
   "artifact_size_bytes": 13442389869,
+  "catalog_facts": null
+ },
+ {
+  "name": "Muse Glimmer 1.5 30B Nagi GGUF",
+  "link": "nagisanzeninz/Muse-Glimmer-1.5-30B-Nagi-GGUF",
+  "type": "muse",
+  "quantized": true,
+  "model_metadata": "Model ID: nagisanzeninz/Muse-Glimmer-1.5-30B-Nagi-GGUF\nAuthor: Unknown\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 17517 \nLikes: 19\nLibrary: Unknown\nPipeline: Unknown\nSize: ~10.8 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, quantization, 4-bit, near-lossless, 2-bit, iq2_xxs, nagi-quant, nagi-vcq, math...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": 30.0,
+  "supports_tools": null,
+  "is_base": false,
+  "conversational": true,
+  "category": "reasoning",
+  "generation_hints": {
+   "base_repo": "meta-models/Muse-Glimmer-1.5-30B",
+   "generation_config": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64,
+    "do_sample": true
+   },
+   "supports_thinking": false,
+   "context_length": 1048576,
+   "captured_at": "2026-12-30",
+   "source_stage": "base_generation_config",
+   "evidence": null
+  },
+  "artifact_size_bytes": 10780211363,
   "catalog_facts": null
  },
  {
@@ -24118,6 +24057,34 @@
   "catalog_facts": null
  },
  {
+  "name": "MiMo v2.6 Distill Qwen 9B MTP GGUF",
+  "link": "VitreousCut/MiMo-V2.6-Distill-Qwen-9B-MTP-GGUF",
+  "type": "mimo",
+  "quantized": true,
+  "model_metadata": "Model ID: VitreousCut/MiMo-V2.6-Distill-Qwen-9B-MTP-GGUF\nAuthor: Unknown\nCreated: 2026-09-21 18:18:40+00:00\nDownloads: 2101 \nLikes: 6\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.1 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, mtp, speculative-decoding, imatrix, qwen3_5, mimo_v2, base_model:XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B, base_model:quantized:XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B, license:mit...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": 9.0,
+  "supports_tools": null,
+  "is_base": false,
+  "conversational": true,
+  "category": "general",
+  "generation_hints": {
+   "base_repo": "XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B",
+   "generation_config": {
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 20,
+    "do_sample": true
+   },
+   "supports_thinking": true,
+   "context_length": 262144,
+   "captured_at": "2026-12-30",
+   "source_stage": "base_generation_config",
+   "evidence": null
+  },
+  "artifact_size_bytes": 6099619824,
+  "catalog_facts": null
+ },
+ {
   "name": "XiaomiMiMo_MiMo v2 Flash GGUF",
   "link": "bartowski/XiaomiMiMo_MiMo-V2-Flash-GGUF",
   "type": "mimo",
@@ -24402,37 +24369,11 @@
   "catalog_facts": null
  },
  {
-  "name": "MiMo v2.5 Ikllama GGUF",
-  "link": "gghfez/MiMo-V2.5-ikllama-GGUF",
-  "type": "mimo",
-  "quantized": true,
-  "model_metadata": "Model ID: gghfez/MiMo-V2.5-ikllama-GGUF\nAuthor: Unknown\nCreated: 2026-04-27 13:37:38+00:00\nDownloads: 153 \nLikes: 5\nLibrary: Unknown\nPipeline: Unknown\nSize: ~146.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, ik_llama.cpp, base_model:XiaomiMiMo/MiMo-V2.5, base_model:quantized:XiaomiMiMo/MiMo-V2.5, endpoints_compatible, region:us, imatrix, conversational\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": null,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": true,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "XiaomiMiMo/MiMo-V2.5",
-   "generation_config": {
-    "temperature": 1.0,
-    "top_p": 0.95
-   },
-   "supports_thinking": true,
-   "context_length": 1048576,
-   "captured_at": "2026-12-30",
-   "source_stage": "model_card",
-   "evidence": "For local deployment, we recommend setting the sampling parameters to `temperature=1.0`, `top_p=0.95`."
-  },
-  "artifact_size_bytes": 146867721320,
-  "catalog_facts": null
- },
- {
   "name": "Inkling 2 Mini GGUF",
   "link": "unsloth/Inkling-2-Mini-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: unsloth/Inkling-2-Mini-GGUF\nAuthor: Unknown\nCreated: 2026-11-17 00:26:57+00:00\nDownloads: 9014330 \nLikes: 2344\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, conversational, image-text-to-text, moe, unsloth, base_model:thinkingmachines/Inkling-2-Mini, base_model:quantized:thinkingmachines/Inkling-2-Mini, license:apache-2.0, endpoints_compatible, region:us...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: unsloth/Inkling-2-Mini-GGUF\nAuthor: Unknown\nCreated: 2026-11-17 00:26:57+00:00\nDownloads: 9014330 \nLikes: 2345\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, conversational, image-text-to-text, moe, unsloth, base_model:thinkingmachines/Inkling-2-Mini, base_model:quantized:thinkingmachines/Inkling-2-Mini, license:apache-2.0, endpoints_compatible, region:us...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -24458,7 +24399,7 @@
   "link": "AtomicChat/Inkling-2-Mini-Uncensored-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Inkling-2-Mini-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-11-17 00:26:57+00:00\nDownloads: 6736536 \nLikes: 1443\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, inkling2, uncensored, lora, image-text-to-text, base_model:thinkingmachines/Inkling-2-Mini, base_model:adapter:thinkingmachines/Inkling-2-Mini, license:apache-2.0, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Inkling-2-Mini-Uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-11-17 00:26:57+00:00\nDownloads: 6736536 \nLikes: 1444\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~17.2 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, inkling2, uncensored, lora, image-text-to-text, base_model:thinkingmachines/Inkling-2-Mini, base_model:adapter:thinkingmachines/Inkling-2-Mini, license:apache-2.0, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -24591,7 +24532,7 @@
   "link": "mradermacher/Ornith-1.5-9B-uncensored-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/Ornith-1.5-9B-uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-08-19 21:44:01+00:00\nDownloads: 2998893 \nLikes: 341\nLibrary: Unknown\nPipeline: Unknown\nSize: ~5.6 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, ornith, qwen3_5, abliterated, uncensored, multimodal, vision, en, base_model:junafinity/Ornith-1.5-9B-uncensored...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/Ornith-1.5-9B-uncensored-GGUF\nAuthor: Unknown\nCreated: 2026-08-19 21:44:01+00:00\nDownloads: 2998893 \nLikes: 341\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.5 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, ornith, qwen3_5, abliterated, uncensored, multimodal, vision, en, base_model:junafinity/Ornith-1.5-9B-uncensored...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -24605,7 +24546,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 5629116125,
+  "artifact_size_bytes": 6547282141,
   "catalog_facts": null
  },
  {
@@ -24613,7 +24554,7 @@
   "link": "prism-ml/Ternary-Bonsai-2-2B-gguf",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: prism-ml/Ternary-Bonsai-2-2B-gguf\nAuthor: Unknown\nCreated: 2026-02-28 23:56:16+00:00\nDownloads: 2885434 \nLikes: 93\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~0.4 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, ternary, 2-bit, llama-cpp, cuda, metal, on-device, hybrid-attention, vision...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: prism-ml/Ternary-Bonsai-2-2B-gguf\nAuthor: Unknown\nCreated: 2026-02-28 23:56:16+00:00\nDownloads: 2885434 \nLikes: 93\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~1.2 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, ternary, 2-bit, llama-cpp, cuda, metal, on-device, hybrid-attention, vision...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 2.0,
   "supports_tools": null,
   "is_base": false,
@@ -24635,7 +24576,7 @@
    "source_stage": "model_card",
    "evidence": "Thinking mode for text tasks: `temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0`"
   },
-  "artifact_size_bytes": 364686053,
+  "artifact_size_bytes": 1218084037,
   "catalog_facts": null
  },
  {
@@ -24643,7 +24584,7 @@
   "link": "prism-ml/Ternary-Bonsai-2-9B-gguf",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: prism-ml/Ternary-Bonsai-2-9B-gguf\nAuthor: Unknown\nCreated: 2026-02-27 12:58:26+00:00\nDownloads: 2880053 \nLikes: 278\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~1.6 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, ternary, 2-bit, llama-cpp, cuda, metal, on-device, hybrid-attention, vision...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: prism-ml/Ternary-Bonsai-2-9B-gguf\nAuthor: Unknown\nCreated: 2026-02-27 12:58:26+00:00\nDownloads: 2880053 \nLikes: 278\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~3.6 GB\nParameters: 9B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, ternary, 2-bit, llama-cpp, cuda, metal, on-device, hybrid-attention, vision...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 9.0,
   "supports_tools": null,
   "is_base": false,
@@ -24665,7 +24606,35 @@
    "source_stage": "model_card",
    "evidence": "Thinking mode for general tasks: `temperature=1.0, top_p=0.95, top_k=20, min_p=0.0, presence_penalty=1.5, repetition_penalty=1.0`"
   },
-  "artifact_size_bytes": 1574258749,
+  "artifact_size_bytes": 3597140477,
+  "catalog_facts": null
+ },
+ {
+  "name": "Tiel Coder 35B A3B GGUF MTP",
+  "link": "peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP",
+  "type": "community",
+  "quantized": true,
+  "model_metadata": "Model ID: peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF-MTP\nAuthor: Unknown\nCreated: 2026-08-18 06:24:38+00:00\nDownloads: 2435535 \nLikes: 374\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~23.7 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, qwen35moe, moe, imatrix, unsloth-dynamic, mtp, speculative-decoding, agentic-coding, token-efficient...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": 35.0,
+  "supports_tools": null,
+  "is_base": false,
+  "conversational": false,
+  "category": "vision",
+  "generation_hints": {
+   "base_repo": "ornith-ai/Ornith-1.5-35B-A3B",
+   "generation_config": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 20,
+    "do_sample": true
+   },
+   "supports_thinking": true,
+   "context_length": 262144,
+   "captured_at": "2026-12-30",
+   "source_stage": "base_generation_config",
+   "evidence": null
+  },
+  "artifact_size_bytes": 23654682758,
   "catalog_facts": null
  },
  {
@@ -24784,7 +24753,7 @@
   "link": "mradermacher/Qwen3.8-27B-Fable-5-Coding-Distilled-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: mradermacher/Qwen3.8-27B-Fable-5-Coding-Distilled-GGUF\nAuthor: Unknown\nCreated: 2026-09-15 21:41:37+00:00\nDownloads: 1935490 \nLikes: 65\nLibrary: Unknown\nPipeline: Unknown\nSize: ~16.8 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, coding, agentic-coding, reasoning, distilled, unsloth, en, dataset:DSFFGFG456/fable-5-coding-and-debugging-traces, base_model:khazarai/Qwen3.8-27B-Fable-5-Coding-Distilled...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mradermacher/Qwen3.8-27B-Fable-5-Coding-Distilled-GGUF\nAuthor: Unknown\nCreated: 2026-09-15 21:41:37+00:00\nDownloads: 1935490 \nLikes: 65\nLibrary: Unknown\nPipeline: Unknown\nSize: ~17.7 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, gguf, coding, agentic-coding, reasoning, distilled, unsloth, en, dataset:DSFFGFG456/fable-5-coding-and-debugging-traces, base_model:khazarai/Qwen3.8-27B-Fable-5-Coding-Distilled...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -24804,7 +24773,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 16810723993,
+  "artifact_size_bytes": 17738331769,
   "catalog_facts": null
  },
  {
@@ -24947,7 +24916,7 @@
   "link": "jegreene/Swift-1.5-Qwen3.8-27B-heretic-GSQ-RCO-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: jegreene/Swift-1.5-Qwen3.8-27B-heretic-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-09-16 14:25:01+00:00\nDownloads: 1683523 \nLikes: 48\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~0.9 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, heretic, abliterated, uncensored, decensored, qwen3_8, swift, gsq-rco, mtp...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: jegreene/Swift-1.5-Qwen3.8-27B-heretic-GSQ-RCO-GGUF\nAuthor: Unknown\nCreated: 2026-09-16 14:25:01+00:00\nDownloads: 1683523 \nLikes: 48\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~13.0 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, llama.cpp, heretic, abliterated, uncensored, decensored, qwen3_8, swift, gsq-rco, mtp...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -24967,7 +24936,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 929081634,
+  "artifact_size_bytes": 13049098114,
   "catalog_facts": null
  },
  {
@@ -24975,7 +24944,7 @@
   "link": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: prism-ml/Ternary-Bonsai-2.5-27B-GGUF\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 1649163 \nLikes: 1804\nLibrary: Unknown\nPipeline: text-generation\nSize: ~0.6 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, ternary, 2-bit, llama-cpp, cuda, metal, on-device, hybrid-attention, agentic...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: prism-ml/Ternary-Bonsai-2.5-27B-GGUF\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 1649163 \nLikes: 1804\nLibrary: Unknown\nPipeline: text-generation\nSize: ~8.6 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: llama.cpp, gguf, ternary, 2-bit, llama-cpp, cuda, metal, on-device, hybrid-attention, agentic...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -24995,7 +24964,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 629323432,
+  "artifact_size_bytes": 8604417160,
   "catalog_facts": null
  },
  {
@@ -25053,34 +25022,6 @@
    "evidence": null
   },
   "artifact_size_bytes": 4628874602,
-  "catalog_facts": null
- },
- {
-  "name": "Ornith 1.5 122B GGUF",
-  "link": "unsloth/Ornith-1.5-122B-GGUF",
-  "type": "community",
-  "quantized": true,
-  "model_metadata": "Model ID: unsloth/Ornith-1.5-122B-GGUF\nAuthor: Unknown\nCreated: 2026-10-16 07:14:27+00:00\nDownloads: 1418325 \nLikes: 133\nLibrary: Unknown\nPipeline: text-generation\nSize: ~80.6 GB\nParameters: 122B\nQuantized: False\nPrivate: None\nGated: False\nTags: gguf, ornith, qwen3_5_moe, unsloth, text-generation, base_model:ornith-ai/Ornith-1.5-122B, base_model:quantized:ornith-ai/Ornith-1.5-122B, license:mit, endpoints_compatible, region:us...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 122.0,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": true,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "ornith-ai/Ornith-1.5-122B",
-   "generation_config": {
-    "temperature": 0.6,
-    "top_p": 0.95,
-    "top_k": 20,
-    "do_sample": true
-   },
-   "supports_thinking": true,
-   "context_length": 262144,
-   "captured_at": "2026-12-30",
-   "source_stage": "base_generation_config",
-   "evidence": null
-  },
-  "artifact_size_bytes": 80624139993,
   "catalog_facts": null
  }
 ]

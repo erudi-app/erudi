@@ -92,7 +92,7 @@
   "link": "mlx-community/Llama-3.2-3B-Instruct-4bit",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-3.2-3B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:19:20+00:00\nDownloads: 443395 \nLikes: 3299\nLibrary: transformers\nPipeline: text-generation\nSize: ~1.8 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0cb88a4f764b7a12671c53f0838cd831a0843b95\nLast Modified: 2024-10-24 15:07:29+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-3.2-3B-Instruct\nAuthor: meta-llama\nCreated: 2024-09-18 15:19:20+00:00\nDownloads: 443395 \nLikes: 3301\nLibrary: transformers\nPipeline: text-generation\nSize: ~1.8 GB\nParameters: 3B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 0cb88a4f764b7a12671c53f0838cd831a0843b95\nLast Modified: 2024-10-24 15:07:29+00:00",
   "param_size": 3.21,
   "supports_tools": null,
   "is_base": true,
@@ -128,7 +128,7 @@
    "lineup": "llama:general:dense",
    "release_date": "2024-09-18T15:19:20+00:00",
    "downloads": 443395,
-   "likes": 3299
+   "likes": 3301
   }
  },
  {
@@ -136,7 +136,7 @@
   "link": "mlx-community/Meta-Llama-3-8B-Instruct-4bit",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8446\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.3 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
+  "model_metadata": "Model ID: meta-llama/Meta-Llama-3-8B-Instruct\nAuthor: meta-llama\nCreated: 2024-04-17 09:35:12+00:00\nDownloads: 416951 \nLikes: 8464\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.3 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama, text-generation, facebook, meta, pytorch, llama-3, conversational, en...\nSHA: 8afb486c1db24fe5011ec46dfbe5b5dccdb575c2\nLast Modified: 2025-06-18 23:49:51+00:00",
   "param_size": 8.03,
   "supports_tools": null,
   "is_base": true,
@@ -171,7 +171,7 @@
    "lineup": "llama:general:dense",
    "release_date": "2024-04-17T09:35:12+00:00",
    "downloads": 416951,
-   "likes": 8446
+   "likes": 8464
   }
  },
  {
@@ -396,7 +396,7 @@
   "link": "mlx-community/Llama-4-Scout-17B-16E-Instruct-4bit",
   "type": "llama",
   "quantized": true,
-  "model_metadata": "Model ID: meta-llama/Llama-4-Scout-17B-16E-Instruct\nAuthor: meta-llama\nCreated: 2025-04-02 13:34:17+00:00\nDownloads: 83575 \nLikes: 1424\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~61.1 GB\nParameters: 17B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama4, image-text-to-text, facebook, meta, pytorch, llama, conversational, ar...\nSHA: 92f3b1597a195b523d8d9e5700e57e4fbb8f20d3\nLast Modified: 2025-05-22 23:44:50+00:00",
+  "model_metadata": "Model ID: meta-llama/Llama-4-Scout-17B-16E-Instruct\nAuthor: meta-llama\nCreated: 2025-04-02 13:34:17+00:00\nDownloads: 83575 \nLikes: 1425\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~61.1 GB\nParameters: 17B\nQuantized: True\nPrivate: False\nGated: manual\nTags: transformers, safetensors, llama4, image-text-to-text, facebook, meta, pytorch, llama, conversational, ar...\nSHA: 92f3b1597a195b523d8d9e5700e57e4fbb8f20d3\nLast Modified: 2025-05-22 23:44:50+00:00",
   "param_size": 17.0,
   "supports_tools": null,
   "is_base": true,
@@ -436,7 +436,7 @@
    "lineup": "llama:general:moe",
    "release_date": "2025-04-02T13:34:17+00:00",
    "downloads": 83575,
-   "likes": 1424
+   "likes": 1425
   }
  },
  {
@@ -685,7 +685,7 @@
   "link": "Qwen/Qwen3-8B-MLX-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3-8B\nAuthor: Qwen\nCreated: 2025-04-27 03:42:21+00:00\nDownloads: 4455960 \nLikes: 1610\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.4 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2309.00071, arxiv:2505.09388, base_model:Qwen/Qwen3-8B-Base, base_model:finetune:Qwen/Qwen3-8B-Base, license:apache-2.0...\nSHA: b968826d9c46dd6066d109eabc6255188de91218\nLast Modified: 2025-07-26 03:49:13+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3-8B\nAuthor: Qwen\nCreated: 2025-04-27 03:42:21+00:00\nDownloads: 4455960 \nLikes: 1612\nLibrary: transformers\nPipeline: text-generation\nSize: ~4.4 GB\nParameters: 8B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2309.00071, arxiv:2505.09388, base_model:Qwen/Qwen3-8B-Base, base_model:finetune:Qwen/Qwen3-8B-Base, license:apache-2.0...\nSHA: b968826d9c46dd6066d109eabc6255188de91218\nLast Modified: 2025-07-26 03:49:13+00:00",
   "param_size": 8.19,
   "supports_tools": null,
   "is_base": true,
@@ -726,7 +726,7 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-04-27T03:42:21+00:00",
    "downloads": 4455960,
-   "likes": 1610
+   "likes": 1612
   }
  },
  {
@@ -734,7 +734,7 @@
   "link": "mlx-community/Qwen3-4B-Instruct-2507-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3-4B-Instruct-2507\nAuthor: Qwen\nCreated: 2025-08-05 10:58:03+00:00\nDownloads: 4254933 \nLikes: 1134\nLibrary: transformers\nPipeline: text-generation\nSize: ~2.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2505.09388, license:apache-2.0, eval-results, text-generation-inference, endpoints_compatible...\nSHA: cdbee75f17c01a7cc42f958dc650907174af0554\nLast Modified: 2025-09-17 06:56:53+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3-4B-Instruct-2507\nAuthor: Qwen\nCreated: 2025-08-05 10:58:03+00:00\nDownloads: 4254933 \nLikes: 1135\nLibrary: transformers\nPipeline: text-generation\nSize: ~2.3 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3, text-generation, conversational, arxiv:2505.09388, license:apache-2.0, eval-results, text-generation-inference, endpoints_compatible...\nSHA: cdbee75f17c01a7cc42f958dc650907174af0554\nLast Modified: 2025-09-17 06:56:53+00:00",
   "param_size": 4.02,
   "supports_tools": null,
   "is_base": true,
@@ -775,7 +775,7 @@
    "lineup": "qwen:general:dense",
    "release_date": "2025-08-05T10:58:03+00:00",
    "downloads": 4254933,
-   "likes": 1134
+   "likes": 1135
   }
  },
  {
@@ -932,7 +932,7 @@
   "link": "mlx-community/Qwen2.5-1.5B-Instruct-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen2.5-1.5B-Instruct\nAuthor: Qwen\nCreated: 2024-09-17 14:10:29+00:00\nDownloads: 3051359 \nLikes: 951\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.9 GB\nParameters: 1.5B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen2, text-generation, chat, conversational, en, arxiv:2407.10671, base_model:Qwen/Qwen2.5-1.5B, base_model:finetune:Qwen/Qwen2.5-1.5B...\nSHA: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306\nLast Modified: 2024-09-25 12:32:50+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen2.5-1.5B-Instruct\nAuthor: Qwen\nCreated: 2024-09-17 14:10:29+00:00\nDownloads: 3051359 \nLikes: 952\nLibrary: transformers\nPipeline: text-generation\nSize: ~0.9 GB\nParameters: 1.5B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen2, text-generation, chat, conversational, en, arxiv:2407.10671, base_model:Qwen/Qwen2.5-1.5B, base_model:finetune:Qwen/Qwen2.5-1.5B...\nSHA: 989aa7980e4cf806f80c7fef2b1adb7bc71aa306\nLast Modified: 2024-09-25 12:32:50+00:00",
   "param_size": 1.54,
   "supports_tools": null,
   "is_base": true,
@@ -975,7 +975,7 @@
    "lineup": "qwen:general:dense",
    "release_date": "2024-09-17T14:10:29+00:00",
    "downloads": 3051359,
-   "likes": 951
+   "likes": 952
   }
  },
  {
@@ -1415,7 +1415,7 @@
   "link": "mlx-community/Qwen3.5-4B-MLX-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3.5-4B\nAuthor: Qwen\nCreated: 2026-02-27 14:45:03+00:00\nDownloads: 3383839 \nLikes: 1463\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.1 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, base_model:Qwen/Qwen3.5-4B-Base, base_model:finetune:Qwen/Qwen3.5-4B-Base, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a\nLast Modified: 2026-03-02 00:52:52+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3.5-4B\nAuthor: Qwen\nCreated: 2026-02-27 14:45:03+00:00\nDownloads: 3383839 \nLikes: 1465\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.1 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, base_model:Qwen/Qwen3.5-4B-Base, base_model:finetune:Qwen/Qwen3.5-4B-Base, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a\nLast Modified: 2026-03-02 00:52:52+00:00",
   "param_size": 4.66,
   "supports_tools": null,
   "is_base": true,
@@ -1459,7 +1459,7 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-02-27T14:45:03+00:00",
    "downloads": 3383839,
-   "likes": 1463
+   "likes": 1465
   }
  },
  {
@@ -1467,7 +1467,7 @@
   "link": "lmstudio-community/Qwen3.8-27B-MLX-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: Qwen/Qwen3.8-27B\nAuthor: Qwen\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 3102551 \nLikes: 21690\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~16.1 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, eval-results, endpoints_compatible, deploy:azure, deploy:sagemaker...\nSHA: 37561816e66b5b9153b1b64c10968c18c1e6f4a0\nLast Modified: 2026-11-07 04:42:17+00:00",
+  "model_metadata": "Model ID: Qwen/Qwen3.8-27B\nAuthor: Qwen\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 3102551 \nLikes: 21691\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~16.1 GB\nParameters: 27B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, qwen3_5, image-text-to-text, conversational, license:apache-2.0, eval-results, endpoints_compatible, deploy:azure, deploy:sagemaker...\nSHA: 37561816e66b5b9153b1b64c10968c18c1e6f4a0\nLast Modified: 2026-11-07 04:42:17+00:00",
   "param_size": 27.78,
   "supports_tools": null,
   "is_base": true,
@@ -1509,7 +1509,7 @@
    "lineup": "qwen:general:dense",
    "release_date": "2026-08-05T08:22:59+00:00",
    "downloads": 3102551,
-   "likes": 21690
+   "likes": 21691
   }
  },
  {
@@ -2147,7 +2147,7 @@
   "link": "Xylolabs/NemoChonk-Nano-95B-A7B-Preview-MLX-4bit",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3178\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~56.7 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
+  "model_metadata": "Model ID: mistralai/NemoChonk-Nano-95B-A7B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:29:19+00:00\nDownloads: 57587 \nLikes: 3184\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~56.7 GB\nParameters: 95B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 001e8a39c5a0559a4da5683056bcc5547f0a2a18\nLast Modified: 2026-12-21 09:41:08+00:00",
   "param_size": 95.0,
   "supports_tools": null,
   "is_base": true,
@@ -2181,7 +2181,7 @@
    "lineup": null,
    "release_date": "2026-12-16T13:29:19+00:00",
    "downloads": 57587,
-   "likes": 3178
+   "likes": 3184
   }
  },
  {
@@ -2189,7 +2189,7 @@
   "link": "Xylolabs/NemoChonk-Flash-422B-A24B-Preview-MLX-4bit",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mistralai/NemoChonk-Flash-422B-A24B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:27:53+00:00\nDownloads: 13604 \nLikes: 1159\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~236.6 GB\nParameters: 422B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 5941d164b2d55751022d52304750b9878eafac29\nLast Modified: 2026-12-18 17:04:41+00:00",
+  "model_metadata": "Model ID: mistralai/NemoChonk-Flash-422B-A24B-Preview\nAuthor: mistralai\nCreated: 2026-12-16 13:27:53+00:00\nDownloads: 13604 \nLikes: 1165\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~236.6 GB\nParameters: 422B\nQuantized: True\nPrivate: False\nGated: False\nTags: vLLM, conversational, image-text-to-text, en, fr, de, es, pt, it, ja...\nSHA: 5941d164b2d55751022d52304750b9878eafac29\nLast Modified: 2026-12-18 17:04:41+00:00",
   "param_size": 422.0,
   "supports_tools": null,
   "is_base": true,
@@ -2223,7 +2223,7 @@
    "lineup": null,
    "release_date": "2026-12-16T13:27:53+00:00",
    "downloads": 13604,
-   "likes": 1159
+   "likes": 1165
   }
  },
  {
@@ -2698,7 +2698,7 @@
   "link": "lmstudio-community/gemma-4-31B-it-MLX-4bit",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/gemma-4-31B-it\nAuthor: google\nCreated: 2026-03-11 18:22:36+00:00\nDownloads: 4074223 \nLikes: 4553\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~18.4 GB\nParameters: 31B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, conversational, arxiv:2607.02770, base_model:google/gemma-4-31B, base_model:finetune:google/gemma-4-31B, license:apache-2.0, eval-results...\nSHA: 842da3794eaa0b77d5f08bae87a17459d91ff475\nLast Modified: 2026-07-20 16:42:18+00:00",
+  "model_metadata": "Model ID: google/gemma-4-31B-it\nAuthor: google\nCreated: 2026-03-11 18:22:36+00:00\nDownloads: 4074223 \nLikes: 4554\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~18.4 GB\nParameters: 31B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gemma4, image-text-to-text, conversational, arxiv:2607.02770, base_model:google/gemma-4-31B, base_model:finetune:google/gemma-4-31B, license:apache-2.0, eval-results...\nSHA: 842da3794eaa0b77d5f08bae87a17459d91ff475\nLast Modified: 2026-07-20 16:42:18+00:00",
   "param_size": 31.27,
   "supports_tools": null,
   "is_base": true,
@@ -2739,7 +2739,7 @@
    "lineup": "gemma:general:dense",
    "release_date": "2026-03-11T18:22:36+00:00",
    "downloads": 4074223,
-   "likes": 4553
+   "likes": 4554
   }
  },
  {
@@ -2967,7 +2967,7 @@
   "link": "mlx-community/medgemma-1.5-4b-it-4bit",
   "type": "gemma",
   "quantized": true,
-  "model_metadata": "Model ID: google/medgemma-1.5-4b-it\nAuthor: google\nCreated: 2026-01-07 23:07:01+00:00\nDownloads: 133899 \nLikes: 1300\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.4 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: auto\nTags: transformers, safetensors, gemma3, image-text-to-text, medical, radiology, clinical-reasoning, dermatology, pathology, ophthalmology...\nSHA: 91850547d9f0b2fdd21aa7c5f4f3d1a8a52c243b\nLast Modified: 2026-04-13 23:20:55+00:00",
+  "model_metadata": "Model ID: google/medgemma-1.5-4b-it\nAuthor: google\nCreated: 2026-01-07 23:07:01+00:00\nDownloads: 133899 \nLikes: 1301\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~3.4 GB\nParameters: 4B\nQuantized: True\nPrivate: False\nGated: auto\nTags: transformers, safetensors, gemma3, image-text-to-text, medical, radiology, clinical-reasoning, dermatology, pathology, ophthalmology...\nSHA: 91850547d9f0b2fdd21aa7c5f4f3d1a8a52c243b\nLast Modified: 2026-04-13 23:20:55+00:00",
   "param_size": 4.3,
   "supports_tools": null,
   "is_base": true,
@@ -3008,7 +3008,7 @@
    "lineup": "medgemma:medical:dense",
    "release_date": "2026-01-07T23:07:01+00:00",
    "downloads": 133899,
-   "likes": 1300
+   "likes": 1301
   }
  },
  {
@@ -3821,7 +3821,7 @@
   "link": "rapid-mlx/DeepSeek-V4.1-Flash-1017-MLX",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1017\nAuthor: deepseek-ai\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 388215 \nLikes: 6117\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~338.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 08c8657f02291e11b6f6b63e0e16014f8e748518\nLast Modified: 2026-11-10 02:22:56+00:00",
+  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1017\nAuthor: deepseek-ai\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 388215 \nLikes: 6118\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~338.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 08c8657f02291e11b6f6b63e0e16014f8e748518\nLast Modified: 2026-11-10 02:22:56+00:00",
   "param_size": 763.21,
   "supports_tools": null,
   "is_base": true,
@@ -3857,7 +3857,7 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-10-17T02:40:38+00:00",
    "downloads": 388215,
-   "likes": 6117
+   "likes": 6118
   }
  },
  {
@@ -3865,7 +3865,7 @@
   "link": "Xylolabs/DeepSeek-V4.1-Flash-1214-MLX-4bit",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5562\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~432.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
+  "model_metadata": "Model ID: deepseek-ai/DeepSeek-V4.1-Flash-1214\nAuthor: deepseek-ai\nCreated: 2026-12-12 15:40:56+00:00\nDownloads: 256332 \nLikes: 5574\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~432.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, deepseek_v41, text-generation, image-text-to-text, conversational, license:mit, eval-results, endpoints_compatible, 8-bit...\nSHA: 1589ebaad349c28fa53ee02584ff0b48c1728522\nLast Modified: 2026-12-14 15:00:11+00:00",
   "param_size": 763.21,
   "supports_tools": null,
   "is_base": true,
@@ -3901,7 +3901,7 @@
    "lineup": "deepseek-v:general:moe",
    "release_date": "2026-12-12T15:40:56+00:00",
    "downloads": 256332,
-   "likes": 5562
+   "likes": 5574
   }
  },
  {
@@ -4299,7 +4299,7 @@
    "source_stage": null,
    "evidence": null
   },
-  "artifact_size_bytes": 1655184343,
+  "artifact_size_bytes": 1655184336,
   "catalog_facts": {
    "base_repo": "microsoft/Aion-1.0-Instruct-2.3B",
    "family": null,
@@ -4745,7 +4745,7 @@
   "link": "lmstudio-community/gpt-oss-20b-MLX-8bit",
   "type": "gpt-oss",
   "quantized": true,
-  "model_metadata": "Model ID: openai/gpt-oss-20b\nAuthor: openai\nCreated: 2025-08-04 22:33:29+00:00\nDownloads: 4702337 \nLikes: 5396\nLibrary: transformers\nPipeline: text-generation\nSize: ~22.3 GB\nParameters: 20B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gpt_oss, text-generation, vllm, conversational, arxiv:2508.10925, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 6cee5e81ee83917806bbde320786a8fb61efebee\nLast Modified: 2025-08-26 17:25:47+00:00",
+  "model_metadata": "Model ID: openai/gpt-oss-20b\nAuthor: openai\nCreated: 2025-08-04 22:33:29+00:00\nDownloads: 4702337 \nLikes: 5398\nLibrary: transformers\nPipeline: text-generation\nSize: ~22.3 GB\nParameters: 20B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, gpt_oss, text-generation, vllm, conversational, arxiv:2508.10925, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 6cee5e81ee83917806bbde320786a8fb61efebee\nLast Modified: 2025-08-26 17:25:47+00:00",
   "param_size": 20.91,
   "supports_tools": null,
   "is_base": true,
@@ -4774,7 +4774,7 @@
    "lineup": "gpt-oss:general:moe",
    "release_date": "2025-08-04T22:33:29+00:00",
    "downloads": 4702337,
-   "likes": 5396
+   "likes": 5398
   }
  },
  {
@@ -6020,7 +6020,7 @@
   "link": "mlx-community/GLM-5.3-Flash-4bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3358\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~204.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
+  "model_metadata": "Model ID: zai-org/GLM-5.3-Flash\nAuthor: zai-org\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 2122332 \nLikes: 3359\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~204.0 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, glm5_next, image-text-to-text, conversational, en, zh, arxiv:2602.15763, license:mit, eval-results...\nSHA: 46a050bec13002ad29ee795c16e61cf4fa3c4a9c\nLast Modified: 2026-10-15 06:32:52+00:00",
   "param_size": 321.32,
   "supports_tools": null,
   "is_base": true,
@@ -6060,7 +6060,7 @@
    "lineup": "glm:general:moe",
    "release_date": "2026-08-25T06:43:14+00:00",
    "downloads": 2122332,
-   "likes": 3358
+   "likes": 3359
   }
  },
  {
@@ -6748,7 +6748,7 @@
   "link": "mlx-community/NVIDIA-Nemotron-Nano-9B-v2-4bits",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Nano-9B-v2\nAuthor: nvidia\nCreated: 2025-08-12 22:43:32+00:00\nDownloads: 136261 \nLikes: 535\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.0 GB\nParameters: 9B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, pytorch, conversational, custom_code, en, es...\nSHA: 6533e8de2c68e4536bf7c411d7a3ce5734111476\nLast Modified: 2026-03-05 14:59:25+00:00",
+  "model_metadata": "Model ID: nvidia/NVIDIA-Nemotron-Nano-9B-v2\nAuthor: nvidia\nCreated: 2025-08-12 22:43:32+00:00\nDownloads: 136261 \nLikes: 536\nLibrary: transformers\nPipeline: text-generation\nSize: ~5.0 GB\nParameters: 9B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, pytorch, conversational, custom_code, en, es...\nSHA: 6533e8de2c68e4536bf7c411d7a3ce5734111476\nLast Modified: 2026-03-05 14:59:25+00:00",
   "param_size": 8.89,
   "supports_tools": null,
   "is_base": true,
@@ -6783,7 +6783,7 @@
    "lineup": "nemotron:general:dense",
    "release_date": "2025-08-12T22:43:32+00:00",
    "downloads": 136261,
-   "likes": 535
+   "likes": 536
   }
  },
  {
@@ -6935,7 +6935,7 @@
   "link": "mlx-community/Nemotron-Labs-Cascade-3-30B-A3B-MLX-4bit",
   "type": "nemotron",
   "quantized": true,
-  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1329\nLibrary: transformers\nPipeline: text-generation\nSize: ~17.8 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
+  "model_metadata": "Model ID: nvidia/Nemotron-Labs-Cascade-3-30B-A3B\nAuthor: nvidia\nCreated: 2026-12-18 05:31:50+00:00\nDownloads: 25566 \nLikes: 1338\nLibrary: transformers\nPipeline: text-generation\nSize: ~17.8 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, nemotron_h, text-generation, nvidia, nemotron-labs-cascade-3, mixture-of-experts, reasoning, agentic-coding, tool-use...\nSHA: 382ac0c782af4bf77e1648df08cbfd219b99dcf1\nLast Modified: 2026-12-23 22:19:24+00:00",
   "param_size": 31.58,
   "supports_tools": null,
   "is_base": true,
@@ -6964,7 +6964,7 @@
    "lineup": "nemotron:general:moe",
    "release_date": "2026-12-18T05:31:50+00:00",
    "downloads": 25566,
-   "likes": 1329
+   "likes": 1338
   }
  },
  {
@@ -8639,7 +8639,7 @@
   "link": "Xylolabs/MiniCPM5-15B-A2.5B-MLX-8bit",
   "type": "minicpm",
   "quantized": true,
-  "model_metadata": "Model ID: openbmb/MiniCPM5-15B-A2.5B\nAuthor: openbmb\nCreated: 2026-11-18 12:49:58+00:00\nDownloads: 206791 \nLikes: 1438\nLibrary: transformers\nPipeline: text-generation\nSize: ~15.5 GB\nParameters: 15B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, minicpm5_moe, text-generation, minicpm, minicpm5, moe, long-context, tool-calling, on-device...\nSHA: 060a32668a2363f99451509bac436c103e7c5268\nLast Modified: 2026-12-14 08:52:29+00:00",
+  "model_metadata": "Model ID: openbmb/MiniCPM5-15B-A2.5B\nAuthor: openbmb\nCreated: 2026-11-18 12:49:58+00:00\nDownloads: 206791 \nLikes: 1440\nLibrary: transformers\nPipeline: text-generation\nSize: ~15.5 GB\nParameters: 15B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, minicpm5_moe, text-generation, minicpm, minicpm5, moe, long-context, tool-calling, on-device...\nSHA: 060a32668a2363f99451509bac436c103e7c5268\nLast Modified: 2026-12-14 08:52:29+00:00",
   "param_size": 15.0,
   "supports_tools": null,
   "is_base": true,
@@ -8658,7 +8658,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 15490562411,
+  "artifact_size_bytes": 15490562370,
   "catalog_facts": {
    "base_repo": "openbmb/MiniCPM5-15B-A2.5B",
    "family": null,
@@ -8673,7 +8673,7 @@
    "lineup": null,
    "release_date": "2026-11-18T12:49:58+00:00",
    "downloads": 206791,
-   "likes": 1438
+   "likes": 1440
   }
  },
  {
@@ -9238,7 +9238,7 @@
    "source_stage": "base_generation_config",
    "evidence": null
   },
-  "artifact_size_bytes": 15515346424,
+  "artifact_size_bytes": 15515346273,
   "catalog_facts": {
    "base_repo": "NousResearch/Arete-27B",
    "family": null,
@@ -9754,7 +9754,7 @@
   "link": "it-academy/Kimi-K3.1-Pro-MLX",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2815\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~1561.2 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
+  "model_metadata": "Model ID: moonshotai/Kimi-K3.1-Pro\nAuthor: moonshotai\nCreated: 2026-11-02 04:13:51+00:00\nDownloads: 180421 \nLikes: 2819\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~1561.2 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, kimi_k31, text-generation, compressed-tensors, conversational, image-text-to-text, custom_code, license:other, eval-results...\nSHA: c51ef0766d2cef8b78c972f97710245f9866c939\nLast Modified: 2026-12-17 06:50:19+00:00",
   "param_size": 2780.11,
   "supports_tools": null,
   "is_base": true,
@@ -9790,7 +9790,7 @@
    "lineup": "kimi-k:general:moe",
    "release_date": "2026-11-02T04:13:51+00:00",
    "downloads": 180421,
-   "likes": 2815
+   "likes": 2819
   }
  },
  {
@@ -10352,7 +10352,7 @@
   "link": "lmstudio-community/Muse-Glimmer-1.5-30B-MLX-4bit",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2406\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
+  "model_metadata": "Model ID: meta-models/Muse-Glimmer-1.5-30B\nAuthor: meta-models\nCreated: 2026-12-10 21:32:05+00:00\nDownloads: 99263 \nLikes: 2425\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~17.4 GB\nParameters: 30B\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, muse_glimmer, image-text-to-text, conversational, arxiv:2504.13181, arxiv:2609.19969, license:apache-2.0, eval-results, endpoints_compatible...\nSHA: 4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa\nLast Modified: 2026-12-18 21:19:44+00:00",
   "param_size": 29.78,
   "supports_tools": null,
   "is_base": true,
@@ -10394,7 +10394,7 @@
    "lineup": "muse:general:dense",
    "release_date": "2026-12-10T21:32:05+00:00",
    "downloads": 99263,
-   "likes": 2406
+   "likes": 2425
   }
  },
  {
@@ -11035,7 +11035,7 @@
   "link": "Xylolabs/Hy4.1-flash-MLX-4bit",
   "type": "hy",
   "quantized": true,
-  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 682\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~131.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
+  "model_metadata": "Model ID: tencent/Hy4.1-flash\nAuthor: tencent\nCreated: 2026-12-22 12:27:47+00:00\nDownloads: 9351 \nLikes: 693\nLibrary: transformers\nPipeline: image-text-to-text\nSize: ~131.8 GB\nParameters: Unknown\nQuantized: True\nPrivate: False\nGated: False\nTags: transformers, safetensors, hy_v4_flash, text-generation, hunyuan, hy4.1-flash, moe, multimodal, instruct, image-text-to-text...\nSHA: e08355106a4203e212bc512c809912a28d2509ff\nLast Modified: 2026-12-24 08:06:30+00:00",
   "param_size": 220.26,
   "supports_tools": null,
   "is_base": true,
@@ -11077,7 +11077,7 @@
    "lineup": "hy:general:moe",
    "release_date": "2026-12-22T12:27:47+00:00",
    "downloads": 9351,
-   "likes": 682
+   "likes": 693
   }
  },
  {
@@ -11984,7 +11984,7 @@
   "link": "OBLITERATUS/Qwen3.8-27B-OBLITERATED",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: OBLITERATUS/Qwen3.8-27B-OBLITERATED\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 673721 \nLikes: 1860\nLibrary: Unknown\nPipeline: text-generation\nSize: ~239.7 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, gguf, qwen3_5, abliterated, uncensored, obliteratus, qwen3, qwen3.8, red-team...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: OBLITERATUS/Qwen3.8-27B-OBLITERATED\nAuthor: Unknown\nCreated: 2026-08-05 08:22:59+00:00\nDownloads: 673721 \nLikes: 1861\nLibrary: Unknown\nPipeline: text-generation\nSize: ~239.7 GB\nParameters: 27B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, gguf, qwen3_5, abliterated, uncensored, obliteratus, qwen3, qwen3.8, red-team...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 27.0,
   "supports_tools": null,
   "is_base": false,
@@ -12484,7 +12484,7 @@
   "link": "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit",
   "type": "qwen",
   "quantized": true,
-  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 41695 \nLikes: 63\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~35.6 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen4_moe, mlx-vlm, 4-bit, qwen4, uncensored, abliteration, atomic-chat, image-text-to-text...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-4bit\nAuthor: Unknown\nCreated: 2026-12-03 02:45:46+00:00\nDownloads: 41695 \nLikes: 64\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~35.6 GB\nParameters: 35B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen4_moe, mlx-vlm, 4-bit, qwen4, uncensored, abliteration, atomic-chat, image-text-to-text...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 35.0,
   "supports_tools": null,
   "is_base": false,
@@ -12687,8 +12687,8 @@
   "link": "mlx-community/Mistral-Nemo-Instruct-2407-4bit",
   "type": "mistral",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/Mistral-Nemo-Instruct-2407-4bit\nAuthor: Unknown\nCreated: 2024-07-18 15:04:53+00:00\nDownloads: 2009 \nLikes: 15\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.9 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, mistral, en, fr, de, es, it, pt, ru...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: mlx-community/Mistral-Nemo-Instruct-2407-4bit\nAuthor: Unknown\nCreated: 2024-07-18 15:04:53+00:00\nDownloads: 2009 \nLikes: 15\nLibrary: Unknown\nPipeline: Unknown\nSize: ~6.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, mistral, en, fr, de, es, it, pt, ru...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -13777,7 +13777,7 @@
   "link": "apetersson/DeepSeek-V4.1-Flash-1017-Abliterated-MLX",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: apetersson/DeepSeek-V4.1-Flash-1017-Abliterated-MLX\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 12961 \nLikes: 46\nLibrary: Unknown\nPipeline: text-generation\nSize: ~422.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, deepseek_v41, omlx, deepseek-v41, apple-silicon, quantized, abliterated, text-generation, base_model:deepseek-ai/DeepSeek-V4.1-Flash-1017...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: apetersson/DeepSeek-V4.1-Flash-1017-Abliterated-MLX\nAuthor: Unknown\nCreated: 2026-10-17 02:40:38+00:00\nDownloads: 12961 \nLikes: 47\nLibrary: Unknown\nPipeline: text-generation\nSize: ~422.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, deepseek_v41, omlx, deepseek-v41, apple-silicon, quantized, abliterated, text-generation, base_model:deepseek-ai/DeepSeek-V4.1-Flash-1017...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": null,
   "supports_tools": null,
   "is_base": false,
@@ -13843,8 +13843,8 @@
   "link": "mlx-community/DeepSeek-V4-Flash-2bit-DQ",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/DeepSeek-V4-Flash-2bit-DQ\nAuthor: Unknown\nCreated: 2026-04-26 12:45:05+00:00\nDownloads: 5722 \nLikes: 56\nLibrary: Unknown\nPipeline: text-generation\nSize: ~96.5 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, deepseek_v4, text-generation, conversational, en, 4-bit, region:us\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 2.0,
+  "model_metadata": "Model ID: mlx-community/DeepSeek-V4-Flash-2bit-DQ\nAuthor: Unknown\nCreated: 2026-04-26 12:45:05+00:00\nDownloads: 5722 \nLikes: 56\nLibrary: Unknown\nPipeline: text-generation\nSize: ~96.5 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, deepseek_v4, text-generation, conversational, en, 4-bit, region:us\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14007,8 +14007,8 @@
   "link": "mlx-community/DeepSeek-V4-Flash-4bit",
   "type": "deepseek",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/DeepSeek-V4-Flash-4bit\nAuthor: Unknown\nCreated: 2026-04-24 08:02:27+00:00\nDownloads: 2653 \nLikes: 34\nLibrary: Unknown\nPipeline: text-generation\nSize: ~151.5 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, deepseek_v4, text-generation, conversational, en, 4-bit, region:us\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: mlx-community/DeepSeek-V4-Flash-4bit\nAuthor: Unknown\nCreated: 2026-04-24 08:02:27+00:00\nDownloads: 2653 \nLikes: 34\nLibrary: Unknown\nPipeline: text-generation\nSize: ~151.5 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, deepseek_v4, text-generation, conversational, en, 4-bit, region:us\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14385,8 +14385,8 @@
   "link": "mlx-community/Unsloth-Phi-4-4bit",
   "type": "phi",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/Unsloth-Phi-4-4bit\nAuthor: Unknown\nCreated: 2025-01-08 21:56:16+00:00\nDownloads: 138 \nLikes: 7\nLibrary: Unknown\nPipeline: text-generation\nSize: ~8.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, llama, text-generation, phi, phi4, unsloth, nlp, math, code...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: mlx-community/Unsloth-Phi-4-4bit\nAuthor: Unknown\nCreated: 2025-01-08 21:56:16+00:00\nDownloads: 138 \nLikes: 7\nLibrary: Unknown\nPipeline: text-generation\nSize: ~8.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, llama, text-generation, phi, phi4, unsloth, nlp, math, code...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14407,8 +14407,8 @@
   "link": "mlx-community/llava-phi-3-mini-4bit",
   "type": "phi",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/llava-phi-3-mini-4bit\nAuthor: Unknown\nCreated: 2024-04-30 19:26:22+00:00\nDownloads: 87 \nLikes: 9\nLibrary: Unknown\nPipeline: Unknown\nSize: ~2.5 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, llava, multimodal, phi-mini-3, en, license:apache-2.0, region:us\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: mlx-community/llava-phi-3-mini-4bit\nAuthor: Unknown\nCreated: 2024-04-30 19:26:22+00:00\nDownloads: 87 \nLikes: 9\nLibrary: Unknown\nPipeline: Unknown\nSize: ~2.5 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, llava, multimodal, phi-mini-3, en, license:apache-2.0, region:us\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": false,
@@ -14760,8 +14760,8 @@
   "link": "TensorFold/GLM-5.3-Flash-MLX-4bit-MTP",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: TensorFold/GLM-5.3-Flash-MLX-4bit-MTP\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 1910 \nLikes: 15\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~181.7 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, mlx-vlm, omlx, glm, glm5, glm5-next, native-mtp, speculative-decoding...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: TensorFold/GLM-5.3-Flash-MLX-4bit-MTP\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 1910 \nLikes: 15\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~181.7 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, mlx-vlm, omlx, glm, glm5, glm5-next, native-mtp, speculative-decoding...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14786,8 +14786,8 @@
   "link": "grantoverton/GLM-5.3-Flash-Abliterated-MLX-4bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: grantoverton/GLM-5.3-Flash-Abliterated-MLX-4bit\nAuthor: Unknown\nCreated: 2026-08-26 19:21:33+00:00\nDownloads: 1633 \nLikes: 11\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~185.9 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, omlx, apple-silicon, glm-5.3-flash, mtp, dflash2, speculative-decoding, abliterated...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: grantoverton/GLM-5.3-Flash-Abliterated-MLX-4bit\nAuthor: Unknown\nCreated: 2026-08-26 19:21:33+00:00\nDownloads: 1633 \nLikes: 11\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~185.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, omlx, apple-silicon, glm-5.3-flash, mtp, dflash2, speculative-decoding, abliterated...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14812,8 +14812,8 @@
   "link": "TensorFold/GLM-5.3-Flash-MLX-2bit-MTP",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: TensorFold/GLM-5.3-Flash-MLX-2bit-MTP\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 902 \nLikes: 5\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.4 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, mlx-vlm, omlx, glm, glm5-next, native-mtp, speculative-decoding, mixed-precision...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 2.0,
+  "model_metadata": "Model ID: TensorFold/GLM-5.3-Flash-MLX-2bit-MTP\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 902 \nLikes: 5\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~111.4 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, mlx-vlm, omlx, glm, glm5-next, native-mtp, speculative-decoding, mixed-precision...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14838,8 +14838,8 @@
   "link": "pipenetwork/GLM-5.3-Flash-MLX-mixed-4_8bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: pipenetwork/GLM-5.3-Flash-MLX-mixed-4_8bit\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 785 \nLikes: 15\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~181.9 GB\nParameters: 8B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, apple-silicon, mixture-of-experts, 4-bit, image-text-to-text, conversational, base_model:zai-org/GLM-5.3-Flash, base_model:quantized:zai-org/GLM-5.3-Flash...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 8.0,
+  "model_metadata": "Model ID: pipenetwork/GLM-5.3-Flash-MLX-mixed-4_8bit\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 785 \nLikes: 15\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~181.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, apple-silicon, mixture-of-experts, 4-bit, image-text-to-text, conversational, base_model:zai-org/GLM-5.3-Flash, base_model:quantized:zai-org/GLM-5.3-Flash...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14916,8 +14916,8 @@
   "link": "mlx-community/GLM-5-4bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/GLM-5-4bit\nAuthor: Unknown\nCreated: 2026-02-11 04:55:46+00:00\nDownloads: 295 \nLikes: 7\nLibrary: Unknown\nPipeline: text-generation\nSize: ~418.6 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, base_model:zai-org/GLM-5, base_model:quantized:zai-org/GLM-5, license:mit...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: mlx-community/GLM-5-4bit\nAuthor: Unknown\nCreated: 2026-02-11 04:55:46+00:00\nDownloads: 295 \nLikes: 7\nLibrary: Unknown\nPipeline: text-generation\nSize: ~418.6 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, base_model:zai-org/GLM-5, base_model:quantized:zai-org/GLM-5, license:mit...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -14964,8 +14964,8 @@
   "link": "spicyneuron/Huihui-GLM-5.1-abliterated-MLX-3.9bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: spicyneuron/Huihui-GLM-5.1-abliterated-MLX-3.9bit\nAuthor: Unknown\nCreated: 2026-04-30 04:26:24+00:00\nDownloads: 249 \nLikes: 5\nLibrary: Unknown\nPipeline: text-generation\nSize: ~367.0 GB\nParameters: 3.9B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, license:mit, 4-bit, region:us\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 3.9,
+  "model_metadata": "Model ID: spicyneuron/Huihui-GLM-5.1-abliterated-MLX-3.9bit\nAuthor: Unknown\nCreated: 2026-04-30 04:26:24+00:00\nDownloads: 249 \nLikes: 5\nLibrary: Unknown\nPipeline: text-generation\nSize: ~367.0 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm_moe_dsa, text-generation, conversational, en, zh, license:mit, 4-bit, region:us\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -15016,8 +15016,8 @@
   "link": "avlp12/GLM-5.3-Flash-Alis-MLX-4bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: avlp12/GLM-5.3-Flash-Alis-MLX-4bit\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 219 \nLikes: 6\nLibrary: Unknown\nPipeline: text-generation\nSize: ~181.0 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, apple-silicon, mixture-of-experts, 4-bit, text-generation, conversational, arxiv:2608.13966, base_model:zai-org/GLM-5.3-Flash...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: avlp12/GLM-5.3-Flash-Alis-MLX-4bit\nAuthor: Unknown\nCreated: 2026-08-25 06:43:14+00:00\nDownloads: 219 \nLikes: 6\nLibrary: Unknown\nPipeline: text-generation\nSize: ~181.0 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm5_next, apple-silicon, mixture-of-experts, 4-bit, text-generation, conversational, arxiv:2608.13966, base_model:zai-org/GLM-5.3-Flash...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -15068,8 +15068,8 @@
   "link": "pipenetwork/GLM-5.2-MLX-mixed-3_6bit",
   "type": "glm",
   "quantized": true,
-  "model_metadata": "Model ID: pipenetwork/GLM-5.2-MLX-mixed-3_6bit\nAuthor: Unknown\nCreated: 2026-06-16 07:39:20+00:00\nDownloads: 177 \nLikes: 6\nLibrary: Unknown\nPipeline: text-generation\nSize: ~332.4 GB\nParameters: 6B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm_moe_dsa, moe, glm, text-generation, conversational, base_model:zai-org/GLM-5.2, base_model:quantized:zai-org/GLM-5.2, license:mit...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 6.0,
+  "model_metadata": "Model ID: pipenetwork/GLM-5.2-MLX-mixed-3_6bit\nAuthor: Unknown\nCreated: 2026-06-16 07:39:20+00:00\nDownloads: 177 \nLikes: 6\nLibrary: Unknown\nPipeline: text-generation\nSize: ~332.4 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, glm_moe_dsa, moe, glm, text-generation, conversational, base_model:zai-org/GLM-5.2, base_model:quantized:zai-org/GLM-5.2, license:mit...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -15164,8 +15164,8 @@
   "link": "mlx-community/c4ai-command-r-plus-4bit",
   "type": "cohere",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/c4ai-command-r-plus-4bit\nAuthor: Unknown\nCreated: 2024-04-04 20:46:37+00:00\nDownloads: 772 \nLikes: 51\nLibrary: Unknown\nPipeline: text-generation\nSize: ~62.9 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, cohere, text-generation, mlx, conversational, en, fr, de, es...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: mlx-community/c4ai-command-r-plus-4bit\nAuthor: Unknown\nCreated: 2024-04-04 20:46:37+00:00\nDownloads: 772 \nLikes: 51\nLibrary: Unknown\nPipeline: text-generation\nSize: ~62.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, cohere, text-generation, mlx, conversational, en, fr, de, es...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -15727,8 +15727,8 @@
   "link": "mlx-community/SmolLM-135M-Instruct-4bit",
   "type": "smollm",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/SmolLM-135M-Instruct-4bit\nAuthor: Unknown\nCreated: 2024-07-16 21:06:29+00:00\nDownloads: 10476 \nLikes: 6\nLibrary: Unknown\nPipeline: text-generation\nSize: ~0.1 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, llama, text-generation, mlx, conversational, en, license:apache-2.0, text-generation-inference, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: mlx-community/SmolLM-135M-Instruct-4bit\nAuthor: Unknown\nCreated: 2024-07-16 21:06:29+00:00\nDownloads: 10476 \nLikes: 6\nLibrary: Unknown\nPipeline: text-generation\nSize: ~0.1 GB\nParameters: 135M\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, llama, text-generation, mlx, conversational, en, license:apache-2.0, text-generation-inference, endpoints_compatible...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": 0.135,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -15935,8 +15935,8 @@
   "link": "andrevp/MiniCPM-o-4_5-MLX-4bit",
   "type": "minicpm",
   "quantized": true,
-  "model_metadata": "Model ID: andrevp/MiniCPM-o-4_5-MLX-4bit\nAuthor: Unknown\nCreated: 2026-02-03 14:10:39+00:00\nDownloads: 261 \nLikes: 6\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~7.0 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, minicpmo, vision, multimodal, vlm, minicpm, apple-silicon, quantized, audio...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: andrevp/MiniCPM-o-4_5-MLX-4bit\nAuthor: Unknown\nCreated: 2026-02-03 14:10:39+00:00\nDownloads: 261 \nLikes: 6\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~7.0 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, minicpmo, vision, multimodal, vlm, minicpm, apple-silicon, quantized, audio...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -16246,8 +16246,8 @@
   "link": "spicyneuron/Kimi-K2.7-Code-MLX-3.6bit",
   "type": "kimi",
   "quantized": true,
-  "model_metadata": "Model ID: spicyneuron/Kimi-K2.7-Code-MLX-3.6bit\nAuthor: Unknown\nCreated: 2026-06-11 07:51:47+00:00\nDownloads: 324 \nLikes: 9\nLibrary: Unknown\nPipeline: text-generation\nSize: ~459.1 GB\nParameters: 3.6B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, kimi_k25, text-generation, conversational, custom_code, en, base_model:moonshotai/Kimi-K2.7-Code, base_model:quantized:moonshotai/Kimi-K2.7-Code, 4-bit...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 3.6,
+  "model_metadata": "Model ID: spicyneuron/Kimi-K2.7-Code-MLX-3.6bit\nAuthor: Unknown\nCreated: 2026-06-11 07:51:47+00:00\nDownloads: 324 \nLikes: 9\nLibrary: Unknown\nPipeline: text-generation\nSize: ~459.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, kimi_k25, text-generation, conversational, custom_code, en, base_model:moonshotai/Kimi-K2.7-Code, base_model:quantized:moonshotai/Kimi-K2.7-Code, 4-bit...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -16320,8 +16320,8 @@
   "link": "pipenetwork/MiniMax-H3-MLX-8bit",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: pipenetwork/MiniMax-H3-MLX-8bit\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 944 \nLikes: 12\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~35.3 GB\nParameters: 8B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, apple-silicon, text-to-video, image-to-video, audio-video-generation, diffusion, image-text-to-video, base_model:MiniMaxAI/MiniMax-H3, base_model:finetune:MiniMaxAI/MiniMax-H3...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 8.0,
+  "model_metadata": "Model ID: pipenetwork/MiniMax-H3-MLX-8bit\nAuthor: Unknown\nCreated: 2026-07-28 10:45:18+00:00\nDownloads: 944 \nLikes: 12\nLibrary: Unknown\nPipeline: image-text-to-video\nSize: ~35.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, apple-silicon, text-to-video, image-to-video, audio-video-generation, diffusion, image-text-to-video, base_model:MiniMaxAI/MiniMax-H3, base_model:finetune:MiniMaxAI/MiniMax-H3...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": false,
@@ -16509,8 +16509,8 @@
   "link": "Youssofal/MiniMax-M2.7-Abliterated-Heretic-MLX-4bit",
   "type": "minimax",
   "quantized": true,
-  "model_metadata": "Model ID: Youssofal/MiniMax-M2.7-Abliterated-Heretic-MLX-4bit\nAuthor: Unknown\nCreated: 2026-04-12 22:06:48+00:00\nDownloads: 172 \nLikes: 5\nLibrary: Unknown\nPipeline: text-generation\nSize: ~133.3 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, minimax_m2, mlx-lm, minimax, moe, mixture-of-experts, abliterated, uncensored, heretic...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: Youssofal/MiniMax-M2.7-Abliterated-Heretic-MLX-4bit\nAuthor: Unknown\nCreated: 2026-04-12 22:06:48+00:00\nDownloads: 172 \nLikes: 5\nLibrary: Unknown\nPipeline: text-generation\nSize: ~133.3 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, minimax_m2, mlx-lm, minimax, moe, mixture-of-experts, abliterated, uncensored, heretic...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -16859,7 +16859,7 @@
   "link": "mlx-community/Muse-Glimmer-1.5-30B-Uncensored-MLX-4bit",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: mlx-community/Muse-Glimmer-1.5-30B-Uncensored-MLX-4bit\nAuthor: Unknown\nCreated: 2026-12-18 21:39:16+00:00\nDownloads: 8270 \nLikes: 29\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.5 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, muse_glimmer, apple-silicon, multimodal, vision, video, pdf, uncensored, abliterated...\nSHA: Unknown\nLast Modified: Unknown",
+  "model_metadata": "Model ID: mlx-community/Muse-Glimmer-1.5-30B-Uncensored-MLX-4bit\nAuthor: Unknown\nCreated: 2026-12-18 21:39:16+00:00\nDownloads: 8270 \nLikes: 31\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~19.5 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, muse_glimmer, apple-silicon, multimodal, vision, video, pdf, uncensored, abliterated...\nSHA: Unknown\nLast Modified: Unknown",
   "param_size": 30.0,
   "supports_tools": null,
   "is_base": false,
@@ -16880,56 +16880,6 @@
    "evidence": null
   },
   "artifact_size_bytes": 19542776899,
-  "catalog_facts": null
- },
- {
-  "name": "Muse Glimmer 1.5 30B QAT INT4 DFlash2 MLX 4bit",
-  "link": "seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit",
-  "type": "muse",
-  "quantized": true,
-  "model_metadata": "Model ID: seudonym/Muse-Glimmer-1.5-30B-QAT-INT4-DFlash2-MLX-4bit\nAuthor: Unknown\nCreated: 2026-12-10 21:32:09+00:00\nDownloads: 8003 \nLikes: 5\nLibrary: Unknown\nPipeline: Unknown\nSize: ~1.9 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen3, mlx-vlm, omlx, muse-glimmer, muse-glimmer-1.5, dflash, dflash2, draft-model...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 30.0,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": false,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "meta-models/Muse-Glimmer-1.5-30B-INT4-assistant",
-   "generation_config": {
-    "temperature": 1.0
-   },
-   "supports_thinking": null,
-   "context_length": 1048576,
-   "captured_at": "2026-12-30",
-   "source_stage": "model_card",
-   "evidence": "temperature = 1.0"
-  },
-  "artifact_size_bytes": 1870277905,
-  "catalog_facts": null
- },
- {
-  "name": "Muse Glimmer 1.5 30B DFlash2 MLX 8bit",
-  "link": "kaisers/Muse-Glimmer-1.5-30B-DFlash2-MLX-8bit",
-  "type": "muse",
-  "quantized": true,
-  "model_metadata": "Model ID: kaisers/Muse-Glimmer-1.5-30B-DFlash2-MLX-8bit\nAuthor: Unknown\nCreated: 2026-12-10 21:32:08+00:00\nDownloads: 5266 \nLikes: 5\nLibrary: Unknown\nPipeline: Unknown\nSize: ~3.0 GB\nParameters: 30B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, qwen3, apple-silicon, omlx, dflash, dflash2, speculative-decoding, muse-glimmer, muse-glimmer-1.5...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 30.0,
-  "supports_tools": null,
-  "is_base": false,
-  "conversational": false,
-  "category": "general",
-  "generation_hints": {
-   "base_repo": "meta-models/Muse-Glimmer-1.5-30B-assistant",
-   "generation_config": {
-    "temperature": 1.0
-   },
-   "supports_thinking": null,
-   "context_length": 1048576,
-   "captured_at": "2026-12-30",
-   "source_stage": "model_card",
-   "evidence": "temperature = 1.0"
-  },
-  "artifact_size_bytes": 3044400907,
   "catalog_facts": null
  },
  {
@@ -16959,8 +16909,8 @@
   "link": "Jurisprudence/Dirty-Muse-Writer-v01-Uncensored-Erotica-NSFW-mlx-2Bit",
   "type": "muse",
   "quantized": true,
-  "model_metadata": "Model ID: Jurisprudence/Dirty-Muse-Writer-v01-Uncensored-Erotica-NSFW-mlx-2Bit\nAuthor: Unknown\nCreated: 2025-03-13 00:30:12+00:00\nDownloads: 3242 \nLikes: 10\nLibrary: Unknown\nPipeline: text-generation\nSize: ~2.9 GB\nParameters: 2B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, gemma2, text-generation, mergekit, merge, mlx, mlx-my-repo, conversational, base_model:Mantis2024/Dirty-Muse-Writer-v01-Uncensored-Erotica-NSFW...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 2.0,
+  "model_metadata": "Model ID: Jurisprudence/Dirty-Muse-Writer-v01-Uncensored-Erotica-NSFW-mlx-2Bit\nAuthor: Unknown\nCreated: 2025-03-13 00:30:12+00:00\nDownloads: 3242 \nLikes: 10\nLibrary: Unknown\nPipeline: text-generation\nSize: ~2.9 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, gemma2, text-generation, mergekit, merge, mlx, mlx-my-repo, conversational, base_model:Mantis2024/Dirty-Muse-Writer-v01-Uncensored-Erotica-NSFW...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -17374,8 +17324,8 @@
   "link": "TensorFold/MiMo-V2.6-Flash-RL-MLX-4bit-MTP",
   "type": "mimo",
   "quantized": true,
-  "model_metadata": "Model ID: TensorFold/MiMo-V2.6-Flash-RL-MLX-4bit-MTP\nAuthor: Unknown\nCreated: 2026-09-21 15:39:51+00:00\nDownloads: 1123 \nLikes: 14\nLibrary: Unknown\nPipeline: text-generation\nSize: ~171.7 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, mimo_v2_flash, apple-silicon, mimo-v2, mixture-of-experts, 4-bit, mtp, text-generation, conversational...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: TensorFold/MiMo-V2.6-Flash-RL-MLX-4bit-MTP\nAuthor: Unknown\nCreated: 2026-09-21 15:39:51+00:00\nDownloads: 1123 \nLikes: 14\nLibrary: Unknown\nPipeline: text-generation\nSize: ~171.7 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, mimo_v2_flash, apple-silicon, mimo-v2, mixture-of-experts, 4-bit, mtp, text-generation, conversational...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -17456,8 +17406,8 @@
   "link": "lmstudio-community/Inkling-2-Mini-MLX-8bit",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: lmstudio-community/Inkling-2-Mini-MLX-8bit\nAuthor: Unknown\nCreated: 2026-11-17 00:26:57+00:00\nDownloads: 1403858 \nLikes: 13\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~18.1 GB\nParameters: 8B\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, inkling2_loop, image-text-to-text, conversational, moe, mlx, base_model:thinkingmachines/Inkling-2-Mini, base_model:quantized:thinkingmachines/Inkling-2-Mini, license:apache-2.0...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 8.0,
+  "model_metadata": "Model ID: lmstudio-community/Inkling-2-Mini-MLX-8bit\nAuthor: Unknown\nCreated: 2026-11-17 00:26:57+00:00\nDownloads: 1403858 \nLikes: 13\nLibrary: Unknown\nPipeline: image-text-to-text\nSize: ~18.1 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: transformers, safetensors, inkling2_loop, image-text-to-text, conversational, moe, mlx, base_model:thinkingmachines/Inkling-2-Mini, base_model:quantized:thinkingmachines/Inkling-2-Mini, license:apache-2.0...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
@@ -17538,8 +17488,8 @@
   "link": "rapid-mlx/Ling-3.0-tiny-MLX-4bit",
   "type": "community",
   "quantized": true,
-  "model_metadata": "Model ID: rapid-mlx/Ling-3.0-tiny-MLX-4bit\nAuthor: Unknown\nCreated: 2026-08-10 02:44:06+00:00\nDownloads: 333277 \nLikes: 11\nLibrary: Unknown\nPipeline: text-generation\nSize: ~4.5 GB\nParameters: 4B\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, bailing_hybrid, ling, moe, apple-silicon, rapid-mlx, text-generation, conversational, custom_code...\nSHA: Unknown\nLast Modified: Unknown",
-  "param_size": 4.0,
+  "model_metadata": "Model ID: rapid-mlx/Ling-3.0-tiny-MLX-4bit\nAuthor: Unknown\nCreated: 2026-08-10 02:44:06+00:00\nDownloads: 333277 \nLikes: 11\nLibrary: Unknown\nPipeline: text-generation\nSize: ~4.5 GB\nParameters: Unknown\nQuantized: False\nPrivate: None\nGated: False\nTags: mlx, safetensors, bailing_hybrid, ling, moe, apple-silicon, rapid-mlx, text-generation, conversational, custom_code...\nSHA: Unknown\nLast Modified: Unknown",
+  "param_size": null,
   "supports_tools": null,
   "is_base": false,
   "conversational": true,
