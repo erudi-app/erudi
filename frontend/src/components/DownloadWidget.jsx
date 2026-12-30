@@ -198,6 +198,36 @@ PhaseGlyph.propTypes = {
 // artifact reads the same unit in the card and in the widget (#753).
 const formatTransferred = (bytes) => formatGigabytes(bytes / BYTES_PER_GB);
 
+/** Something else under way, on one line: a click gives it the panel. */
+function OtherLine({ item, onShow }) {
+  const { t } = useTranslation();
+  const state = item.label ?? t(`downloads:widget.phase.${item.phase}`);
+  const percent = item.phase === "downloading" ? ` ${formatPercent(item.progress)}` : "";
+  return (
+    <button
+      type="button"
+      data-testid="download-widget-other"
+      onClick={() => onShow(item.id)}
+      className="flex w-full items-center justify-between gap-3 rounded-lg px-1.5 py-1 text-left text-xs transition hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+    >
+      <span className="min-w-0 truncate font-medium">{item.modelName}</span>
+      <span className="shrink-0 text-[var(--ink-dim)]">
+        {state}
+        {percent}
+      </span>
+    </button>
+  );
+}
+
+const itemShape = PropTypes.shape({
+  id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+  modelName: PropTypes.string,
+  phase: PropTypes.oneOf(DOWNLOAD_PHASES).isRequired,
+  label: PropTypes.string,
+  progress: PropTypes.number,
+});
+OtherLine.propTypes = { item: itemShape.isRequired, onShow: PropTypes.func.isRequired };
+
 export default function DownloadWidget({
   modelName,
   phase,
@@ -208,6 +238,8 @@ export default function DownloadWidget({
   speedBytesPerSec,
   message,
   label,
+  others = [],
+  onShow,
   collapsed,
   onToggleCollapse,
   onCancel,
@@ -311,6 +343,11 @@ export default function DownloadWidget({
             <span className="mono min-w-[3.25rem] text-xs font-semibold">{percentLabel}</span>
           )}
           {statusLine(Boolean(percentLabel))}
+          {others.length > 0 && (
+            <span className="mono text-xs text-[var(--ink-dim)]">
+              {t("downloads:widget.more", { count: others.length })}
+            </span>
+          )}
           <IconButton label={t("downloads:widget.expand")} onClick={onToggleCollapse}>
             <ChevronUp className="h-4 w-4" />
           </IconButton>
@@ -331,7 +368,12 @@ export default function DownloadWidget({
               chipClass={tone.chip}
             />
             <div className="min-w-0 flex-1 pt-px">
-              <p className="truncate text-sm font-semibold leading-snug">{modelName}</p>
+              <p
+                data-testid="download-widget-name"
+                className="truncate text-sm font-semibold leading-snug"
+              >
+                {modelName}
+              </p>
               {statusLine(false)}
             </div>
             <div className="flex items-center gap-1.5">
@@ -409,6 +451,14 @@ export default function DownloadWidget({
             </p>
           )}
 
+          {others.length > 0 && (
+            <div className="mt-3 border-t border-white/10 pt-2">
+              {others.map((other) => (
+                <OtherLine key={other.id} item={other} onShow={onShow} />
+              ))}
+            </div>
+          )}
+
           {DISMISSABLE_PHASES.has(phase) && (
             <div className="mt-3 flex justify-end">
               <button
@@ -447,6 +497,9 @@ DownloadWidget.propTypes = {
   message: PropTypes.string,
   /** In place of the phase's own line: the step of an update. */
   label: PropTypes.string,
+  /** What else has something to say (utils/downloadWidget.js), and its choice by id. */
+  others: PropTypes.arrayOf(itemShape),
+  onShow: PropTypes.func,
   collapsed: PropTypes.bool,
   onToggleCollapse: PropTypes.func.isRequired,
   /** Absent in the "updating" phase, which has no Cancel. */
