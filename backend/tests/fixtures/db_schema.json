@@ -137,6 +137,8 @@
         "created_at": "timestamp without time zone not null default now()",
         "custom_prompt": "text",
         "ephemeral": "boolean not null default false",
+        "folder_path": "text",
+        "folder_volume": "text",
         "id": "integer not null default nextval('public.conversations_id_seq'::regclass)",
         "llm_id": "integer",
         "max_tokens": "integer",

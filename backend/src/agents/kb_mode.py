@@ -155,9 +155,9 @@ def plan_turn(
     web = web_search_enabled and wire_capable
     shell_tools = []
     if shell is not None and wire_capable:
-        from src.shell.tool import bash
+        from src.shell.tool import bash_tool
 
-        shell_tools = [bash]
+        shell_tools = [bash_tool(shell)]
     shell_context = shell if not context_count else None
 
     def _log_web(mode_allows_tools: bool) -> None:

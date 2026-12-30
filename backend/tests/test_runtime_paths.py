@@ -25,6 +25,8 @@ def _isolated_module_state(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     monkeypatch.delenv("LOCALAPPDATA", raising=False)
+    monkeypatch.delenv("APPDATA", raising=False)
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("XDG_DATA_HOME", raising=False)
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
     monkeypatch.delenv("ERUDI_DATA_ROOT", raising=False)
@@ -318,6 +320,8 @@ def test_prod_layout_matches_the_table_shared_with_electron(case, monkeypatch, t
     assert paths.data_dir.relative_to(home).as_posix() == case["data_dir"]
     assert paths.log_dir.relative_to(home).as_posix() == case["log_dir"]
     assert paths.home_dir.relative_to(home).as_posix() == case["home_dir"]
+    electron = [folder.relative_to(home).as_posix() for folder in paths.electron_dirs]
+    assert electron == case["electron_dirs"]
     # A packaged start writes into both before anything else runs.
     assert paths.data_dir.is_dir()
     assert paths.log_dir.is_dir()
@@ -358,6 +362,41 @@ def test_a_run_from_source_keeps_its_home_in_its_data_folder(monkeypatch, tmp_pa
         mode="dev", backend_root=tmp_path / "backend", packaged_data_dir=None
     )
     assert paths.home_dir == (tmp_path / "backend" / "data" / "home").resolve()
+
+
+def test_a_run_from_source_names_the_electron_folders_too(monkeypatch, tmp_path):
+    # Its own, and the installed app's: one folder where case is ignored.
+    monkeypatch.delenv("ERUDI_DATA_ROOT", raising=False)
+    monkeypatch.setattr(rp.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    paths = rp._compute_runtime_paths(
+        mode="dev", backend_root=tmp_path / "backend", packaged_data_dir=None
+    )
+    place = tmp_path / "Library" / "Application Support"
+    assert [str(p) for p in paths.electron_dirs] == [str(place / "Erudi"), str(place / "erudi")]
+
+
+def _no_home(monkeypatch):
+    def unknown(_cls):
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setattr(Path, "home", classmethod(unknown))
+
+
+@pytest.mark.parametrize(
+    "system,variable", [("Darwin", None), ("Windows", "APPDATA"), ("Linux", "XDG_CONFIG_HOME")]
+)
+def test_a_run_from_source_starts_where_no_home_is_known(monkeypatch, tmp_path, system, variable):
+    # Windows without USERPROFILE nor HOMEPATH: Path.home() raises.
+    monkeypatch.setattr(rp.platform, "system", lambda: system)
+    _no_home(monkeypatch)
+    compute = lambda: rp._compute_runtime_paths(  # noqa: E731
+        mode="dev", backend_root=tmp_path / "backend", packaged_data_dir=None
+    )
+    assert compute().electron_dirs == ()
+    if variable:
+        monkeypatch.setenv(variable, str(tmp_path / "settings"))
+        assert compute().electron_dirs[0] == tmp_path / "settings" / "Erudi"
 
 
 class TestEnsureHomeDir:

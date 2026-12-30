@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import os
 import stat
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -72,6 +73,8 @@ from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
 from src.shell import cow, mirrors
 from src.shell.effects import (
     WHERE_CONVERSATION,
+    WHERE_FOLDER,
+    FILES_MOVE,
     ShellEffects,
     auto_paths,
     created_changes,
@@ -80,17 +83,30 @@ from src.shell.effects import (
     sentences_of,
     strictest,
 )
-from src.shell.session import Measured, ShellSession, held_error
+from src.shell.folders import FolderTurn
+from src.shell.session import ChosenSpace, Measured, ShellSession, held_error
 
 BASH_DESCRIPTION = (
     "Run a bash command in this conversation's work folder, mounted at /workspace "
     "(each run of yours starts there). It is a sandboxed bash: the usual commands "
     "(ls, cat, grep, find, sed, awk, sort, mkdir, cp, mv, rm, tar...) and python3 "
     "without packages; no network. Files you write stay in this folder, which the "
-    "user can open. Deleting or overwriting a file may need the user's approval: "
+    "user can open. Moving, deleting or overwriting a file of the user's may need their approval: "
     "the command then waits for it. Run one command per call (chain steps with && "
     "in one command). Each call stops after 30 seconds; a long output is cut in the "
     "middle."
+)
+
+BASH_FOLDER_DESCRIPTION = (
+    "Run a bash command in the folder of the user's computer they chose for this "
+    "conversation, mounted at /workspace (each run of yours starts there). The files are "
+    "the user's own: change only what they ask for. It is a sandboxed bash: the usual "
+    "commands (ls, cat, grep, find, sed, awk, sort, mkdir, cp, mv, rm, tar...) and python3 "
+    "without packages; no network; nothing outside the folder is reachable. Moving, "
+    "deleting or overwriting a file may need the user's approval: the command then waits for it. Run "
+    "one command per call (chain steps with && in one command), and keep a command that "
+    "only reads apart from one that writes: it is faster. Each call stops after 30 "
+    "seconds; a long output is cut in the middle."
 )
 
 NOT_RUN_AFTER_CARD = (
@@ -132,9 +148,12 @@ def _message_of(state: Any, call_id: str) -> str:
     return ""
 
 
-def _payload(effects: ShellEffects, keys: dict, asking: list, pwd: str) -> dict:
+def _payload(
+    effects: ShellEffects, keys: dict, asking: list, pwd: str, folder: Optional[str]
+) -> dict:
     """What a card's row records of a command (``ToolApproval.effects``),
-    where the shell stood when it ran (``pwd``: the resume starts there)."""
+    where the shell stood when it ran (``pwd``: the resume starts there), and
+    the name of the folder the user chose (``folder``), if any."""
     return {
         "pwd": pwd,
         "effects": effects.measured.to_dict() if effects.measured is not None else None,
@@ -143,7 +162,8 @@ def _payload(effects: ShellEffects, keys: dict, asking: list, pwd: str) -> dict:
         "keys": {key: list(paths) for key, paths in keys.items()},
         "asked_keys": list(asking),
         "sentences": sentences_of(effects, asking),
-        "where": WHERE_CONVERSATION,
+        "where": WHERE_FOLDER if folder else WHERE_CONVERSATION,
+        "folder": folder,
     }
 
 
@@ -155,6 +175,10 @@ def _within_approval(keys: dict, asking: list, effects: ShellEffects, approved: 
     for key in asking:
         if key not in granted or not set(keys.get(key, [])) <= set(granted[key]):
             return False
+    if FILES_MOVE in asking and effects.measured is not None:
+        # Each item to the place the card said, not only the same places.
+        shown = {tuple(pair) for pair in (approved.get("effects") or {}).get("moved") or []}
+        return set(effects.moves()[0]) <= shown
     return True
 
 
@@ -165,7 +189,19 @@ class ShellTurn:
     verdicts, read when the call's ``tool_call`` event goes out, and a fresh
     session; ``end_run`` closes it."""
 
-    def __init__(self, conversation_id: int, workdir: Path, *, ensure_workdir, home: Path, store):
+    def __init__(
+        self,
+        conversation_id: int,
+        workdir: Path,
+        *,
+        ensure_workdir,
+        home: Path,
+        store,
+        chosen: Optional[ChosenSpace] = None,
+    ):
+        # The folder the user chose (``workdir`` is then theirs), or None:
+        # the conversation's own work folder.
+        self.chosen = chosen
         self.conversation_id = conversation_id
         self.workdir = workdir
         self.store = store
@@ -182,7 +218,10 @@ class ShellTurn:
         # is refused, as the permission step does.
         self.pausable = pausable
         self.session = ShellSession(
-            self.workdir, ensure_workdir=self._ensure_workdir, allowed_root=self._home
+            self.workdir,
+            ensure_workdir=self._ensure_workdir,
+            allowed_root=self._home,
+            chosen=self.chosen,
         )
         self._lock = asyncio.Lock()
         self._asked = False
@@ -196,6 +235,19 @@ class ShellTurn:
     # ------------------------------------------------------------ a call
 
     async def call(self, command: str, call_id: str, state: Any) -> str:
+        if self.chosen is None:
+            return await self._call(command, call_id, state)
+        # The user's folder may be another conversation's too: one command at
+        # a time in it, from its measure to its apply.
+        async with FolderTurn(self.workdir) as turn:
+            try:
+                return await self._call(command, call_id, state)
+            except asyncio.CancelledError:
+                if self.session.acts_after_stop():
+                    turn.release_after(self.session._detached)
+                raise
+
+    async def _call(self, command: str, call_id: str, state: Any) -> str:
         async with self._lock:
             if self._asked:
                 return NOT_RUN_AFTER_CARD
@@ -230,6 +282,13 @@ class ShellTurn:
             self._log(measured, "not applied")
             return measured.error
         settings: PermissionSettings = await self.store.settings(self.conversation_id)
+        effects = measured.effects.measured
+        if effects is not None and effects.moved:
+            # Moving what the agent made here is no move of the user's items.
+            created = await self.store.created_paths(self.conversation_id)
+            measured.effects = replace(
+                measured.effects, agents=_still_the_agents(created, measured.R0)
+            )
         keys = keys_of(measured.effects)
         rules = {
             key: effective_rule(key, settings.conversation_rules, settings.global_rules)
@@ -273,7 +332,11 @@ class ShellTurn:
         return await self._run(measured, message_id)
 
     async def _ask(self, measured, call_id, message_id, settings, keys, asking, pwd) -> None:
-        payload = _payload(measured.effects, keys, asking, pwd)
+        if measured.effects.unknown and self.chosen is not None:
+            online = await self.session.holds_online()
+            measured.effects = replace(measured.effects, downloads=online)
+        folder = (self.workdir.name or str(self.workdir)) if self.chosen is not None else None
+        payload = _payload(measured.effects, keys, asking, pwd, folder)
         approval_id = await self.store.record_call(
             self.conversation_id,
             message_id,
@@ -479,10 +542,25 @@ def _trash(path: str) -> None:
     send_to_trash(Path(path))
 
 
-@tool(SHELL_TOOL, description=BASH_DESCRIPTION)
-async def bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
-    """See ``BASH_DESCRIPTION`` (what the model reads)."""
+async def _bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
     shell: Optional[ShellTurn] = getattr(runtime.context, "shell", None)
     if shell is None:
         return "The shell is not available in this conversation."
     return await shell.call(command, runtime.tool_call_id, runtime.state)
+
+
+@tool(SHELL_TOOL, description=BASH_DESCRIPTION)
+async def bash(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
+    """See ``BASH_DESCRIPTION`` (what the model reads)."""
+    return await _bash(command, runtime)
+
+
+@tool(SHELL_TOOL, description=BASH_FOLDER_DESCRIPTION)
+async def bash_in_folder(command: str, runtime: ToolRuntime[TurnToolContext]) -> str:
+    """The same tool in a folder the user chose (``BASH_FOLDER_DESCRIPTION``)."""
+    return await _bash(command, runtime)
+
+
+def bash_tool(shell: Any):
+    """The ``bash`` tool as the model reads it for this conversation."""
+    return bash_in_folder if getattr(shell, "chosen", None) is not None else bash

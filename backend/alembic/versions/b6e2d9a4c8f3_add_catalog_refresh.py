@@ -7,7 +7,7 @@ a fresh one) and the highest catalog sequence ever applied
 older catalog even when the saved one is lost.
 
 Revision ID: b6e2d9a4c8f3
-Revises: d7f1b3e9a5c2
+Revises: a3f7c1d9e5b2
 Create Date: 2026-12-30
 """
 
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 
 
 revision: str = "b6e2d9a4c8f3"
-down_revision: Union[str, Sequence[str], None] = "d7f1b3e9a5c2"
+down_revision: Union[str, Sequence[str], None] = "a3f7c1d9e5b2"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

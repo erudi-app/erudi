@@ -40,8 +40,12 @@ describe("the launch's session token", () => {
     expect(source).toMatch(
       /fetchFn: \(url\) => fetch\(url, \{ headers: backendRequestHeaders \}\)/
     );
+    // "Open the folder" reads the folder's path itself (utils/openWorkdir.js).
+    expect(source).toMatch(
+      /conversations\/\$\{id\}\/workdir`,\s*\{\s*headers: backendRequestHeaders,?\s*\}/
+    );
     // No other request to the backend from main.
-    expect(source.match(/\bfetch\(/g)).toHaveLength(2);
+    expect(source.match(/\bfetch\(/g)).toHaveLength(3);
   });
 
   it("is given to the app window only, over IPC, while it shows the app's page", () => {

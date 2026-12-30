@@ -71,9 +71,14 @@ def take_restore(pending: PendingRestore) -> bool:
 def note_applied(workdir: Path, paths) -> None:
     """A command applied changes to ``paths`` of ``workdir``: no pending
     restore puts their metadata back."""
-    for pending in _restores:
-        if pending.workdir == workdir:
-            pending.skip.update(paths)
+    if not _restores:
+        return
+    changed = [os.path.join(str(workdir), *p.split("/")) for p in paths]
+    for pending in _restores:  # a folder may hold the one another works in
+        top = str(pending.workdir) + os.sep
+        pending.skip.update(
+            c[len(top) :].replace(os.sep, "/") for c in changed if c.startswith(top)
+        )
 
 
 def mirrors_root() -> Path:
