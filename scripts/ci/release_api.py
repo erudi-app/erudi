@@ -19,8 +19,9 @@ Every failure is an `ApiError`; `infra` is true for the network (no answer, a
 reset, a timeout, a transfer cut short) and for a 429 or a 5xx, the classes a
 retry may clear, false for any other answer (a 403, a 404, a 422).
 
-Standard library only (`scripts/ci/fetch_draft_backend.py` and
-`scripts/ci/release_quality.py` load it by path).
+Standard library only (`scripts/ci/fetch_draft_backend.py`,
+`scripts/ci/release_quality.py`, `scripts/ci/retry_unscheduled.py` and
+`scripts/ci/catalog_release.py` load it by path).
 """
 
 from __future__ import annotations
@@ -146,6 +147,16 @@ class ReleaseApi:
     def release(self, release_id: int) -> dict:
         return self._json("GET", f"/repos/{self.repo}/releases/{int(release_id)}")
 
+    def latest(self) -> dict | None:
+        """The release GitHub calls the latest (`releases/latest`, the one the app's
+        updater reads), or None when the repository has none."""
+        try:
+            return self._json("GET", f"/repos/{self.repo}/releases/latest")
+        except ApiError as exc:
+            if exc.status == 404:
+                return None
+            raise
+
     def download_asset(self, asset_id: int, dest: Path) -> tuple[int, str]:
         """The asset's bytes into `dest`: (their size, their sha256)."""
         request = self._request(
@@ -252,6 +263,9 @@ class ReleaseApi:
 
     def delete_asset(self, asset_id: int) -> None:
         self._call(self._request("DELETE", f"/repos/{self.repo}/releases/assets/{int(asset_id)}"))
+
+    def rename_asset(self, asset_id: int, name: str) -> None:
+        self._json("PATCH", f"/repos/{self.repo}/releases/assets/{int(asset_id)}", {"name": name})
 
     def upload_asset(self, release: dict, name: str, data: bytes, content_type: str) -> None:
         base = str(release["upload_url"]).split("{", 1)[0]
