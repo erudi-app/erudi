@@ -43,6 +43,10 @@
    "likes": 8585,
    "benchmarks": {
     "card_sha256": "ed0e2e86f7a40c38b793b0a04dfd993b2c1dfb34906804f96b999f0bbd8d70e6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "IFEval": 80.4
     }
@@ -94,6 +98,10 @@
    "likes": 2162,
    "benchmarks": {
     "card_sha256": "18564977261167ff9f76d8ee3a94c8d1cc59c0e143ba054f1187744086004a93",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "IFEval": 59.5,
      "MGSM": 24.5,
@@ -101,10 +109,10 @@
     }
    },
    "ranking": {
-    "position": 57,
-    "rating": -455,
-    "points": 2.0,
-    "rounds": 38
+    "position": 54,
+    "rating": -451,
+    "points": 4.0,
+    "rounds": 40
    }
   }
  },
@@ -152,6 +160,10 @@
    "likes": 1040,
    "benchmarks": {
     "card_sha256": "e1b45a44fce53173b0138f6f542f00c88daec8894ff65dcb0e12f4025c066287",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "IFEval": 87.5
     }
@@ -203,6 +215,10 @@
    "likes": 3303,
    "benchmarks": {
     "card_sha256": "8cea167f3aa4dbeea16d32caf6e446184e7e9aa9ebae7de6e3259ea049874570",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "IFEval": 77.4,
      "MGSM": 58.2,
@@ -211,9 +227,9 @@
    },
    "ranking": {
     "position": 52,
-    "rating": 146,
-    "points": 13.0,
-    "rounds": 38
+    "rating": 71,
+    "points": 15.0,
+    "rounds": 40
    }
   }
  },
@@ -260,6 +276,10 @@
    "likes": 8470,
    "benchmarks": {
     "card_sha256": "8ca60bb111f7a6ac8922daf085c050d3c30755a7a21ee52e53982ad82eae3b49",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "HumanEval": 62.2,
      "MMLU": 68.4
@@ -312,6 +332,10 @@
    "likes": 3217,
    "benchmarks": {
     "card_sha256": "83bfcf4ac40ab3f4d30577e669599e94955b26d6926861410e75e43a07772dad",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "IFEval": 92.1
     }
@@ -407,6 +431,10 @@
    "likes": 1140,
    "benchmarks": {
     "card_sha256": "d14e030cadd24441fc879ad5a3ca1f94f5a0ecca2e22d83414b99cf834f8a9c2",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -455,6 +483,10 @@
    "likes": 4948,
    "benchmarks": {
     "card_sha256": "4f594894ae7523e7ebe1c1039e22dd42c80ea2c5ac7d57325ba27fa07ba3e7ed",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -548,6 +580,10 @@
    "likes": 1535,
    "benchmarks": {
     "card_sha256": "0e3d8f7434fdc81990f0310a73d0e562bdf2420df4a3c2c85dad532d5bfd3b6c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "HumanEval": 81.7,
      "MMLU": 82.0
@@ -638,6 +674,10 @@
    "likes": 1425,
    "benchmarks": {
     "card_sha256": "19659e477d9e582b5cdd9a2bac1658d5e5e7a2722b2efdd4248c06398c87882f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -732,6 +772,10 @@
    "likes": 541,
    "benchmarks": {
     "card_sha256": "cae8c581b1787780d095f0f827cee3469014f642cb7d054c0cc7aed5d156d5e3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -786,6 +830,10 @@
    "likes": 613,
    "benchmarks": {
     "card_sha256": "7ef503e68996a4e32007fedc7d8e198846e9b1f36620d38a79b89934100b1250",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -840,6 +888,10 @@
    "likes": 1920,
    "benchmarks": {
     "card_sha256": "1ab64a26fcb3b461423b89a433a8c858f1bf8d4086f979cbb3ff878d47cf20e9",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -896,6 +948,10 @@
    "likes": 1644,
    "benchmarks": {
     "card_sha256": "f366f33bbf6bcadbb7d87f0a21a7b65584a56b8d58b0743c77c88bee625b93a6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -950,6 +1006,10 @@
    "likes": 1612,
    "benchmarks": {
     "card_sha256": "0f36caaff9c2516411a7738db384606263ba653c1e63e61d72f511606164d5a6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -1004,6 +1064,10 @@
    "likes": 1135,
    "benchmarks": {
     "card_sha256": "8e3dd0c3b5b11897cc71092ccfe517bb7a9783479baa3665aad73c8d1a2041cd",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
     "values": {
      "AIME 2025": 47.4,
      "Aider Polyglot": 12.9,
@@ -1021,10 +1085,10 @@
     }
    },
    "ranking": {
-    "position": 42,
-    "rating": 565,
-    "points": 36.3333,
-    "rounds": 112
+    "position": 41,
+    "rating": 568,
+    "points": 40.6667,
+    "rounds": 114
    }
   }
  },
@@ -1077,6 +1141,10 @@
    "likes": 789,
    "benchmarks": {
     "card_sha256": "0af37735eef45eb3b406f3d74952e6cbcbc180904dc68b73a31a690719a235da",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -1133,6 +1201,10 @@
    "likes": 826,
    "benchmarks": {
     "card_sha256": "b19c806a904db6dc878a0462e70b551f6b7ac78dfbb88c2eb966ca2b9109ae15",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -1187,6 +1259,10 @@
    "likes": 816,
    "benchmarks": {
     "card_sha256": "71add1cd091c309b1cb1a6b943f2476eb2b004124b3bd1d32dcd0b24cc1abc47",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -1243,6 +1319,10 @@
    "likes": 952,
    "benchmarks": {
     "card_sha256": "2e1bcd8bd964728a820be709fa0f7b9dd54817a94fd2254c535df70c5e67fada",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -1297,6 +1377,10 @@
    "likes": 652,
    "benchmarks": {
     "card_sha256": "257e52c419dac2258852643f18af6c974f21f8c6c1b6f371b6cca6201cf29091",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -1353,6 +1437,10 @@
    "likes": 633,
    "benchmarks": {
     "card_sha256": "2c74693e6ae36ba878124d465195b4dad0f71035b54ece1c9fd1553cc497ef8c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -1600,6 +1688,10 @@
    "likes": 1022,
    "benchmarks": {
     "card_sha256": "58d0065d590e5f3ff2f87f82a41d65db26bb333735bd309fd9989626a79ff486",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 69.5,
      "Aider Polyglot": 49.8,
@@ -1617,9 +1709,9 @@
    },
    "ranking": {
     "position": 27,
-    "rating": 989,
-    "points": 70.8333,
-    "rounds": 112
+    "rating": 982,
+    "points": 73.3333,
+    "rounds": 114
    }
   }
  },
@@ -1672,6 +1764,10 @@
    "likes": 626,
    "benchmarks": {
     "card_sha256": "6a608c737decd22569edf9609499d142021a65e942999890704a880bc804d163",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
     "values": {
      "AIME 2025": 81.3,
      "Arena-Hard v2": 34.9,
@@ -1688,10 +1784,10 @@
     }
    },
    "ranking": {
-    "position": 34,
-    "rating": 844,
-    "points": 56.0,
-    "rounds": 109
+    "position": 35,
+    "rating": 827,
+    "points": 58.3333,
+    "rounds": 111
    }
   }
  },
@@ -1744,6 +1840,10 @@
    "likes": 849,
    "benchmarks": {
     "card_sha256": "5d25d4b43cdfaf83e3d71df8f3436703ab26d92c07305053be667f577a49bb9e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
     "values": {
      "AIME 2025": 61.3,
      "Aider Polyglot": 35.6,
@@ -1761,10 +1861,10 @@
     }
    },
    "ranking": {
-    "position": 38,
-    "rating": 813,
-    "points": 55.25,
-    "rounds": 112
+    "position": 34,
+    "rating": 832,
+    "points": 60.25,
+    "rounds": 114
    }
   }
  },
@@ -1820,6 +1920,10 @@
    "likes": 1465,
    "benchmarks": {
     "card_sha256": "1406be1b6b8fd8a6545870da516912804756593628a1d0fb0a7965211e82a7bb",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 57.0,
      "BFCL v4": 50.3,
@@ -1850,9 +1954,9 @@
     }
    },
    "ranking": {
-    "position": 33,
-    "rating": 918,
-    "points": 71.5,
+    "position": 32,
+    "rating": 902,
+    "points": 71.0,
     "rounds": 158
    }
   }
@@ -1907,19 +2011,24 @@
    "likes": 21692,
    "benchmarks": {
     "card_sha256": "7c24f46af1e0024e6ce9b799df6f4865f9200acf3b6f92b6530c37248cc9e821",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "GPQA Diamond": 89.2,
      "HLE": 30.8,
      "IFBench": 79.5,
      "LiveCodeBench v6": 90.3,
-     "SWE-bench Pro": 61.7
+     "SWE-bench Pro": 61.7,
+     "Terminal-Bench 2.1": 73.0
     }
    },
    "ranking": {
     "position": 6,
-    "rating": 2286,
-    "points": 62.5,
-    "rounds": 70
+    "rating": 2317,
+    "points": 63.5,
+    "rounds": 72
    }
   }
  },
@@ -1973,6 +2082,10 @@
    "likes": 3285,
    "benchmarks": {
     "card_sha256": "c4ddaa065649ff6352648f64747a16eda31726f3e34add94ce04abb461c77b75",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 92.7,
      "C-Eval": 90.0,
@@ -1997,8 +2110,8 @@
    },
    "ranking": {
     "position": 13,
-    "rating": 1504,
-    "points": 67.825,
+    "rating": 1515,
+    "points": 68.4917,
     "rounds": 100
    }
   }
@@ -2055,6 +2168,10 @@
    "likes": 2634,
    "benchmarks": {
     "card_sha256": "c5f5a8c2dddab69cfbf05279235aa5fddb137939a06539c4c7637aa900fef6d0",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 63.0,
      "BFCL v4": 66.1,
@@ -2086,7 +2203,7 @@
    },
    "ranking": {
     "position": 23,
-    "rating": 1125,
+    "rating": 1116,
     "points": 94.0833,
     "rounds": 158
    }
@@ -2144,6 +2261,10 @@
    "likes": 559,
    "benchmarks": {
     "card_sha256": "c0e83a849c776e6fa843d011f023132d942a0f0140d903205bf1c363adad2275",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 25.6,
      "BFCL v4": 43.6,
@@ -2152,6 +2273,7 @@
      "HMMT Feb 25": 22.9,
      "HMMT Nov 25": 19.6,
      "IFBench": 41.3,
+     "IFEval": 78.6,
      "INCLUDE": 55.4,
      "LongBench v2": 38.7,
      "MAXIFE": 60.6,
@@ -2168,10 +2290,10 @@
     }
    },
    "ranking": {
-    "position": 45,
-    "rating": 386,
-    "points": 19.5,
-    "rounds": 110
+    "position": 43,
+    "rating": 350,
+    "points": 27.5,
+    "rounds": 126
    }
   }
  },
@@ -2379,6 +2501,10 @@
    "likes": 7582,
    "benchmarks": {
     "card_sha256": "5c151489c5de6ba51318e5e03d9ffb80622f118b37e7af550a6c174c5a9fe104",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "GPQA Diamond": 91.7,
      "HLE": 35.9,
@@ -2390,7 +2516,7 @@
    },
    "ranking": {
     "position": 2,
-    "rating": 2684,
+    "rating": 2730,
     "points": 72.5,
     "rounds": 74
    }
@@ -2446,6 +2572,10 @@
    "likes": 2343,
    "benchmarks": {
     "card_sha256": "5497f016ac0abbc4be8349cf6d7d893f159dca0ff845b9d5cb4303b2b3ce04b8",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 94.1,
      "C-Eval": 91.4,
@@ -2467,9 +2597,9 @@
    },
    "ranking": {
     "position": 10,
-    "rating": 1767,
-    "points": 74.0167,
-    "rounds": 96
+    "rating": 1770,
+    "points": 73.0167,
+    "rounds": 95
    }
   }
  },
@@ -2617,12 +2747,17 @@
    "likes": 913,
    "benchmarks": {
     "card_sha256": "87a163af54f32fa608a0f8d3ac67945c53dd2b4a7c96740b3d7fdc28e8458864",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 4.7,
      "BFCL v4": 25.3,
      "C-Eval": 50.5,
      "Global PIQA": 59.4,
      "IFBench": 21.0,
+     "IFEval": 44.0,
      "INCLUDE": 40.6,
      "LongBench v2": 26.1,
      "MAXIFE": 39.2,
@@ -2639,10 +2774,10 @@
     }
    },
    "ranking": {
-    "position": 56,
-    "rating": -383,
+    "position": 55,
+    "rating": -679,
     "points": 2.0,
-    "rounds": 101
+    "rounds": 117
    }
   }
  },
@@ -2690,6 +2825,10 @@
    "likes": 3214,
    "benchmarks": {
     "card_sha256": "aa431f0f615eae0a34b895020db5ad43ae287b460d1300b5ee225a3f50ff2343",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -2739,6 +2878,10 @@
    "likes": 1879,
    "benchmarks": {
     "card_sha256": "b48ba429779e88b6362b3e5ac7aa4dce3434bc7b2b0ee8cf34ceb0889c121c0f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -2792,6 +2935,10 @@
    "likes": 1699,
    "benchmarks": {
     "card_sha256": "498bf4121e75f5582ee276f8ad6c6d96eea78885c878819dd1551c2dd84dc92c",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -2928,6 +3075,10 @@
    "likes": 957,
    "benchmarks": {
     "card_sha256": "8a652ed735e12e4d8241edad2d974aa64ff6e13e8327ec17c9922d9577e9b216",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -2976,6 +3127,10 @@
    "likes": 1655,
    "benchmarks": {
     "card_sha256": "bb52a3f239a1e7b24907644c29e51ff3159fcff5488333d75b1056ddfdd74950",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3024,6 +3179,10 @@
    "likes": 1468,
    "benchmarks": {
     "card_sha256": "60be259533fe3acba21d109a51673815a4c29aefdb7769862695086fcedbeb7a",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3111,6 +3270,10 @@
    "likes": 784,
    "benchmarks": {
     "card_sha256": "9568b09f2a80d09746687bc077aefe9a070948c68d5f1af07007b2da9a70a065",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3159,6 +3322,10 @@
    "likes": 576,
    "benchmarks": {
     "card_sha256": "b390bcc415cba64e6f7805b2d5c01c28f51e3481aa00b2f0f45e7a71f6d72dd5",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3201,11 +3368,11 @@
    "likes": 1267,
    "benchmarks": {
     "card_sha256": "ab62820035e79054d014f87434b850a68f4a32a8c4797751e1bb6157a8683242",
-    "values": {
-     "AGIEval": 41.7,
-     "HumanEval": 32.3,
-     "MBPP": 44.4
-    }
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
    },
    "ranking": null
   }
@@ -3286,11 +3453,11 @@
    "likes": 998,
    "benchmarks": {
     "card_sha256": "6f7c5fbb837667ce853f01e9ae6fdc3898ee1bae23c9c4887c154dd725159191",
-    "values": {
-     "AGIEval": 24.2,
-     "HumanEval": 22.0,
-     "MBPP": 29.2
-    }
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
    },
    "ranking": null
   }
@@ -3339,11 +3506,11 @@
    "likes": 277,
    "benchmarks": {
     "card_sha256": "7caba3481cb4bf59c4cd44d5f5c3f39792431456b94a933f40de640678b1fe02",
-    "values": {
-     "AGIEval": 41.7,
-     "HumanEval": 32.3,
-     "MBPP": 44.4
-    }
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
    },
    "ranking": null
   }
@@ -3392,11 +3559,11 @@
    "likes": 177,
    "benchmarks": {
     "card_sha256": "250489ed8ab22927ee730a48ef53a2d95e1a0ebe64c9a4b734df5ab5c429375b",
-    "values": {
-     "AGIEval": 24.2,
-     "HumanEval": 22.0,
-     "MBPP": 29.2
-    }
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
    },
    "ranking": null
   }
@@ -3444,6 +3611,10 @@
    "likes": 220,
    "benchmarks": {
     "card_sha256": "363228f1b06d6be26a1b688b09e1d902726568c634a94d6b4a2ae08d660ce8c5",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3498,6 +3669,10 @@
    "likes": 4554,
    "benchmarks": {
     "card_sha256": "e209f5c435b1e66055bd6d7c29185103ae8d2027a03a96b359335154f206b82b",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 89.2,
      "BigBench Extra Hard": 74.4,
@@ -3513,9 +3688,9 @@
    },
    "ranking": {
     "position": 15,
-    "rating": 1370,
-    "points": 77.5833,
-    "rounds": 112
+    "rating": 1365,
+    "points": 76.5833,
+    "rounds": 111
    }
   }
  },
@@ -3568,6 +3743,10 @@
    "likes": 1974,
    "benchmarks": {
     "card_sha256": "4f463225c4fe49ec120115b0f9bb6713ff1556293a909903ffdae3df7bf974da",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 88.3,
      "BigBench Extra Hard": 64.8,
@@ -3583,9 +3762,9 @@
    },
    "ranking": {
     "position": 21,
-    "rating": 1139,
-    "points": 63.0,
-    "rounds": 112
+    "rating": 1134,
+    "points": 62.0,
+    "rounds": 111
    }
   }
  },
@@ -3632,6 +3811,10 @@
    "likes": 1838,
    "benchmarks": {
     "card_sha256": "eb6df732fd79f239d46a2bbc75302795cf293acd5b75fcc01995344da02aa0bf",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3680,6 +3863,10 @@
    "likes": 2103,
    "benchmarks": {
     "card_sha256": "c41e39b345afbed23425d72d2f0675363531f0dfac5eb3515db939fc2340bac6",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3767,6 +3954,10 @@
    "likes": 983,
    "benchmarks": {
     "card_sha256": "bcd00f0d73a59772e5cac6a98519e8f5eca15f1354cd3889c916e45ba16d8c2e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -3917,6 +4108,10 @@
    "likes": 1859,
    "benchmarks": {
     "card_sha256": "04a06469e3d83b941eaa776a3647b8690b5a7cc5c833af2381e5345bb1bb45c0",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 77.5,
      "BigBench Extra Hard": 53.0,
@@ -3931,10 +4126,10 @@
     }
    },
    "ranking": {
-    "position": 31,
-    "rating": 950,
-    "points": 49.5,
-    "rounds": 112
+    "position": 30,
+    "rating": 943,
+    "points": 48.5,
+    "rounds": 111
    }
   }
  },
@@ -3987,6 +4182,10 @@
    "likes": 1253,
    "benchmarks": {
     "card_sha256": "3e0608a6be80e3eb040a5aa6c76707809503deb85be6360184a118fb6156526c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 37.5,
      "BigBench Extra Hard": 21.9,
@@ -4000,10 +4199,10 @@
     }
    },
    "ranking": {
-    "position": 46,
-    "rating": 346,
+    "position": 44,
+    "rating": 332,
     "points": 16.5,
-    "rounds": 110
+    "rounds": 109
    }
   }
  },
@@ -4056,6 +4255,10 @@
    "likes": 2203,
    "benchmarks": {
     "card_sha256": "b21e4f69614ccd77baa2f3797d05311040dee07b989cb9f0d25111aa4b605b2c",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 42.5,
      "BigBench Extra Hard": 33.1,
@@ -4070,9 +4273,9 @@
    },
    "ranking": {
     "position": 40,
-    "rating": 600,
-    "points": 28.0,
-    "rounds": 110
+    "rating": 578,
+    "points": 27.0,
+    "rounds": 109
    }
   }
  },
@@ -4124,6 +4327,10 @@
    "likes": 13762,
    "benchmarks": {
     "card_sha256": "d26d26ddb518fee60c6c6bf7a708bd751b1619d93a4944f188143693d956c77f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2024": 79.8,
      "Aider Polyglot": 53.3,
@@ -4138,10 +4345,10 @@
     }
    },
    "ranking": {
-    "position": 29,
-    "rating": 977,
-    "points": 52.3333,
-    "rounds": 88
+    "position": 26,
+    "rating": 1009,
+    "points": 56.3333,
+    "rounds": 90
    }
   }
  },
@@ -4188,24 +4395,28 @@
    "likes": 4090,
    "benchmarks": {
     "card_sha256": "3739763a851074c810f1565f9823956f3a095231f8c591dd3c254581bdd3cf08",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
-     "AGIEval": 79.6,
      "AIME 2024": 39.2,
      "Aider Polyglot": 49.6,
+     "C-Eval": 86.5,
      "GPQA Diamond": 59.1,
-     "HumanEval": 65.2,
      "IFEval": 86.1,
      "LongBench v2": 48.7,
      "MATH-500": 90.2,
-     "MBPP": 75.4,
-     "MGSM": 79.8
+     "MMLU": 88.5,
+     "MMLU-Pro": 75.9,
+     "MMLU-Redux": 89.1
     }
    },
    "ranking": {
-    "position": 44,
-    "rating": 498,
-    "points": 34.5,
-    "rounds": 88
+    "position": 39,
+    "rating": 741,
+    "points": 41.5,
+    "rounds": 91
    }
   }
  },
@@ -4407,6 +4618,10 @@
    "likes": 146,
    "benchmarks": {
     "card_sha256": "08cb188f66c8255377c757b02849256779735a68af67b843bbcbcd8fc5a91efe",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -4505,6 +4720,10 @@
    "likes": 2463,
    "benchmarks": {
     "card_sha256": "d5de0a81ec6fba4ccc3e16f8f971f7a1b4ba4081e5b7159be8ef262593e4a82a",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
     "values": {
      "AIME 2024": 91.4,
      "AIME 2025": 87.5,
@@ -4517,9 +4736,9 @@
    },
    "ranking": {
     "position": 17,
-    "rating": 1300,
-    "points": 55.1667,
-    "rounds": 80
+    "rating": 1296,
+    "points": 54.1667,
+    "rounds": 79
    }
   }
  },
@@ -4566,6 +4785,10 @@
    "likes": 3155,
    "benchmarks": {
     "card_sha256": "598c401e426453f87161fb90a7c28a62e395b023a683c43d0793bf0d45753ba9",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
     "values": {}
    },
    "ranking": null
@@ -4769,6 +4992,10 @@
    "likes": 461,
    "benchmarks": {
     "card_sha256": "c2570e681c2b9a43043d4981eedd38324f949c7ef6dcb91a55a8fb934cf1d16f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -4818,6 +5045,10 @@
    "likes": 5277,
    "benchmarks": {
     "card_sha256": "347c9db4e5506acb531cbc3b724407ab88e9af8781679152f0823d7bac16d251",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "Codeforces Elo": 3471.0,
      "GPQA Diamond": 90.9,
@@ -4871,6 +5102,10 @@
    "likes": 6118,
    "benchmarks": {
     "card_sha256": "b72b796e4f4c739eca5d0ad360a7679b39118ca7eb64891f7151a527b292c42a",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
     "values": {}
    },
    "ranking": null
@@ -4920,6 +5155,10 @@
    "likes": 5581,
    "benchmarks": {
     "card_sha256": "7bbd2351cfab0b658fa449b00d7a8c6b776484cf4dcd7cafc08924a972945263",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
     "values": {}
    },
    "ranking": null
@@ -5802,6 +6041,10 @@
    "likes": 5398,
    "benchmarks": {
     "card_sha256": "03c2fcf292549176757b85c911e7dcf527aef3e4241d64b6caec94af3ecf3ac2",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -5844,6 +6087,10 @@
    "likes": 5553,
    "benchmarks": {
     "card_sha256": "92b0408cf5dce04e4c5e4e5f2be0361da710d3650baefd7d7519badd1c687919",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -5976,6 +6223,10 @@
    "likes": 146,
    "benchmarks": {
     "card_sha256": "01396b1a8596586986fea22cfaa86d0255d19113d71fe09e0b69cc2bfa4307da",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 86.67,
      "Arena-Hard v2": 65.19,
@@ -5998,9 +6249,9 @@
     }
    },
    "ranking": {
-    "position": 28,
-    "rating": 979,
-    "points": 54.5833,
+    "position": 29,
+    "rating": 961,
+    "points": 53.4167,
     "rounds": 126
    }
   }
@@ -6048,11 +6299,16 @@
    "likes": 149,
    "benchmarks": {
     "card_sha256": "126c44c04a83c9fc86257dddca4ffd5f0cf02592005b873418cd942258697fb3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AGIEval": 59.0,
      "BFCL v3": 57.56,
      "HumanEval": 81.0,
      "HumanEval+": 75.0,
+     "IFEval": 81.71,
      "INCLUDE": 50.51,
      "MBPP": 73.0,
      "MBPP+": 64.0,
@@ -6063,10 +6319,10 @@
     }
    },
    "ranking": {
-    "position": 53,
-    "rating": 34,
-    "points": 15.7083,
-    "rounds": 87
+    "position": 50,
+    "rating": 101,
+    "points": 26.2083,
+    "rounds": 102
    }
   }
  },
@@ -6114,6 +6370,10 @@
    "likes": 163,
    "benchmarks": {
     "card_sha256": "827b04e8019ae72397d7303e8b30f315d4b8f5d1cd18f9f4e3f0d7808f069a35",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2024": 8.12,
      "HumanEval": 89.73,
@@ -6125,9 +6385,9 @@
    },
    "ranking": {
     "position": 49,
-    "rating": 253,
-    "points": 18.0,
-    "rounds": 47
+    "rating": 145,
+    "points": 19.0,
+    "rounds": 49
    }
   }
  },
@@ -6175,12 +6435,15 @@
    "likes": 118,
    "benchmarks": {
     "card_sha256": "7868b8ead19d157ad23ec827f252f6709a380d1b2cedc35c0e7a533b91550f1f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AGIEval": 65.16,
      "BFCL v3": 60.8,
      "HumanEval": 81.71,
      "HumanEval+": 76.83,
-     "IFEval": 82.3,
      "INCLUDE": 52.05,
      "MBPP": 71.16,
      "MBPP+": 62.17,
@@ -6192,10 +6455,10 @@
     }
    },
    "ranking": {
-    "position": 50,
-    "rating": 239,
-    "points": 29.4167,
-    "rounds": 105
+    "position": 46,
+    "rating": 177,
+    "points": 22.9167,
+    "rounds": 82
    }
   }
  },
@@ -6242,11 +6505,16 @@
    "likes": 223,
    "benchmarks": {
     "card_sha256": "9a2b7bc35ca60174c314e16e61260214f329eaf2372dccdc27814fe719990d95",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AGIEval": 62.15,
      "BFCL v3": 57.65,
      "HumanEval": 83.0,
      "HumanEval+": 76.0,
+     "IFEval": 78.1,
      "INCLUDE": 53.12,
      "MBPP": 80.0,
      "MBPP+": 69.0,
@@ -6257,10 +6525,10 @@
     }
    },
    "ranking": {
-    "position": 51,
-    "rating": 187,
-    "points": 22.4167,
-    "rounds": 87
+    "position": 47,
+    "rating": 156,
+    "points": 29.4167,
+    "rounds": 102
    }
   }
  },
@@ -6313,6 +6581,10 @@
    "likes": 149,
    "benchmarks": {
     "card_sha256": "8f22ddce440f0c15ecb58fc9f8501b882baf5f2b7ab0d13872fe77d88c1ad792",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 78.33,
      "Arena-Hard v2": 34.96,
@@ -6329,9 +6601,9 @@
     }
    },
    "ranking": {
-    "position": 36,
-    "rating": 821,
-    "points": 39.5,
+    "position": 38,
+    "rating": 804,
+    "points": 38.5,
     "rounds": 122
    }
   }
@@ -6380,12 +6652,15 @@
    "likes": 257,
    "benchmarks": {
     "card_sha256": "218ca03fa60c23052fd4eba9fce500649360caa1eef30757e4aa2ce4b3390691",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AGIEval": 72.43,
      "BFCL v3": 68.27,
      "HumanEval": 85.37,
      "HumanEval+": 79.88,
-     "IFEval": 87.06,
      "INCLUDE": 58.89,
      "MBPP": 87.3,
      "MBPP+": 73.81,
@@ -6397,10 +6672,10 @@
     }
    },
    "ranking": {
-    "position": 43,
-    "rating": 546,
-    "points": 49.0,
-    "rounds": 105
+    "position": 42,
+    "rating": 438,
+    "points": 35.0,
+    "rounds": 82
    }
   }
  },
@@ -6448,6 +6723,10 @@
    "likes": 88,
    "benchmarks": {
     "card_sha256": "dd7a9d401b703f4d6136b70b575a8070b88d173f61804dad48fccc7949afe610",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2024": 3.28,
      "HumanEval": 80.51,
@@ -6458,10 +6737,10 @@
     }
    },
    "ranking": {
-    "position": 55,
-    "rating": -64,
-    "points": 7.5,
-    "rounds": 47
+    "position": 53,
+    "rating": -169,
+    "points": 8.5,
+    "rounds": 49
    }
   }
  },
@@ -6509,6 +6788,10 @@
    "likes": 91,
    "benchmarks": {
     "card_sha256": "09c8cb37a86a7754d1522e55284f865bc6a04b8512e48996229453af4b6bb02f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "HumanEval": 89.35,
      "HumanEval+": 85.72,
@@ -6518,9 +6801,9 @@
    },
    "ranking": {
     "position": 48,
-    "rating": 271,
-    "points": 17.0,
-    "rounds": 39
+    "rating": 155,
+    "points": 18.0,
+    "rounds": 41
    }
   }
  },
@@ -6573,6 +6856,10 @@
    "likes": 160,
    "benchmarks": {
     "card_sha256": "10d0e2b083c888814dc92a6308ca34d1c6fe01f344b54ff54905a8cbe5a80b06",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 89.17,
      "Arena-Hard v2": 67.93,
@@ -6596,8 +6883,8 @@
    },
    "ranking": {
     "position": 22,
-    "rating": 1126,
-    "points": 69.3333,
+    "rating": 1117,
+    "points": 69.1667,
     "rounds": 126
    }
   }
@@ -6646,6 +6933,10 @@
    "likes": 26,
    "benchmarks": {
     "card_sha256": "94866d3eae184357d34878f77aa830ffc09f4da9504ca72cadca64f4b8f94931",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -6694,11 +6985,16 @@
    "likes": 277,
    "benchmarks": {
     "card_sha256": "76e0f4a3b2ac930a03ec6bde09deacb464f66aa8adebeb0ad4926c201624cd29",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AGIEval": 64.29,
      "BFCL v3": 59.98,
      "HumanEval": 80.0,
      "HumanEval+": 72.0,
+     "IFEval": 79.12,
      "INCLUDE": 51.62,
      "MBPP": 72.0,
      "MBPP+": 64.0,
@@ -6709,10 +7005,10 @@
     }
    },
    "ranking": {
-    "position": 54,
-    "rating": 27,
-    "points": 15.4583,
-    "rounds": 87
+    "position": 51,
+    "rating": 78,
+    "points": 24.9583,
+    "rounds": 102
    }
   }
  },
@@ -6760,6 +7056,10 @@
    "likes": 169,
    "benchmarks": {
     "card_sha256": "0d5ebfafcdfa5344c23b6ea35b63c17f96fec4909d72dafe5b132a2480302a19",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "IFEval": 72.08,
      "MMLU": 65.34,
@@ -6812,11 +7112,16 @@
    "likes": 77,
    "benchmarks": {
     "card_sha256": "e8269d1f030879d2e452dafef025c6f31d66243c101fabf2d588df75e29fddb2",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AGIEval": 26.22,
      "BFCL v3": 39.32,
      "HumanEval": 39.0,
      "HumanEval+": 37.0,
+     "IFEval": 49.17,
      "INCLUDE": 27.74,
      "MBPP": 48.0,
      "MBPP+": 38.0,
@@ -6827,10 +7132,10 @@
     }
    },
    "ranking": {
-    "position": 58,
-    "rating": -821,
-    "points": 0.0,
-    "rounds": 87
+    "position": 56,
+    "rating": -813,
+    "points": 1.0,
+    "rounds": 102
    }
   }
  },
@@ -7110,19 +7415,24 @@
    "likes": 5104,
    "benchmarks": {
     "card_sha256": "7ba22185651d8f69fbf6227ee718eb680fd834ec8e79ba78df6fa54896614b3d",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 99.2,
      "GPQA Diamond": 91.2,
      "HLE": 40.5,
      "IMO-AnswerBench": 91.0,
-     "SWE-bench Pro": 62.1
+     "SWE-bench Pro": 62.1,
+     "Terminal-Bench 2.1": 81.0
     }
    },
    "ranking": {
     "position": 3,
-    "rating": 2606,
-    "points": 52.5,
-    "rounds": 55
+    "rating": 2630,
+    "points": 53.5,
+    "rounds": 57
    }
   }
  },
@@ -7174,6 +7484,10 @@
    "likes": 2680,
    "benchmarks": {
     "card_sha256": "ed1c0a4563c437a32f8953d637a1db9bd831de1b24bd3062a5ace9e04340b1cf",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "Terminal-Bench 2.1": 88.2
     }
@@ -7228,6 +7542,10 @@
    "likes": 1869,
    "benchmarks": {
     "card_sha256": "7bfcbced42741ceb3fff8809f8d6c84ada9696850e257c4e53e6c2fe9ef4f9bf",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 91.6,
      "BrowseComp": 42.8,
@@ -7239,9 +7557,9 @@
    },
    "ranking": {
     "position": 20,
-    "rating": 1189,
-    "points": 40.5,
-    "rounds": 85
+    "rating": 1182,
+    "points": 41.0,
+    "rounds": 89
    }
   }
  },
@@ -7289,6 +7607,10 @@
    "likes": 1407,
    "benchmarks": {
     "card_sha256": "b88456f5d679312860924870b8c557e578d18c7e3612b4f9d1ea22be38ea95c3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -7341,6 +7663,10 @@
    "likes": 2022,
    "benchmarks": {
     "card_sha256": "4f8859aa1e0585e25f4fc61b5c17b2c488c767f37f41231818bc065a865ceae7",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "BrowseComp": 62.0,
      "BrowseComp-ZH": 72.7,
@@ -7354,9 +7680,9 @@
    },
    "ranking": {
     "position": 8,
-    "rating": 1952,
-    "points": 57.5,
-    "rounds": 73
+    "rating": 1983,
+    "points": 61.5,
+    "rounds": 78
    }
   }
  },
@@ -7404,6 +7730,10 @@
    "likes": 647,
    "benchmarks": {
     "card_sha256": "fdcdf454bbb54db5cf1a1dd83152feb6555c4962678cae5c7658bf9cd0261e8b",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -7457,6 +7787,10 @@
    "likes": 1853,
    "benchmarks": {
     "card_sha256": "2cb148b732f596716f8c9366edf072e35746de6d06fe69c92301ddb492557077",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 95.3,
      "BrowseComp": 68.0,
@@ -7464,14 +7798,15 @@
      "HLE": 31.0,
      "IMO-AnswerBench": 83.8,
      "SWE-bench Pro": 58.4,
-     "Tau3-Bench": 70.6
+     "Tau3-Bench": 70.6,
+     "Terminal-Bench 2.0": 63.5
     }
    },
    "ranking": {
     "position": 7,
-    "rating": 2071,
-    "points": 53.0,
-    "rounds": 67
+    "rating": 2103,
+    "points": 59.0,
+    "rounds": 74
    }
   }
  },
@@ -7522,6 +7857,10 @@
    "likes": 1961,
    "benchmarks": {
     "card_sha256": "ad072cbe81374f18149a107f2e1cbed93f27a6b220409a6bb34ba97a4d36757e",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 95.7,
      "BrowseComp": 52.0,
@@ -7539,9 +7878,9 @@
    },
    "ranking": {
     "position": 11,
-    "rating": 1681,
-    "points": 92.0,
-    "rounds": 119
+    "rating": 1672,
+    "points": 92.5,
+    "rounds": 123
    }
   }
  },
@@ -7588,6 +7927,10 @@
    "likes": 111,
    "benchmarks": {
     "card_sha256": "ee4acfb2911d66b487f5d49373910e08d8f1c776c7adbfab2aebeafbb9350b7f",
+    "context": {
+     "single_size": false,
+     "undated_sibling": true
+    },
     "values": {}
    },
    "ranking": null
@@ -7636,18 +7979,16 @@
    "likes": 488,
    "benchmarks": {
     "card_sha256": "81cdefdfc0ac0467463b76e2d6d67c1dcb489d60a2871683effd771530490048",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "BFCL v3": 69.6,
-     "IFEval": 87.6,
-     "SimpleQA": 88.1
+     "IFEval": 87.6
     }
    },
-   "ranking": {
-    "position": 26,
-    "rating": 989,
-    "points": 26.5,
-    "rounds": 32
-   }
+   "ranking": null
   }
  },
  {
@@ -7697,6 +8038,10 @@
    "likes": 1230,
    "benchmarks": {
     "card_sha256": "d96ae299bba652f051a0c2c3ac037abbeb06ad7804b17844d62662c70a0d276f",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -7745,6 +8090,10 @@
    "likes": 197,
    "benchmarks": {
     "card_sha256": "3bd4e37aaf511462ed205dc1f8b05abc0579185c289b3986b1b16132bdd99b7e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -7798,6 +8147,10 @@
    "likes": 3360,
    "benchmarks": {
     "card_sha256": "e6c5d41400e28f5a89418a0d15b09b9c113314a7553d40d7d4a8a72fcdb87d02",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -8419,11 +8772,16 @@
    "likes": 433,
    "benchmarks": {
     "card_sha256": "cade76c064eda90d4f53e12614f45816ae6cfe43dacc8a9410abcc2fc7a17e59",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 58.31,
      "AIME 2025": 90.21,
      "Arena-Hard v2": 73.88,
      "BirdBench": 41.8,
+     "BrowseComp": 31.28,
      "HLE": 18.26,
      "HMMT Feb 25": 93.67,
      "IFBench": 72.56,
@@ -8431,10 +8789,10 @@
     }
    },
    "ranking": {
-    "position": 18,
-    "rating": 1286,
+    "position": 19,
+    "rating": 1236,
     "points": 69.0,
-    "rounds": 101
+    "rounds": 113
    }
   }
  },
@@ -8486,6 +8844,10 @@
    "likes": 836,
    "benchmarks": {
     "card_sha256": "faec6eef185d9993d92a0f03c6ad872381bf252b21699bf5b3ecb52fdeac112b",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 35.9,
      "AIME 2025": 89.1,
@@ -8498,7 +8860,7 @@
    },
    "ranking": {
     "position": 25,
-    "rating": 1030,
+    "rating": 1023,
     "points": 51.0,
     "rounds": 101
    }
@@ -8552,6 +8914,10 @@
    "likes": 449,
    "benchmarks": {
     "card_sha256": "8ac2780e2662ac579b68f2a228f566839f8b1608ac39ee6bde29f2580a08dcec",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -8594,6 +8960,10 @@
    "likes": 189,
    "benchmarks": {
     "card_sha256": "f78adafa4ba52c4abc447cc0cfdddb5b3c5329539b6cd1b16d2199312a5b9883",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -8642,6 +9012,10 @@
    "likes": 536,
    "benchmarks": {
     "card_sha256": "626593b2bdc0f473e2870d0f5e478d63348e53137c4e22f3fca3557234541042",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 72.1,
      "BFCL v3": 66.9,
@@ -8651,10 +9025,10 @@
     }
    },
    "ranking": {
-    "position": 35,
-    "rating": 838,
+    "position": 33,
+    "rating": 846,
     "points": 21.5,
-    "rounds": 63
+    "rounds": 62
    }
   }
  },
@@ -8707,6 +9081,10 @@
    "likes": 287,
    "benchmarks": {
     "card_sha256": "5d9d96d2f2b154d72625d39628a011e39e0477ffb99e45967eefe4cfd269b928",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 52.0,
      "BrowseComp": 36.97,
@@ -8719,10 +9097,10 @@
     }
    },
    "ranking": {
-    "position": 30,
-    "rating": 959,
+    "position": 28,
+    "rating": 969,
     "points": 28.25,
-    "rounds": 84
+    "rounds": 89
    }
   }
  },
@@ -8773,6 +9151,10 @@
    "likes": 143,
    "benchmarks": {
     "card_sha256": "06f349f02b364c5ff6d92562be82ddd190e00b7e161a749c297766d372068c18",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 78.5,
      "BFCL v3": 61.1,
@@ -8781,10 +9163,10 @@
     }
    },
    "ranking": {
-    "position": 39,
-    "rating": 807,
+    "position": 36,
+    "rating": 818,
     "points": 18.5,
-    "rounds": 42
+    "rounds": 41
    }
   }
  },
@@ -8836,6 +9218,10 @@
    "likes": 225,
    "benchmarks": {
     "card_sha256": "67603057bc8471e5c1972801a22ab9959f6ec2da9d6902f5d59b406568ceb3b4",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -8891,6 +9277,10 @@
    "likes": 100,
    "benchmarks": {
     "card_sha256": "5b6689e7b829b0e79a78802b9581c6c01529a23f87b39925e0b57f3eaeacbfac",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {
      "BFCL v3": 68.51,
      "IFBench": 63.79,
@@ -8901,9 +9291,9 @@
    },
    "ranking": {
     "position": 37,
-    "rating": 818,
+    "rating": 817,
     "points": 19.0,
-    "rounds": 45
+    "rounds": 44
    }
   }
  },
@@ -8944,6 +9334,10 @@
    "likes": 1343,
    "benchmarks": {
     "card_sha256": "14d7eb68ad7e524a0a10151ae0022aa77c7b35f1bf03569889edd4a3d3d70c78",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -8996,6 +9390,10 @@
    "likes": 330,
    "benchmarks": {
     "card_sha256": "e62d8e0f3805175ee12500c10b5163b10d2907b6627aa7a1edfb0632533ac8e1",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -13035,6 +13433,10 @@
    "likes": 2373,
    "benchmarks": {
     "card_sha256": "72e2785dbd9ada9355ea3a812d2a9da606f1ae07feea7a0f7e18b8111deb8837",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2024": 69.6,
      "AIME 2025": 49.5,
@@ -13051,14 +13453,15 @@
      "MultiChallenge": 54.1,
      "OJBench": 27.1,
      "SWE-bench Multilingual": 47.3,
+     "SWE-bench Verified": 65.8,
      "SuperGPQA": 57.2,
      "ZebraLogic": 89.0
     }
    },
    "ranking": {
-    "position": 32,
-    "rating": 923,
-    "points": 62.4167,
+    "position": 31,
+    "rating": 928,
+    "points": 63.25,
     "rounds": 131
    }
   }
@@ -13100,6 +13503,10 @@
    "likes": 622,
    "benchmarks": {
     "card_sha256": "d2332c5f1c7318737c2d42c6ec09ff7f26223d1b595fd5d0e1a189ba53064dd9",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -13151,21 +13558,29 @@
    "likes": 1716,
    "benchmarks": {
     "card_sha256": "8343341da86d2a74ee576768ea2f8c0be2d3e9cf1cb51838a794581e7a1466cd",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 94.5,
+     "BrowseComp": 60.2,
+     "BrowseComp-ZH": 62.3,
      "HLE": 23.9,
      "IMO-AnswerBench": 78.6,
      "LiveCodeBench v6": 83.1,
      "MMLU-Pro": 84.6,
      "MMLU-Redux": 94.4,
+     "SWE-bench Multilingual": 61.1,
+     "SWE-bench Verified": 71.3,
      "SciCode": 44.8
     }
    },
    "ranking": {
     "position": 12,
-    "rating": 1593,
-    "points": 73.6667,
-    "rounds": 99
+    "rating": 1560,
+    "points": 78.1667,
+    "rounds": 112
    }
   }
  },
@@ -13302,6 +13717,10 @@
    "likes": 776,
    "benchmarks": {
     "card_sha256": "fbb70f67df597c48b15ac095a504247b083b0b65139e34f89426f0ce0775da59",
+    "context": {
+     "single_size": true,
+     "undated_sibling": true
+    },
     "values": {
      "SWE-bench Multilingual": 55.9,
      "SWE-bench Verified": 69.2
@@ -13431,6 +13850,10 @@
    "likes": 11914,
    "benchmarks": {
     "card_sha256": "466acd9fc8428e5a8522694bfe4969351ec547dc1ba29ee3735743d0f1cd2fc9",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 74.7,
      "BrowseComp": 91.2,
@@ -13442,9 +13865,9 @@
    },
    "ranking": {
     "position": 1,
-    "rating": 2701,
-    "points": 57.0,
-    "rounds": 58
+    "rating": 2809,
+    "points": 63.0,
+    "rounds": 64
    }
   }
  },
@@ -13492,8 +13915,13 @@
    "likes": 2575,
    "benchmarks": {
     "card_sha256": "0d28c75f7fc749bb0179a4b78ebf41c10e6f4fdec6f810cd055ec361dd8654d0",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 96.1,
+     "BrowseComp": 60.6,
      "GPQA Diamond": 87.6,
      "HMMT Feb 25": 95.4,
      "IMO-AnswerBench": 81.8,
@@ -13509,9 +13937,9 @@
    },
    "ranking": {
     "position": 9,
-    "rating": 1890,
-    "points": 92.7,
-    "rounds": 113
+    "rating": 1895,
+    "points": 99.7,
+    "rounds": 124
    }
   }
  },
@@ -13559,6 +13987,10 @@
    "likes": 2825,
    "benchmarks": {
     "card_sha256": "5daa13793292c65cf198b2f4997c69a21378a1688c40c8b3dbdf48a27dd15085",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "BrowseComp": 92.1
     }
@@ -13610,8 +14042,13 @@
    "likes": 1631,
    "benchmarks": {
     "card_sha256": "95db3be1d0473e482c7aa901f237ad7af8bb7929625a777b27428081bb8ea9f7",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2026": 96.4,
+     "BrowseComp": 83.2,
      "GPQA Diamond": 90.5,
      "HMMT Feb 26": 92.7,
      "IMO-AnswerBench": 86.0,
@@ -13626,9 +14063,9 @@
    },
    "ranking": {
     "position": 4,
-    "rating": 2313,
-    "points": 62.0,
-    "rounds": 71
+    "rating": 2364,
+    "points": 72.0,
+    "rounds": 82
    }
   }
  },
@@ -13861,6 +14298,10 @@
    "likes": 1393,
    "benchmarks": {
     "card_sha256": "5beeeeabe5ce0b077b647b2aded823688db437f4c80248a9fa031014d5f31f5c",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 69.5,
      "AIME 2025": 86.3,
@@ -13871,8 +14312,8 @@
     }
    },
    "ranking": {
-    "position": 19,
-    "rating": 1263,
+    "position": 18,
+    "rating": 1256,
     "points": 50.0,
     "rounds": 89
    }
@@ -13927,6 +14368,10 @@
    "likes": 1502,
    "benchmarks": {
     "card_sha256": "c9fdc7d30ae278e8dc21a7a8540f9d38995b9d0978d175b110e37dcfd98d2d12",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 61.0,
      "AIME 2025": 78.0,
@@ -13946,7 +14391,7 @@
     "position": 24,
     "rating": 1087,
     "points": 61.3333,
-    "rounds": 131
+    "rounds": 134
    }
   }
  },
@@ -14000,6 +14445,10 @@
    "likes": 1250,
    "benchmarks": {
     "card_sha256": "10cf56dab273a7524ddeae9c156c9ea9549b94577bd6864c78151cf5a735027a",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14055,6 +14504,10 @@
    "likes": 1259,
    "benchmarks": {
     "card_sha256": "02ea465ef8ffe38039651b8a37c8a573f04ae17d44320b213b18dd84f196af70",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AA-LCR": 62.0,
      "AIME 2025": 83.0,
@@ -14072,9 +14525,9 @@
    },
    "ranking": {
     "position": 16,
-    "rating": 1320,
-    "points": 74.0,
-    "rounds": 122
+    "rating": 1324,
+    "points": 74.6667,
+    "rounds": 125
    }
   }
  },
@@ -14165,6 +14618,10 @@
    "likes": 1334,
    "benchmarks": {
     "card_sha256": "8373991994fed08a289655006e7ff12614bb7181ea90ceebf8e7c7a921e3c764",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14219,6 +14676,10 @@
    "likes": 603,
    "benchmarks": {
     "card_sha256": "c49a7cca92321066bc20e25ce720260242dcb112baf1d09c7c213899e39d2151",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "HLE": 43.4
     }
@@ -14269,6 +14730,10 @@
    "likes": 2226,
    "benchmarks": {
     "card_sha256": "2ba646dcbe5b3b97daedc59e64ef19505312fa99b6598cacc0b82d93f4d74163",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14324,6 +14789,10 @@
    "likes": 2431,
    "benchmarks": {
     "card_sha256": "3b95f2f4f54dddb7096d71d6218dcf711b7c1f815610d5baa50c3ec329ca42d6",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14372,6 +14841,10 @@
    "likes": 790,
    "benchmarks": {
     "card_sha256": "f885ad11e611e04d2d59dbcbaecfe77bacd7603e6af9c0e8c6a4649ebe115fca",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "GPQA Diamond": 89.0,
      "MCP-Atlas": 89.2,
@@ -14380,7 +14853,7 @@
    },
    "ranking": {
     "position": 5,
-    "rating": 2312,
+    "rating": 2356,
     "points": 34.0,
     "rounds": 40
    }
@@ -14430,20 +14903,13 @@
    "likes": 584,
    "benchmarks": {
     "card_sha256": "f7df4703f678f1baa19e4786be5fd8d55559bb3dc83c84cb6e015fb1aa08a969",
-    "values": {
-     "MBPP": 83.86,
-     "MMLU": 88.17,
-     "MMLU-Pro": 67.23,
-     "MMLU-Redux": 87.67,
-     "SuperGPQA": 41.32
-    }
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
+    "values": {}
    },
-   "ranking": {
-    "position": 41,
-    "rating": 595,
-    "points": 21.6667,
-    "rounds": 49
-   }
+   "ranking": null
   }
  },
  {
@@ -14495,6 +14961,10 @@
    "likes": 978,
    "benchmarks": {
     "card_sha256": "dbdfc5920bf548fb484b5ec1837032f6c85e1886f2930aa5bee629c1f9620e8b",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14549,6 +15019,10 @@
    "likes": 552,
    "benchmarks": {
     "card_sha256": "a596a79b27cccc18754eae0a4c10e7b40e2128aa97d67e80ce1eae645ebc1955",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14598,6 +15072,10 @@
    "likes": 90,
    "benchmarks": {
     "card_sha256": "8788d94cfa6b435912c20287bd4c629c205bf28f9f40fcab55042df4a12c19ad",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14731,6 +15209,10 @@
    "likes": 200,
    "benchmarks": {
     "card_sha256": "d07e13f4cdc45f5ac5ae0f1211443b5b34e4ad25bd2fa6d034705f4aa25ac89e",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14780,6 +15262,10 @@
    "likes": 62,
    "benchmarks": {
     "card_sha256": "4ae2f3b93b5dca33cccbae69143431a97a9da1ff411a06a040147a557fcb48ff",
+    "context": {
+     "single_size": false,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14880,6 +15366,10 @@
    "likes": 628,
    "benchmarks": {
     "card_sha256": "0f10bfef5fad95cde1bb6e1fab42c7a39ae95455c038aa98511ac569453bd90b",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -14981,6 +15471,10 @@
    "likes": 207,
    "benchmarks": {
     "card_sha256": "e9a9ecee3a12b3b0d52f91a2438f116857e2f9bc646d6cfc436f89eed791383d",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15036,6 +15530,10 @@
    "likes": 697,
    "benchmarks": {
     "card_sha256": "b6314582e5f827eb751ae73de920afac09510f5ecf58b2bc85b8f7a29a3d69e4",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15174,6 +15672,10 @@
    "likes": 93,
    "benchmarks": {
     "card_sha256": "e7bf9a4980755900a0343764922580c0db1c903d990c13268eaa701321a831f3",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15227,6 +15729,10 @@
    "likes": 602,
    "benchmarks": {
     "card_sha256": "6c97b52ac00e81b4b7c82c884a90675222037fbd145d5ccc0bfa50533ceca425",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15280,6 +15786,10 @@
    "likes": 57,
    "benchmarks": {
     "card_sha256": "ccc0b1b8b1750f87675663955867cb407f2ee53e2936f18ce64f6c0b02b69652",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15333,6 +15843,10 @@
    "likes": 828,
    "benchmarks": {
     "card_sha256": "7a5de73b1d980271cdf66ccdaa1a60fb2197ae5e14e0b55a16b78c7ccc9bbcbb",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15375,6 +15889,10 @@
    "likes": 282,
    "benchmarks": {
     "card_sha256": "fd51c9ac96a28f34aab14f25dd477f482271c718aaa6cabb0b567bc056314082",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2024": 68.2,
      "AIME 2025": 55.4,
@@ -15387,10 +15905,10 @@
     }
    },
    "ranking": {
-    "position": 47,
-    "rating": 306,
-    "points": 14.8333,
-    "rounds": 110
+    "position": 45,
+    "rating": 239,
+    "points": 16.8333,
+    "rounds": 112
    }
   }
  },
@@ -15442,6 +15960,10 @@
    "likes": 773,
    "benchmarks": {
     "card_sha256": "9f5cdca79ebb054d200d967fb95e23486aef2276a21de4e5f306cba9a4adca85",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15495,6 +16017,10 @@
    "likes": 434,
    "benchmarks": {
     "card_sha256": "4766465193e39b03416ae2f53b086bfb7631df658df259d342e979df51584682",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {}
    },
    "ranking": null
@@ -15543,6 +16069,10 @@
    "likes": 743,
    "benchmarks": {
     "card_sha256": "375b821b75c895725aa00178a47091f3df9bbafaa32cdabbac9a1c2c0a33d9d6",
+    "context": {
+     "single_size": true,
+     "undated_sibling": false
+    },
     "values": {
      "AIME 2025": 94.1,
      "BrowseComp": 45.4,
@@ -15559,9 +16089,9 @@
    },
    "ranking": {
     "position": 14,
-    "rating": 1502,
-    "points": 87.2917,
-    "rounds": 119
+    "rating": 1503,
+    "points": 87.9583,
+    "rounds": 123
    }
   }
  },
