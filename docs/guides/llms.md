@@ -138,7 +138,8 @@ an unchanged card gains, after the vocabulary grew, is only noted); the ranked v
 that had a ranked model has none while the cards of its ranked models did not change. A card the Hub
 did not serve is a hole for the run, weighed by those thresholds. Every build logs a summary: the
 cards not read and why, the cards read without a ranked value, the unknown benchmark names by
-frequency, the aliases refused, the ambiguous tables and the `.eval_results` disagreements.
+frequency, the aliases refused, the benchmark tables where no column names the model, the ambiguous
+ones (two columns naming it) and the `.eval_results` disagreements.
 
 The build reads the cards anonymously, like the rest of the catalog. A gated repository's README is
 still served (its weights are not).
