@@ -16,6 +16,8 @@ import asyncio
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from src.core.logging import logger
 from src.shell.places import on_disk
 from src.shell.readonly import Shown
@@ -49,6 +51,8 @@ _REASONS = {
     "link": "it holds a link or a special file",
     "too_many_files": "it holds too many files",
     "too_large": "it is too large",
+    "file_there": "the skills folder holds a file of that name",
+    "too_many_skills": "too many skills are installed",
     "encrypted": "the zip is protected by a password",
     "damaged": "not a folder nor a zip that can be read",
     "unreadable": "it cannot be read",
@@ -89,9 +93,12 @@ def shown(changes: Iterable) -> list:
         if not isinstance(change, Install):
             continue
         files = sorted(change.package.files.items())
+        said = change.package.description
+        if len(said) > MAX_SHOWN_DESCRIPTION:
+            said = said[: MAX_SHOWN_DESCRIPTION - 3] + "..."
         item = {
             "name": change.package.name,
-            "description": change.package.description[:MAX_SHOWN_DESCRIPTION],
+            "description": said,
             "files": [{"path": p, "size": len(data)} for p, data in files[:MAX_SHOWN_FILES]],
         }
         more = len(files) - MAX_SHOWN_FILES
@@ -147,17 +154,22 @@ class SkillShelf(Recorder):
         said = []
         for change in changes:
             wanted = change.package.name
-            replace = change.instead_of not in (None, library.BUILT_IN)
             try:
-                name = library.install(change.package, replace=replace)
-                self._on_installed(name)
+                name = library.install(change.package, over=change.instead_of)
             except library.AlreadyInstalled:
                 said.append(f"Not installed: a skill {wanted} was installed meanwhile")
+            except InvalidPackage as exc:
+                said.append(f"Not installed: {_REASONS[exc.reason]}")
             except (OSError, library.NoTrash) as exc:
                 logger.warning(f"Skill {wanted!r} not installed: {type(exc).__name__}")
                 said.append(f"Not installed ({type(exc).__name__}): {wanted}")
             else:
                 logger.info(f"Skill installed from a conversation: {name!r}")
+                try:
+                    self._on_installed(name)
+                except SQLAlchemyError as exc:
+                    # It is there and works: its origin alone is lost.
+                    logger.warning(f"Skill {name!r}: origin not kept: {type(exc).__name__}")
                 said.append(
                     f"Installed: the skill {name}. It can be used from the user's next message "
                     f"on; they can also start a message with /{name}"

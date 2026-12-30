@@ -78,6 +78,26 @@ def test_an_imported_folder_then_a_zip_that_replaces_it(client, source, tmp_path
     assert (trashed / "monthly-report").is_dir()
 
 
+def test_an_import_asks_before_it_stands_for_the_built_in_skill(client, tmp_path):
+    folder = tmp_path / "mine"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(SKILL.replace("monthly-report", "skill-creator"))
+    asked = _import(client, folder)
+    assert asked.status_code == 409
+    assert asked.json()["error"]["detail"] == {"reason": "built_in", "name": "skill-creator"}
+    assert _list(client)["skill-creator"]["origin"] == "built_in"
+    assert _import(client, folder, replace=True).json()["origin"] == "imported"
+
+
+def test_a_skill_past_the_cap_is_replaced_and_deleted(client, source, monkeypatch):
+    _import(client, source)
+    monkeypatch.setattr(library, "MAX_SKILLS", 0)
+    assert "monthly-report" not in _list(client)
+    assert _import(client, source, replace=True).status_code == 201
+    off = client.patch("/erudi/skills/monthly-report", json={"enabled": False})
+    assert off.json()["enabled"] is False
+
+
 def test_a_refused_import_says_why_without_the_path(client, tmp_path):
     (tmp_path / "secret-name").mkdir()
     refused = _import(client, tmp_path / "secret-name")

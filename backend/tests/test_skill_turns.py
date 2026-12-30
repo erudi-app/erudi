@@ -23,8 +23,8 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("home")]
 ASKED = "/report for May"
 
 
-def _install(text=SKILL, replace=False):
-    library.install(package.checked({"SKILL.md": text.encode()}, "x"), replace=replace)
+def _install(text=SKILL, over=None):
+    library.install(package.checked({"SKILL.md": text.encode()}, "x"), over=over)
 
 
 async def test_a_forced_skill_is_in_the_thread_and_the_row_keeps_what_was_typed(

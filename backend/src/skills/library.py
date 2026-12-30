@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import stat
+import tempfile
 import threading
 import unicodedata
 import uuid
@@ -44,7 +45,7 @@ from src.skills.package import (
     InvalidPackage,
 )
 from src.utils import trash
-from src.utils.delete_tree import delete_tree
+from src.utils.delete_tree import delete_tree, long_path
 
 SKILLS_FOLDER = "skills"
 BUNDLED = config.ROOT_DIR / "src" / "skills" / "bundled"
@@ -55,9 +56,11 @@ IMPORTED = "imported"
 CONVERSATION = "conversation"
 ADDED = "added"
 
-# More folders than this are not read: someone else's folder, not a list of skills.
+# Past this many folders the others are not read, nor one more installed: someone else's folder, not a list of skills.
 MAX_SKILLS = 200
 _DRAFT_PREFIX = ".erudi-draft-"
+# Where the skill being replaced waits; unlike a draft, never deleted.
+_ASIDE_PREFIX = ".erudi-old-"
 
 # One writer at a time in this process.
 _lock = threading.Lock()
@@ -68,7 +71,13 @@ class UnknownSkill(Exception):
 
 
 class AlreadyInstalled(Exception):
-    """The folder has a skill of that name."""
+    """There is a skill of that ``name``: one of the folder (``ADDED``), or the
+    built-in one (``origin``)."""
+
+    def __init__(self, name: str, origin: str):
+        super().__init__(name)
+        self.name = name
+        self.origin = origin
 
 
 class NoTrash(Exception):
@@ -149,30 +158,45 @@ def _folders(folder: Path) -> list:
         logger.warning(f"Skills folder not read: {type(exc).__name__}")
         return []
     found.sort(key=lambda entry: (folded(entry[0]), entry[0]))
-    if len(found) > MAX_SKILLS:
-        logger.warning(f"Skills folder: only {MAX_SKILLS} of its {len(found)} folders are read")
-    return found[:MAX_SKILLS]
+    return found
+
+
+def _read(name: str, place: Path, linked: bool, state: State) -> Skill:
+    """A skill of the user's."""
+    if state.origin == BUILT_IN:  # the one it takes the place of
+        state = State(state.enabled)
+    if linked:
+        return Skill(name, place, "", state.origin, state.enabled, "link")
+    return _skill(name, place, state)
+
+
+def _built_in(states: Mapping[str, State]) -> list:
+    return [
+        _skill(name, place, State(states.get(name, State()).enabled, BUILT_IN))
+        for name, place, _linked in _folders(BUNDLED)
+    ]
 
 
 def skills(states: Mapping[str, State], *, folder: Optional[Path] = None) -> list:
     """Every skill, the built-in one first, then by name, the folders that are
     no skill among them. ``states``: by name, what the database holds."""
-    found = []
-    for name, place, linked in _folders(folder or skills_folder()):
-        state = states.get(name, State())
-        if state.origin == BUILT_IN:  # the one it takes the place of
-            state = State(state.enabled)
-        if linked:
-            found.append(Skill(name, place, "", state.origin, state.enabled, "link"))
-        else:
-            found.append(_skill(name, place, state))
-    taken = {folded(skill.name) for skill in found}
-    built_in = [
-        _skill(name, place, State(states.get(name, State()).enabled, BUILT_IN))
-        for name, place, _linked in _folders(BUNDLED)
-        if folded(name) not in taken
+    there = _folders(folder or skills_folder())
+    if len(there) > MAX_SKILLS:
+        logger.warning(f"Skills folder: only {MAX_SKILLS} of its {len(there)} folders are read")
+    taken = {folded(name) for name, _place, _linked in there}
+    return [skill for skill in _built_in(states) if folded(skill.name) not in taken] + [
+        _read(*entry, states.get(entry[0], State())) for entry in there[:MAX_SKILLS]
     ]
-    return built_in + found
+
+
+def lookup(
+    name: str, states: Mapping[str, State], *, folder: Optional[Path] = None
+) -> Optional[Skill]:
+    """One skill by its name, whatever the case and however many there are."""
+    entry = _existing(folder or skills_folder(), name)
+    if entry is not None:
+        return _read(*entry, states.get(entry[0], State()))
+    return find(_built_in(states), name)
 
 
 def find(found: list, name: str) -> Optional[Skill]:
@@ -202,6 +226,8 @@ def count_files(folder: Path) -> tuple:
 
 
 def _size(folder: Path) -> int:
+    if folder.is_symlink() or folder.is_junction():
+        return 0  # the link goes, never what it leads to
     return sum(
         os.lstat(os.path.join(root, name)).st_size
         for root, _folders, names in os.walk(folder)
@@ -211,40 +237,69 @@ def _size(folder: Path) -> int:
 
 def _existing(folder: Path, name: str) -> Optional[tuple]:
     wanted = folded(name)
-    return next(
-        ((found, place) for found, place, _l in _folders(folder) if folded(found) == wanted), None
-    )
+    return next((entry for entry in _folders(folder) if folded(entry[0]) == wanted), None)
 
 
-def installed(name: str) -> Optional[str]:
+def installed(name: str, *, folder: Optional[Path] = None) -> Optional[str]:
     """What a skill installed under ``name`` takes the place of: a skill of the
     user's (``ADDED``), the built-in one (``BUILT_IN``), or nothing (None)."""
-    if _existing(skills_folder(), name) is not None:
+    if _existing(folder or skills_folder(), name) is not None:
         return ADDED
     return BUILT_IN if _existing(BUNDLED, name) is not None else None
 
 
-def _to_trash(place: Path) -> None:
+def _check_trash(place: Path) -> None:
     if not trash.keeps(place.parent, _size(place)):
         raise NoTrash(place.name)
-    trash.send_to_trash(place)
 
 
-def install(package: Package, *, folder: Optional[Path] = None, replace: bool = False) -> str:
+def _put_in_place(draft: Path, place: Path) -> None:
+    """``draft`` at ``place``, and what was there to the Trash, under its own
+    name; both as they were when one of the two fails."""
+    aside = Path(tempfile.mkdtemp(prefix=_ASIDE_PREFIX, dir=place.parent))
+    old = aside / place.name
+    try:
+        os.rename(place, old)
+        try:
+            os.rename(draft, place)
+            try:
+                trash.send_to_trash(old)
+            except BaseException:
+                os.rename(place, draft)
+                raise
+        except BaseException:
+            os.rename(old, place)
+            raise
+    finally:
+        try:
+            aside.rmdir()
+        except OSError as exc:  # never emptied by force: it may hold the old one
+            logger.warning(f"Skills folder: {aside.name} is left there: {type(exc).__name__}")
+
+
+def install(package: Package, *, folder: Optional[Path] = None, over: Optional[str] = None) -> str:
     """Write the package's files as a skill, whole or not at all; the name it
-    has. One of that name is ``AlreadyInstalled``, or goes to the Trash first
-    (``replace``). No file is made executable."""
+    has. ``over``: what it may take the place of (``installed``); anything else
+    of that name is ``AlreadyInstalled``. A skill of the user's it replaces goes
+    to the Trash. No file is made executable."""
     folder = folder or skills_folder()
     with _lock:
         folder.mkdir(parents=True, exist_ok=True)
         for left in folder.glob(f"{_DRAFT_PREFIX}*"):  # a crash's
             delete_tree(left)
         name, existing = package.name, _existing(folder, package.name)
+        there = installed(name, folder=folder)
+        if there not in (None, over):
+            raise AlreadyInstalled(existing[0] if existing else name, there)
         if existing is not None:
-            if not replace:
-                raise AlreadyInstalled(existing[0])
             name = existing[0]
-        draft = folder / f"{_DRAFT_PREFIX}{uuid.uuid4().hex}"
+            _check_trash(existing[1])
+        elif os.path.lexists(folder / name):
+            raise InvalidPackage("file_there")
+        elif len(_folders(folder)) >= MAX_SKILLS:
+            raise InvalidPackage("too_many_skills")
+        # Its deepest path may be longer than Windows takes without this form.
+        draft = Path(long_path(folder / f"{_DRAFT_PREFIX}{uuid.uuid4().hex[:8]}"))
         try:
             for path, data in package.files.items():
                 target = draft.joinpath(*path.split("/"))
@@ -255,8 +310,9 @@ def install(package: Package, *, folder: Optional[Path] = None, replace: bool = 
                     os.fsync(f.fileno())
                 target.chmod(stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
             if existing is not None:
-                _to_trash(existing[1])
-            os.rename(draft, folder / name)
+                _put_in_place(draft, existing[1])
+            else:
+                os.rename(draft, folder / name)
         except BaseException:
             delete_tree(draft, ignore_errors=True)
             raise
@@ -270,5 +326,6 @@ def remove(name: str, *, folder: Optional[Path] = None) -> str:
         existing = _existing(folder or skills_folder(), name)
         if existing is None:
             raise UnknownSkill(name)
-        _to_trash(existing[1])
+        _check_trash(existing[1])
+        trash.send_to_trash(existing[1])
         return existing[0]

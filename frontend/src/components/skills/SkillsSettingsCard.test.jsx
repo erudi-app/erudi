@@ -129,6 +129,15 @@ describe("the Skills card", () => {
     );
   });
 
+  it("asks before one stands for the built-in skill, as the agent's card does", async () => {
+    await shown();
+    api.post.mockRejectedValueOnce(refusal(409, { reason: "built_in", name: "skill-creator" }));
+    await choose("zip");
+    await screen.findByTestId("skill-replace-dialog-confirm");
+    expect(screen.getByText(/skill-creator.*instead of the one built into Erudi/)).toBeTruthy();
+    expect(screen.queryByText(/goes to the Trash/)).toBeNull();
+  });
+
   it("says why an import is refused", async () => {
     await shown();
     api.post.mockRejectedValueOnce(refusal(422, { reason: "several" }));

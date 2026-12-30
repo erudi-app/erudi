@@ -29,7 +29,7 @@ class SkillUpdate(BaseModel):
 
 class SkillImport(BaseModel):
     """A skill to install from this computer: a folder or a zip. ``replace``:
-    the installed skill of that name goes to the Trash first."""
+    the installed skill of that name goes to the Trash, or the built-in one gives way."""
 
     path: Annotated[str, Field(min_length=1, max_length=4096)]
     replace: bool = False

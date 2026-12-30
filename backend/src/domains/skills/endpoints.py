@@ -19,7 +19,7 @@ from src.core.exceptions import (
 )
 from src.core.logging import logger
 from src.database.core import get_db
-from src.domains.skills.repository import SkillStateRepository, all_skills
+from src.domains.skills.repository import SkillStateRepository, all_skills, one_skill
 from src.domains.skills.schemas import SkillImport, SkillItem, SkillList, SkillsFolder, SkillUpdate
 from src.launcher.runtime_paths import ensure_home_dir
 from src.skills import library
@@ -35,8 +35,9 @@ def _refused(message: str, reason: str, **detail) -> StateConflictException:
 async def _on_files(work, *args):
     """``work`` on the files, in a thread, its failures as the API's: 404, 422
     with ``detail.reason`` (``InvalidPackage``), or a 409 whose
-    ``detail.reason`` is ``already_installed``, ``no_trash`` or ``in_use`` (the
-    system refused: open in another program, read-only, a full disk)."""
+    ``detail.reason`` is ``already_installed``, ``built_in`` (the name is the
+    built-in skill's), ``no_trash`` or ``in_use`` (the system refused: open in
+    another program, read-only, a full disk)."""
     try:
         return await run_in_threadpool(work, *args)
     except library.UnknownSkill as exc:
@@ -44,9 +45,8 @@ async def _on_files(work, *args):
     except InvalidPackage as exc:
         raise SkillRefusedException(exc.reason) from exc
     except library.AlreadyInstalled as exc:
-        raise _refused(
-            "A skill of this name is installed.", "already_installed", name=str(exc)
-        ) from exc
+        reason = "built_in" if exc.origin == library.BUILT_IN else "already_installed"
+        raise _refused("There is a skill of this name.", reason, name=exc.name) from exc
     except library.NoTrash as exc:
         raise _refused("The Trash of this disk keeps nothing.", "no_trash") from exc
     except OSError as exc:
@@ -68,13 +68,6 @@ def _item(skill: library.Skill) -> SkillItem:
     )
 
 
-def _find(db: Session, name: str) -> library.Skill:
-    skill = library.find(all_skills(db), name)
-    if skill is None:
-        raise library.UnknownSkill(name)
-    return skill
-
-
 @router.get("/", response_model=SkillList)
 async def list_skills(db: Session = Depends(get_db)):
     """Every skill, the built-in one first, then by name, with the folders
@@ -92,18 +85,19 @@ async def list_skills(db: Session = Depends(get_db)):
 async def import_skill(payload: SkillImport, db: Session = Depends(get_db)):
     """Install the skill at ``path``, a folder or a zip of this computer.
     Nothing in it is run. A name that is taken is a 409
-    (``already_installed``, with the ``name``) unless ``replace``."""
+    (``already_installed``, or ``built_in``, with the ``name``) unless ``replace``."""
 
     def work() -> SkillItem:
         if not os.path.isabs(payload.path):
             raise InvalidPackage("unreadable")
         package = read_path(Path(payload.path))
         ensure_home_dir()
-        name = library.install(package, replace=payload.replace)
+        over = library.installed(package.name) if payload.replace else None
+        name = library.install(package, over=over)
         SkillStateRepository(db).save(name, library.State(True, library.IMPORTED))
         db.commit()
         logger.info(f"Skill imported: {name!r}, files={len(package.files)}")
-        return _item(_find(db, name))
+        return _item(one_skill(db, name))
 
     return await _on_files(work)
 
@@ -127,11 +121,11 @@ async def switch_skill(name: str, payload: SkillUpdate, db: Session = Depends(ge
     """Switch a skill on or off, from the next question of every conversation."""
 
     def work() -> SkillItem:
-        skill = _find(db, name)
+        skill = one_skill(db, name)
         SkillStateRepository(db).save(skill.name, library.State(payload.enabled, skill.origin))
         db.commit()
         logger.info(f"Skill {skill.name!r} switched {'on' if payload.enabled else 'off'}")
-        return _item(_find(db, skill.name))
+        return _item(one_skill(db, skill.name))
 
     return await _on_files(work)
 

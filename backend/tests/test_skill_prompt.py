@@ -2,6 +2,7 @@
 and the text ``/name`` puts before a question."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -73,7 +74,27 @@ def test_the_list_stays_within_the_budget_of_the_model(folder, tier):
     text = index.skills_section(_all(folder), tier)
     lines = _listed(text)
     assert lines and sum(counter_text_tokens(f"{x}\n") for x in lines) <= index.SKILLS_TOKENS[tier]
-    assert f"(+{61 - len(lines)} more: ls /erudi/skills)" in text
+    if len(lines) < 61:
+        assert f"(+{61 - len(lines)} more: ls /erudi/skills)" in text
+    else:
+        assert "more: ls" not in text and "skill-59: Handles" in text
+
+
+def test_a_long_description_hides_no_other_skill(folder):
+    off = {"skill-creator": library.State(enabled=False)}
+    _put(folder, "rapport", "\u6bcf\u6708\u62a5\u544a" * 40)
+    _put(folder, "short", "Do it.")
+    text = index.skills_section(_all(folder, **off), "tiny")
+    long, short = _listed(text)
+    assert long.startswith("- rapport: \u6bcf\u6708") and long.endswith("...")
+    assert short == "- short: Do it." and "more: ls" not in text
+    assert counter_text_tokens(f"{long}\n{short}\n") <= index.SKILLS_TOKENS["tiny"]
+
+
+def test_every_name_is_given_before_any_description(folder):
+    for i in range(12):
+        _put(folder, f"s{i:02}", "Handles one kind of document of the team. " * 4)
+    assert len(_listed(index.skills_section(_all(folder), "tiny"))) == 13
 
 
 def test_a_long_skill_says_how_to_read_it_whole(folder):
@@ -114,7 +135,11 @@ def test_a_long_skill_is_cut_and_says_where_the_rest_is(folder):
     _put(folder, "long", body="\n".join(f"Step {i} of the method." for i in range(3000)))
     text = forced.with_skill("/long", "/long", _all(folder), with_shell=True)
     assert counter_text_tokens(text) < forced.FORCED_TOKENS + 200
-    assert "doc /erudi/skills/long/SKILL.md " in text
+    (start,) = re.findall(r"doc /erudi/skills/long/SKILL\.md (\d+)-\]", text)
+    # Read from there, the file goes on where the text stops, or a little before.
+    steps = [int(n) for n in re.findall(r"Step (\d+) ", text)]
+    rest = (folder / "long" / "SKILL.md").read_text().splitlines()[int(start) - 1 :]
+    assert 0 <= steps[-1] - int(re.search(r"\d+", rest[0])[0]) < 6
     assert "doc " not in forced.with_skill("/long", "/long", _all(folder), with_shell=False)
 
 

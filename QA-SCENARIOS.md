@@ -569,7 +569,7 @@ Methods the agent follows, as folders of `~/.erudi/skills` (`docs/guides/skills.
 
 - [ ] When I open **Settings → Skills** on a new install, then **skill-creator** is listed as "Built into Erudi", switched on, with no way to delete it.
 - [ ] When I press **Import a skill**, **From a folder…** and pick a skill's folder, then it is listed as "Imported" with its description, its number of files and scripts, and `~/.erudi/skills` holds it; the same with **From a zip file…**, a zip made by the Finder or by Windows included (CH-SK1).
-- [ ] When I import a skill whose name is already installed, then the app asks before it replaces it; **Cancel** changes nothing, **Replace** puts the previous one in the Trash (CH-SK1).
+- [ ] When I import a skill whose name is already installed, then the app asks before it replaces it; **Cancel** changes nothing, **Replace** puts the previous one in the Trash (CH-SK1). One named `skill-creator` asks too, and says it is followed instead of the built-in one.
 - [ ] When I import a folder without a `SKILL.md`, a zip with several skills, one protected by a password, or a file that is no zip, then a sentence says why and nothing is installed.
 - [ ] When I ask for something a skill's description covers, in a **new** conversation, then the agent reads the skill (the step shows it) and follows it; in an **ephemeral** conversation and in the **Arena** too (CH-SK2).
 - [ ] When I type `/`, then the message box lists its commands, then the skills in use under **Skills**; picking one writes its name and a space, and I finish my message.
@@ -577,13 +577,14 @@ Methods the agent follows, as folders of `~/.erudi/skills` (`docs/guides/skills.
 - [ ] When I switch a skill off, then neither the message box nor the agent knows it any more, from the next message; on again, they do (CH-SK4).
 - [ ] When I ask "Make a skill of what we just did", then the agent asks what it needs, writes the skill in its folder, and a card asks "Install this skill?" with its name, its description and its files. **Refuse** installs nothing; **Allow once** installs it, listed as "Created in a conversation" (CH-SK5).
 - [ ] When the permission mode is **Auto**, then **Never ask**, then installing a skill still shows the card, without **Always allow** nor **In this conversation**; **Settings → Agent permissions** offers only **Ask** and **Refuse** for **Install a skill**, and **Refuse** refuses without a card (CH-SK5).
+- [ ] When `ERUDI_HOME_DIR` is on a USB key in exFAT (or an SMB share) and I ask for a skill, then the agent writes it and installs it in the same answer: the card **Install this skill?** shows, and it is installed once allowed.
 - [ ] When I ask the agent to improve an installed skill, then the card says it replaces it and that the current version goes to the Trash.
 - [ ] When I ask the agent to write directly in `/erudi/skills`, in **Never ask** too, then nothing changes there.
 - [ ] When a skill has a script, then the agent runs it with `bash` or `python3`; one that imports a package fails, and the agent says so instead of making up a result.
 - [ ] When I put a folder of mine in the folder **Open the folder** shows and come back to Erudi, then it is listed as "Added to the folder"; one without a `SKILL.md`, one named with a space and one named `compact` are listed with the reason, and answers work as before.
 - [ ] When I put my own `skill-creator` folder there, then mine is listed and used; when I delete it, the built-in one is back. After an update of Erudi, my folders are as I left them.
 - [ ] When I delete a skill, then a confirmation says it goes to the Trash, and it is there. **Help → Clear All Data** says it deletes the skills, and does.
-- [ ] When I have used, imported and forced skills, then no line of the logs holds their text or their description.
+- [ ] When I have used, imported and forced skills, then no line of the logs holds their text or their description, one the agent wrote included.
 - [ ] In French, Spanish and Chinese, the Skills card, the install card and the reasons of a refusal read naturally, and the French never says "machine".
 
 ## Session controls & slash commands — the chat composer

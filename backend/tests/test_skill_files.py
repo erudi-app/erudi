@@ -3,6 +3,7 @@ takes and refuses, and what becomes of the version it replaces."""
 
 import io
 import os
+import shutil
 import stat
 import struct
 import zipfile
@@ -61,6 +62,12 @@ def _found(folder, **states):
         ("---\ndescription: >\n  On two\n  lines\nname: a\n---\nx", "On two lines"),
         ("---\nname: [a\ndescription: Still read\n---\nx", "Still read"),
         ("---\ndescription: 2026\n---\nx", "2026"),
+        # Folded or literal, beside a line that is no YAML.
+        ("---\ntags: x: y\ndescription: >\n  On two\n\n  lines\nname: a\n---\nx", "On two lines"),
+        ("---\ntags: x: y\ndescription: |-\n  Kept\nname: a\n---\nx", "Kept"),
+        ("---\ntags: x: y\ndescription: >\n---\nWhat it does.", "What it does."),
+        # What does not show is left out.
+        ("---\ndescription: Say\u200b \u202ehello\U000e0041\n---\nx", "Say hello"),
         # None: the first line that is no heading.
         ("# Title\n\nWhat it does.\nMore.", "What it does."),
         ("---\nname: a\n---\n# Title\n\nWhat it does.", "What it does."),
@@ -75,6 +82,15 @@ def test_a_description_is_read_however_it_is_written(text, description):
 def test_the_body_comes_without_the_frontmatter():
     assert read_manifest(SKILL).body == "# How\nDo it."
     assert read_manifest("No frontmatter").body == "No frontmatter"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link needs a privilege on Windows")
+def test_a_linked_manifest_is_not_followed(folder, tmp_path):
+    (tmp_path / "secret.md").write_text("Secret words.")
+    (folder / "a").mkdir(parents=True)
+    (folder / "a" / "SKILL.md").symlink_to(tmp_path / "secret.md")
+    found = _found(folder)["a"]
+    assert (found.problem, found.description) == ("unreadable", "")
 
 
 def test_a_hostile_frontmatter_ends():
@@ -141,6 +157,24 @@ def test_what_is_switched_off_is_not_usable(folder):
 
 def test_no_folder_yet_is_the_built_in_alone(folder):
     assert [s.name for s in library.skills({}, folder=folder)] == ["skill-creator"]
+
+
+def test_past_the_cap_a_skill_can_still_be_replaced_and_removed(folder, trashed, monkeypatch):
+    monkeypatch.setattr(library, "MAX_SKILLS", 2)
+    for name in ("a", "b", "monthly-report"):
+        _put(folder, name)
+    assert list(_found(folder)) == ["skill-creator", "a", "b"]
+    with pytest.raises(library.AlreadyInstalled):
+        library.install(_package(), folder=folder)
+    library.install(_package(SKILL + "New."), folder=folder, over=library.ADDED)
+    assert "New." in (folder / "monthly-report" / "SKILL.md").read_text()
+    assert library.lookup("monthly-report", {}, folder=folder).usable
+    shutil.rmtree(trashed / "monthly-report")
+    library.remove("monthly-report", folder=folder)
+    with pytest.raises(InvalidPackage) as refused:
+        library.install(_package(), folder=folder)
+    assert refused.value.reason == "too_many_skills"
+    assert sorted(os.listdir(folder)) == ["a", "b"]
 
 
 def test_files_and_scripts_are_counted(folder):
@@ -233,7 +267,7 @@ def test_bombs_are_refused_before_they_open(tmp_path, monkeypatch):
     assert _refusal(_zip(tmp_path, many, "many.zip")) == "too_many_files"
 
     ratio = [("SKILL.md", SKILL), ("zeros", b"\0" * 5_000_000)]
-    assert _refusal(_zip(tmp_path, ratio, "ratio.zip")) == "too_large"
+    assert _refusal(_zip(tmp_path, ratio, "ratio.zip")) == "compressed"
 
     monkeypatch.setattr(package, "MAX_BYTES", 2000)
     assert _refusal(_zip(tmp_path, [("SKILL.md", SKILL), ("a", os.urandom(3000))])) == "too_large"
@@ -248,13 +282,43 @@ def test_a_size_the_archive_lies_about_is_not_believed(tmp_path):
     central = data.rfind(b"PK\x01\x02")
     data[central + 24 : central + 28] = struct.pack("<I", 10)
     source.write_bytes(data)
-    assert _refusal(source) in ("damaged", "too_large")
+    assert _refusal(source) in ("damaged", "compressed")
 
 
 def test_a_huge_directory_is_not_parsed(tmp_path, monkeypatch):
     source = _zip(tmp_path, [(f"{i:050}", "") for i in range(12_000)])
     monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("parsed"))
     assert _refusal(source) == "too_many_files"
+
+
+def test_a_zip64_list_of_files_is_not_followed(tmp_path, monkeypatch):
+    source = _zip(tmp_path, [("SKILL.md", SKILL)])
+    data = source.read_bytes()
+    end = data.rfind(b"PK\x05\x06")
+    source.write_bytes(data[:end] + b"PK\x06\x07" + b"\0" * 16 + data[end:])
+    monkeypatch.setattr(zipfile, "ZipFile", lambda *a, **k: pytest.fail("parsed"))
+    assert _refusal(source) == "damaged"
+
+
+@pytest.mark.parametrize(
+    "written, name",
+    [
+        ("sk\u0456ll-creator", None),  # a Cyrillic letter among Latin ones
+        ("rapport-\u03bfmega", None),
+        ("\uff53kill-creator", "skill-creator"),  # another width of the same letter
+        ("\u043e\u0442\u0447\u0451\u0442", "\u043e\u0442\u0447\u0451\u0442"),
+        ("\u5468\u62a5-weekly", "\u5468\u62a5-weekly"),
+        ("\u00e9t\u00e9-2026", "\u00e9t\u00e9-2026"),
+    ],
+)
+def test_a_name_that_only_looks_like_another_is_refused(written, name):
+    text = SKILL.replace("monthly-report", written)
+    if name is not None:
+        assert _package(text).name == name
+        return
+    with pytest.raises(InvalidPackage) as refused:
+        _package(text)
+    assert refused.value.reason == "name"
 
 
 def test_what_is_no_skill_says_why(tmp_path):
@@ -306,16 +370,72 @@ def test_an_installed_name_is_replaced_only_when_asked(folder, trashed):
         library.install(newer, folder=folder)
     assert "better" not in (folder / "monthly-report" / "SKILL.md").read_text()
 
-    library.install(newer, folder=folder, replace=True)
+    library.install(newer, folder=folder, over=library.ADDED)
     assert "better" in (folder / "monthly-report" / "SKILL.md").read_text()
     assert "Do it." in (trashed / "monthly-report" / "SKILL.md").read_text()
+
+
+def test_the_built_in_skill_gives_way_only_when_asked(folder):
+    mine = _package(SKILL.replace("monthly-report", "skill-creator"))
+    for over in (None, library.ADDED):
+        with pytest.raises(library.AlreadyInstalled) as refused:
+            library.install(mine, folder=folder, over=over)
+        assert refused.value.origin == library.BUILT_IN
+    library.install(mine, folder=folder, over=library.BUILT_IN)
+    # The user's own, there since, is not what was agreed to.
+    with pytest.raises(library.AlreadyInstalled):
+        library.install(mine, folder=folder, over=library.BUILT_IN)
+
+
+@pytest.mark.parametrize("fails", ["the new one", "the Trash"])
+def test_a_replacement_that_fails_leaves_the_installed_one(folder, trashed, monkeypatch, fails):
+    library.install(_package(), folder=folder)
+    real = os.rename
+
+    def rename(old, new):
+        if fails == "the new one" and ".erudi-draft-" in str(old):
+            raise PermissionError("held")
+        real(old, new)
+
+    def no_trash(_path):
+        raise PermissionError("held")
+
+    monkeypatch.setattr(library.os, "rename", rename)
+    if fails == "the Trash":
+        trash.set_trash_override(no_trash)
+    with pytest.raises(PermissionError):
+        library.install(_package(SKILL + "New."), folder=folder, over=library.ADDED)
+    assert os.listdir(folder) == ["monthly-report"]
+    assert "New." not in (folder / "monthly-report" / "SKILL.md").read_text()
+    assert not any(trashed.iterdir())
+
+
+def test_a_file_that_has_the_name_is_said(folder):
+    folder.mkdir()
+    (folder / "monthly-report").write_text("mine")
+    with pytest.raises(InvalidPackage) as refused:
+        library.install(_package(), folder=folder)
+    assert refused.value.reason == "file_there"
+    assert (folder / "monthly-report").read_text() == "mine"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a link needs a privilege on Windows")
+def test_removing_a_link_never_looks_at_what_it_leads_to(folder, tmp_path, monkeypatch):
+    (tmp_path / "big").mkdir()
+    (tmp_path / "big" / "f").write_bytes(b"x" * 1000)
+    folder.mkdir()
+    (folder / "linked").symlink_to(tmp_path / "big")
+    sizes = []
+    monkeypatch.setattr(trash, "keeps", lambda _folder, size: sizes.append(size) or True)
+    library.remove("linked", folder=folder)
+    assert sizes == [0] and (tmp_path / "big" / "f").exists()
 
 
 def test_a_name_that_differs_by_case_is_the_same_skill(folder):
     _put(folder, "Monthly-Report")
     with pytest.raises(library.AlreadyInstalled):
         library.install(_package(), folder=folder)
-    assert library.install(_package(), folder=folder, replace=True) == "Monthly-Report"
+    assert library.install(_package(), folder=folder, over=library.ADDED) == "Monthly-Report"
     assert os.listdir(folder) == ["Monthly-Report"]
 
 
@@ -323,7 +443,7 @@ def test_a_trash_that_keeps_nothing_leaves_the_installed_one(folder, monkeypatch
     library.install(_package(), folder=folder)
     monkeypatch.setattr(trash, "keeps", lambda *_: False)
     with pytest.raises(library.NoTrash):
-        library.install(_package(SKILL + "new"), folder=folder, replace=True)
+        library.install(_package(SKILL + "new"), folder=folder, over=library.ADDED)
     with pytest.raises(library.NoTrash):
         library.remove("monthly-report", folder=folder)
     assert os.listdir(folder) == ["monthly-report"]

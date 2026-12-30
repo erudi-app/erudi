@@ -9,6 +9,11 @@ import apiClient from "../../services/api/client";
 import { problemText, refusalText, skillPath } from "../../utils/skills";
 
 const BUILT_IN = "built_in";
+// A name that is taken (the backend's reason), and what the window asks.
+const TAKEN = Object.freeze({
+  already_installed: "skills:replace.body",
+  built_in: "permissions:explain.shell.overrides_skill",
+});
 // Where a skill is imported from, and what the menu says of each.
 const SOURCES = Object.freeze({ folder: "skills:importFolder", zip: "skills:importZip" });
 
@@ -149,7 +154,7 @@ SkillRow.propTypes = {
  * and its switch, the folders that are no skill with the reason, "Import a
  * skill" (a folder or a zip) and "Open the folder". The folders are the store,
  * so the list is read again when the window comes back. An import whose name is
- * taken asks before it replaces the installed one. What a skill says of itself
+ * taken asks before it replaces the installed one, or the built-in one. What a skill says of itself
  * reaches no log (`data-private`).
  */
 export default function SkillsSettingsCard() {
@@ -157,7 +162,7 @@ export default function SkillsSettingsCard() {
   const [skills, setSkills] = useState(null);
   const [notice, setNotice] = useState(null);
   const [importing, setImporting] = useState(false);
-  // `{ path, name }`: an import that waits to replace the skill `name`.
+  // `{ path, name, question }`: an import that waits to replace the skill `name`.
   const [replacing, setReplacing] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const requestRef = useRef(0);
@@ -190,8 +195,9 @@ export default function SkillsSettingsCard() {
     try {
       await apiClient.post("/skills/import", { path, replace });
     } catch (error) {
-      if (error?.reason === "already_installed") {
-        setReplacing({ path, name: error.data.error.detail.name });
+      const question = TAKEN[error?.reason];
+      if (question) {
+        setReplacing({ path, name: error.data.error.detail.name, question });
       } else {
         setNotice(refusalText(error));
       }
@@ -277,7 +283,7 @@ export default function SkillsSettingsCard() {
         testId="skill-replace-dialog"
         isOpen={replacing !== null}
         title={t("skills:replace.title")}
-        message={t("skills:replace.body", { name: replacing?.name })}
+        message={replacing ? t(replacing.question, { name: replacing.name }) : ""}
         confirmLabel={t("skills:replace.confirm")}
         onConfirm={() => {
           setReplacing(null);

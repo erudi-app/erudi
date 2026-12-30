@@ -2,8 +2,8 @@
 
 The skills are folders (``src.skills.library``); a row holds whether one is
 switched on and where it came from, by the folder's name. A skill without a
-row was added to the folder by hand, and is on; the row of a folder that is
-gone says nothing.
+row was added to the folder by hand, and is on. A folder removed by hand
+leaves its row, which the next folder of that name takes up.
 """
 
 from sqlalchemy import Boolean, Column, String

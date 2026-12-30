@@ -32,6 +32,14 @@ def all_skills(db: Session) -> list:
     return library.skills(SkillStateRepository(db).states())
 
 
+def one_skill(db: Session, name: str) -> library.Skill:
+    """One skill with its state; ``UnknownSkill``. Blocking (it reads files)."""
+    skill = library.lookup(name, SkillStateRepository(db).states())
+    if skill is None:
+        raise library.UnknownSkill(name)
+    return skill
+
+
 def record_installed(name: str) -> None:
     """A skill the user let the agent install, in a session of its own: it is
     called from the turn, outside any request's."""

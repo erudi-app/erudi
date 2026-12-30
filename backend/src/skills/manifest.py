@@ -13,15 +13,20 @@ from dataclasses import dataclass
 
 import yaml  # langchain-core requires it: the locks pin it
 
+from src.memory.files import visible
+
 # Past this a frontmatter is not parsed, only read line by line.
 _MAX_FRONTMATTER_CHARS = 16 * 1024
 _FRONTMATTER = re.compile(r"\s*---[ \t]*\n(.*?)(?:^|\n)---[ \t]*(?:\n|$)", re.DOTALL)
-_FIELD = re.compile(r"^(name|description):[ \t]*(.*)$", re.MULTILINE)
+# A field with the indented lines that go on with it.
+_FIELD = re.compile(r"^(name|description):[ \t]*(.*(?:\n[ \t]+.*|\n(?=\n))*)", re.MULTILINE)
+_BLOCK = re.compile(r"[>|][-+\d]*[ \t]*(?:\n|$)")
 
 
 @dataclass(frozen=True)
 class Manifest:
-    """``described``: the description is the frontmatter's own."""
+    """``described``: the description is the frontmatter's own. The
+    description is one line, without what does not show."""
 
     name: str
     description: str
@@ -37,7 +42,11 @@ def _fields(text: str) -> dict:
             read = None  # read line by line below
         if isinstance(read, dict):
             return {k: v for k, v in read.items() if isinstance(k, str) and isinstance(v, str)}
-    return {key: value.strip().strip("\"'") for key, value in _FIELD.findall(text)}
+    return {k: _BLOCK.sub("", v, count=1).strip().strip("\"'") for k, v in _FIELD.findall(text)}
+
+
+def _shown(text: str) -> str:
+    return " ".join(visible(text).split())
 
 
 def _first_line(body: str) -> str:
@@ -50,10 +59,10 @@ def read_manifest(text: str) -> Manifest:
     head = _FRONTMATTER.match(text)
     fields = _fields(head.group(1)) if head else {}
     body = text[head.end() :].strip() if head else text.strip()
-    description = " ".join(fields.get("description", "").split())
+    description = _shown(fields.get("description", ""))
     return Manifest(
         name=" ".join(fields.get("name", "").split()),
-        description=description or _first_line(body),
+        description=description or _shown(_first_line(body)),
         body=body,
         described=bool(description),
     )

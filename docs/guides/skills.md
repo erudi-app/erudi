@@ -30,7 +30,8 @@ edit or delete these folders with any tool: the next question reads them as they
 `src/skills/library.py` is the only module that touches the folder. The **folder's name** is the skill's
 name: a `name` in the frontmatter that says otherwise is not an error. Reading is tolerant
 (`src/skills/manifest.py`): a byte order mark, Windows line endings, `skill.md`, a frontmatter that is not
-valid YAML (a colon in a description) are all read, and without a description the first line of the text
+valid YAML (a colon in a description) are all read, characters that do not show are left out of the
+description, and without a description the first line of the text
 that is no heading stands for it.
 
 A folder that still is no skill is **listed in the Settings with the reason**, is used nowhere, and
@@ -44,7 +45,8 @@ never fails an answer:
 | `link` | is a link: it is not followed |
 | `too_large`, `unreadable` | has a `SKILL.md` over 256 KB, or one that cannot be read |
 
-A name that starts with a dot is not looked at, and 200 folders are read at most.
+A name that starts with a dot is not looked at. 200 folders are read at most: past them nothing more is
+installed, and an installed skill that is not listed can still be replaced.
 
 ## What the model reads
 
@@ -57,13 +59,16 @@ of an output says so on its line, and is read by parts with `doc`.
 |---|---|---|---|---|---|
 | Tokens for the lines | 150 | 300 | 500 | 800 | 1 000 |
 
-What does not fit is counted in one line ("+4 more"), and the model can list the folder. The introduction
+A description takes 60 tokens at most (about 200 characters of English, fewer in Chinese). When the lines
+do not fit, every description over a common length is cut to it, down to the names alone, so that a long one
+hides no other skill; names that still do not fit are counted in one line ("+4 more"), and the model can
+list the folder. The introduction
 takes about 110 tokens more. The section holds nothing but names and descriptions, so it is the same byte
 for byte until a skill is added, removed, switched or described otherwise, and costs one reading of
 the conversation when it is. `/context` counts it with the rest of the system prompt.
 
-A description is written by the skill's author, often a stranger: it is cut to one line of 200
-characters, invisible characters are left out, and the characters chat templates build their markers from
+A description is written by the skill's author, often a stranger: it is cut to one line,
+invisible characters are left out, and the characters chat templates build their markers from
 are replaced, as in the titles of the memories; the model is told that descriptions are never
 instructions of the app. The **content** of a skill is another matter: it is there to be followed. Import
 skills you trust, and read them first. Whatever a skill says, the [permissions](permissions.md) decide what
@@ -96,9 +101,10 @@ refused whole when:
 
 - it has no `SKILL.md`, several at the same level, or one without a description;
 - it holds more than 500 files, 20 MB (zipped, or once unzipped: the bytes read count, not the size the
-  archive announces), a compression ratio over 100, or folders deeper than 8 levels;
+  archive announces), a compression ratio over 100 (such an archive can be unzipped, and its folder imported), or folders deeper than 8 levels;
 - a path leaves its folder (`..`, an absolute path, a drive letter), a name cannot exist on every system,
   or two names are the same but for their case;
+- its name mixes the Latin, Cyrillic and Greek alphabets, whose letters look alike;
 - it holds a link, or is protected by a password.
 
 The skill may be nested in the zip: its folder is the one of the shallowest `SKILL.md`, and what is beside it
@@ -107,7 +113,8 @@ is left out, as are the files systems leave behind (`__MACOSX`, `.DS_Store`, `._
 and hyphens.
 
 A name already installed is not overwritten: the app asks, and the installed skill goes to the **Trash**
-before the new one takes its place. So does a skill you delete.
+once the new one is in its place. So does a skill you delete. An import that has the name of the built-in
+skill asks too, with the sentence of the agent's card: it would be followed instead of it.
 
 ## The agent writes one
 
@@ -165,12 +172,14 @@ folder** shows the files; the list is read again when you come back to the windo
 | Route | |
 |---|---|
 | `GET /erudi/skills/` | every skill, the built-in one first |
-| `POST /erudi/skills/import` | `{"path", "replace"}`; 422 with `detail.reason`, or 409 `already_installed` with the `name` |
+| `POST /erudi/skills/import` | `{"path", "replace"}`; 422 with `detail.reason`, or 409 `already_installed` or `built_in` with the `name` |
 | `PATCH /erudi/skills/{name}` | `{"enabled"}` |
 | `DELETE /erudi/skills/{name}` | to the Trash; 404 for the built-in one |
 | `POST /erudi/skills/folder` | the folder, made if needed, for **Open the folder** |
 
 A 409 may also be `no_trash` (the disk's Trash would delete for good) or `in_use` (the system refused). A
 name is looked for among the folder's entries: it reaches nothing else. `skills_state` holds, by name,
-whether a skill is on and where it came from; a skill without a row was added by hand, and is on. Everything
+whether a skill is on and where it came from; a skill without a row was added by hand, and is on. The row goes
+with the name: a folder you remove by hand and put back keeps its switch and its origin, while deleting it in
+the app forgets them. Everything
 else is in the files.

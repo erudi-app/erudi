@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from src.skills.manifest import read_manifest
-from src.skills.names import folded, is_device, made_from, problem_of
+from src.skills.names import folded, is_device, made_from, mixes_alphabets, problem_of
 
 MANIFEST = "SKILL.md"
 MAX_FILES = 500
@@ -179,7 +179,8 @@ def _check_directory(source: Path) -> None:
         f.seek(max(0, size - 65_557))
         tail = f.read()
     at = tail.rfind(b"PK\x05\x06")
-    if at < 0 or len(tail) < at + 22:
+    # A zip64 record before it would be read instead; no skill needs one.
+    if at < 0 or len(tail) < at + 22 or tail[max(0, at - 20) :].startswith(b"PK\x06\x07"):
         raise InvalidPackage("damaged")
     (listed,) = struct.unpack("<I", tail[at + 12 : at + 16])
     if listed > _MAX_DIRECTORY_BYTES:
@@ -213,7 +214,7 @@ def _from_zip(source: Path) -> dict:
                         data = f.read(min(limit, allowed + 1))
                     allowed -= len(data)
                     if allowed < 0:
-                        raise InvalidPackage("too_large")
+                        raise InvalidPackage("compressed")
                     return data
 
                 reader.add(entry.orig_filename, read)
@@ -249,7 +250,8 @@ def checked(files: dict, fallback_name: str) -> Package:
         raise InvalidPackage("too_large")
     manifest = read_manifest(text.decode("utf-8", errors="replace"))
     name = made_from(manifest.name) or made_from(fallback_name)
-    problem = problem_of(name) or (None if manifest.description else "no_description")
+    problem = "name" if mixes_alphabets(name) else problem_of(name)
+    problem = problem or (None if manifest.description else "no_description")
     if problem:
         raise InvalidPackage(problem)
     return Package(name, manifest.description, files, manifest.described)
