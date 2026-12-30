@@ -2926,9 +2926,6 @@ class ConversationService:
         the change is committed); returns whether one waited."""
         return (await self._settle_alone(conversation_id, cause)) is not None
 
-    def pending_approval(self, conversation_id: int) -> Optional[dict]:
-        return approvals.pending_approval_of(self.db, conversation_id)
-
     async def generate_title_stream(
         self,
         conversation_id: int,
