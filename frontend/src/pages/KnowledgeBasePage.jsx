@@ -7,7 +7,9 @@ import { useSearchParams, useNavigate } from "react-router-dom";
 import ModelLibrary from "../components/ModelLibrary";
 import InfoRow from "../components/InfoRow";
 import DragDropArea from "../components/DragDropArea";
+import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { useKnowledgeBase } from "../contexts/KnowledgeBaseContext";
+import { successorIn } from "../shared/modelSuccessors";
 import ErrorModal from "../components/modals/ErrorModal";
 import apiClient from "../services/api/client";
 import EmbeddingModelGateModal from "../components/modals/EmbeddingModelGateModal";
@@ -239,8 +241,14 @@ export default function KnowledgeBasePage() {
     apiClient
       .get("/llms/local")
       .then((data) => {
-        log.log("Fetched models", { count: data ? data.length : 0 });
-        setModels(data || []);
+        const installed = data || [];
+        log.log("Fetched models", { count: installed.length });
+        setModels(installed);
+        // An update replaced the model picked: the new one takes its place.
+        setSelectedModel((id) => {
+          if (installed.some((model) => model.id === id)) return id;
+          return successorIn(installed, { id })?.id ?? id;
+        });
       })
       .catch((err) => {
         log.error("Failed to fetch models", err);
@@ -263,8 +271,14 @@ export default function KnowledgeBasePage() {
         log.warn("Failed to fetch the hardware rating", err);
         setRating({ status: "error", score: null, label: null });
       });
-    fetchModels();
   }, []);
+
+  // Read again when the installed models change under the page (a download, a
+  // step of a model update).
+  const { completionCount } = useDownloadModal();
+  useEffect(() => {
+    fetchModels();
+  }, [completionCount]);
 
   // Applied once per distinct `model` URL param value, not on every models
   // replacement: fetchModels() (the initial load, and the Refresh icon) hands

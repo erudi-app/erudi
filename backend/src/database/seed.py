@@ -17,7 +17,7 @@ Architecture:
                             ↓
     ┌─────────────────────────────────────────────────────────┐
     │ Specialized Seeders                                     │
-    │  ├─> Model_Seeder: Base + derived models               │
+    │  ├─> Model_Seeder: Foundation publishers' models      │
     │  ├─> Job_Cleanup_Service: Jobs + orphaned models       │
     │  ├─> Hardware_Initializer: System profiling            │
     │  └─> Startup_Initializer: First-run flags              │
@@ -56,7 +56,7 @@ import shutil
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
@@ -66,7 +66,6 @@ from src.database.catalog_facts import MIN_GB_PER_BILLION_PARAMS, build_catalog_
 from src.database.generation_hints import (
     capture_generation_hints,
     capture_model_config,
-    resolve_base_repo,
 )
 from src.core import config
 from src.database import core
@@ -80,19 +79,17 @@ from src.core.exceptions import (
 from src.utils.hf_model_metadata import (
     get_disk_size_after_quant,
     format_model_info_metadata,
-    extract_parameter_pattern,
     humanize_model_name,
     measure_dir_size_bytes,
     measure_dir_size_gb,
     rewrite_size_in_metadata,
-    ParameterScale,
 )
 from src.domains.hardware.repository import Hardware_Repository
 from src.domains.llms.repository import dir_size_bytes, remove_tree_reporting
-from src.domains.llms.services import has_downloadable_gguf
+from src.domains.llms.update_steps import finish_updates_at_start
 from src.domains.llms.updates import backfill_local_catalog_facts
 from src.domains.hardware.services import Hardware_Service
-from src.engines.model_resolver import resolve_quant, base_key, is_gated
+from src.engines.model_resolver import resolve_quant, base_key
 from src.database.catalog_classify import (
     categorize,
     is_conversational,
@@ -194,37 +191,6 @@ class Model_Config:
             raise ValueError(f"Invalid model config: {self}")
 
 
-@dataclass(frozen=True)
-class Search_Config:
-    """Configuration for derived model search."""
-
-    search_term: str
-    model_type: str
-    default_param_size: float
-
-    def __post_init__(self) -> None:
-        """Validate search configuration.
-
-        An empty ``search_term`` is allowed and means the *global pass*: search the
-        whole format-tagged space by downloads (no text filter)."""
-        if not self.model_type:
-            raise ValueError(f"Invalid search config: {self}")
-        if self.default_param_size <= 0:
-            raise ValueError(f"Invalid param size: {self.default_param_size}")
-
-
-@dataclass(frozen=True)
-class Quality_Filters:
-    """Popularity floor for derived/community models. Deliberately just a
-    downloads/likes threshold — NO content or keyword filtering: the catalog is
-    open to all community models (distilled, RL, uncensored…), and the format tag
-    already guarantees runnability. The floor keeps it from being all of HF, and
-    doubles as a safeguard against a mistagged repo."""
-
-    min_downloads: int = 50
-    min_likes: int = 5
-
-
 # Freshness pass tuning (#305). A downloads-only ranking structurally favors old
 # checkpoints (established models accumulate CI-driven downloads a recent release
 # cannot match for months), so org discovery runs a second, creation-date-sorted
@@ -237,7 +203,7 @@ FRESH_MIN_DOWNLOADS: int = 50_000
 
 
 class Model_Seeder:
-    """Handles seeding of base and derived models from HuggingFace.
+    """Handles seeding of the foundation publishers' models from HuggingFace.
 
     Supports both online and offline modes:
     - Online: Fetches fresh metadata from HuggingFace API
@@ -248,7 +214,6 @@ class Model_Seeder:
         self,
         db: Session,
         hf_api=None,
-        quality_filters: Optional[Quality_Filters] = None,
         offline_mode: bool = False,
     ):
         """Initialize model seeder.
@@ -256,12 +221,10 @@ class Model_Seeder:
         Args:
             db: Active database session.
             hf_api: HuggingFace API client (None if offline).
-            quality_filters: Quality filtering configuration.
             offline_mode: If True, skip API calls and use fallback data.
         """
         self.db = db
         self.hf_api = hf_api
-        self.filters = quality_filters or Quality_Filters()
         self.offline_mode = offline_mode
 
     @staticmethod
@@ -303,9 +266,8 @@ class Model_Seeder:
             "nvfp4",
         }
     )
-    # Non-chat task filtering (NONCHAT_FAMILIES substring + pipeline denylist) is
-    # shared with the community-search path and lives in catalog_classify
-    # (is_nonchat_task), so both ingestion doors use one audited list (#242).
+    # Non-chat task filtering by name (is_nonchat_task, catalog_classify) comes on
+    # top of the pipeline_tag the listings ask for (#242).
     # Pipelines we draw the Base catalog from: plain text chat + (per #122) the
     # multimodal VLMs whose primary pipeline is image-text-to-text / any-to-any.
     TEXT_PIPELINES: tuple = ("text-generation",)
@@ -376,7 +338,7 @@ class Model_Seeder:
             tags = list(getattr(m, "tags", None) or [])
             if set(re.split(r"[-_.]", name.lower())) & self.ARTIFACT_TOKENS:
                 return None
-            if is_nonchat_task(name, pipeline_tag):
+            if is_nonchat_task(name):
                 return None
             if is_derivative(tags):
                 return None
@@ -459,12 +421,12 @@ class Model_Seeder:
         with no quant for the active engine is skipped. Resolved quants are deduped
         (same repo never seeded twice — #122). HF metadata failure falls back to
         default metadata so one bad model never drops the rest. `orgs` is the
-        FOUNDATION_ORGS list of (org, family_type, search_term).
+        FOUNDATION_ORGS list of (org, family_type).
         """
         out: List[Llm] = []
         seen_quant: set = set()
         tag = self._format_tag()
-        for org, model_type, _term in orgs:
+        for org, model_type in orgs:
             candidates = self._prefer_instruct_siblings(
                 self.discover_instruct_models(org, model_type)
             )
@@ -545,8 +507,7 @@ class Model_Seeder:
             DatabaseException: If database operations fail.
 
         Note:
-            This method ONLY seeds base models. Derived models are skipped
-            in offline mode as they require fresh HuggingFace searches.
+            The minimal catalog of a tree that carries no snapshot.
 
         Example:
             >>> seeder = Model_Seeder(db, offline_mode=True)
@@ -613,93 +574,9 @@ class Model_Seeder:
             quantized=is_quantized,
             model_metadata=model_data["model_metadata"],
             param_size=model_data["param_size"],
-            # The offline fallback seeds base models only (#86).
-            is_base=True,
             # Base models are chat-ready (#182); honor the snapshot flag if present.
             conversational=bool(model_data.get("conversational", True)),
         )
-
-    def build_derived_models(
-        self,
-        searches: List[Search_Config],
-        top_per_search: int = 30,
-        max_checked: int = 200,
-    ) -> List[Llm]:
-        """Build (do NOT persist) derived/community catalog rows from HF search.
-
-        Best-effort: a failing search is logged and skipped, never aborts the rest.
-        Returns detached Llm objects for an atomic swap (no add/commit here).
-        """
-        out: List[Llm] = []
-        seen: set = set()
-        for search_config in searches:
-            try:
-                # Bounded limit: get_hf_api() returns a retrying client that
-                # materializes list_models (to retry 429s that surface during lazy
-                # pagination), so an unbounded search must not be requested here.
-                results = self.hf_api.list_models(
-                    **config.LLM_Engine.community_search_kwargs(search_config.search_term),
-                    sort="downloads",
-                    limit=max_checked,
-                )
-            except Exception as e:
-                logger.warning(f"HF search '{search_config.search_term}' failed, skipping: {e}")
-                continue
-            added = checked = 0
-            for model_info in results:
-                if added >= top_per_search or checked >= max_checked:
-                    break
-                checked += 1
-                if not self._passes_quality_filters(model_info):
-                    continue
-                # #242: this path is filtered only by format tag, so ASR/embedding/
-                # OCR/media-gen community repos would otherwise enter the catalog.
-                # Reject them by name family + non-chat pipeline (needs the
-                # pipeline_tag/tags expand added to community_search_kwargs).
-                slug = model_info.id.split("/")[-1]
-                if is_nonchat_task(slug, getattr(model_info, "pipeline_tag", None)):
-                    continue
-                # The app downloads with no HF token: a gated repo lists fine but
-                # 401s on download, so it never enters the catalog. Checked BEFORE
-                # the dedup so a public twin of the same model still gets in.
-                if is_gated(model_info):
-                    continue
-                # Dedup by normalized key so the same finetune from two quanters
-                # (bartowski/Foo-GGUF vs mradermacher/Foo-GGUF) appears once.
-                mkey = base_key(model_info.id)
-                if mkey in seen:
-                    continue
-                # Runnable by construction (came from filter=FORMAT_TAG); only drop
-                # the rare KNOWN_BROKEN load-crashers.
-                if not config.LLM_Engine.is_runnable(model_info.id):
-                    continue
-                # The gguf tag says nothing about the files: a repo whose weights are
-                # raw byte chunks (or a split missing a part) would be refused at
-                # download, so it never becomes a row. Checked BEFORE the dedup, like
-                # the gated gate, so a loadable twin of the same model still gets in.
-                if getattr(config.LLM_Engine, "USES_GGUF", False):
-                    try:
-                        downloadable = has_downloadable_gguf(model_info.id, self.hf_api)
-                    except Exception as e:
-                        # An unverified repo is never offered; this build goes on
-                        # without it and the next resync lists it again.
-                        logger.warning(
-                            f"Could not list the files of derived {model_info.id}, skipping it: {e}"
-                        )
-                        continue
-                    if not downloadable:
-                        logger.info(
-                            f"Skipping derived {model_info.id}: no loadable GGUF artefact "
-                            f"(e.g. weights published as raw byte chunks)"
-                        )
-                        continue
-                try:
-                    out.append(self._create_derived_llm(model_info, search_config))
-                    seen.add(mkey)
-                    added += 1
-                except Exception as e:
-                    logger.warning(f"Failed to build derived {model_info.id}: {e}")
-        return out
 
     def _link_exists(self, link: str) -> bool:
         """Check if model already exists by link."""
@@ -753,9 +630,6 @@ class Model_Seeder:
             # Real download size: the chosen artifact's bytes when HF answered,
             # None when the Size line is an estimate (never laundered into bytes).
             artifact_size_bytes=size_estimate.size_bytes,
-            # Curated foundation model (discovered from a FOUNDATION_ORG) — drives the
-            # Base/Community split and "Models For You" recommendations in the UI (#86).
-            is_base=True,
             # Base discovery keeps only conversational releases (#182), so every base
             # row is chat-ready by construction.
             conversational=True,
@@ -763,7 +637,9 @@ class Model_Seeder:
             # Pre-download tool detection is intentionally NOT done here: it required
             # downloading a tokenizer per catalog model, which is not viable at catalog
             # scale (#113). supports_tools stays null and is computed post-download
-            # (where the tokenizer is already on disk).
+            # (where the tokenizer is already on disk). What the chat template
+            # the hints capture reads anyway says of tools is
+            # generation_hints["supports_tools"], for display only.
             supports_tools=None,
             # Sampling facts (#388): model_config.link is the BASE id (the
             # resolver only rewrote the quant link). Cascade base
@@ -806,8 +682,6 @@ class Model_Seeder:
             param_size=param_size,
             # Real download size -- see _create_base_llm.
             artifact_size_bytes=size_estimate.size_bytes,
-            # Curated foundation model — see _create_base_llm (#86).
-            is_base=True,
             # Chat-ready by construction — see _create_base_llm (#182).
             conversational=True,
             category=model_config.category,
@@ -821,92 +695,6 @@ class Model_Seeder:
                 quant_format=self._format_tag(),
             ),
             catalog_facts=self._catalog_facts(model_config, quant_link),
-        )
-
-    def _passes_quality_filters(self, model_info) -> bool:
-        """Keep any model above the popularity floor — nothing else.
-
-        No content/keyword/id filtering: the catalog is open to all community models
-        (distilled, RL, uncensored…), and the format tag already guarantees the model
-        is runnable. The floor just keeps the catalog from being all of HF.
-        """
-        return (
-            model_info.downloads >= self.filters.min_downloads
-            and model_info.likes >= self.filters.min_likes
-        )
-
-    def _create_derived_llm(self, model_info, search_config: Search_Config) -> Llm:
-        """Create derived LLM entity from search result."""
-        model_name = model_info.id.split("/")[-1]
-
-        # Real download size, the same way as a base row: one
-        # repo_info(files_metadata=True) on the community repo, summed over the
-        # files the downloader would fetch (GGUF: the chosen quant, not the whole
-        # multi-quant repo). It replaces the old full-precision family guess,
-        # which overshot a 4-bit quant several times over. Estimate on failure.
-        size_estimate = get_disk_size_after_quant(model_info.id, hf_api=self.hf_api)
-
-        # Extract parameters. When the id carries no size token, leave param_size
-        # unknown (None) rather than substituting a plausible default (#201): a
-        # defaulted number is indistinguishable from a measured one downstream and
-        # rates unmeasurable models as perfect hardware fits.
-        param_count = extract_parameter_pattern(model_info.id)
-        if param_count and param_count.scale == ParameterScale.BILLION:
-            param_size = param_count.count
-        elif param_count and param_count.scale == ParameterScale.MILLION:
-            param_size = param_count.count / 1000.0
-        else:
-            param_size = None
-
-        tags = list(getattr(model_info, "tags", None) or [])
-        # The date a card shows is the publisher's (#561): a quant or finetune
-        # takes its BASE repo's creation date, resolved here at build time only
-        # (one model_info call), never at render time. A base that cannot be
-        # read leaves no date rather than the quant's upload date; a repo with
-        # no base_model tag is its own publisher.
-        base_repo = resolve_base_repo(model_info.id, tags)
-        if base_repo == model_info.id:
-            created_at = getattr(model_info, "created_at", None)
-        else:
-            try:
-                created_at = getattr(self.hf_api.model_info(base_repo), "created_at", None)
-            except Exception as e:
-                logger.warning(f"No creation date for base {base_repo} of {model_info.id}: {e}")
-                created_at = None
-
-        # Format metadata
-        metadata = format_model_info_metadata(
-            model_info, size_estimate, quantized=False, created_at=created_at
-        )
-
-        return Llm(
-            name=humanize_model_name(model_info.id),
-            local=0,
-            link=model_info.id,
-            type=search_config.model_type,
-            # Came from a filter=FORMAT_TAG search → it IS an engine-format quant.
-            quantized=True,
-            model_metadata=metadata,
-            param_size=param_size,
-            # Real download size -- see _create_base_llm.
-            artifact_size_bytes=size_estimate.size_bytes,
-            # Derived/community quant (not a curated foundation model) (#86).
-            is_base=False,
-            # Chat-readiness so the UI can rank IT models first even among community
-            # rows (#182). A community merge/pretrain without the tag or suffix sorts
-            # below the instruct ones rather than being dropped.
-            conversational=is_conversational(tags, model_name),
-            category=categorize(model_name, tags, getattr(model_info, "pipeline_tag", None)),
-            # Sampling facts (#388): a community quant inherits its base's
-            # generation_config (first base_model:* card tag), else its own; the
-            # quant repo itself is the cascade's second stage, and on GGUF the
-            # source of the context window (see _create_base_llm).
-            generation_hints=capture_generation_hints(
-                resolve_base_repo(model_info.id, tags),
-                self.hf_api,
-                quant_repo=model_info.id,
-                quant_format=self._format_tag(),
-            ),
         )
 
 
@@ -1447,36 +1235,36 @@ class Database_Seeder:
             await seeder.populate_startup_data()
     """
 
-    # Foundation publishers we watch: (HF org, family type, derived-search term).
-    # The base catalog auto-discovers each org's instruct/chat models (no hand list
+    # Foundation publishers we watch: (HF org, family type).
+    # The catalog auto-discovers each org's instruct/chat models (no hand list
     # of model ids); the resolver maps each to its engine-format quant. A new model
     # from a known org appears automatically; a new publisher is just one line here.
     FOUNDATION_ORGS = [
-        ("meta-llama", "llama", "Llama"),
-        ("Qwen", "qwen", "Qwen"),
-        ("mistralai", "mistral", "Mistral"),
-        ("google", "gemma", "Gemma"),
-        ("deepseek-ai", "deepseek", "DeepSeek"),
-        ("microsoft", "phi", "Phi"),
-        ("openai", "gpt-oss", "gpt-oss"),
-        ("ibm-granite", "granite", "Granite"),
-        ("zai-org", "glm", "GLM"),
-        ("CohereLabs", "cohere", "Command"),
-        ("nvidia", "nemotron", "Nemotron"),
-        ("01-ai", "yi", "Yi"),
-        ("internlm", "internlm", "InternLM"),
-        ("tiiuae", "falcon", "Falcon"),
-        ("allenai", "olmo", "OLMo"),
-        ("HuggingFaceTB", "smollm", "SmolLM"),
-        ("openbmb", "minicpm", "MiniCPM"),
-        ("NousResearch", "hermes", "Hermes"),
-        ("OpenLLM-France", "lucie", "Lucie"),
-        ("moonshotai", "kimi", "Kimi"),
-        ("MiniMaxAI", "minimax", "MiniMax"),
-        ("Amazon-FMR", "ergo", "Ergo"),
-        ("meta-models", "muse", "Muse"),
-        ("tencent", "hy", "Hunyuan"),
-        ("XiaomiMiMo", "mimo", "MiMo"),
+        ("meta-llama", "llama"),
+        ("Qwen", "qwen"),
+        ("mistralai", "mistral"),
+        ("google", "gemma"),
+        ("deepseek-ai", "deepseek"),
+        ("microsoft", "phi"),
+        ("openai", "gpt-oss"),
+        ("ibm-granite", "granite"),
+        ("zai-org", "glm"),
+        ("CohereLabs", "cohere"),
+        ("nvidia", "nemotron"),
+        ("01-ai", "yi"),
+        ("internlm", "internlm"),
+        ("tiiuae", "falcon"),
+        ("allenai", "olmo"),
+        ("HuggingFaceTB", "smollm"),
+        ("openbmb", "minicpm"),
+        ("NousResearch", "hermes"),
+        ("OpenLLM-France", "lucie"),
+        ("moonshotai", "kimi"),
+        ("MiniMaxAI", "minimax"),
+        ("Amazon-FMR", "ergo"),
+        ("meta-models", "muse"),
+        ("tencent", "hy"),
+        ("XiaomiMiMo", "mimo"),
     ]
 
     async def create_tables(self) -> None:
@@ -1502,28 +1290,13 @@ class Database_Seeder:
             logger.error(f"Failed to create tables: {e}", exc_info=True)
             raise
 
-    def build_fresh_catalog(self, model_seeder: "Model_Seeder") -> Tuple[List[Llm], List[Llm]]:
-        """Fetch + build the fresh remote catalog (base + derived, deduped) from HF
-        for the active engine format. NO DB writes — returns detached Llm objects.
-
-        Shared by the runtime resync (atomic swap) and the build-time snapshot
-        generator (src/database/catalog_snapshot.py), so both produce an identical
-        catalog from the same discovery + resolver + dedup path.
+    def build_fresh_catalog(self, model_seeder: "Model_Seeder") -> List[Llm]:
+        """Fetch + build the fresh remote catalog (the foundation publishers' models)
+        from HF for the active engine format. NO DB writes — returns detached Llm
+        objects, for the build-time snapshot generator
+        (src/database/catalog_snapshot.py).
         """
-        fresh_base = model_seeder.build_base_models(self.FOUNDATION_ORGS)
-        # Derived: one engine-format search per foundation family + a global
-        # top-downloads pass (empty term), so popular community fine-tunes surface
-        # whether or not they carry a family name. All runnable by construction.
-        searches = [Search_Config(term, ftype, 7.0) for _org, ftype, term in self.FOUNDATION_ORGS]
-        searches.append(Search_Config("", "community", 7.0))
-        fresh_derived = model_seeder.build_derived_models(
-            searches, top_per_search=30, max_checked=200
-        )
-        # Drop derived rows that are just another quant of a base model (same
-        # normalized slug), so each base appears once (as the curated ⭐ entry).
-        base_keys = {base_key(m.link) for m in fresh_base}
-        fresh_derived = [d for d in fresh_derived if base_key(d.link) not in base_keys]
-        return _drop_implausible_downloads(fresh_base), _drop_implausible_downloads(fresh_derived)
+        return _drop_implausible_downloads(model_seeder.build_base_models(self.FOUNDATION_ORGS))
 
     # Mutable catalog fields refreshed in place on a resync. supports_tools is
     # excluded on purpose: it is detected post-download and must not be clobbered.
@@ -1533,7 +1306,6 @@ class Database_Seeder:
         "param_size",
         "model_metadata",
         "quantized",
-        "is_base",
         "conversational",
         "category",
         "description",
@@ -1551,8 +1323,7 @@ class Database_Seeder:
     def reconcile_remote_catalog(
         self,
         db: Session,
-        fresh_base: List[Llm],
-        fresh_derived: List[Llm],
+        fresh_rows: List[Llm],
         before_commit: Callable[[], None] = lambda: None,
     ) -> Dict[str, Any]:
         """Reconcile the remote catalog (local=0) with a fresh model set IN PLACE (#123).
@@ -1572,7 +1343,7 @@ class Database_Seeder:
         existing = {row.link: row for row in rows}
         added = updated = 0
         seen_links: set = set()
-        for fresh in fresh_base + fresh_derived:
+        for fresh in fresh_rows:
             if fresh.link in seen_links:  # guard against dup links in the fresh set
                 continue
             seen_links.add(fresh.link)
@@ -1612,13 +1383,12 @@ class Database_Seeder:
         db.commit()
         logger.info(
             f"Remote catalog reconciled in place: {added} added, {updated} updated, "
-            f"{removed} removed ({len(fresh_base)} base + {len(fresh_derived)} derived; "
-            f"downloaded/in-progress untouched)"
+            f"{removed} removed (downloaded/in-progress untouched)"
         )
         return {
-            "base_models_added": added,
-            "derived_models_added": updated,
-            "base_models_removed": removed,
+            "models_added": added,
+            "models_updated": updated,
+            "models_removed": removed,
             "resynced": True,
         }
 
@@ -1630,7 +1400,7 @@ class Database_Seeder:
         (``src.database.catalog_store``), else the bundled snapshot (#131, #163). A saved
         one the database refuses is deleted and the bundled one applied, so no catalog
         can keep the app from starting. The existing catalog is left untouched when no
-        snapshot (or a base-model-less one) is available.
+        snapshot is available.
         """
         from src.database import catalog_snapshot, catalog_store
 
@@ -1652,9 +1422,6 @@ class Database_Seeder:
         entries = catalog_snapshot.load_catalog_snapshot(tag) if tag else []
         if not entries:
             logger.info("No bundled catalog snapshot - keeping the existing catalog")
-            return {"resynced": False}
-        if not any(e.get("is_base") for e in entries):
-            logger.warning("Snapshot carries no base models - keeping the existing catalog")
             return {"resynced": False}
         return self.apply_catalog(
             db, catalog_store.Catalog(entries, catalog_store.bundled_sequence())
@@ -1684,12 +1451,8 @@ class Database_Seeder:
                 startup_vars.offline_mode = False
                 startup_vars.catalog_sequence = max(startup_vars.catalog_sequence, catalog.sequence)
 
-        fresh = [dict_to_llm(e) for e in catalog.rows]
         return self.reconcile_remote_catalog(
-            db,
-            [m for m in fresh if m.is_base],
-            [m for m in fresh if not m.is_base],
-            before_commit=stamp,
+            db, [dict_to_llm(e) for e in catalog.rows], before_commit=stamp
         )
 
     def backfill_local_model_sizes(self, db: Session) -> int:
@@ -1751,14 +1514,16 @@ class Database_Seeder:
         load) and persist it. A None verdict (engine unavailable, unreadable
         artifact) leaves the row NULL so a transient failure is retried on the
         next boot instead of being pinned to False. Shared links (a KB
-        assistant and its base) are computed once. Defensive like
+        assistant and its base) are computed once. A row whose template was
+        never read either (``supports_tools`` NULL: a download the start
+        completed) gets that too. Defensive like
         ``backfill_local_model_sizes``: any per-row error is swallowed so the
         backfill never takes the app down.
 
         Returns:
             Number of rows whose wire capability was persisted.
         """
-        from src.domains.llms.repository import detect_wire_tools
+        from src.domains.llms.repository import detect_supports_tools, detect_wire_tools
 
         updated = 0
         verdict_cache: Dict[str, Optional[bool]] = {}
@@ -1778,6 +1543,8 @@ class Database_Seeder:
                 else:
                     verdict = detect_wire_tools(link)
                     verdict_cache[link] = verdict
+                if llm.supports_tools is None:
+                    llm.supports_tools = detect_supports_tools(link)
                 if verdict is None:
                     continue
                 llm.supports_tools_wire = verdict
@@ -1788,8 +1555,7 @@ class Database_Seeder:
                 )
                 continue
 
-        if updated:
-            db.commit()
+        db.commit()
         logger.info(f"Wire-capability backfill: {updated} local model(s) verified")
         return updated
 
@@ -1811,8 +1577,8 @@ class Database_Seeder:
 
         try:
             results = {
-                "base_models_added": 0,
-                "derived_models_added": 0,
+                "models_added": 0,
+                "models_updated": 0,
                 "jobs_cleaned": {},
                 "hardware_initialized": False,
                 "startup_vars_initialized": False,
@@ -1839,15 +1605,13 @@ class Database_Seeder:
             # looked for later, in the background (catalog_refresh.py, #403).
             reconcile = self.reconcile_catalog_from_snapshot(db)
             if reconcile.get("resynced"):
-                results["base_models_added"] = reconcile.get("base_models_added", 0)
-                results["derived_models_added"] = reconcile.get("derived_models_added", 0)
+                results["models_added"] = reconcile.get("models_added", 0)
+                results["models_updated"] = reconcile.get("models_updated", 0)
                 results["models_seeded"] = True
             elif db.query(Llm).filter(Llm.local == 0).count() == 0:
                 # No snapshot bundled (e.g. bare dev tree) and the catalog is
                 # still empty → minimal offline fallback so the app has models.
-                results["base_models_added"] = Model_Seeder(
-                    db, offline_mode=True
-                ).seed_initial_catalog()
+                results["models_added"] = Model_Seeder(db, offline_mode=True).seed_initial_catalog()
             results["offline_mode"] = False
 
             # Cleanup jobs (always run)
@@ -1859,6 +1623,12 @@ class Database_Seeder:
             # the catalog value was a guess, never measured. Runs after orphan
             # cleanup so a to-be-removed dir is never measured; cheap and defensive.
             self.backfill_local_model_sizes(db)
+
+            # A model update whose download completed but whose move, or whose
+            # deletion of the old model, the last run did not reach (#560).
+            # After the cleanup, which completes a download it finds whole, and
+            # the size measure, which the assistants copy.
+            finish_updates_at_start(db)
 
             # Installed models downloaded before the catalog facts existed (or
             # by link) get them from the catalog row of their base repository,
@@ -1874,8 +1644,8 @@ class Database_Seeder:
 
             logger.info(
                 f"Startup population completed: "
-                f"base={results['base_models_added']}, "
-                f"derived={results['derived_models_added']}, "
+                f"added={results['models_added']}, "
+                f"updated={results['models_updated']}, "
                 f"jobs_cleaned={sum(results['jobs_cleaned'].values())}, "
                 f"offline_mode={results['offline_mode']}, "
                 f"models_seeded={results['models_seeded']}"

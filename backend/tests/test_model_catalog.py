@@ -24,20 +24,13 @@ from src.engines.mlx_engine import MLX_Engine
 
 
 class TestEngineFormatTag:
-    """Each engine declares its HF format tag; the community/base search filters on
-    it (across all of HF, any author) instead of a hand-maintained mapping/org."""
+    """Each engine declares its HF format tag; the resolver and the Hugging Face search
+    filter on it instead of a hand-maintained mapping."""
 
     def test_uses_gguf_is_inherited_true(self):
         assert BaseLlamaCppEngine.USES_GGUF is True
         assert CPU_Engine.USES_GGUF is True
         assert CUDA_Engine.USES_GGUF is True
-
-    def test_community_search_filters_on_format_tag(self):
-        kw = MLX_Engine.community_search_kwargs("gemma 1b")
-        assert kw["filter"] == "mlx" and kw["search"] == "gemma 1b"
-        for engine in (CPU_Engine, CUDA_Engine):
-            kw = engine.community_search_kwargs("gemma 1b")
-            assert kw["filter"] == "gguf" and kw["search"] == "gemma 1b"
 
 
 class TestOrgDiscovery:
@@ -421,8 +414,8 @@ class TestReconcileRemoteCatalog:
     in-progress (local=2) models, updates survivors in place (stable ids), inserts
     new rows and deletes vanished ones. Each of those branches is pinned through
     its only production caller, reconcile_catalog_from_snapshot, in
-    test_catalog_snapshot_reconcile.py; this class keeps the derived-quant dedup,
-    the baseless snapshot, and one pass that inserts, deletes and keeps an id."""
+    test_catalog_snapshot_reconcile.py; this class keeps one pass that inserts,
+    deletes and keeps an id."""
 
     def _llm(self, **kw):
         from src.entities.Llm import Llm
@@ -430,60 +423,7 @@ class TestReconcileRemoteCatalog:
         kw.setdefault("type", "x")
         kw.setdefault("quantized", False)
         kw.setdefault("param_size", 1.0)
-        kw.setdefault("is_base", False)  # real fresh models always carry the flag
         return Llm(**kw)
-
-    def test_derived_requant_of_base_is_deduped(self):
-        """build_fresh_catalog (shared with the build-time snapshot generator) drops
-        derived rows that are just another quant of a base model, keeps finetunes."""
-        from unittest.mock import MagicMock
-
-        base = self._llm(
-            name="Gemma 3 1B Instruct", local=0, link="unsloth/gemma-3-1b-it-GGUF", type="gemma"
-        )
-        # another quant of the SAME base (normalizes to gemma-3-1b-it) → must drop
-        requant = self._llm(
-            name="dup", local=0, link="bartowski/google_gemma-3-1b-it-GGUF", type="gemma"
-        )
-        # a genuine finetune (different slug) → must stay
-        finetune = self._llm(
-            name="Dolphin",
-            local=0,
-            link="cognitivecomputations/dolphin-gemma-3-1b-GGUF",
-            type="gemma",
-        )
-        ms = MagicMock()
-        ms.build_base_models.return_value = [base]
-        ms.build_derived_models.return_value = [requant, finetune]
-
-        fresh_base, fresh_derived = Database_Seeder().build_fresh_catalog(ms)
-        links = {m.link for m in fresh_base + fresh_derived}
-        assert "unsloth/gemma-3-1b-it-GGUF" in links  # base kept
-        assert "bartowski/google_gemma-3-1b-it-GGUF" not in links  # re-quant of base dropped
-        assert "cognitivecomputations/dolphin-gemma-3-1b-GGUF" in links  # finetune kept
-
-    def test_baseless_snapshot_does_not_wipe_catalog(self, test_db_session, monkeypatch):
-        """A snapshot with no base models (broken/partial artifact) must not wipe
-        the existing catalog — the reconcile no-ops."""
-        from src.database import catalog_snapshot as snap_mod
-        from src.entities.Llm import Llm
-
-        db = test_db_session
-        db.add(self._llm(name="Keep Me", local=0, link="keep/me-GGUF"))
-        db.commit()
-
-        monkeypatch.setattr(config, "LLM_Engine", type("_Eng", (), {"FORMAT_TAG": "gguf"}))
-        monkeypatch.setattr(
-            snap_mod,
-            "load_catalog_snapshot",
-            lambda tag: [
-                {"name": "d", "link": "x/d-GGUF", "type": "x", "param_size": 1.0, "is_base": False}
-            ],
-        )
-
-        res = Database_Seeder().reconcile_catalog_from_snapshot(db)
-        assert res["resynced"] is False
-        assert db.query(Llm).filter(Llm.link == "keep/me-GGUF").count() == 1
 
     def test_reconcile_inserts_new_and_deletes_disappeared(self, test_db_session):
         """#123: only new models are inserted, only models gone from the fresh set
@@ -497,7 +437,6 @@ class TestReconcileRemoteCatalog:
                 self._llm(name="Keep", local=0, link="org/keep-GGUF", type="gemma"),
                 self._llm(name="Gone", local=0, link="org/gone-GGUF", type="gemma"),
             ],
-            [],
         )
         keep_id = db.query(Llm).filter(Llm.link == "org/keep-GGUF").one().id
 
@@ -508,7 +447,6 @@ class TestReconcileRemoteCatalog:
                 self._llm(name="Keep", local=0, link="org/keep-GGUF", type="gemma"),
                 self._llm(name="Fresh", local=0, link="org/fresh-GGUF", type="gemma"),
             ],
-            [],
         )
 
         rows = {r.link: r.id for r in db.query(Llm).filter(Llm.local == 0).all()}
@@ -577,14 +515,12 @@ class TestPlaceholderSeedIsBestEffort:
                     "link": "org/a-GGUF",
                     "type": "x",
                     "param_size": 1.0,
-                    "is_base": True,
                 },
                 {
                     "name": "B",
                     "link": "org/b-GGUF",
                     "type": "x",
                     "param_size": 1.0,
-                    "is_base": False,
                 },
             ],
         )
@@ -592,7 +528,7 @@ class TestPlaceholderSeedIsBestEffort:
 
         res = asyncio.run(Database_Seeder().populate_startup_data(db=test_db_session))
         assert "needs_background_refresh" not in res  # nothing left to schedule
-        assert res["base_models_added"] == 2  # snapshot applied at boot
+        assert res["models_added"] == 2  # snapshot applied at boot
         assert res.get("offline_mode") is False
 
 

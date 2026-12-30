@@ -20,7 +20,7 @@ The router is mounted with the `/hardware` prefix under the app-wide `/erudi` pr
 
 ### GET /erudi/hardware/app_startup
 
-Minimal payload consumed by the renderer on boot (`HardwareAppStartupInfo` in `schemas.py`). All six fields are required.
+Minimal payload consumed by the renderer on boot (`HardwareAppStartupInfo` in `schemas.py`). All seven fields are required.
 
 ```json
 {
@@ -29,12 +29,14 @@ Minimal payload consumed by the renderer on boot (`HardwareAppStartupInfo` in `s
   "global_inference_label": "Excellent",
   "raw_inference_score": 72.0,
   "recommended_param_min": 4.0,
-  "recommended_param_max": 14.0
+  "recommended_param_max": 14.0,
+  "largest_model_gb": 21.4
 }
 ```
 
 - `global_inference_score` is the boosted score, `raw_inference_score` the engine output.
-- `recommended_param_min` / `recommended_param_max` are the model-size window (in billions of parameters) that drives the "Models For You" list on the model page.
+- `recommended_param_min` / `recommended_param_max` are the model-size window (in billions of parameters) the Models page judges every model against.
+- `largest_model_gb` is the heaviest model weights the computer can hold with a modest context, in GB (`largest_model_gb` in `services.py`). A model above the window and under it is slow; one over it lacks memory.
 
 ### GET /erudi/hardware/detailed
 

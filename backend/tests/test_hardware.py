@@ -153,7 +153,7 @@ class TestRecommendedParamRange:
         from src.domains.hardware.services import recommended_param_range
 
         # mem (48-1.5)/0.6 = 77.5; bw 900/12 = 75 -> 75. An uncapped max/2 floor
-        # would ask for 37B minimum and empty "Models For You" on the best
+        # would ask for 37B minimum and empty the ideal tier on the best
         # machines, so the floor caps at 8B.
         profile = self._profile(backend_type="cuda", vram_total_gb=48.0, memory_bandwidth_gbs=900.0)
         assert recommended_param_range(profile) == (8.0, 75.0)
@@ -278,3 +278,55 @@ class TestBuildBackendSpecificSchema:
         )
         assert info.compute_units == 1
         assert info.cpu_performance_units == 1
+
+
+class TestLargestModelGb:
+    """The heaviest weights a model can have here: what each engine lets a model
+    use (its own budget, not the total memory), less the context reserve."""
+
+    @staticmethod
+    def _largest(engine=None, **profile):
+        from src.domains.hardware.services import largest_model_gb
+
+        with patch.object(config, "LLM_Engine", engine):
+            return largest_model_gb(TestRecommendedParamRange._profile(**profile))
+
+    def test_mlx_reads_the_working_set_metal_gives_the_gpu(self):
+        class MLX_Like:
+            FORMAT_TAG = "mlx"
+
+            @staticmethod
+            def max_recommended_working_set_bytes():
+                return 12_000_000_000
+
+        # 0.9 x 12 GB - 1.5 GB of context
+        got = self._largest(
+            engine=MLX_Like, backend_type="mlx", unified_memory=True, total_memory_gb=16.0
+        )
+        assert got == 9.3
+
+    def test_mlx_falls_back_to_the_window_s_own_estimate(self):
+        class Unreadable:
+            FORMAT_TAG = "mlx"
+
+            @staticmethod
+            def max_recommended_working_set_bytes():
+                return None
+
+        # (0.75 x 16 - 4) GiB = 8.59 GB, - 1.5
+        got = self._largest(
+            engine=Unreadable, backend_type="mlx", unified_memory=True, total_memory_gb=16.0
+        )
+        assert got == 7.1
+
+    def test_cuda_counts_the_graphics_card_alone(self):
+        # (0.9 x 16 - 1) GiB = 14.39 GB, - 1.5
+        got = self._largest(backend_type="cuda", vram_total_gb=16.0, total_memory_gb=64.0)
+        assert got == 12.9
+
+    def test_the_processor_engine_counts_its_share_of_the_ram(self):
+        # 0.75 x 16 GiB = 12.88 GB, - 1.5
+        assert self._largest(total_memory_gb=16.0) == 11.4
+
+    def test_never_negative(self):
+        assert self._largest(total_memory_gb=1.0) == 0.0

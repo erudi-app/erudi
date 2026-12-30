@@ -287,6 +287,14 @@ class ConversationTurns:
         if not open_turns:
             del self._open[conversation_id]
 
+    async def wait_current(self) -> None:
+        """Wait for every piece of work registered now, on any conversation,
+        to end; work registered meanwhile is not waited for. Unbounded: for a
+        caller that nobody waits on (the deletion of an updated model, whose
+        turns may still be about to load it)."""
+        for work in [work for works in self._open.values() for work in works]:
+            await work.wait()
+
     def _earlier(
         self, conversation_id: int, before: Optional[asyncio.Event]
     ) -> List[Tuple[asyncio.Event, WorkKind]]:

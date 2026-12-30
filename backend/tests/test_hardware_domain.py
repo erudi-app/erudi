@@ -169,6 +169,8 @@ class TestHardwareEndpoints:
         # CPU 16GB -> 50% usable = 8GB, less the 1.5GB reserve, / 0.6 GB-per-B = 10.8B
         assert body["recommended_param_min"] == 5.4
         assert body["recommended_param_max"] == 10.8
+        # 75 % of the 16 GB, less the same reserve: what the processor engine loads.
+        assert body["largest_model_gb"] == 11.4
 
     def test_detailed_cpu_backend(self, client):
         resp = client.get("/erudi/hardware/detailed")

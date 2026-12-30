@@ -36,6 +36,7 @@ import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { COMMAND_SCOPES, commandsFor, waitsForAnswer } from "../utils/slashCommands";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
 import { useBackendReadyCount } from "../shared/hooks/useBackendReadyCount";
+import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { failureForLog, requestErrorText } from "../utils/apiErrors";
 
 const log = createLogger("ConversationPage");
@@ -82,6 +83,7 @@ export default function ConversationPage() {
   const engineFailure = turnSnapshot.engineFailure;
   // The models are read again each time a restarted backend is ready.
   const backendReadyCount = useBackendReadyCount();
+  const { completionCount } = useDownloadModal();
   const { scrollRef, scrolledUp, follow, backToBottom } = useFollowBottom(id, displayedMessages);
   // The store is told what the page shows: a turn ending here ends seen (no
   // sidebar badge).
@@ -91,7 +93,8 @@ export default function ConversationPage() {
   }, [id]);
   // Load the available models list. The header names the conversation's
   // model by looking its id up in this list, whichever of the two loads lands
-  // first (#217). Read again when a restarted backend is ready.
+  // first (#217). Read again when a restarted backend is ready, and when the
+  // installed models change (a download, a step of a model update).
   useEffect(() => {
     tracedFetch(`${API_BASE_URL}/llms/local`)
       .then((res) => res.json())
@@ -104,7 +107,7 @@ export default function ConversationPage() {
       .finally(() => {
         setModelsLoaded(true);
       });
-  }, [backendReadyCount]);
+  }, [backendReadyCount, completionCount]);
 
   // Export this conversation as Markdown (#430, /export): the save dialog is
   // main's; a cancelled dialog is not a failure.

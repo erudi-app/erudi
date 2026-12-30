@@ -673,7 +673,7 @@ class BaseChatServerEngine(BaseEngine):
         # idle-cleanup tick), so no threading lock is needed around the swap.
         # A turn resolves the model twice (the chat client, the summary
         # client): the cached path says nothing at INFO, "Loading" is a spawn.
-        if cls._should_not_reload_model(llm_id):
+        if cls._should_not_reload_model(llm_id) and not cls.serves_other_weights(llm_local_path):
             return cls._return_cached_model_and_tokenizer()
         logger.info(
             f"[{cls.__name__}] Loading model '{llm_id}' from {llm_local_path} "
@@ -751,10 +751,11 @@ class BaseChatServerEngine(BaseEngine):
 
     @classmethod
     def loaded_child_serves(cls, llm_id: Any, link: Any = None) -> bool:
-        """``loaded_child_for``, or the sibling case (#755): a live child on
-        weights under ``link``. Read-only (see the base docstring)."""
+        """``loaded_child_for``, unless the child runs other weights than
+        ``link``'s, or the sibling case (#755): a live child on weights under
+        ``link``. Read-only (see the base docstring)."""
         if cls.loaded_child_for(llm_id):
-            return True
+            return not cls.serves_other_weights(link)
         handle = cls._model
         return (
             isinstance(handle, dict)
@@ -773,8 +774,20 @@ class BaseChatServerEngine(BaseEngine):
         (``{prefix}{first id}``), which is cosmetic from here on: identity
         follows ``_model_id`` and the artifact path. ``_last_used`` is
         stamped, so the idle clock follows the adopting model.
+
+        A child keyed to ``llm_id`` that runs other weights than ``link``'s is
+        un-keyed: the id-keyed probes that follow must not read it as this
+        model, and the load that follows replaces it.
         """
-        if llm_id is None or cls._model_id == llm_id:
+        if llm_id is None:
+            return False
+        if cls._model_id == llm_id:
+            if cls.serves_other_weights(link):
+                logger.info(
+                    f"[{cls.__name__}] Model {llm_id} now has other weights than the "
+                    f"loaded child: it is not reused"
+                )
+                cls._model_id = None
             return False
         handle = cls._model
         if not isinstance(handle, dict) or not cls._proc_is_alive(handle.get("proc")):

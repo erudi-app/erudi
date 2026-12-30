@@ -16,6 +16,7 @@ import {
   startCompacting,
   subscribeCompacting,
 } from "../compactingConversations";
+import { installedModel } from "../modelSuccessors";
 import { apiErrorCodeMessage } from "../../utils/apiErrors";
 import { createLogger } from "../../utils/logger";
 import { waitsForAnswer } from "../../utils/slashCommands";
@@ -241,9 +242,9 @@ export default function useConversationCommands(
   // usable). An assigned model whose weights are gone (an orphaned KB
   // assistant, weights_available === false) can only fail, so it blocks the
   // same way; undefined/null weights_available (remote or older backend) never
-  // blocks.
+  // blocks. A model an update replaced is not missing (`installedModel`).
   const llmId = settings.values.llm_id;
-  const assignedModel = models.find((m) => m.id === llmId);
+  const assignedModel = installedModel(models, llmId);
   const isModelOrphaned =
     settings.loaded &&
     modelsLoaded &&

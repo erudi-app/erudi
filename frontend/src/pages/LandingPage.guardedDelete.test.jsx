@@ -26,13 +26,11 @@ vi.mock("../services/api/client", () => ({
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 
-// Stub the heavy children, but keep ModelCard (the delete trigger) and
+// Stub the heavy children, but keep the installed row (the delete trigger) and
 // DeleteModelModal (the dialog under test) REAL.
 vi.mock("../components/ExploreModelCard", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
 vi.mock("../components/HuggingFaceSearchPanel", () => ({ default: () => null }));
-vi.mock("../components/CategorySections", () => ({ default: () => null }));
-vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
 vi.mock("../components/modals/ModelInfoModal", () => ({ default: () => null }));
 vi.mock("../components/modals/MessageModal", () => ({ default: () => null }));
 

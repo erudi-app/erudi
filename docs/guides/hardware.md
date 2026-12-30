@@ -190,7 +190,12 @@ comfortably at 4-bit, in billions of parameters: `recommended_param_min` and
 
 The window is the smaller of two limits — what fits in usable memory after an overhead
 reserve, and what is fast enough given memory bandwidth — clamped to a floor and a
-ceiling. The model library uses it to tell you which catalog entries fit your computer.
+ceiling. The Models page uses it to tell you which models fit your computer.
+
+The window also asks for speed, so a model above it may still load. `largest_model_gb`, on the same
+route, says where memory itself runs out: the memory the active engine plans a model with, less
+1.5 GB for a modest context. That memory is 0.9 x Metal's recommended working set on Apple
+Silicon, 0.9 x the graphics card's memory less 1 GiB on CUDA, 0.75 x the RAM on the processor.
 
 ## Refreshing hardware data
 
@@ -210,8 +215,8 @@ Refresh after a RAM upgrade, a GPU change, or if the reported specs look wrong.
 curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/hardware/app_startup
 ```
 
-Returns the backend type, the boosted score and its label, the raw score, and the
-recommended parameter range.
+Returns the backend type, the boosted score and its label, the raw score, the
+recommended parameter range, and the heaviest model the memory holds.
 
 ### Detailed diagnostics
 

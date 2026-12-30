@@ -28,6 +28,8 @@ APP_CAPABILITIES: frozenset[str] = frozenset(
         "edit_message",
         "image_memory",
         "mid_turn_insert",
+        "model_recommendations",
+        "model_update",
         "regenerate_any_answer",
         "take_back_last",
         "tool_permissions",

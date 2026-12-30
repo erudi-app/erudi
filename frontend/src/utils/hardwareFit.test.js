@@ -4,8 +4,6 @@ import {
   fitForCatalogModel,
   modelFootprintGb,
   rankByFit,
-  pickFlagships,
-  applyCatalogFilters,
   isChatReady,
 } from "./hardwareFit";
 
@@ -85,9 +83,23 @@ describe("fitForModel", () => {
     expect(fitForModel(8.03, range).tier).toBe("ideal"); // within the 12% grace band
   });
 
-  it("classifies clearly over as tight, far over as heavy", () => {
-    expect(fitForModel(13, range).tier).toBe("tight"); // > 8.96, <= 15.2
-    expect(fitForModel(30, range).tier).toBe("heavy");
+  it("is heavy above the ceiling only when the weights do not load here", () => {
+    // 13B is 7.8 GB at 4-bit, 30B is 18 GB.
+    const with12Gb = { ...range, heaviestGb: 12 };
+    expect(fitForModel(13, with12Gb).tier).toBe("tight");
+    expect(fitForModel(30, with12Gb).tier).toBe("heavy");
+    expect(fitForModel(30, { ...range, heaviestGb: 24 }).tier).toBe("tight");
+    expect(fitForModel(13, { ...range, heaviestGb: 6 }).tier).toBe("heavy");
+    // Nothing says what loads here: no claim about the memory.
+    expect(fitForModel(30, range).tier).toBe("tight");
+  });
+
+  it("weighs a model that is not quantized at its own size", () => {
+    const fit = fitForCatalogModel(
+      { param_size: 10, quantized: false },
+      { ...range, heaviestGb: 12 }
+    );
+    expect(fit.tier).toBe("heavy"); // 20 GB
   });
 
   it("places the tick at the ceiling and scales the fill 0..2x", () => {
@@ -103,7 +115,7 @@ describe("fitForModel", () => {
 });
 
 describe("rankByFit", () => {
-  it("orders ideal first, then larger-within-tier", () => {
+  it("orders ideal first, the largest first, then the closest above the window", () => {
     const models = [
       { name: "huge", param_size: 70 },
       { name: "ideal-small", param_size: 4 },
@@ -118,13 +130,25 @@ describe("rankByFit", () => {
     ]);
   });
 
-  it("puts conversational (chat) models first, non-chat below (#182)", () => {
+  it("sorts on the measured size, parameters known or not", () => {
     const models = [
-      { name: "base-ideal", param_size: 8, conversational: false },
-      { name: "chat-tight", param_size: 12, conversational: true },
+      { name: "big", artifact_size_bytes: 12e9 },
+      { name: "small", artifact_size_bytes: 6e9, param_size: 40 },
     ];
-    // Even though base-ideal fits better, the chat model leads the list.
-    expect(rankByFit(models, range).map((m) => m.name)).toEqual(["chat-tight", "base-ideal"]);
+    expect(rankByFit(models, range).map((m) => m.name)).toEqual(["small", "big"]);
+  });
+
+  it("puts what fits first, then chat models before non-chat ones (#182)", () => {
+    const models = [
+      { name: "chat-tight", param_size: 12, conversational: true },
+      { name: "base-ideal", param_size: 8, conversational: false },
+      { name: "chat-good", param_size: 1, conversational: true },
+    ];
+    expect(rankByFit(models, range).map((m) => m.name)).toEqual([
+      "chat-good",
+      "base-ideal",
+      "chat-tight",
+    ]);
   });
 });
 
@@ -136,92 +160,5 @@ describe("isChatReady", () => {
   it("falls back to the name heuristic when the flag is absent", () => {
     expect(isChatReady({ name: "Llama-3.2-1B-Instruct" })).toBe(true);
     expect(isChatReady({ name: "Llama-3.2-1B" })).toBe(false);
-  });
-});
-
-describe("pickFlagships", () => {
-  const M = (name, type, param_size, category = "general") => ({
-    name,
-    type,
-    param_size,
-    category,
-    link: name,
-    runnable: true,
-  });
-
-  it("picks one instruct model per flagship family, in family order, that fits", () => {
-    const models = [
-      M("Llama 3.1 8B Instruct", "llama", 8),
-      M("Llama 3.2 3B Instruct", "llama", 3),
-      M("Qwen2.5 7B Instruct", "qwen", 7.6),
-      M("Gemma 2 2B Instruct", "gemma", 2.6),
-      M("Mistral 7B Instruct v0.2", "mistral", 7.2),
-    ];
-    const picks = pickFlagships(models, { min: 4, max: 8 }, 3);
-    expect(picks.map((m) => m.type)).toEqual(["llama", "qwen", "gemma"]);
-    // largest fitting Llama instruct chosen
-    expect(picks[0].name).toBe("Llama 3.1 8B Instruct");
-  });
-
-  it("never recommends a model that needs more memory", () => {
-    const models = [M("Llama 3.3 70B Instruct", "llama", 70)];
-    expect(pickFlagships(models, { min: 4, max: 8 }, 3)).toHaveLength(0);
-  });
-
-  it("never recommends a model whose size is unmeasured (#201)", () => {
-    const models = [
-      M("Mystery Instruct", "llama", null),
-      M("Mystery Instruct 2", "qwen", undefined),
-    ];
-    expect(pickFlagships(models, { min: 4, max: 8 }, 3)).toHaveLength(0);
-  });
-
-  it("recommends a suffix-less chat model by its flag and never a base model (#182)", () => {
-    // DeepSeek-V3 has no 'instruct'/'chat' in its name: only the backend flag
-    // makes it a chat model. A base model without the flag stays out.
-    const models = [
-      { ...M("DeepSeek V3", "deepseek", 7), conversational: true },
-      M("Meta Llama 3 8B", "llama", 8),
-    ];
-    const picks = pickFlagships(models, { min: 4, max: 8 }, 3);
-    expect(picks.map((m) => m.name)).toEqual(["DeepSeek V3"]);
-  });
-
-  it("does not recommend a non-conversational model even if its name looks chatty", () => {
-    const models = [{ ...M("Weird Chat Base", "llama", 7), conversational: false }];
-    expect(pickFlagships(models, { min: 4, max: 8 }, 3)).toHaveLength(0);
-  });
-});
-
-describe("applyCatalogFilters", () => {
-  const models = [
-    { name: "tiny", param_size: 1 },
-    { name: "mid", param_size: 7 },
-    { name: "big", param_size: 14 },
-    { name: "huge", param_size: 70 },
-  ];
-
-  it("filters by size bucket", () => {
-    expect(applyCatalogFilters(models, { size: "small" }, null).map((m) => m.name)).toEqual([
-      "mid",
-    ]);
-    expect(applyCatalogFilters(models, { size: "large" }, null).map((m) => m.name)).toEqual([
-      "huge",
-    ]);
-  });
-
-  it("'fits my computer' drops models that need more memory", () => {
-    const kept = applyCatalogFilters(models, { size: "any", fitOnly: true }, { min: 4, max: 8 });
-    expect(kept.map((m) => m.name)).not.toContain("huge"); // 70B is heavy
-    expect(kept.map((m) => m.name)).toContain("mid");
-  });
-
-  it("'fits my computer' judges a measured model by its real size, like its card", () => {
-    // 12 GB of weights is what a 20B 4-bit model costs: heavy for an 8B window,
-    // whatever the nominal parameter count says.
-    const fat = [{ name: "fat", param_size: 7, artifact_size_bytes: 12_000_000_000 }];
-    expect(applyCatalogFilters(fat, { size: "any", fitOnly: true }, { min: 4, max: 8 })).toEqual(
-      []
-    );
   });
 });

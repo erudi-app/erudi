@@ -813,6 +813,69 @@ class TestSharedWeightsChild:
         assert _TestEngine.loaded_child_for("386")
         assert not _TestEngine.loaded_child_for("385")
 
+    def _folders(self, tmp_path):
+        old, new = tmp_path / "1", tmp_path / "2"
+        old.mkdir()
+        new.mkdir()
+        return old, new
+
+    def test_an_id_pointed_at_other_weights_is_not_loaded(self, tmp_path):
+        """An assistant keeps its id when a re-bind or a model update points
+        it at another base: the child still runs the old weights, and every
+        later answer would come from them."""
+        old, new = self._folders(tmp_path)
+        first = self._load("385", str(old))
+        assert _TestEngine.loaded_child_serves("385", str(new)) is False
+        assert _TestEngine.serves_other_weights(str(new)) is True
+
+        assert self._load("385", str(new)) is not first
+        assert _TestEngine._model["model_path"] == new
+
+    def test_a_turn_unkeys_a_child_that_runs_other_weights(self, tmp_path):
+        """The probes after the adoption compare ids alone."""
+        old, new = self._folders(tmp_path)
+        self._load("385", str(old))
+        _TestEngine._model["chat_template_caps"] = {"supports_tools": True}
+        assert _TestEngine.chat_template_caps("385", str(new)) == {}
+
+        assert _TestEngine.adopt_loaded_model("385", str(new)) is False
+
+        assert not _TestEngine.loaded_child_for("385")
+        # The base, which still owns those weights, takes the child back.
+        assert _TestEngine.adopt_loaded_model("384", str(old)) is True
+
+    def test_a_healthy_child_is_never_reloaded_when_its_path_cannot_be_told(self, tmp_path):
+        """No link, a link that is gone, a folder renamed under the child, a
+        symlink to it, a file inside it: none says the weights differ."""
+        old, _new = self._folders(tmp_path)
+        (old / "model.gguf").write_bytes(b"GGUF")
+        alias = tmp_path / "alias"
+        try:
+            alias.symlink_to(old, target_is_directory=True)
+        except OSError:  # Windows without the symlink privilege
+            alias = old
+        for path in (old, old / "model.gguf", alias, alias / "model.gguf"):
+            _reset_test_engine_state()
+            first = self._load("385", str(path))
+            for link in (str(old), str(alias), str(tmp_path / "gone"), None):
+                _TestEngine.adopt_loaded_model("385", link)
+                assert _TestEngine.loaded_child_serves("385", link) is True, (path, link)
+            assert self._load("385", str(alias)) is first
+        moved = tmp_path / "moved"
+        _reset_test_engine_state()
+        first = self._load("385", str(old))
+        old.rename(moved)
+        assert self._load("385", str(moved)) is first
+
+    def test_a_link_in_another_case_names_the_same_weights(self, tmp_path):
+        folder = tmp_path / "Models"
+        folder.mkdir()
+        other_case = tmp_path / "MODELS"
+        if not other_case.exists():
+            pytest.skip("case-sensitive file system")
+        first = self._load("385", str(folder))
+        assert self._load("385", str(other_case)) is first
+
     def test_adopt_writes_the_line_the_quality_gate_reads(self, caplog):
         """The N1 check M3 (`tests/quality/engine/checks.py`, `CHILD_KEPT`)
         reads this INFO line to tell a kept child from a respawned one: the

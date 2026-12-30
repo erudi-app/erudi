@@ -1,7 +1,7 @@
 """The Update state of installed models (``GET /llms/local``).
 
 The rule itself is ``src.database.catalog_facts.update_target``, pure. This
-module feeds it from the database: the installed rows, the catalog base rows
+module feeds it from the database: the installed rows, the catalog rows
 of the active engine format (a release with no build in that format is no
 catalog row, so it is never a target), the computer's recommended model-size
 window, and the user's default reasoning effort for the tie-break.
@@ -12,8 +12,9 @@ row's repository), else by the repository its ``Model ID:`` metadata line
 names: the base repository for a catalog download, the fetched repository for
 a by-link download (so a community quant or fine-tune is outside the
 families). Its architecture and image input come from its own facts, else
-from the catalog row of the same base repository, else from what
-``backfill_local_catalog_facts`` read in its weights at startup.
+from the catalog row of the same base repository, else, for the architecture,
+from what ``backfill_local_catalog_facts`` read in its weights at startup, and
+for image input from its files (``detect_supports_vision``).
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ from src.database.catalog_facts import (
     prefer_thinking_for,
     update_target,
 )
+from src.domains.llms.repository import detect_supports_vision
 from src.entities.HardwareProfile import HardwareProfile
 from src.entities.Llm import Llm
 from src.entities.UserSettings import UserSettings
@@ -68,12 +70,12 @@ def identity_of(llm: Any) -> Optional[str]:
 
 
 def _catalog_candidates(db: Session) -> List[Candidate]:
-    """The catalog base rows that carry facts, read column by column (the
+    """The catalog rows that carry facts, read column by column (the
     rule needs five). Filtered here rather than in SQL: a JSON column set to
     ``None`` holds a JSON ``null``, not SQL NULL."""
     rows = (
         db.query(Llm.id, Llm.name, Llm.param_size, Llm.artifact_size_bytes, Llm.catalog_facts)
-        .filter(Llm.local == 0, Llm.is_base.is_(True))
+        .filter(Llm.local == 0)
         .all()
     )
     out = []
@@ -93,13 +95,9 @@ def _catalog_candidates(db: Session) -> List[Candidate]:
 
 
 def catalog_facts_for_link(db: Session, link: str) -> Optional[Dict[str, Any]]:
-    """The facts of the catalog base row whose repository is ``link`` (a
+    """The facts of the catalog row whose repository is ``link`` (a
     by-link download of a catalog row's quant), or None."""
-    row = (
-        db.query(Llm.catalog_facts)
-        .filter(Llm.local == 0, Llm.is_base.is_(True), Llm.link == link)
-        .first()
-    )
+    row = db.query(Llm.catalog_facts).filter(Llm.local == 0, Llm.link == link).first()
     facts = row[0] if row else None
     return dict(facts) if isinstance(facts, dict) and facts else None
 
@@ -141,11 +139,10 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
     """``{installed row id: UpdateStatusResponse payload}`` for ``installed``."""
     catalog = _catalog_candidates(db)
     by_base = {c.base_repo: c for c in catalog}
-    installed_by_base: Dict[str, int] = {}
+    installed_links: Dict[Optional[str], List[Optional[str]]] = {}
     for row in installed:
-        repo = identity_of(row)
-        if repo and not row.is_attached_to_kb:
-            installed_by_base.setdefault(repo, row.id)
+        if not row.is_attached_to_kb:
+            installed_links.setdefault(identity_of(row), []).append(row.link)
 
     recommended_max = _recommended_max(db)
     settings = db.query(UserSettings).first()
@@ -167,13 +164,19 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
         def known(key: str, twin_value: Any) -> Any:
             return own.get(key) if own.get(key) is not None else twin_value
 
+        multimodal = known("multimodal", getattr(twin, "multimodal", None))
+        if multimodal is None:
+            # Neither catalog row says: the files do, so an update never
+            # takes image input away from a model that has it.
+            multimodal = detect_supports_vision(row.link)
+
         me = Candidate(
             base_repo=repo,
             moe=known("moe", getattr(twin, "moe", None)),
             params_total_b=known("params_total_b", getattr(twin, "params_total_b", None)),
             param_size=row.param_size,
             artifact_size_bytes=row.artifact_size_bytes,
-            multimodal=known("multimodal", getattr(twin, "multimodal", None)),
+            multimodal=multimodal,
             release_date=known("release_date", getattr(twin, "release_date", None))
             or published_at_from_metadata(row.model_metadata),
         )
@@ -182,9 +185,15 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
             # Nothing was judged against this computer: say nothing.
             out[row.id] = _none()
             continue
+        t = verdict.target
+        if t is not None and any(
+            link and Path(link).exists() for link in installed_links.get(t.base_repo, ())
+        ):
+            # The user already has the newer release, weights included: nothing to offer.
+            out[row.id] = _none()
+            continue
         payload: Dict[str, Any] = {"state": verdict.state, "target": None}
-        if verdict.state == STATE_AVAILABLE and verdict.target is not None:
-            t = verdict.target
+        if verdict.state == STATE_AVAILABLE and t is not None:
             payload["target"] = {
                 "llm_id": t.llm_id,
                 "name": t.name,
@@ -192,7 +201,6 @@ def compute_updates(db: Session, installed: List[Llm]) -> Dict[int, Dict[str, An
                 "release_date": t.release_date,
                 "artifact_size_bytes": t.artifact_size_bytes,
                 "params_b": t.compare_size(),
-                "installed_llm_id": installed_by_base.get(t.base_repo),
             }
         out[row.id] = payload
     return out

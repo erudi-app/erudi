@@ -32,7 +32,15 @@ const hit = (overrides = {}) => ({
 });
 
 async function searchFor(term) {
-  render(<HuggingFaceSearchPanel range={{ min: 2, max: 8 }} />);
+  render(
+    <HuggingFaceSearchPanel
+      range={{ min: 2, max: 8 }}
+      domains={[]}
+      onDownload={() => {}}
+      onInfo={() => {}}
+      isInstalled={() => false}
+    />
+  );
   fireEvent.change(screen.getByPlaceholderText(/Try "qwen coder"/), {
     target: { value: term },
   });

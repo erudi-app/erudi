@@ -185,3 +185,11 @@ def test_list_endpoint_serializes_the_size(client, test_db_session):
     by_link = {m["link"]: m for m in client.get("/erudi/llms/").json()}
     assert by_link["org/sized"]["artifact_size_bytes"] == 3_090_000_000
     assert by_link["org/unsized"]["artifact_size_bytes"] is None
+
+
+@pytest.mark.unit
+def test_llm_entity_accepts_none_param_size():
+    # None is an unmeasured size (#201); a number must be positive.
+    assert Llm(name="x", local=0, link="org/x", type="test", param_size=None).param_size is None
+    with pytest.raises(ValueError):
+        Llm(name="y", local=0, link="org/y", type="test", param_size=0)

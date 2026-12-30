@@ -28,7 +28,7 @@ class StartupVariables(Base):
     Attributes:
         id: Primary key (singleton - only one row).
         welcome_popup_has_already_displayed: Boolean - True if welcome popup shown to user.
-        models_seeded: Boolean - True if base/derived models have been seeded.
+        models_seeded: Boolean - True if the catalog has been seeded.
         last_seeded_at: DateTime - Timestamp of last successful model seeding.
         offline_mode: Boolean - True if last startup detected no internet connection.
         catalog_sequence: BigInteger - The highest sequence of a model catalog ever

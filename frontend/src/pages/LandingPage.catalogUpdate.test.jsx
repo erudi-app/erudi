@@ -16,12 +16,12 @@ vi.mock("../services/api/client", () => ({
   tracedFetch: tracedFetchMock,
 }));
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
-vi.mock("../components/ModelCard", () => ({ default: () => null }));
 vi.mock("../components/ExploreModelCard", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
-vi.mock("../components/HuggingFaceSearchPanel", () => ({ default: () => null }));
-vi.mock("../components/CategorySections", () => ({
-  default: ({ models }) => <p data-testid="names">{models.map((m) => m.name).join()}</p>,
+vi.mock("../components/HuggingFaceSearchPanel", () => ({
+  default: ({ domains }) => (
+    <p data-testid="names">{domains.flatMap((d) => d.models.map((m) => m.name)).join()}</p>
+  ),
 }));
 
 import LandingPage from "./LandingPage.jsx";
@@ -46,14 +46,13 @@ describe("LandingPage and a refreshed catalog", () => {
     tracedFetchMock.mockImplementation(async (url) => ({
       ok: true,
       json: async () =>
-        String(url).includes("/llms/remote") ? [{ id: 1, name, link: "a/b", is_base: true }] : [],
+        String(url).includes("/llms/remote") ? [{ id: 1, name, link: "a/b" }] : [],
     }));
     render(<LandingPage />);
     await waitFor(() => expect(screen.getByTestId("names").textContent).toBe("Before"));
 
     name = "After";
     act(() => emit({ event: "catalog_updated", sequence: 2 }));
-    expect(screen.queryByTestId("installed-models-loading")).toBeNull();
     expect(screen.getByTestId("names").textContent).toBe("Before");
     await waitFor(() => expect(screen.getByTestId("names").textContent).toBe("After"));
   });

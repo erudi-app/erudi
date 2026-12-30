@@ -1,7 +1,6 @@
 // Models the Erudi team has dev-tested end to end — plain chat AND Knowledge
-// Base retrieval — on real hardware. They are pinned to the top of the browse
-// list and carry a "Tested by the team" badge to steer users toward known-good
-// picks.
+// Base retrieval — on real hardware. Their cards carry a "Tested by the team"
+// badge.
 //
 // Keyed by catalog DISPLAY NAME on purpose: the name is stable across the
 // per-platform snapshots (MLX on Apple Silicon, GGUF elsewhere), whereas the

@@ -312,6 +312,21 @@ describe("tracedFetch", () => {
   });
 });
 
+describe("tracedFetch silentFailure", () => {
+  it.each([
+    [true, "info"],
+    [false, "error"],
+  ])(
+    "%s: an unanswered request is logged at %s, and still thrown",
+    async (silentFailure, level) => {
+      fetchMock.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await expect(tracedFetch("http://127.0.0.1:1/erudi/x", { silentFailure })).rejects.toThrow();
+      expect(clientEntries().find((e) => e.msg === "api.failure").level).toBe(level);
+      expect(fetchMock.mock.calls[0][1]).not.toHaveProperty("silentFailure");
+    }
+  );
+});
+
 describe("APIClient silentFailure (#485 self-feeding-badge fix)", () => {
   // The bug-icon counter polls apiClient.get("/diagnostics/") on its own to
   // decide the badge's count. Without an opt-out, a down backend makes that
