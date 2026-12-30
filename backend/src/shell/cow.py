@@ -71,7 +71,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable
 
-from src.utils.delete_tree import unlock
+from src.utils.delete_tree import delete_tree, unlock
 
 # Names at a folder's root that belong to Erudi (the work folder's marker,
 # the apply folders); ``src.domains.conversations.workdirs`` uses the same.
@@ -95,6 +95,14 @@ class MirrorUnreadable(MirrorUnsupported):
         super().__init__(f"the {kind} {path!r} cannot be read")
         self.path = path
         self.kind = kind
+
+
+class TooLarge(MirrorUnsupported):
+    """The folder holds more entries than a mirror is worth (``limit``)."""
+
+
+class FolderChanging(MirrorUnsupported):
+    """The folder kept changing while it was mirrored."""
 
 
 class HeldOpen(Exception):
@@ -334,6 +342,48 @@ class Node:
     marked: bool = False  # a mirror folder ``_mark_folder`` marked
 
 
+# Why an entry of the folder is not in its snapshot (``Snapshot.hidden``).
+HIDDEN_ERUDI = "erudi"  # excluded: a folder of Erudi's own inside the user's
+HIDDEN_SPECIAL = "special"  # a socket, a pipe, a device
+HIDDEN_JUNCTION = "junction"  # Windows: a folder that is another place's
+
+
+class Snapshot(dict):
+    """A folder as ``scan`` found it: relative path -> ``Node``. ``hidden``:
+    what it holds that the command never sees nor touches, and why.
+    ``online``: the files and folders that are only online
+    (``online_only``), whose mirror is a stand-in."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.hidden: dict[str, str] = {}
+        self.online: set[str] = set()
+
+
+# macOS: SF_DATALESS, an iCloud Drive (or another provider's) file evicted
+# from the disk. Windows: FILE_ATTRIBUTE_OFFLINE, _RECALL_ON_OPEN and
+# _RECALL_ON_DATA_ACCESS, a OneDrive "online-only" file.
+_SF_DATALESS = 0x40000000
+_RECALL = 0x1000 | 0x40000 | 0x400000
+
+
+def online_only(st) -> bool:
+    """Whether the entry's content is not on this computer: opening it would
+    download it. Read from its status alone, which downloads nothing."""
+    if os.name == "nt":
+        return bool(getattr(st, "st_file_attributes", 0) & _RECALL)
+    return bool(getattr(st, "st_flags", 0) & _SF_DATALESS) and sys.platform == "darwin"
+
+
+def _is_junction(st) -> bool:
+    """Windows: a folder that stands for another place (a junction, a mounted
+    volume), by its reparse tag's name-surrogate bit: following it could
+    leave the folder, or never end. A symbolic link is one too, but is known
+    as such (``S_ISLNK``); a OneDrive folder is not."""
+    tag = getattr(st, "st_reparse_tag", 0)
+    return bool(tag & 0x20000000) and not stat.S_ISLNK(st.st_mode)
+
+
 # A mirror's folders have inodes of their own, which nothing holds: once the
 # command deletes one, Linux file systems (ext4 at once) give its inode to the
 # next folder made, which then reads as the first one renamed. An extended
@@ -407,45 +457,110 @@ def _node(st, path: str) -> Node | None:
     )
 
 
-def scan(root: Path | str, *, skip_reserved: bool = True) -> dict[str, Node]:
+def scan(
+    root: Path | str,
+    *,
+    skip_reserved: bool = True,
+    exclude: frozenset = frozenset(),
+    limit: int | None = None,
+    one_volume: bool = False,
+    inner: bool = False,
+) -> Snapshot:
     """Relative path ('/'-joined, names exactly as stored) -> Node. Skips the
     names Erudi reserves at the root, unless ``skip_reserved`` is False (a
     mirror after the command, where such a name is the command's, whose
     folders' marks are read, and whose locked folders are unlocked: they are
-    the mirror's own, never the user's; each node keeps the mode it had)."""
-    out: dict[str, Node] = {}
+    the mirror's own, never the user's; each node keeps the mode it had).
+
+    ``exclude``: relative paths left out whole. ``limit``: ``TooLarge`` past
+    that many entries. ``one_volume``: ``MirrorUnsupported`` when a volume is
+    mounted inside. ``inner``: ``root`` is a folder of the user's inside the
+    work folder, where no name is reserved. Nothing is opened but folders, and an online-only folder
+    is not even listed: a scan downloads nothing."""
+    out = Snapshot()
     if not os.path.isdir(root):
         return out
     if not skip_reserved:
         unlock(str(root))
+    device = os.lstat(root).st_dev if one_volume else None
+    seen = 0
     stack = [("", str(root))]
     while stack:
         rel, absdir = stack.pop()
         with os.scandir(absdir) as it:
             for e in it:
-                if skip_reserved and not rel and e.name.startswith(RESERVED_PREFIX):
+                if skip_reserved and not inner and not rel and e.name.startswith(RESERVED_PREFIX):
                     continue
+                r = f"{rel}/{e.name}" if rel else e.name
+                if r in exclude:
+                    out.hidden[r] = HIDDEN_ERUDI
+                    continue
+                seen += 1
+                if limit is not None and seen > limit:
+                    raise TooLarge(f"more than {limit} entries")
                 # os.lstat, never DirEntry.stat(): on Windows that one
                 # carries no inode and no device (always 0).
-                n = _node(os.lstat(e.path), e.path)
-                if n is None:
+                try:
+                    st = os.lstat(e.path)
+                    n = _node(st, e.path)
+                except FileNotFoundError:
+                    continue  # deleted since it was listed
+                if n is None or _is_junction(st):
+                    out.hidden[r] = HIDDEN_SPECIAL if n is None else HIDDEN_JUNCTION
                     continue
+                if device is not None and st.st_dev != device:
+                    raise MirrorUnsupported(f"other volume inside the folder: {e.path}")
                 if n.kind == "d" and not skip_reserved:
                     unlock(e.path)
                     n = replace(n, marked=_is_marked(e.path))
-                r = f"{rel}/{e.name}" if rel else e.name
                 out[r] = n
-                if n.kind == "d":
+                if n.kind != "l" and online_only(st):
+                    out.online.add(r)
+                elif n.kind == "d":
                     stack.append((r, e.path))
     return out
 
 
-def _entries(real: Path):
-    """The top-level entries of ``real`` the command may see."""
-    if not os.path.isdir(real):
-        return []
-    with os.scandir(real) as it:
-        return [e for e in it if not e.name.startswith(RESERVED_PREFIX)]
+def survey(real: Path, *, exclude: frozenset = frozenset(), limit: int | None = None) -> Snapshot:
+    """The folder as a mirror of it would have to hold it: ``TooLarge`` or
+    ``MirrorUnsupported`` when it cannot be mirrored."""
+    return scan(real, exclude=exclude, limit=limit, one_volume=True)
+
+
+def _stand_in(path: str) -> None:
+    """The mirror's copy of a file that is only online: an empty file nobody
+    can read, so a command that reads it fails instead of taking nothing for
+    its content."""
+    with open(path, "xb"):
+        pass
+    if os.name != "nt":
+        os.chmod(path, 0)
+    else:
+        _deny_reading(path)
+
+
+def _deny_reading(path: str) -> None:
+    """Windows: nobody reads the file's content; it is renamed, replaced and
+    deleted as any other."""
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    convert = advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(wintypes.LPVOID), wintypes.LPVOID,
+    ]  # fmt: skip
+    advapi32.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID]
+    kernel32.LocalFree.argtypes = [wintypes.LPVOID]
+    descriptor = wintypes.LPVOID()
+    # Deny FILE_READ_DATA (0x1) to everyone, before full control to everyone.
+    if not convert("D:P(D;;0x1;;;WD)(A;;FA;;;WD)", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not advapi32.SetFileSecurityW(path, 4, descriptor):  # DACL_SECURITY_INFORMATION
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.LocalFree(descriptor)
 
 
 def _check_volume(real: Path, mirror: Path) -> None:
@@ -453,53 +568,75 @@ def _check_volume(real: Path, mirror: Path) -> None:
         raise MirrorUnsupported("the mirror is on another volume than the folder")
 
 
-def build_mirror_hardlinks(real: Path, mirror: Path) -> tuple[dict[str, Node], dict[str, Node]]:
-    """Hard-link mirror in one walk, into the empty folder ``mirror``.
-    Returns (real snapshot R0, mirror snapshot M0), same keys. Files share
-    their inode; dirs and symlinks get mirror inodes, and a folder its owner
-    cannot write gets that mode too, so the command fails there as it would
-    on the folder. A folder that does not exist yet mirrors as empty."""
+def _parts_kept_aside(R0: Snapshot) -> set[str]:
+    """The folders of ``R0`` above an entry the mirror leaves out or stands
+    in for: made and filled one by one, where the others are cloned whole."""
+    out: set[str] = set()
+    for p in (*R0.hidden, *R0.online):
+        p = _parent(p)
+        while p and p not in out:
+            out.add(p)
+            p = _parent(p)
+    return out
+
+
+def _lock_like(mirror: Path, M0: Snapshot, modes: dict[str, int]) -> None:
+    """Give the mirror's folders the mode of the real ones their owner
+    cannot write in, so the command fails there as it would on the folder.
+    Once filled, the deepest first."""
+    if os.name == "nt":
+        return
+    for r in sorted(modes, key=lambda p: (-_depth(p), p)):
+        if modes[r] & 0o700 != 0o700:
+            os.chmod(_abs(mirror, r), modes[r])
+            M0[r] = replace(M0[r], mode=modes[r])
+
+
+def build_mirror_hardlinks(
+    real: Path,
+    mirror: Path,
+    *,
+    exclude: frozenset = frozenset(),
+    limit: int | None = None,
+) -> tuple[Snapshot, Snapshot]:
+    """Hard-link mirror into the empty folder ``mirror``. Returns (real
+    snapshot R0, mirror snapshot M0), same keys. Files share their inode;
+    dirs and symlinks get mirror inodes, and a folder its owner cannot write
+    gets that mode too. A folder that does not exist yet mirrors as empty.
+    A symbolic link this account may not make (Windows) is left out, like a
+    junction."""
     _check_volume(real, mirror)
-    R0: dict[str, Node] = {}
-    M0: dict[str, Node] = {}
-    if not os.path.isdir(real):
-        return R0, M0
-    root_dev = os.lstat(real).st_dev
-    locked: list[tuple[str, str, int]] = []
-    stack = [("", str(real), str(mirror))]
-    while stack:
-        rel, src_dir, dst_dir = stack.pop()
-        with os.scandir(src_dir) as it:
-            for e in it:
-                if not rel and e.name.startswith(RESERVED_PREFIX):
-                    continue
-                st = os.lstat(e.path)  # identity: never DirEntry.stat() (0 on Windows)
-                n = _node(st, e.path)
-                if n is None:
-                    continue
-                if st.st_dev != root_dev:
-                    raise MirrorUnsupported(f"other volume inside the folder: {e.path}")
-                r = f"{rel}/{e.name}" if rel else e.name
-                dst = os.path.join(dst_dir, e.name)
-                R0[r] = n
-                if n.kind == "f":
-                    try:
-                        os.link(e.path, dst)
-                    except OSError as exc:  # FAT/exFAT, a network share: no hard links
-                        raise MirrorUnsupported(f"no hard link: {exc}") from exc
-                    M0[r] = n
-                elif n.kind == "d":
-                    os.mkdir(dst)
-                    M0[r] = replace(_node(os.lstat(dst), dst), marked=_mark_folder(dst))
-                    stack.append((r, e.path, dst))
-                    if os.name != "nt" and n.mode & 0o700 != 0o700:
-                        locked.append((r, dst, n.mode))
-                else:
-                    os.symlink(n.target, dst)
-                    M0[r] = _node(os.lstat(dst), dst)
-    for r, dst, mode in reversed(locked):  # once filled, the deepest first
-        os.chmod(dst, mode)
-        M0[r] = replace(M0[r], mode=mode)
+    R0 = scan(real, exclude=exclude, limit=limit, one_volume=True)
+    M0 = Snapshot()
+    M0.online = set(R0.online)
+    for r in sorted(R0, key=_depth):  # a folder before what it holds
+        n, dst = R0[r], _abs(mirror, r)
+        if n.kind == "d":
+            os.mkdir(dst)
+            M0[r] = replace(_node(os.lstat(dst), dst), marked=_mark_folder(dst))
+        elif n.kind == "l":
+            try:
+                os.symlink(n.target, dst)
+            except OSError:
+                if os.name != "nt":
+                    raise
+                R0.hidden[r] = HIDDEN_JUNCTION
+                continue
+            M0[r] = _node(os.lstat(dst), dst)
+        elif r in R0.online:
+            _stand_in(dst)
+            M0[r] = _node(os.lstat(dst), dst)
+        else:
+            try:
+                os.link(_abs(real, r), dst)
+            except FileNotFoundError as exc:
+                raise FolderChanging(f"{r} went away") from exc
+            except OSError as exc:  # FAT/exFAT, a network share: no hard links
+                raise MirrorUnsupported(f"no hard link: {exc}") from exc
+            M0[r] = n
+    for r in [r for r in R0 if r in R0.hidden]:
+        del R0[r]
+    _lock_like(mirror, M0, {r: n.mode for r, n in R0.items() if n.kind == "d"})
     return R0, M0
 
 
@@ -574,37 +711,90 @@ def probe_mode(mirror_parent: Path, workdir: Path) -> str:
     return mode
 
 
-def build_mirror_clone(real: Path, mirror: Path) -> tuple[dict[str, Node], dict[str, Node]]:
-    """APFS: clone each top-level entry into the empty folder ``mirror``
-    (separate inodes, blocks shared until written). The identity of every
-    object is then positional, like dirs in the hard-link mirror: mirror path
-    p at clone time <-> real path p."""
+def build_mirror_clone(
+    real: Path,
+    mirror: Path,
+    *,
+    exclude: frozenset = frozenset(),
+    limit: int | None = None,
+) -> tuple[Snapshot, Snapshot]:
+    """APFS: clone the folder into the empty folder ``mirror`` (separate
+    inodes, blocks shared until written), whole subfolders at a time but
+    around what is left out or only online (cloning such a file would
+    download it). The identity of every object is then positional: mirror
+    path p at clone time <-> real path p.
+
+    The folder is listed first: a file saved between the listing and the
+    clone shows a size or a date of its own (``FolderChanging``), so the
+    mirror never holds another version than the one ``R0`` describes."""
     if clonefile is None:
         raise MirrorUnsupported("clonefile unavailable")
     _check_volume(real, mirror)
-    for e in _entries(real):
-        try:
-            clonefile(e.path, os.path.join(str(mirror), e.name))
-        except OSError as exc:  # EXDEV, ENOTSUP (not APFS)
-            raise MirrorUnsupported(str(exc)) from exc
-    R0, M0 = scan(real), scan(mirror)
-    if set(R0) != set(M0) or any(R0[p].kind != M0[p].kind for p in R0):
-        # the folder changed between the clone and the scan, or a volume is
-        # mounted inside it
-        raise MirrorUnsupported("folder changed while mirroring")
+    R0 = scan(real, exclude=exclude, limit=limit, one_volume=True)
+    aside = _parts_kept_aside(R0)
+    modes: dict[str, int] = {}
+    for r in sorted(R0, key=_depth):
+        parent = _parent(r)
+        if parent and parent not in aside:
+            continue  # cloned with its folder
+        dst = _abs(mirror, r)
+        if r in R0.online and R0[r].kind == "f":
+            _stand_in(dst)
+        elif r in aside or r in R0.online:
+            os.mkdir(dst)
+            modes[r] = R0[r].mode
+        else:
+            try:
+                clonefile(_abs(real, r), dst)
+            except FileNotFoundError as exc:
+                raise FolderChanging(f"{r} went away") from exc
+            except OSError as exc:  # EXDEV, ENOTSUP (not APFS)
+                raise MirrorUnsupported(str(exc)) from exc
+    M0 = scan(mirror)
+    M0.online = set(R0.online)
+    _lock_like(mirror, M0, modes)
+    for r in R0.keys() | M0.keys():
+        n, m = R0.get(r), M0.get(r)
+        if n is None or m is None or n.kind != m.kind:
+            raise FolderChanging(f"{r} changed while mirroring")
+        if n.kind == "f" and r not in R0.online and (n.size, n.mtime_ns) != (m.size, m.mtime_ns):
+            raise FolderChanging(f"{r} was saved while mirroring")
     return R0, M0
 
 
+# How many times a folder that changes while it is mirrored is mirrored again.
+_BUILD_ATTEMPTS = 3
+
+
 def build_mirror(
-    real: Path, mirror: Path, *, clone: bool
-) -> tuple[dict[str, Node], dict[str, Node]]:
+    real: Path,
+    mirror: Path,
+    *,
+    clone: bool,
+    exclude: frozenset = frozenset(),
+    limit: int | None = None,
+) -> tuple[Snapshot, Snapshot]:
     """Mirror ``real`` into the empty folder ``mirror``; on
     ``MirrorUnsupported`` the caller empties ``mirror`` (``empty_folder``).
-    ``MirrorUnreadable`` when something in it cannot be read."""
+    ``MirrorUnreadable`` when something in it cannot be read, ``TooLarge``
+    past ``limit`` entries, ``FolderChanging`` when it still changes after
+    ``_BUILD_ATTEMPTS`` tries."""
+    build = build_mirror_clone if clone else build_mirror_hardlinks
     try:
-        return (build_mirror_clone if clone else build_mirror_hardlinks)(real, mirror)
+        for attempt in range(_BUILD_ATTEMPTS):
+            try:
+                return build(real, mirror, exclude=exclude, limit=limit)
+            except FolderChanging:
+                if attempt == _BUILD_ATTEMPTS - 1:
+                    raise
+                aside = mirror.parent / f"{mirror.name}.again-{attempt}"
+                empty_folder(mirror, aside)
+                delete_tree(aside, ignore_errors=True)
+        raise AssertionError("unreachable")
+    except (TooLarge, FolderChanging):
+        raise
     except (MirrorUnsupported, PermissionError) as exc:
-        unreadable = _first_unreadable(real, files=clone)
+        unreadable = _first_unreadable(real, files=clone, exclude=exclude)
         if unreadable is not None:
             raise MirrorUnreadable(*unreadable) from exc
         if isinstance(exc, MirrorUnsupported):
@@ -612,7 +802,9 @@ def build_mirror(
         raise MirrorUnsupported(str(exc)) from exc
 
 
-def _first_unreadable(root: Path, *, files: bool) -> tuple[str, str] | None:
+def _first_unreadable(
+    root: Path, *, files: bool, exclude: frozenset = frozenset()
+) -> tuple[str, str] | None:
     """The first folder of ``root`` that cannot be read (its list, or what it
     lists), or with ``files`` the first such file: ``(path, kind)``."""
     stack = [("", str(root))]
@@ -629,6 +821,8 @@ def _first_unreadable(root: Path, *, files: bool) -> tuple[str, str] | None:
             if not rel and name.startswith(RESERVED_PREFIX):
                 continue
             r, path = f"{rel}/{name}" if rel else name, os.path.join(absdir, name)
+            if r in exclude:
+                continue
             if stat.S_ISDIR(mode):
                 stack.append((r, path))
             elif files and stat.S_ISREG(mode) and not os.access(path, os.R_OK):
@@ -753,6 +947,10 @@ class Plan:
     # S1 paths whose object is new content (``diff``'s ``n*`` identities): what the
     # command itself wrote, never an original moved, renamed or linked there
     new_paths: frozenset = frozenset()
+    # S0 paths whose content the folder loses (deleted or replaced), and the files
+    # whose date or mode the apply sets: still the version the command read, or
+    # nothing is applied (``_check_conflicts``)
+    versions: frozenset = frozenset()
 
 
 def kept_mode(node: Node, before: Node | None = None) -> int:
@@ -791,8 +989,15 @@ def diff(
     real_ino: dict[tuple, int] = {}
     m2r: dict[int, int] = {}
     m0_by_ino: dict[int, tuple[str, Node]] = {}
+    # A file only online has a stand-in of the mirror's own: its identity is
+    # the stand-in's, and it holds nothing, so any change to it is new content.
+    stand_ins: dict[int, Node] = {}
+    online = getattr(R0, "online", ())
     for p, m in M0.items():
-        if m.kind == "f":
+        if m.kind == "f" and p in online:
+            stand_ins[m.ino] = m
+            k = ("o", m.ino)
+        elif m.kind == "f":
             m2r[m.ino] = R0[p].ino
             m0_by_ino[m.ino] = (p, m)
             k = ("f", R0[p].ino)
@@ -805,7 +1010,11 @@ def diff(
     key1: dict[str, tuple] = {}
     names1: dict[tuple, list[str]] = defaultdict(list)
     for q, n in M1.items():
-        if n.kind == "f":
+        if n.kind == "f" and n.ino in stand_ins:
+            a = stand_ins[n.ino]
+            same = (a.size, a.mtime_ns) == (n.size, n.mtime_ns)
+            k = ("o", n.ino) if same else ("nf", n.ino)
+        elif n.kind == "f":
             k = ("f", m2r[n.ino]) if n.ino in m2r else ("nf", n.ino)  # new files grouped by inode
             if k[0] == "f" and content_changed is not None:
                 p0, a = m0_by_ino[n.ino]
@@ -933,6 +1142,7 @@ def diff(
     phase1.sort(key=lambda x: (-_depth(x[0]), x[0]))
     ops += [o for _p, o in phase1]
 
+    versions = {p for p, k in top_trash if k in destroyed}
     link_dsts = {q for _c, q, _k in links}
     produced = sorted(
         (q for q in M1 if q not in kept1 and q not in link_dsts), key=lambda q: (_depth(q), q)
@@ -956,6 +1166,7 @@ def diff(
             continue
         a, b = R0[names0[k][0]], M1[qs[0]]
         mode = kept_mode(b, a)
+        before = len(ops)
         # A clone's touch and chmod stayed in the mirror: carried over. Under
         # hard links they are on the file already, but for the mode it keeps.
         carried = content_changed is not None and (a.mtime_ns, a.mode) != (b.mtime_ns, b.mode)
@@ -972,6 +1183,8 @@ def diff(
                     "phase": 2,
                 }
             )
+        if len(ops) > before and content_changed is not None:
+            versions.add(names0[k][0])
     for i, (p, k) in enumerate(top_trash):
         ops.append(
             {
@@ -994,7 +1207,10 @@ def diff(
             stable.add(q)
     targets = [q for q in produced if not _parent(q) or _parent(q) in stable]
     new_paths = frozenset(q for q, k in key1.items() if k[0].startswith("n"))
-    return Plan(token, eff, new_content, ops, touched0, destroyed_dirs, targets, new_paths)
+    return Plan(
+        token, eff, new_content, ops, touched0, destroyed_dirs, targets, new_paths,
+        frozenset(versions),
+    )  # fmt: skip
 
 
 # --------------------------------------------------------------------------- apply
@@ -1003,17 +1219,46 @@ def diff(
 TrashFn = Callable[[str], None]
 
 
-def _check_conflicts(real: Path, plan: Plan, R0: dict[str, Node]) -> None:
-    for p, n in plan.touched0.items():
+def _saved_since(node: Node, size: int, mtime_ns: int, touches: bool) -> bool:
+    """Whether a file is another version than the one the command read: the
+    user saved it in place. ``touches``: the command may have given a
+    hard-linked file a new date itself, so only its size tells."""
+    if node.kind != "f":
+        return False
+    return size != node.size or (mtime_ns != node.mtime_ns and not touches)
+
+
+def protected_paths(plan: Plan, R0: Snapshot) -> list[str]:
+    """The folders ``plan`` moves or deletes that hold a folder of Erudi's
+    own, which goes nowhere."""
+    own = [p for p, why in getattr(R0, "hidden", {}).items() if why == HIDDEN_ERUDI]
+    return sorted(p for p in plan.touched0 if any(_under(q, p) for q in own))
+
+
+def _check_conflicts(real: Path, plan: Plan, R0: Snapshot, touches: bool = False) -> None:
+    held = protected_paths(plan, R0)
+    if held:
+        raise Conflict(f"{held[0]} holds a folder of Erudi's own")
+    for p in plan.touched0.keys() | plan.versions:
+        n = R0[p]
         st = _lstat(_abs(real, p))
         if st is None or st.st_ino != n.ino or _kind(st.st_mode) != n.kind:
             raise Conflict(f"{p} changed in the folder during the command")
+        if p in plan.versions and _saved_since(n, st.st_size, st.st_mtime_ns, touches):
+            raise Conflict(f"{p} was saved in the folder during the command")
     paths = sorted(R0) if plan.destroyed_dirs else []
+    hidden = getattr(R0, "hidden", {})
     for d in plan.destroyed_dirs:  # the Trash must receive exactly what the command destroyed
-        want = {p: R0[p].ino for p in _descendants(paths, d)}
-        got = {f"{d}/{p}": n.ino for p, n in scan(_abs(real, d)).items()}
-        if want != got:
+        want = {p: R0[p] for p in _descendants(paths, d)}
+        now = scan(_abs(real, d), inner=True)
+        got = {f"{d}/{p}": n for p, n in now.items()}
+        for p in [p for p in got if p in hidden]:
+            del got[p]
+        if want.keys() != got.keys() or any(want[p].ino != got[p].ino for p in want):
             raise Conflict(f"{d}/ changed in the folder during the command")
+        for p, n in want.items():
+            if _saved_since(n, got[p].size, got[p].mtime_ns, touches):
+                raise Conflict(f"{p} was saved in the folder during the command")
     vacated = {n.ino for n in plan.touched0.values()}
     for (
         q
@@ -1075,12 +1320,13 @@ def prepare(
     R0: dict[str, Node],
     M1: dict[str, Node],
     before_commit: Callable[[], None] | None = None,
+    touches: bool = False,
 ) -> list[dict]:
     """Phase 0. Returns the ops with the new content's inodes filled in.
     ``before_commit`` is a test hook, called right before the journal's
     commit point."""
     validate_ops(plan.ops, plan.token)
-    _check_conflicts(real, plan, R0)
+    _check_conflicts(real, plan, R0, touches)
     T = _abs(real, APPLY_PREFIX + plan.token)
     os.mkdir(T)
     for sub in ("s", "n", "t"):
@@ -1410,17 +1656,18 @@ def apply(
     *,
     on_op: Callable[[int, dict], None] | None = None,
     before_commit: Callable[[], None] | None = None,
+    touches: bool = False,
 ) -> int:
     """Apply a measured command to the real folder, all or nothing: phase 0
     then the journaled ops. A ``Conflict`` (the folder changed during the
     command) applies nothing and leaves no apply folder; an error before
     the Trash phase rolls back (``HeldOpen`` when another program holds what
     it touches); an error in it leaves the rest for ``recover``. Returns the
-    number of ops that acted."""
+    number of ops that acted. ``touches``: see ``_saved_since``."""
     if not plan.ops:
         return 0
     try:
-        ops = prepare(real, mirror, plan, R0, M1, before_commit=before_commit)
+        ops = prepare(real, mirror, plan, R0, M1, before_commit=before_commit, touches=touches)
     except Conflict:
         _discard_quiet(real, plan.token)
         raise
