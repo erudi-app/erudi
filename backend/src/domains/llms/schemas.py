@@ -502,7 +502,9 @@ class ModelUpdateTarget(BaseModel):
     """The release an update downloads: its catalog row, with what the
     confirmation says of it."""
 
-    llm_id: int = Field(description="The catalog row the update downloads, as of this answer")
+    llm_id: int = Field(
+        description="The catalog row the update downloads, or the installed model when there is nothing to download"
+    )
     name: str
     base_repo: str = Field(description="What the start request names the release by")
     release_date: Optional[str] = Field(default=None, description="ISO-8601; None = unknown")
@@ -518,6 +520,8 @@ class ModelUpdatePreview(BaseModel):
         llm_id: The installed model.
         name: Its name.
         target: The release that replaces it.
+        to_download: False when that release is already installed and only the
+            move is left to do (an update whose move failed, ``move_failed``).
         size_difference_bytes: The new model's size less the old one's
             (negative: the new one is lighter); None when either is unknown.
         conversation_count: Conversations of the model that move.
@@ -526,7 +530,8 @@ class ModelUpdatePreview(BaseModel):
         disk_free_bytes: Free space where the models are stored; None when it
             could not be read.
         disk_required_bytes: What the download needs free, both models
-            staying on the disk until it ends; None when its size is unknown.
+            staying on the disk until it ends; None when its size is unknown
+            or there is nothing to download.
         enough_disk: False when the update would be refused for want of
             space; True when there is room or nothing could be measured.
     """
@@ -534,6 +539,7 @@ class ModelUpdatePreview(BaseModel):
     llm_id: int
     name: str
     target: ModelUpdateTarget
+    to_download: bool
     size_difference_bytes: Optional[int] = None
     conversation_count: int = Field(..., ge=0)
     assistant_count: int = Field(..., ge=0)
@@ -561,13 +567,23 @@ class DownloadUpdateResponse(BaseModel):
     model changed), ``moved`` (conversations and assistants are on the new
     model; the old one is deleted once nothing uses it), ``done``,
     ``not_applied`` (nothing was moved: the download failed or was cancelled,
-    or ``error_code`` says why). ``old_llm_id`` is None once the old model is
-    deleted."""
+    or ``error_code`` says why). The update is over in the last two states,
+    and as soon as there is an ``error_code``: ``delete_failed`` comes with
+    ``moved``. ``old_llm_id`` is None once the old model is deleted."""
 
     old_llm_id: Optional[int] = None
     keep_old: bool
     state: Literal["pending", "moved", "done", "not_applied"]
-    error_code: Optional[Literal["loses_images", "new_model_missing"]] = None
+    error_code: Optional[
+        Literal[
+            "loses_images",
+            "loses_tools",
+            "new_model_unusable",
+            "new_model_missing",
+            "move_failed",
+            "delete_failed",
+        ]
+    ] = None
 
 
 class DownloadJobResponse(BaseModel):

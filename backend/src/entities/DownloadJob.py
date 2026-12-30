@@ -23,7 +23,9 @@ from src.database.core import Base
 # (``src.domains.llms.model_update``). ``pending``: nothing of the old model
 # changed. ``moved``: its conversations and assistants are on the new model,
 # its deletion is due. ``done``: over. ``not_applied``: the new model is
-# installed but nothing was moved (``update_error_code`` says why).
+# installed but nothing was moved (``update_error_code`` says why; a code on
+# ``moved`` says the deletion failed and nothing retries it before the next
+# start).
 UPDATE_PENDING = "pending"
 UPDATE_MOVED = "moved"
 UPDATE_DONE = "done"
@@ -61,7 +63,8 @@ class DownloadJobModel(Base):
             an ordinary download, and once that model is deleted.
         update_keep_old: The user asked to keep that model.
         update_state: One of ``UPDATE_STATES``; None for an ordinary download.
-        update_error_code: Why a ``not_applied`` update moved nothing.
+        update_error_code: Why a ``not_applied`` update moved nothing, or why
+            a ``moved`` one still has its old model.
 
     Constraints:
         - status must be one of: pending, running, completed, failed, cancelled.

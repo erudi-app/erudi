@@ -497,6 +497,7 @@
     "ModelUpdatePreview.name": "base",
     "ModelUpdatePreview.size_difference_bytes": "base",
     "ModelUpdatePreview.target": "base",
+    "ModelUpdatePreview.to_download": "base",
     "ModelUpdateRequest.keep_old": "base",
     "ModelUpdateRequest.target_base_repo": "base",
     "ModelUpdateTarget.artifact_size_bytes": "base",

@@ -58,6 +58,8 @@ non-functional behavior.
 - [ ] When I update a model that has conversations and an assistant, and confirm without keeping the old one, then both models are listed while the new one downloads and I can still chat with the old one; afterwards its conversations open on the new model, in the same order in the sidebar, the assistant answers with the new model, and the old model is gone from the list and from the disk.
 - [ ] When I update a model and ask to **keep the old one**, then its conversations and assistants move to the new model and the old model stays installed.
 - [ ] When I **cancel** an update, or it fails (Wi-Fi off, disk full), then the old model, its conversations and its assistants are exactly as before.
+- [ ] When I update a model and keep the old one while an Arena comparison with it is open, then its panel goes on answering with the old model.
+- [ ] When a re-bound assistant, or one whose base was updated with the old model kept, was the last to answer, then its next message is answered by its new model (`backend.log` says `Model <id> now has other weights than the loaded child`, then loads the new one).
 - [ ] When I update a model while it writes a **long answer**, then the answer ends normally, and only then is the old model deleted.
 - [ ] When I **quit during an update's download** and open the app again, then the old model is as before and nothing is left of the new one; when I quit just after the download ended, then the next launch finishes the update.
 - [ ] When an assistant's base model was deleted, then its card shows **"Model weights missing"**, Chat is disabled, and **Re-bind** to another installed model restores it (the card then reads "Uses the weights of <that model>").
