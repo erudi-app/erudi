@@ -9,11 +9,13 @@ import threading
 import urllib.parse
 from collections import Counter
 from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from tests._helpers import LoopbackThreadingHTTPServer
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 REPO = "erudi-app/erudi"
@@ -153,7 +155,7 @@ def fake_github():
         def log_message(self, *_args):
             """The test reads `writes`, not a log."""
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server = LoopbackThreadingHTTPServer(("127.0.0.1", 0), Handler)
     github = FakeGitHub(f"http://127.0.0.1:{server.server_address[1]}")
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

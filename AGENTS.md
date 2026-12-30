@@ -211,8 +211,7 @@ it is warmed, never skipped): Linux (pip, npm, the e5 GGUF, the contract's
 `llama-server` with its sha256) and Windows (pip, npm, the e5 GGUF). There is no
 macOS leg (a push to `main` takes no macOS runner), so no macOS entry is written
 and the macOS jobs (release tags, release stages, dispatches) download, their
-restore steps skipped; `catalog-snapshot.yml` still looks its pip entry up and
-misses. The warmer compiles the server with the dev venv's cmake
+restore steps skipped. The warmer compiles the server with the dev venv's cmake
 (`meta/dev.txt`), as backend-ci and N1 do on their own misses. Its `purge` job then
 deletes, on `main`, the superseded entries of the keys the script names (matched on
 their whole shape, `MANAGED`; a pip, npm or CUDA compile one once its successor exists), every
