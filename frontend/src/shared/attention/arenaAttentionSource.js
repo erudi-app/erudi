@@ -6,13 +6,14 @@
 //
 // `store` is the Arena store's surface:
 //   subscribe(fn)  calls fn on any change; returns the unsubscribe function
-//   getStatus()    "streaming", "queued", "done-unseen", "error-unseen", "idle"
+//   getStatus()    "approval", "streaming", "queued", "done-unseen",
+//                  "error-unseen", "idle"
 //   isViewing()    whether the Arena page is shown
-//   onEnded(fn)    calls fn({outcome: "answered"|"failed", queued, answers})
-//                  for a comparison or a regenerated answer that ended on its
-//                  own (never one the user stopped); `answers` is
-//                  [{content, failed}] in the order the panels finished,
-//                  `queued` what still waits in the Arena's queue.
+//   onEnded(fn)    calls fn({outcome, answers}): "answered" or "failed" once
+//                  the Arena has nothing left to answer (never after the
+//                  user's stop), `answers` the latest prompt's,
+//                  [{content, failed}] in the order the panels finished;
+//                  "approval" when a panel pauses on a permission card.
 import i18n from "../../i18n";
 import { answerExcerpt } from "../../utils/answerExcerpt";
 import { ARENA_PATH } from "../../utils/routes";
@@ -32,18 +33,15 @@ export function createArenaAttentionSource({ store }) {
     pathFor: () => ARENA_PATH,
     onAnswerEnded: (listener) =>
       store.onEnded((event) => {
-        // The Arena's queue goes on: one notification when it drains.
-        if (event.queued > 0) {
-          return;
-        }
-        const first = (event.answers ?? []).find(
+        const first = event.answers.find(
           (answer) => !answer.failed && answerExcerpt(answer.content)
         );
         listener({
           key: ARENA_KEY,
           title: i18n.t("main:attention.arenaTitle"),
-          // A failure is announced as one, never with its error text; an
-          // empty excerpt lets main write its generic line.
+          // A failure is announced as one, never with its error text, and a
+          // card says it waits; an empty excerpt lets main write its generic
+          // line.
           excerpt:
             event.outcome === "answered" ? (first ? answerExcerpt(first.content) : "") : null,
           outcome: event.outcome,

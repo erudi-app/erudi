@@ -839,7 +839,7 @@ async def get_generation_status() -> GenerationStatusResponse:
     """Who holds the engine's single generation lock, and how many wait.
 
     Cheap: no lock is taken and no database is read. ``holder.kind`` is
-    ``conversation``, ``arena``, ``title``, ``compact``, ``unload`` or
+    ``conversation``, ``title``, ``compact``, ``unload`` or
     ``maintenance`` (the idle, memory and contention ticks, and the re-key
     before an assistant delete; a model delete is ``unload``);
     ``conversation_id`` is set for the three that belong to a conversation.

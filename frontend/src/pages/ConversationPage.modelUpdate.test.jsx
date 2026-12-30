@@ -53,6 +53,7 @@ import {
   setPendingApproval,
 } from "../shared/turns/turnStore";
 import apiClient from "../services/api/client";
+import { rememberSuccessor } from "../shared/modelSuccessors";
 
 const OLD = { id: 1, name: "Qwen3 4B", weights_available: true };
 const NEW = { id: 71, name: "Qwen3.5 4B", weights_available: true };
@@ -103,7 +104,9 @@ describe("a conversation open while its model is updated", () => {
     expect(screen.getByTestId("header").textContent).toBe("Qwen3 4B");
     headers.length = 0;
 
-    // The move, then the deletion, seen in one read by a slow window.
+    // The move, then the deletion, seen in one read by a slow window. The list
+    // may land before the conversation: the model that replaced it is known.
+    rememberSuccessor(OLD, NEW.id);
     await step(() => {
       models = [NEW];
       conversation = { ...conversation, llm_id: 71, temperature: 0.6 };

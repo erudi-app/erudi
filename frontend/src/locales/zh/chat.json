@@ -34,21 +34,6 @@
       "saveFailed": "无法保存文件"
     }
   },
-  "header": {
-    "chatWith": "聊天对象",
-    "selectModel": "选择模型",
-    "selectModelPlaceholder": "选择模型...",
-    "toggleSettings": "显示或隐藏设置",
-    "creativity": "创造力",
-    "diversity": "多样性",
-    "customizePrompt": "自定义提示词",
-    "apply": "应用",
-    "tooltips": {
-      "temperature": "控制创造力。越低越专注，越高越有创意。",
-      "topP": "控制用词的多样性。越低越可预测，越高越丰富。",
-      "prompt": "自定义引导 AI 行为的系统提示词。"
-    }
-  },
   "conversationHeader": {
     "chattingWith": "正在与 <model/> 对话",
     "attentionLine": "<gap/><model/>",
@@ -358,12 +343,6 @@
     "openFolder": "打开文件夹",
     "noFolderYet": "此对话的文件夹中还没有文件。",
     "folderGone": "此对话的文件夹已不在原处。"
-  },
-  "prompt": {
-    "title": "自定义系统提示词",
-    "description": "定义引导 AI 回答方式的自定义指令。这将应用于此对话中的所有消息。",
-    "placeholder": "在此输入您的自定义系统提示词...",
-    "saveChanges": "保存更改"
   },
   "download": {
     "confirmTitle": "确定要下载 <model>{{name}}</model> 吗？",

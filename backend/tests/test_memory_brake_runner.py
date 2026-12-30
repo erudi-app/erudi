@@ -163,9 +163,8 @@ def _answer(monkeypatch, text="hello"):
     _patch_model(monkeypatch, ToolableFakeChatModel(messages=iter([AIMessage(content=text)])))
 
 
-async def _events(runner, *, thread_id="b1", summarize=True, **kwargs):
-    # A conversation turn carries its compaction threshold (#607); an arena turn none.
-    kwargs.setdefault("compaction_threshold", 80 if summarize else None)
+async def _events(runner, *, thread_id="b1", **kwargs):
+    kwargs.setdefault("compaction_threshold", 80)
     return [
         e
         async for e in runner.astream_text(
@@ -174,7 +173,6 @@ async def _events(runner, *, thread_id="b1", summarize=True, **kwargs):
             system_prompt="s",
             params=_PARAMS,
             thread_id=thread_id,
-            summarize=summarize,
             **kwargs,
         )
     ]
@@ -258,7 +256,6 @@ async def test_an_abandoned_turn_closes_with_its_threshold(monkeypatch):
         system_prompt="s",
         params=_PARAMS,
         thread_id="ab",
-        summarize=True,
         compaction_threshold=65,
     )
     async for event in stream:
@@ -270,22 +267,6 @@ async def test_an_abandoned_turn_closes_with_its_threshold(monkeypatch):
     assert _brakes("turn_end") == []
     assert [c for c in _BrakeEngine.calls if c[0] == "end"] == [("end", True)]
     assert _BrakeEngine.thresholds == [65]
-
-
-async def test_an_arena_turn_takes_its_samples_and_never_consumes_the_notice(monkeypatch):
-    _answer(monkeypatch, "duel")
-    _BrakeEngine.notice = NOTICE_ACTED
-
-    out = await _events(AgentRunner(checkpointer=None), thread_id=None, summarize=False)
-
-    assert "".join(e["text"] for e in out if e["t"] == "answer") == "duel"
-    assert len(_brakes("turn_start")) == 1
-    assert len(_brakes("turn_end")) == 1
-    assert ("consume",) not in _BrakeEngine.calls
-    assert _BrakeEngine.notice == NOTICE_ACTED
-    assert not any(e["t"] == "memory_warning" for e in out)
-    # An arena turn has no conversation: its window closes without a threshold.
-    assert _BrakeEngine.thresholds == [None]
 
 
 async def test_an_engine_without_a_brake_runs_no_shielded_sample(monkeypatch):
@@ -549,15 +530,6 @@ async def test_an_ended_contention_lets_the_bound_criterion_decide(monkeypatch):
 
     warnings = [e for e in events if e["t"] == "memory_warning"]
     assert warnings == [{"t": "memory_warning", "reason": "bound", "footprint_bytes": 4321}]
-
-
-async def test_an_arena_turn_never_carries_the_gpu_contention(monkeypatch):
-    _answer(monkeypatch, "duel")
-    _BrakeEngine.contention = _contended()
-
-    out = await _events(AgentRunner(checkpointer=None), thread_id=None, summarize=False)
-
-    assert not any(e["t"] == "memory_warning" for e in out)
 
 
 async def test_the_warning_comes_after_the_answer(monkeypatch):

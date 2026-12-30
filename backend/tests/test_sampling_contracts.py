@@ -1,7 +1,7 @@
 """#388 contracts: sampling defaults on the API surface.
 
 - ``GET /llms/*`` carries ``sampling_defaults`` (with ``source``) per row.
-- ``POST /conversations/`` and the arena query resolve omitted sampling values
+- ``POST /conversations/`` resolves omitted sampling values
   from the model; explicit values win.
 - A download copies the catalog row's hints to the local row and refreshes
   them best-effort after completion (never a precondition for ``completed``).
@@ -24,8 +24,6 @@ from src.database.generation_hints import (
     FALLBACK_TOP_P,
     UNBOUNDED_CONTEXT_TOKENS,
 )
-from src.domains.arena.schemas import ArenaQueryPayload
-from src.domains.arena.services import ArenaService
 from src.domains.conversations.services import ConversationService
 from src.domains.llms import endpoints as llm_endpoints
 from src.entities.Conversation import Conversation
@@ -222,9 +220,6 @@ class TestConversationCreateResolvesDefaults:
         )
 
 
-# ---------------------------------------------------------------- arena
-
-
 class _FakeEngine(BaseEngine):
     """Engine stub: generation_guard without spawning a model, no window."""
 
@@ -235,34 +230,6 @@ def _capturing_factory(captured):
         return ToolableFakeChatModel(messages=iter([AIMessage(content="ok")]))
 
     return factory
-
-
-class TestArenaResolvesDefaults:
-    async def test_omitted_values_come_from_the_model(
-        self, test_db_session, hinted_llm, monkeypatch
-    ):
-        captured = {}
-        monkeypatch.setattr(agent_runner, "build_chat_model", _capturing_factory(captured))
-        service = ArenaService(test_db_session)
-        out = [
-            t
-            async for t in service.query_llm_stream(hinted_llm.id, ArenaQueryPayload(question="q"))
-        ]
-        assert "".join(out) == '{"t": "answer", "text": "ok"}\n'
-        assert (captured["temperature"], captured["top_p"], captured["max_tokens"]) == (
-            0.6,
-            0.95,
-            1024,
-        )
-        assert captured["sampling"].top_k == 20
-
-    async def test_explicit_values_win(self, test_db_session, hinted_llm, monkeypatch):
-        captured = {}
-        monkeypatch.setattr(agent_runner, "build_chat_model", _capturing_factory(captured))
-        payload = ArenaQueryPayload(question="q", temperature=1.1, top_p=0.4)
-        async for _ in ArenaService(test_db_session).query_llm_stream(hinted_llm.id, payload):
-            pass
-        assert (captured["temperature"], captured["top_p"]) == (1.1, 0.4)
 
 
 # ------------------------------------------------- the conversation turn

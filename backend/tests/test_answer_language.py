@@ -403,8 +403,7 @@ def test_every_line_leaves_a_past_result():
         assert line not in past_result_text("web_search", result)
 
 
-@pytest.mark.parametrize("thread_id", ["c-1", None], ids=["conversation", "arena"])
-async def test_the_line_the_model_reads_in_a_turn(monkeypatch, thread_id):
+async def test_the_line_the_model_reads_in_a_turn(monkeypatch):
     class _Engine(BaseEngine):
         """Supplies the generation guard without a real engine."""
 
@@ -419,15 +418,16 @@ async def test_the_line_the_model_reads_in_a_turn(monkeypatch, thread_id):
     call = {"name": "web_search", "args": {"query": QUERY}, "id": "w"}
     model = _Model(messages=iter([AIMessage("", tool_calls=[call]), AIMessage("Low flow.")]))
     monkeypatch.setattr(runner_module, "build_chat_model", lambda llm, **kw: model)
-    runner = AgentRunner(checkpointer=InMemorySaver() if thread_id else None)
+    runner = AgentRunner(checkpointer=InMemorySaver())
     async for _ in runner.astream_text(
         llm=SimpleNamespace(id=1, name="m", type="qwen", link="x", local=1, param_size=4.0),
         user_message=ENGLISH,
         system_prompt="s",
         params=GenParams(temperature=0.0, top_p=1.0, max_tokens=64),
-        thread_id=thread_id,
+        thread_id="c-1",
         tools=[web_search],
         context=_CTX,
+        compaction_threshold=80,
     ):
         pass
     results = [m for m in received[-1] if m.type == "tool"]

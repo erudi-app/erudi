@@ -186,8 +186,7 @@ def _prewarm_kb_embedder(db: Session, llm_id) -> None:
 # MLX_Engine spawns `mlx_vlm.server` in a child process, so the GPU stream lives
 # entirely in the child — the parent FastAPI process never touches MLX. Starlette
 # wraps the sync generator returned by ConversationService via
-# `iterate_in_threadpool`, any worker thread is fine. Same pattern as
-# `arena/endpoints.py:114`.
+# `iterate_in_threadpool`, any worker thread is fine.
 
 
 def get_conversation_repository(db: Session = Depends(get_db)) -> ConversationRepository:
@@ -922,7 +921,7 @@ async def query_and_respond(
     """Query the conversation and get a streaming response."""
     # NDJSON (#90): one JSON event per line (answer / thinking / tool_call /
     # tool_result / error / done). The renderer splits the body on newlines and
-    # parses each line. The arena streams NDJSON too; generate_title keeps the
+    # parses each line; generate_title keeps the
     # plain-text protocol.
     # A turn name already used in this conversation is a 409 before the
     # stream starts: nothing is written.

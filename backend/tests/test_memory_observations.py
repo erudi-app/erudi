@@ -1,6 +1,6 @@
 """What the MLX child really used, turn by turn, recorded next to the prior.
 
-Every conversation and Arena turn opens a measurement window on the child
+Every conversation turn opens a measurement window on the child
 (the footprint interval, reset through the macOS SPI) and closes it at the end
 of the turn. The calls made inside the window push their server-reported
 usage; the observation records ``n = max over calls of prompt + completion``,
@@ -720,8 +720,7 @@ def _params():
     return GenParams(temperature=0.5, top_p=0.9, max_tokens=64)
 
 
-@pytest.mark.parametrize("stateful", [True, False], ids=["conversation", "arena"])
-async def test_every_conversation_and_arena_turn_is_measured(monkeypatch, stateful):
+async def test_every_conversation_turn_is_measured(monkeypatch):
     from langgraph.checkpoint.memory import InMemorySaver
 
     from src.agents.runner import AgentRunner
@@ -730,7 +729,7 @@ async def test_every_conversation_and_arena_turn_is_measured(monkeypatch, statef
     events, built = [], []
     monkeypatch.setattr(config, "LLM_Engine", _windowed_engine(events))
     _patch_models(monkeypatch, built)
-    runner = AgentRunner(checkpointer=InMemorySaver() if stateful else None)
+    runner = AgentRunner(checkpointer=InMemorySaver())
 
     texts = [
         e
@@ -739,8 +738,7 @@ async def test_every_conversation_and_arena_turn_is_measured(monkeypatch, statef
             user_message="hi",
             system_prompt="s",
             params=_params(),
-            thread_id="t" if stateful else None,
-            summarize=stateful,
+            thread_id="t",
             compaction_threshold=80,
         )
     ]
@@ -753,14 +751,21 @@ async def test_every_conversation_and_arena_turn_is_measured(monkeypatch, statef
 async def test_an_abandoned_turn_closes_its_window_as_abandoned(monkeypatch):
     import contextlib
 
+    from langgraph.checkpoint.memory import InMemorySaver
+
     from src.agents.runner import AgentRunner
     from src.core import config
 
     events, built = [], []
     monkeypatch.setattr(config, "LLM_Engine", _windowed_engine(events))
     _patch_models(monkeypatch, built)
-    stream = AgentRunner().astream_text(
-        llm=_Llm(), user_message="hi", system_prompt="s", params=_params()
+    stream = AgentRunner(checkpointer=InMemorySaver()).astream_text(
+        llm=_Llm(),
+        user_message="hi",
+        system_prompt="s",
+        params=_params(),
+        thread_id="1",
+        compaction_threshold=80,
     )
     async with contextlib.aclosing(stream) as texts:
         async for _ in texts:

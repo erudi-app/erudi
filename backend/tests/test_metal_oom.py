@@ -115,6 +115,7 @@ async def _turn(monkeypatch, exc, thread_id):
             system_prompt="s",
             params=_PARAMS,
             thread_id=thread_id,
+            compaction_threshold=80,
         )
     ]
     return [e for e in events if e["t"] == "answer"][-1]
@@ -227,7 +228,12 @@ async def test_a_line_written_during_the_turn_is_found(monkeypatch):
     events = [
         e
         async for e in runner.astream_text(
-            llm=_Llm(), user_message="hi", system_prompt="s", params=_PARAMS, thread_id="m-fresh"
+            llm=_Llm(),
+            user_message="hi",
+            system_prompt="s",
+            params=_PARAMS,
+            thread_id="m-fresh",
+            compaction_threshold=80,
         )
     ]
     answer = [e for e in events if e["t"] == "answer"][-1]

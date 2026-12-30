@@ -38,7 +38,7 @@ list of messages is then decided once, from the whole list:
    like Qwen, Gemma, Mistral, DeepSeek; 0.34 when it groups them like Llama 3,
    gpt-oss, Phi-4, or when unknown), CJK/Kana/Hangul ``dense`` tokens each,
    other non-ASCII letters and marks 0.4, everything else chars/4.
-3. Nothing measured (the first turn, the Arena, right after a compaction that
+3. Nothing measured (the first turn, right after a compaction that
    kept no stamped hop): rule 2 for every message.
 
 The request overhead O that is not in the conversation state -- the system

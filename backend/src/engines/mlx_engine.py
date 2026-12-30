@@ -667,7 +667,7 @@ class MLX_Engine(BaseChatServerEngine):
     # ======================= PREFIX CACHE OWNERSHIP =======================
     #
     # The child's Automatic Prefix Cache pool holds ONLY the current
-    # conversation: it is reset when another conversation (or the arena)
+    # conversation: it is reset when another conversation
     # claims the child and when compaction rewrites the history, so a reused
     # prefix can only ever be this conversation's own and the pool never fills
     # with dead prefixes. The owner lives on the handle: a respawn, a swap or
@@ -718,8 +718,7 @@ class MLX_Engine(BaseChatServerEngine):
         if current == cls._PREFIX_OWNER_FRESH:
             handle["prefix_owner"] = owner
             return
-        reason = "arena" if owner == "arena" else "conversation_change"
-        if cls._reset_prefix_cache(handle, reason=reason) == cls._OUTCOME_OK:
+        if cls._reset_prefix_cache(handle, reason="conversation_change") == cls._OUTCOME_OK:
             handle["prefix_owner"] = owner
 
     @classmethod
@@ -931,9 +930,9 @@ class MLX_Engine(BaseChatServerEngine):
     # The memory prior (``src.engines.memory_budget``) is checked against what
     # the child really uses. The child's footprint right after its readiness
     # probe is its BASE (measured at every spawn). Around every conversation
-    # and Arena turn (never a title) a measurement window is open: the
+    # turn (never a title) a measurement window is open: the
     # footprint interval is reset through the macOS SPI
-    # (``process_footprint.begin_peak_window``), the conversation and Arena
+    # (``process_footprint.begin_peak_window``), the conversation
     # clients push each call's usage (``note_call_usage``, bound to the handle
     # by the factory), and the end of the turn records one observation --
     # ``n = max over calls of prompt + completion`` (the decode KV is in the
@@ -1298,7 +1297,7 @@ class MLX_Engine(BaseChatServerEngine):
         that recovered from an error before any usage arrived, such as a
         first-chunk timeout); a turn with neither keeps the previous value.
         ``compaction_threshold`` -- the threshold of the conversation that
-        sent it, ``None`` for an arena turn -- is written beside it, to
+        sent it -- is written beside it, to
         ``handle["last_request_threshold"]``, and only then: the pair stays
         the request of one turn and the trigger it is judged against.
         The memory brake shrinks the window only when the next turn would
@@ -1440,7 +1439,7 @@ class MLX_Engine(BaseChatServerEngine):
     #
     # Under macOS memory pressure the child gives memory back, at SAFE POINTS
     # only: the start of a turn (for the child that turn will use), its end
-    # (conversation and Arena turns alike), and idle (``_pressure_monitor``,
+    # and idle (``_pressure_monitor``,
     # under the generation lock). Never during a generation. The control law
     # (``src.engines.memory_brake``) decides from the pressure level, the
     # turn's swap-outs, the footprint above base and the last turn's largest

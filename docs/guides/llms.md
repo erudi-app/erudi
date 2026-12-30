@@ -793,9 +793,11 @@ what downloads, the first started first; the last steps of an update; what ended
 one has a line in the panel, which a click brings to the front.
 
 Each step bumps `completionCount` of the download context: every page that lists the models
-reads them again, an open conversation reads its model and its settings with them, and a page that
-held the old model (the home page's pick, an Arena panel, the Knowledge Base form) moves to the new
-one (`modelSuccessors.js`).
+reads them again, and every conversation on screen its model and its settings
+(`useConversationThread`, for the conversation page and each Arena panel alike). A panel goes on in the
+same conversation; what the user set on it stays, except a value the backend replaced, since they
+picked no other model. A page that held the old model (the home page's pick, the Knowledge Base form)
+moves to the new one (`modelSuccessors.js`).
 
 **The checks** read files and load nothing (`assert_complete_artifact` of the engine): every weights
 file the index names and every part of a split one, present and not empty; on MLX, an architecture

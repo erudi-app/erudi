@@ -912,7 +912,7 @@ class TestConversationService:
         self, test_db_session, mock_llm_with_kb, monkeypatch
     ):
         """A KB-attached assistant retrieves chunks per question and injects
-        them into the system prompt (same contract as the arena)."""
+        them into the system prompt."""
         llm, _kb = mock_llm_with_kb
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
         monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("27 jours."))

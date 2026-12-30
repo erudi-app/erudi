@@ -1,678 +1,854 @@
-// The Arena store owns the comparison: it streams with no page, takes the
-// engine slot with the conversations (by arrival), keeps its own queue, and
-// signals a comparison that ended out of sight.
+// @vitest-environment jsdom
+// The Arena's sides are ephemeral conversations answered by the conversations'
+// turn store: these tests run the two real stores over an in-memory backend.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const { logMock, tracedFetchMock, getMock } = vi.hoisted(() => ({
+const { logMock, client } = vi.hoisted(() => ({
   logMock: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
-  tracedFetchMock: vi.fn(),
-  getMock: vi.fn(),
+  client: { fetch: null },
 }));
-vi.mock("../../utils/logger", () => ({
-  createLogger: () => logMock,
-  log: logMock,
-}));
+vi.mock("../../utils/logger", () => ({ createLogger: () => logMock, log: logMock }));
 vi.mock("../../services/api/client", () => ({
-  default: { get: getMock },
-  tracedFetch: tracedFetchMock,
+  default: { get: vi.fn(async () => []) },
+  tracedFetch: (...args) => client.fetch(...args),
 }));
 
 import {
+  addPanel,
+  dismissEngineFailure,
+  forgetSamplingFor,
   getArenaSnapshot,
   getArenaStatus,
   initArena,
+  leaveArena,
+  newComparison,
   onArenaEnded,
+  rememberModel,
+  rememberSetting,
   removePanel,
-  regeneratePanel,
+  reopenArenaAfterRestart,
+  reopenPanel,
   resetArenaStore,
+  returnArenaPrompt,
+  returnLastArenaPrompt,
   sendArena,
   setArenaViewing,
   stopArena,
   takeBackArena,
-  takeQueuedArena,
-  takeQueuedItem,
 } from "./arenaStore";
 import {
-  configureTurnStore,
-  getSnapshot as getChatSnapshot,
+  answerApproval,
+  edit,
+  getSnapshot,
+  getStatuses,
+  holdForBackendRestart,
+  onTurnEnded,
   resetTurnStore,
-  send as sendChat,
+  resumeAfterBackendRestart,
+  send,
 } from "./turnStore";
-import { isEngineBusy } from "./engineSlot";
-import { rememberSuccessor } from "../modelSuccessors";
-import { ARENA_DRAFT_KEY, resetComposerDrafts, takeRestores } from "../composerDrafts";
-
-const enc = new TextEncoder();
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-const settle = async () => {
-  for (let i = 0; i < 5; i += 1) {
-    await tick();
-  }
-};
-
-/** A streaming Response fed on demand; its pending read fails on abort. */
-function controlledStream() {
-  const queue = [];
-  let waiting = null;
-  let ended = false;
-  let failure = null;
-  const resolveWith = (chunk) => {
-    const pending = waiting;
-    waiting = null;
-    pending.resolve(chunk);
-  };
-  const read = () =>
-    new Promise((resolve, reject) => {
-      if (failure) reject(failure);
-      else if (queue.length) resolve(queue.shift());
-      else if (ended) resolve({ done: true, value: undefined });
-      else waiting = { resolve, reject };
-    });
-  return {
-    response: { ok: true, body: { getReader: () => ({ read }) } },
-    push(event) {
-      const chunk = { done: false, value: enc.encode(`${JSON.stringify(event)}\n`) };
-      if (waiting) resolveWith(chunk);
-      else queue.push(chunk);
-    },
-    end() {
-      ended = true;
-      if (waiting) resolveWith({ done: true, value: undefined });
-    },
-    bindSignal(signal) {
-      signal?.addEventListener("abort", () => {
-        failure = Object.assign(new Error("Aborted"), { name: "AbortError" });
-        if (waiting) {
-          const pending = waiting;
-          waiting = null;
-          pending.reject(failure);
-        }
-      });
-    },
-  };
-}
+import { getSlotHolder } from "./engineSlot";
+import { forgetSuccessors, rememberSuccessor } from "../modelSuccessors";
+import {
+  ARENA_DRAFT_KEY,
+  mergeRestoredText,
+  resetComposerDrafts,
+  takeRestores,
+} from "../composerDrafts";
+import { createConversationAttentionSource } from "../attention/conversationAttentionSource";
+import { makeConversationBackend } from "../../test/conversationBackend";
 
 const MODELS = [
-  { id: 1, name: "m1", supports_vision: false },
-  { id: 2, name: "m2", supports_vision: false },
+  { id: 1, name: "alpha" },
+  { id: 2, name: "beta" },
 ];
+const CALL = { tool_call_id: "c1", tool: "web_search", tool_key: "web_search", args: {} };
 
-// Every Arena request gets its own controlled stream, by model id.
-let streams;
-// What GET /llms/local answers: the store re-reads it when a job starts.
-let localModels;
-const streamFor = (llmId) => streams.filter((s) => s.llmId === llmId);
-const arenaCalls = () =>
-  tracedFetchMock.mock.calls.filter(([url]) => String(url).includes("/arena/"));
+let backend;
 
-const answers = () =>
-  getArenaSnapshot().panels.map((panel) => {
-    const last = panel.messages[panel.messages.length - 1];
-    return last ? last.content : null;
-  });
+const settle = async () => {
+  for (let i = 0; i < 12; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+};
+const sides = () => getArenaSnapshot().panels.map((panel) => panel.conversationId);
+const restored = () => takeRestores(ARENA_DRAFT_KEY).map((content) => content.text);
+// What the composer ends up with (QuestionInput puts each restore on top).
+const composerText = () => restored().reduce((text, back) => mergeRestoredText(text, back), "");
+const lastTurn = () => backend.turns.at(-1);
+
+async function openArena(models = MODELS) {
+  backend.state.models = models;
+  initArena(models);
+  await settle();
+  return sides();
+}
 
 beforeEach(() => {
   resetTurnStore();
   resetArenaStore();
+  forgetSuccessors();
   resetComposerDrafts();
-  streams = [];
-  localModels = MODELS;
-  tracedFetchMock.mockReset();
-  tracedFetchMock.mockImplementation(async (url, options) => {
-    const llmId = Number(String(url).match(/\/arena\/(\d+)\//)?.[1]);
-    const stream = controlledStream();
-    stream.llmId = llmId;
-    stream.body = JSON.parse(options.body);
-    stream.bindSignal(options.signal);
-    streams.push(stream);
-    return stream.response;
-  });
-  getMock.mockReset();
-  getMock.mockImplementation(async (path) => (path === "/llms/local" ? localModels : {}));
-  initArena(MODELS);
+  vi.clearAllMocks();
+  backend = makeConversationBackend();
+  client.fetch = backend.fetch;
 });
+
 afterEach(() => {
-  resetArenaStore();
   resetTurnStore();
+  resetArenaStore();
 });
 
-describe("arenaStore", () => {
-  it("runs a comparison on every panel with no page, through the engine slot", async () => {
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2"]);
-    sendArena({ question: "hello" });
+describe("the sides", () => {
+  it("opens one ephemeral conversation per panel, on the first two models", async () => {
+    const [a, b] = await openArena();
+    expect(a).not.toBe(b);
+    expect(backend.conversations.get(a)).toMatchObject({ llm_id: 1, ephemeral: true });
+    expect(backend.conversations.get(b)).toMatchObject({ llm_id: 2, ephemeral: true });
+  });
+
+  it("keeps the sides when the page reads the models again", async () => {
+    const before = await openArena();
+    initArena(MODELS);
     await settle();
-    expect(isEngineBusy()).toBe(true);
+    expect(sides()).toEqual(before);
+  });
+
+  it("opens a side built with no model once one is installed", async () => {
+    await openArena([]);
+    expect(sides()).toEqual([null, null]);
+    initArena([MODELS[0]]);
+    await settle();
+    expect(sides().every(Boolean)).toBe(true);
+  });
+
+  it("adds up to four panels, and deletes a removed one's conversation, never the last", async () => {
+    await openArena();
+    addPanel();
+    addPanel();
+    await settle();
+    expect(addPanel()).toBe(null);
+    const [gone, , , last] = sides();
+    const ids = getArenaSnapshot().panels.map((panel) => panel.id);
+    ids.forEach(removePanel);
+    await settle();
+    expect(sides()).toEqual([last]);
+    expect(backend.conversations.has(gone)).toBe(false);
+    expect(backend.conversations.size).toBe(1);
+  });
+
+  it("deletes the conversation of a panel removed while it was being created", async () => {
+    initArena(MODELS);
+    removePanel(getArenaSnapshot().panels[0].id);
+    await settle();
+    expect(backend.conversations.size).toBe(1);
+  });
+
+  it("says a side could not be created, and creates it on a retry", async () => {
+    backend.state.failCreate = true;
+    await openArena();
+    const [panel] = getArenaSnapshot().panels;
+    expect(panel).toMatchObject({ openFailed: true, conversationId: null });
+    sendArena({ question: "nowhere to go" });
+    await settle();
+    expect(backend.turns).toHaveLength(0);
+
+    backend.state.failCreate = false;
+    reopenPanel(panel.id);
+    await settle();
+    expect(sides()[0]).toBeTruthy();
+  });
+
+  it("starts a new comparison on the same models, with what the user set and nothing else", async () => {
+    const before = await openArena();
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    rememberSetting(first.id, "permission_mode", "never_ask");
+    sendArena({ question: "q" });
+    await settle();
+    lastTurn().finish("one");
+    await settle();
+    lastTurn().finish("two");
+    await settle();
+
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+
+    expect(before.some((id) => backend.conversations.has(id))).toBe(false);
+    const created = backend.calls.filter((call) => call.method === "POST").map((call) => call.body);
+    expect(created).toEqual([
+      { llm_id: 1, ephemeral: true, temperature: 1.4, permission_mode: "never_ask" },
+      { llm_id: 2, ephemeral: true },
+    ]);
+    expect(getArenaSnapshot().sentSeq).toBe(null);
+  });
+
+  it("forgets the creativity set before another model was picked, unless the change failed", async () => {
+    await openArena();
+    const [first, second] = getArenaSnapshot().panels;
+    for (const { id } of [first, second]) rememberSetting(id, "temperature", 1.4);
+    const saved = forgetSamplingFor(first.id, Promise.resolve({ llm_id: 2 }));
+    // Set while the change is on its way: the user's again.
+    rememberSetting(first.id, "top_p", 0.4);
+    await saved;
+    await forgetSamplingFor(second.id, Promise.resolve(null));
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    const created = backend.calls.filter((call) => call.method === "POST").map((call) => call.body);
+    expect(created).toEqual([
+      { llm_id: 1, ephemeral: true, top_p: 0.4 },
+      { llm_id: 2, ephemeral: true, temperature: 1.4 },
+    ]);
+  });
+
+  it("drops the creativity set for a model deleted before a new comparison, and keeps the rest", async () => {
+    await openArena();
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    rememberSetting(first.id, "web_search_enabled", true);
+    initArena([MODELS[1]]);
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    expect(backend.calls.find((call) => call.method === "POST").body).toEqual({
+      llm_id: 2,
+      ephemeral: true,
+      web_search_enabled: true,
+    });
+  });
+
+  it("opens a side again on the model an update replaced its own with, as the user set it", async () => {
+    await openArena();
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    // Another model has the panel's place, which a model that is gone takes.
+    initArena([MODELS[1], { id: 9, name: "alpha 2" }]);
+    rememberSuccessor(MODELS[0], 9);
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    expect(backend.calls.find((call) => call.method === "POST").body).toEqual({
+      llm_id: 9,
+      ephemeral: true,
+      temperature: 1.4,
+    });
+  });
+
+  it("forgets what another model's values replaced", async () => {
+    await openArena();
+    const [first] = getArenaSnapshot().panels;
+    rememberSetting(first.id, "temperature", 1.4);
+    rememberSetting(first.id, "reasoning_effort", "high");
+    rememberSetting(first.id, "custom_prompt", "Be brief.");
+    // The new model has an effort saved for it, and no instructions.
+    rememberModel(first.id, {
+      llm_id: 2,
+      temperature: 0.7,
+      reasoning_effort: "low",
+      custom_prompt: "Be brief.",
+    });
+    backend.calls.length = 0;
+    newComparison();
+    await settle();
+    expect(backend.calls.find((call) => call.method === "POST").body).toEqual({
+      llm_id: 2,
+      ephemeral: true,
+      custom_prompt: "Be brief.",
+    });
+  });
+
+  it("deletes every side when the window closes", async () => {
+    await openArena();
+    leaveArena();
+    await settle();
+    expect(backend.conversations.size).toBe(0);
+  });
+});
+
+describe("a prompt", () => {
+  it("goes to every side, one answer after the other, over several questions", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "first" });
+    await settle();
+    // One model at a time: the other side waits for the slot.
+    expect(backend.turns.map((turn) => turn.conversationId)).toEqual([a]);
     expect(getArenaStatus()).toBe("streaming");
-    expect(arenaCalls()).toHaveLength(2);
+    lastTurn().finish("A1");
+    await settle();
+    expect(backend.turns.map((turn) => turn.conversationId)).toEqual([a, b]);
+    lastTurn().finish("B1");
+    await settle();
+    expect(getArenaStatus()).toBe("done-unseen");
 
-    streamFor(1)[0].push({ t: "answer", text: "one" });
-    streamFor(2)[0].push({ t: "answer", text: "two" });
+    sendArena({ question: "second" });
     await settle();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(answers()).toEqual(["one", "two"]);
-
-    streamFor(1)[0].end();
-    streamFor(2)[0].end();
+    lastTurn().finish("A2");
     await settle();
-    expect(getArenaSnapshot().running).toBe(false);
-    expect(isEngineBusy()).toBe(false);
-  });
-
-  it("drops a panel's retracted narration from its answer, the final answer kept", async () => {
-    sendArena({ question: "4 + 5 ?" });
+    lastTurn().finish("B2");
     await settle();
-    const stream = streamFor(1)[0];
-    stream.push({ t: "answer", text: "Around " });
-    stream.push({ t: "answer", text: "a thousand." });
-    await settle();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(answers()[0]).toBe("Around a thousand.");
-    stream.push({ t: "answer_retracted", text: "Around a thousand." });
-    await settle();
-    expect(answers()[0]).toBe("");
-    stream.push({ t: "answer", text: "Nine." });
-    stream.push({ t: "someday" });
-    await settle();
-    await new Promise((r) => setTimeout(r, 50));
-    expect(answers()[0]).toBe("Nine.");
-    stream.end();
-    streamFor(2)[0].end();
-    await settle();
-  });
-
-  it("waits behind a chat turn sent before it, and a chat turn sent after it waits behind it", async () => {
-    const chatStreams = [];
-    const chatFetcher = vi.fn(async (url, options) => {
-      if (!String(url).endsWith("/query")) {
-        return { ok: true, json: async () => ({ messages: [{ id: 1 }], name: "x" }) };
-      }
-      const stream = controlledStream();
-      stream.bindSignal(options?.signal);
-      chatStreams.push(stream);
-      return stream.response;
-    });
-    configureTurnStore({ fetcher: chatFetcher });
-
-    // A chat turn first: the comparison waits.
-    sendChat("c1", { question: "chat first" });
-    await settle();
-    expect(chatStreams).toHaveLength(1);
-    sendArena({ question: "arena second" });
-    await settle();
-    expect(arenaCalls()).toHaveLength(0);
-    expect(getArenaStatus()).toBe("queued");
-    expect(isEngineBusy()).toBe(true);
-
-    // Then a chat turn sent while the comparison waits: it goes after it.
-    sendChat("c2", { question: "chat third" });
-    await settle();
-
-    chatStreams[0].push({ t: "done" });
-    chatStreams[0].end();
-    await settle();
-    expect(arenaCalls()).toHaveLength(2);
-    expect(chatStreams).toHaveLength(1);
-    expect(getChatSnapshot("c2").status).toBe("queued");
-
-    streams.forEach((s) => s.end());
-    await settle();
-    expect(chatStreams).toHaveLength(2);
-    chatStreams[1].end();
-    await settle();
-  });
-
-  it("stop ends every panel and keeps what was written", async () => {
-    sendArena({ question: "q" });
-    await settle();
-    streamFor(1)[0].push({ t: "answer", text: "partial one" });
-    streamFor(2)[0].push({ t: "answer", text: "partial two" });
-    await settle();
-
-    stopArena();
-    await settle();
-
-    expect(getArenaSnapshot().running).toBe(false);
-    expect(answers()).toEqual(["partial one", "partial two"]);
-    expect(getArenaSnapshot().panels.every((p) => !p.messages.at(-1).error)).toBe(true);
-    expect(isEngineBusy()).toBe(false);
-    // A stop is the user's: nothing to signal.
-    expect(getArenaStatus()).toBe("idle");
-  });
-
-  it("an answer stopped before its first word says it was interrupted", async () => {
-    sendArena({ question: "q" });
-    await settle();
-    stopArena();
-    await settle();
-    expect(getArenaSnapshot().panels.map((p) => p.messages.at(-1).interrupted)).toEqual([
-      true,
-      true,
-    ]);
-  });
-
-  it("queues a prompt sent during a comparison in its own queue, never the chat's", async () => {
-    sendArena({ question: "first" });
-    await settle();
-    sendArena({ question: "second", attachments: ["/docs/a.txt"] });
-    await settle();
-
-    expect(getArenaSnapshot().queue.map((q) => q.question)).toEqual(["second"]);
-    expect(getArenaSnapshot().queue[0].attachmentNames).toEqual(["a.txt"]);
-    expect(arenaCalls()).toHaveLength(2);
-    expect(getChatSnapshot("c1").queue).toEqual([]);
-
-    streams.forEach((s) => s.end());
-    await settle();
-    // The queued prompt runs when the comparison ends.
-    expect(arenaCalls()).toHaveLength(4);
-    expect(streams.slice(2).map((s) => s.body.question)).toEqual(["second", "second"]);
-    expect(getArenaSnapshot().queue).toEqual([]);
-    streams.slice(2).forEach((s) => s.end());
-    await settle();
-  });
-
-  it("a chat message queued behind a chat turn never enters the Arena queue", async () => {
-    const chatStreams = [];
-    configureTurnStore({
-      fetcher: vi.fn(async (url, options) => {
-        if (!String(url).endsWith("/query")) {
-          return { ok: true, json: async () => ({ messages: [{ id: 1 }], name: "x" }) };
-        }
-        const stream = controlledStream();
-        stream.bindSignal(options?.signal);
-        chatStreams.push(stream);
-        return stream.response;
-      }),
-    });
-    sendChat("c1", { question: "a" });
-    await settle();
-    sendChat("c1", { question: "b" });
-    await settle();
-    expect(getChatSnapshot("c1").queue).toHaveLength(1);
-    expect(getArenaSnapshot().queue).toEqual([]);
-    expect(getArenaStatus()).toBe("idle");
-    chatStreams[0].end();
-    await settle();
-    chatStreams[1]?.end();
-    await settle();
-  });
-
-  it("stop with prompts queued hands them back in order and sends nothing more", async () => {
-    sendArena({ question: "running" });
-    await settle();
-    sendArena({ question: "q1", images: ["data:x"], imagePaths: ["/p/x.png"] });
-    sendArena({ question: "q2", attachments: ["/docs/b.md"] });
-    await settle();
-
-    const taken = takeQueuedArena();
-    stopArena();
-    await settle();
-
-    expect(taken).toEqual([
-      { question: "q1", images: ["data:x"], imagePaths: ["/p/x.png"], attachments: [] },
-      { question: "q2", images: [], imagePaths: [], attachments: ["/docs/b.md"] },
-    ]);
-    expect(getArenaSnapshot().queue).toEqual([]);
-    expect(arenaCalls()).toHaveLength(2);
-    expect(isEngineBusy()).toBe(false);
-  });
-
-  it("a queued prompt clicked leaves the queue and comes back", async () => {
-    sendArena({ question: "running" });
-    await settle();
-    sendArena({ question: "edit me" });
-    await settle();
-    const [queued] = getArenaSnapshot().queue;
-    expect(takeQueuedItem(queued.id)).toEqual({
-      question: "edit me",
-      images: [],
-      imagePaths: [],
-      attachments: [],
-    });
-    expect(getArenaSnapshot().queue).toEqual([]);
-    streams.forEach((s) => s.end());
-    await settle();
-    expect(arenaCalls()).toHaveLength(2);
-  });
-
-  it("take back stops, removes the exchange from every panel and returns the prompt, then the queued ones", async () => {
-    sendArena({ question: "earlier" });
-    await settle();
-    streams.forEach((s) => {
-      s.push({ t: "answer", text: "kept" });
-      s.end();
-    });
-    await settle();
-
-    sendArena({
-      question: "take me back",
-      images: ["data:i"],
-      imagePaths: ["/p/i.png"],
-      attachments: ["/d/c.pdf"],
-    });
-    await settle();
-    sendArena({ question: "queued after" });
-    await settle();
-    streams[2].push({ t: "answer", text: "half" });
-    await settle();
-
-    const taken = takeBackArena();
-    await settle();
-
-    expect(taken).toEqual([
-      {
-        question: "take me back",
-        images: ["data:i"],
-        imagePaths: ["/p/i.png"],
-        attachments: ["/d/c.pdf"],
-      },
-      { question: "queued after", images: [], imagePaths: [], attachments: [] },
-    ]);
-    for (const panel of getArenaSnapshot().panels) {
-      expect(panel.messages.map((m) => m.content)).toEqual(["earlier", "kept"]);
+    // The history of each side holds both exchanges.
+    for (const [id, name] of [
+      [a, "A"],
+      [b, "B"],
+    ]) {
+      expect(backend.conversations.get(id).rows.map((row) => row.content)).toEqual([
+        "first",
+        `${name}1`,
+        "second",
+        `${name}2`,
+      ]);
     }
+  });
+
+  it("asks for no title and names the Arena as the engine's holder", async () => {
+    await openArena();
+    sendArena({ question: "first" });
+    await settle();
+    expect(getSlotHolder().scope).toBe("arena");
+    expect(backend.calls.some((call) => call.path.includes("generate_title"))).toBe(false);
+  });
+
+  it("carries its images and documents to every side", async () => {
+    await openArena();
+    sendArena({
+      question: "",
+      images: ["data:image/png;base64,AA=="],
+      imagePaths: ["/tmp/a.png"],
+      attachments: ["/tmp/notes.txt"],
+    });
+    await settle();
+    lastTurn().finish("A");
+    await settle();
+    expect(backend.turns.map((turn) => turn.body)).toEqual(
+      Array(2).fill(
+        expect.objectContaining({
+          images: ["data:image/png;base64,AA=="],
+          image_paths: ["/tmp/a.png"],
+          attachments: ["/tmp/notes.txt"],
+        })
+      )
+    );
+  });
+
+  it("waits its turn between the conversations, in the order everything was sent", async () => {
+    const [a, b] = await openArena();
+    const { id } = await backend.post("/conversations/", { llm_id: 1 });
+    const chat = String(id);
+    sendArena({ question: "compare" });
+    await settle();
+    expect(send(chat, { question: "hello" })).toBe("queuedBehindArena");
+    sendArena({ question: "again" });
+    expect(getArenaSnapshot().notice.kind).toBe("arenaQueuedHere");
+    for (let i = 0; i < 5; i += 1) {
+      await settle();
+      lastTurn().finish(`answer ${i}`);
+    }
+    await settle();
+    expect(backend.turns.map((turn) => turn.conversationId)).toEqual([a, b, chat, a, b]);
+  });
+
+  it("says it waits behind a conversation that is answering", async () => {
+    await openArena();
+    const { id } = await backend.post("/conversations/", { llm_id: 1 });
+    send(String(id), { question: "hello" });
+    await settle();
+    sendArena({ question: "compare" });
+    expect(getArenaSnapshot().notice.kind).toBe("arenaQueuedBehind");
+    expect(getArenaStatus()).toBe("queued");
+  });
+});
+
+describe("a side waiting on a permission card", () => {
+  it("does not hold the other, and answers in its place once decided", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "search" });
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+
+    // The engine went to the other side while the card waits.
+    expect(lastTurn().conversationId).toBe(b);
+    expect(getArenaStatus()).toBe("approval");
+    lastTurn().finish("B");
+    await settle();
+    expect(getSnapshot(a).pendingApproval.approval_id).toBe("ap-1");
+    expect(getSnapshot(b).pendingApproval).toBe(null);
+    expect(getArenaSnapshot()).toMatchObject({ running: false, waitingForApproval: true });
+
+    answerApproval(a, { approvalId: "ap-1", answer: "allow_conversation" });
+    await settle();
+    // The answer concerns that side's conversation alone.
+    expect(lastTurn()).toMatchObject({ conversationId: a, approvalId: "ap-1" });
+    expect(lastTurn().body.decision).toBe("allow_conversation");
+    lastTurn().finish("A");
+    await settle();
+    expect(getArenaSnapshot()).toMatchObject({ running: false, waitingForApproval: false });
+  });
+
+  it("goes with its card when a new comparison starts", async () => {
+    const [a] = await openArena();
+    sendArena({ question: "search" });
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+    lastTurn().finish("B");
+    await settle();
+    newComparison();
+    await settle();
+    expect(backend.conversations.has(a)).toBe(false);
+    expect(getArenaSnapshot()).toMatchObject({ waitingForApproval: false, running: false });
+    sendArena({ question: "again" });
+    await settle();
+    expect(lastTurn().conversationId).toBe(sides()[0]);
+  });
+
+  it("holds its own next question, not the other side's", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    sendArena({ question: "two" });
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+    lastTurn().finish("B1");
+    await settle();
+    expect(lastTurn()).toMatchObject({ conversationId: b, body: { question: "two" } });
+    lastTurn().finish("B2");
+    await settle();
+    expect(backend.turnsOf(a)).toHaveLength(1);
+
+    answerApproval(a, { approvalId: "ap-1", answer: "refuse" });
+    await settle();
+    lastTurn().finish("A1");
+    await settle();
+    expect(lastTurn()).toMatchObject({ conversationId: a, body: { question: "two" } });
+  });
+});
+
+describe("Stop", () => {
+  it("ends both sides: a question one side started stays on the other, interrupted", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "running" });
+    sendArena({ question: "waiting" });
+    await settle();
+    lastTurn().start();
+    lastTurn().say("partial");
+    await settle();
+    // The other side holds the running prompt, which no click takes back.
+    const waitingTurn = getSnapshot(b).queue[0].turnId;
+    expect(getArenaSnapshot().keptTurns).toBe(waitingTurn);
+    returnArenaPrompt(waitingTurn);
+    expect(getSnapshot(b).queue).toHaveLength(2);
+
+    stopArena();
+    await settle();
+    expect(backend.turnsOf(a)[0].signal.aborted).toBe(true);
+    // The other side's question is written, then stopped at its first event.
+    expect(lastTurn()).toMatchObject({ conversationId: b, body: { question: "running" } });
+    lastTurn().start();
+    await settle();
+    expect(lastTurn().signal.aborted).toBe(true);
+    // The prompt no side had started comes back, once.
+    expect(restored()).toEqual(["waiting"]);
     expect(getArenaSnapshot().running).toBe(false);
-    expect(getArenaSnapshot().queue).toEqual([]);
-    expect(arenaCalls()).toHaveLength(4);
-    expect(isEngineBusy()).toBe(false);
-  });
-
-  it("regenerates one panel's answer to the last prompt, posting for that panel only", async () => {
-    sendArena({ question: "compare", attachments: ["/d/x.txt"], images: ["data:img"] });
-    await settle();
-    streamFor(1)[0].push({ t: "answer", text: "first m1" });
-    streamFor(2)[0].push({ t: "answer", text: "first m2" });
-    streams.forEach((s) => s.end());
-    await settle();
-
-    const second = getArenaSnapshot().panels[1];
-    regeneratePanel(second.id);
-    await settle();
-
-    expect(arenaCalls()).toHaveLength(3);
-    const call = streams[2];
-    expect(call.llmId).toBe(2);
-    expect(call.body.question).toBe("compare");
-    expect(call.body.attachments).toEqual(["/d/x.txt"]);
-    expect(call.body.images).toEqual(["data:img"]);
-    expect(isEngineBusy()).toBe(true);
-
-    call.push({ t: "answer", text: "again m2" });
-    call.end();
-    await settle();
-    await new Promise((r) => setTimeout(r, 50));
-
-    expect(answers()).toEqual(["first m1", "again m2"]);
-    // The replaced answer is gone; the question is not repeated.
-    expect(getArenaSnapshot().panels[1].messages.map((m) => m.content)).toEqual([
-      "compare",
-      "again m2",
-    ]);
-    expect(isEngineBusy()).toBe(false);
-  });
-
-  it("marks a comparison that ended out of sight until the Arena is opened", async () => {
-    setArenaViewing(false);
-    sendArena({ question: "q" });
-    await settle();
-    streams.forEach((s) => s.end());
-    await settle();
-    expect(getArenaStatus()).toBe("done-unseen");
-
-    setArenaViewing(true);
     expect(getArenaStatus()).toBe("idle");
   });
 
-  it("marks a comparison where one panel failed as ready: the other panel answered", async () => {
-    tracedFetchMock.mockImplementation(async (url) =>
-      String(url).includes("/arena/2/")
-        ? { ok: false, status: 500 }
-        : { ok: true, body: { getReader: () => ({ read: async () => ({ done: true }) }) } }
-    );
-    setArenaViewing(false);
-    sendArena({ question: "q" });
+  it("gives a waiting edit and the prompts behind it back in one piece, in order", async () => {
+    const [a] = await openArena();
+    sendArena({ question: "one" });
     await settle();
-    expect(getArenaStatus()).toBe("done-unseen");
-  });
-
-  it("keeps an unseen outcome until a newer comparison's outcome replaces it", async () => {
-    setArenaViewing(false);
-    sendArena({ question: "first" });
+    lastTurn().finish("A1");
     await settle();
-    streams.forEach((s) => s.end());
+    lastTurn().start();
     await settle();
-    expect(getArenaStatus()).toBe("done-unseen");
-
-    // A comparison the user stopped has no outcome: the unseen one stays.
-    sendArena({ question: "stopped" });
+    edit(a, {
+      editOfMessageId: backend.conversations.get(a).rows[0].id,
+      question: "my long edit",
+      baselineRowId: 99,
+    });
+    sendArena({ question: "two" });
+    sendArena({ question: "three" });
     await settle();
     stopArena();
     await settle();
-    expect(getArenaStatus()).toBe("done-unseen");
+    expect(getSnapshot(a).queue).toHaveLength(0);
+    expect(backend.turnsOf(a)).toHaveLength(1);
+    expect(composerText()).toBe("my long edit\n\ntwo\n\nthree");
+  });
 
-    // A newer outcome replaces it.
-    tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
-    sendArena({ question: "failing" });
+  it("gives back a prompt stopped before anything and then refused by every side", async () => {
+    const [a, b] = await openArena();
+    let answer;
+    const held = new Promise((resolve) => {
+      answer = resolve;
+    });
+    client.fetch = async (url, options) => {
+      if (!String(url).endsWith("/query")) return backend.fetch(url, options);
+      await held;
+      return { ok: false, status: 500, json: async () => ({}), text: async () => "" };
+    };
+    sendArena({ question: "lost" });
     await settle();
+    stopArena();
+    answer();
+    await settle();
+    expect(getSnapshot(a).live).toBe(null);
+    expect(getSnapshot(b).queue).toHaveLength(0);
+    expect(composerText()).toBe("lost");
+  });
+
+  it("refuses a waiting card", async () => {
+    await openArena();
+    sendArena({ question: "search" });
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+    lastTurn().finish("B");
+    await settle();
+    stopArena();
+    await settle();
+    expect(backend.calls.some((call) => call.path.endsWith("/approvals/ap-1/stop"))).toBe(true);
+    expect(getArenaSnapshot().waitingForApproval).toBe(false);
+  });
+});
+
+describe("prompts coming back into the composer", () => {
+  it("returns a queued prompt once, from every side", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "running" });
+    sendArena({ question: "two" });
+    sendArena({ question: "three" });
+    await settle();
+    returnArenaPrompt(getSnapshot(b).queue.find((item) => item.user.content === "two").turnId);
+    await settle();
+    expect(restored()).toEqual(["two"]);
+    expect(returnLastArenaPrompt()).toBe(true);
+    await settle();
+    expect(restored()).toEqual(["three"]);
+    expect(returnLastArenaPrompt()).toBe(false);
+    expect(getSnapshot(a).queue).toHaveLength(0);
+    expect(getSnapshot(b).queue.map((item) => item.user.content)).toEqual(["running"]);
+  });
+
+  it("takes the prompt being answered back from every side, with those behind it", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "kept" });
+    await settle();
+    lastTurn().finish("A");
+    await settle();
+    lastTurn().finish("B");
+    await settle();
+
+    sendArena({ question: "mistake" });
+    sendArena({ question: "next" });
+    await settle();
+    lastTurn().finish("A done");
+    await settle();
+    lastTurn().start();
+    await settle();
+    expect(lastTurn().conversationId).toBe(b);
+
+    expect(await takeBackArena(getSnapshot(b).live.turnId)).toBe(true);
+    await settle();
+    expect(restored()).toEqual(["mistake\n\nnext"]);
+    for (const id of [a, b]) {
+      expect(backend.conversations.get(id).rows.map((row) => row.content)).toHaveLength(2);
+      expect(getSnapshot(id)).toMatchObject({ live: null, queue: [] });
+    }
+  });
+});
+
+describe("a take-back", () => {
+  it("keeps the text of an edit waiting on another side", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    await settle();
+    lastTurn().finish("A1");
+    await settle();
+    lastTurn().start();
+    await settle();
+    edit(a, {
+      editOfMessageId: backend.conversations.get(a).rows[0].id,
+      question: "my long edit",
+      baselineRowId: 99,
+    });
+    await settle();
+    await takeBackArena(getSnapshot(b).live.turnId);
+    await settle();
+    expect(composerText()).toBe("one\n\nmy long edit");
+  });
+
+  it("says so when a side refused it", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    await settle();
+    lastTurn().finish("A1");
+    await settle();
+    lastTurn().start();
+    await settle();
+    client.fetch = async (url, options) =>
+      String(url).includes(`/conversations/${a}/turns/`)
+        ? {
+            ok: false,
+            status: 409,
+            json: async () => ({ error: { detail: { reason: "summarized_zone" } } }),
+          }
+        : backend.fetch(url, options);
+    expect(await takeBackArena(getSnapshot(b).live.turnId)).toBe(false);
+  });
+
+  // The second prompt slips into A's answer at a tool step, stored under the
+  // name of its queue row, then B answers both.
+  const slipIntoTheFirstSide = async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    sendArena({ question: "two" });
+    sendArena({ question: "three" });
+    await settle();
+    const turn = lastTurn();
+    turn.start();
+    await settle();
+    const { queueId } = getSnapshot(a).queue[0];
+    const conversation = backend.conversations.get(a);
+    conversation.rows = [
+      ...conversation.rows,
+      { id: 900, sender: "user", content: "two", client_turn_id: queueId, trace: null },
+    ];
+    turn.event({
+      t: "user_injected",
+      items: [{ queue_id: queueId, user_message_id: 900, content: "two", notices: [] }],
+    });
+    await settle();
+    return { a, b, turn };
+  };
+
+  it("is not offered on a prompt mixed into another side's answer", async () => {
+    const { a, b, turn } = await slipIntoTheFirstSide();
+    turn.finish("A answers both");
+    await settle();
+    // The first prompt leaves with what slipped into its answer.
+    expect(getArenaSnapshot().keptTurns).not.toContain(getSnapshot(b).live.turnId);
+    lastTurn().finish("B1");
+    await settle();
+    const { turnId } = getSnapshot(b).live;
+    lastTurn().start();
+    await settle();
+    expect(getArenaSnapshot().keptTurns).toContain(turnId);
+    await takeBackArena(turnId);
+    await settle();
+    expect(restored()).toEqual([]);
+    expect(getSnapshot(b).live.turnId).toBe(turnId);
+    expect(backend.conversations.get(a).rows.map((row) => row.content)).toEqual([
+      "one",
+      "two",
+      "A answers both",
+    ]);
+  });
+
+  it("counts the answer a prompt slipped into as that side's answer to it", async () => {
+    const { turn } = await slipIntoTheFirstSide();
+    turn.refuse("[ERROR_MESSAGE_SYSTEM] boom");
+    await settle();
+    lastTurn().finish("B1");
+    await settle();
+    lastTurn().refuse("[ERROR_MESSAGE_SYSTEM] boom");
+    await settle();
+    // Both sides failed on "two": the prompt behind it comes back.
+    expect(composerText()).toBe("three");
+  });
+});
+
+describe("failures", () => {
+  it("counts the sides still there: a prompt the last of them lost comes back", async () => {
+    const [, b] = await openArena();
+    sendArena({ question: "one" });
+    sendArena({ question: "two" });
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+    backend.state.refuseTurns = new Set([b]);
+    lastTurn().finish("B1");
+    await settle();
+    expect(composerText()).toBe("");
+    removePanel(getArenaSnapshot().panels[0].id);
+    await settle();
+    expect(composerText()).toBe("two");
+  });
+
+  it("never touches the conversations' queues, the engine's failure included", async () => {
+    const [a, b] = await openArena();
+    const { id } = await backend.post("/conversations/", { llm_id: 1 });
+    sendArena({ question: "compare" });
+    await settle();
+    send(String(id), { question: "hello" });
+    const fail = (turn) => {
+      turn.start();
+      turn.event({
+        t: "error",
+        text: "[ERROR_MESSAGE_SYSTEM] x",
+        code: "CUDA_DRIVER_TOO_OLD",
+        raw: "r",
+      });
+      turn.done(turn.store("[ERROR_MESSAGE_SYSTEM] x"));
+    };
+    fail(lastTurn());
+    await settle();
+    expect(getSnapshot(String(id)).queue).toHaveLength(1);
+    fail(lastTurn());
+    await settle();
+    expect(lastTurn().conversationId).toBe(String(id));
+    // One dialog for the two sides, and closing it closes both.
+    expect(getArenaSnapshot().engineFailure.code).toBe("CUDA_DRIVER_TOO_OLD");
+    dismissEngineFailure();
+    expect(getArenaSnapshot().engineFailure).toBe(null);
+    expect([a, b].map((side) => getSnapshot(side).engineFailure)).toEqual([null, null]);
+  });
+
+  it("is not touched by a conversation's engine failure", async () => {
+    const [a, b] = await openArena();
+    const { id } = await backend.post("/conversations/", { llm_id: 1 });
+    send(String(id), { question: "hello" });
+    await settle();
+    sendArena({ question: "compare" });
+    lastTurn().start();
+    lastTurn().event({
+      t: "error",
+      text: "[ERROR_MESSAGE_SYSTEM] x",
+      code: "CUDA_DRIVER_TOO_OLD",
+      raw: "r",
+    });
+    lastTurn().done(null);
+    await settle();
+    expect(restored()).toEqual([]);
+    expect(lastTurn()).toMatchObject({ conversationId: a, body: { question: "compare" } });
+    expect(getSnapshot(b).queue).toHaveLength(1);
+  });
+
+  it("goes on when one side fails, and stops the queue when they all do", async () => {
+    const [a, b] = await openArena();
+    sendArena({ question: "one" });
+    sendArena({ question: "two" });
+    sendArena({ question: "three" });
+    await settle();
+    lastTurn().refuse("[ERROR_MESSAGE_SYSTEM] boom");
+    await settle();
+    expect(lastTurn()).toMatchObject({ conversationId: b, body: { question: "one" } });
+    lastTurn().finish("B1");
+    await settle();
+    expect(lastTurn()).toMatchObject({ conversationId: a, body: { question: "two" } });
+    lastTurn().refuse("[ERROR_MESSAGE_SYSTEM] boom");
+    await settle();
+    lastTurn().refuse("[ERROR_MESSAGE_SYSTEM] boom");
+    await settle();
+    expect(restored()).toEqual(["three"]);
+    expect(backend.turns).toHaveLength(4);
     expect(getArenaStatus()).toBe("error-unseen");
   });
 
-  it("stops its queue when a comparison fails in every panel, handing the prompts back", async () => {
-    sendArena({ question: "fails" });
+  it("gives back a prompt the backend wrote on no side", async () => {
+    const [a, b] = await openArena();
+    backend.state.refuseTurns = new Set([a, b]);
+    sendArena({ question: "lost" });
     await settle();
-    sendArena({ question: "q1" });
-    sendArena({ question: "q2", attachments: ["/d/a.txt"] });
-    await settle();
-    expect(getArenaSnapshot().queue).toHaveLength(2);
-
-    tracedFetchMock.mockClear();
-    streams.forEach((s) => s.push({ t: "error", text: "boom" }));
-    streams.forEach((s) => s.end());
-    await settle();
-
-    expect(tracedFetchMock).not.toHaveBeenCalled();
-    expect(getArenaSnapshot().queue).toEqual([]);
-    // Both come back into the Arena's composer, in order.
-    expect(takeRestores(ARENA_DRAFT_KEY)).toEqual([
-      {
-        text: "q1\n\nq2",
-        images: [],
-        imagePaths: [],
-        attachments: [{ name: "a.txt", path: "/d/a.txt" }],
-      },
-    ]);
-    expect(isEngineBusy()).toBe(false);
+    expect(restored()).toEqual(["lost"]);
   });
 
-  it("keeps its queue going when only some panels failed", async () => {
-    sendArena({ question: "half fails" });
+  it("keeps in its panel the failure of a side alone", async () => {
+    const [a] = await openArena();
+    backend.state.refuseTurns = new Set([a]);
+    sendArena({ question: "half" });
     await settle();
-    sendArena({ question: "next" });
+    lastTurn().finish("B");
     await settle();
-    streamFor(1)[0].push({ t: "error", text: "boom" });
-    streams.forEach((s) => s.end());
-    await settle();
-    expect(arenaCalls()).toHaveLength(4);
-    expect(takeRestores(ARENA_DRAFT_KEY)).toEqual([]);
-    streams.slice(2).forEach((s) => s.end());
-    await settle();
+    expect(restored()).toEqual([]);
+    expect(getSnapshot(a).settled.assistant.content).toContain("[ERROR_MESSAGE_SYSTEM]");
   });
+});
 
-  it("moves a panel whose model is gone to an available one, and never posts the dead id", async () => {
-    // m1 is deleted while the Arena is not shown: the next run reads the
-    // list again before it starts.
-    localModels = [MODELS[1]];
+describe("the Arena out of sight", () => {
+  const compare = async () => {
     sendArena({ question: "q" });
     await settle();
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m2", "m2"]);
-    expect(arenaCalls().map(([url]) => String(url))).toEqual([
-      expect.stringContaining("/arena/2/"),
-      expect.stringContaining("/arena/2/"),
-    ]);
-    streams.forEach((s) => s.end());
+    lastTurn().finish("A");
     await settle();
-  });
-
-  it("re-checks the panels' models when the Arena reads the list again", () => {
-    initArena([MODELS[1]]);
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m2", "m2"]);
-    initArena([]);
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["", ""]);
-  });
-
-  it("moves a panel to the model an update replaced its own with", () => {
-    rememberSuccessor(MODELS[1], 9);
-    // Not at the panel's own place, which a panel without a successor takes.
-    initArena([MODELS[0], { id: 4, name: "m4" }, { id: 9, name: "m2 new" }]);
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2 new"]);
-    initArena([MODELS[0], { id: 4, name: "m4" }]);
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m4"]);
-  });
-
-  it("lists a regenerate waiting behind a chat turn, and cancels it on click or on stop", async () => {
-    sendArena({ question: "compare" });
+    lastTurn().finish("B");
     await settle();
-    streams.forEach((s) => s.end());
-    await settle();
+  };
 
-    const chatStreams = [];
-    configureTurnStore({
-      fetcher: vi.fn(async (url, options) => {
-        if (!String(url).endsWith("/query")) {
-          return { ok: true, json: async () => ({ messages: [{ id: 1 }], name: "x" }) };
-        }
-        const stream = controlledStream();
-        stream.bindSignal(options?.signal);
-        chatStreams.push(stream);
-        return stream.response;
-      }),
+  it("announces once, when nothing is left to answer, and is seen when shown", async () => {
+    await openArena();
+    const ends = vi.fn();
+    onArenaEnded(ends);
+    await compare();
+    expect(ends).toHaveBeenCalledTimes(1);
+    expect(ends).toHaveBeenCalledWith({
+      outcome: "answered",
+      answers: [
+        { content: "A", failed: false },
+        { content: "B", failed: false },
+      ],
     });
-    sendChat("c1", { question: "chat holds the slot" });
-    await settle();
-
-    const second = getArenaSnapshot().panels[1];
-    regeneratePanel(second.id);
-    await settle();
-    expect(getArenaSnapshot().queue).toEqual([
-      expect.objectContaining({ kind: "regenerate", panelId: second.id, model: "m2" }),
-    ]);
-    // A click cancels it: nothing comes back into the composer.
-    expect(takeQueuedItem(getArenaSnapshot().queue[0].id)).toBeNull();
-    expect(getArenaSnapshot().queue).toEqual([]);
-
-    // Stop cancels one too.
-    regeneratePanel(second.id);
-    await settle();
-    expect(takeQueuedArena()).toEqual([]);
-    expect(getArenaSnapshot().queue).toEqual([]);
-
-    chatStreams[0].end();
-    await settle();
-    expect(arenaCalls()).toHaveLength(2);
-    expect(isEngineBusy()).toBe(false);
-  });
-
-  it("tells who listens that a comparison ended, its panels in the order they finished", async () => {
-    const ends = [];
-    onArenaEnded((event) => ends.push({ ...event, status: getArenaStatus() }));
-    sendArena({ question: "q" });
-    await settle();
-    streamFor(2)[0].push({ t: "answer", text: "second panel" });
-    streamFor(2)[0].end();
-    await settle();
-    streamFor(1)[0].push({ t: "error", text: "[ERROR_MESSAGE_SYSTEM] boom" });
-    streamFor(1)[0].end();
-    await settle();
-    expect(ends).toEqual([
-      {
-        outcome: "answered",
-        queued: 0,
-        answers: [
-          { content: "second panel", failed: false },
-          { content: "[ERROR_MESSAGE_SYSTEM] boom", failed: true },
-        ],
-        status: "done-unseen",
-      },
-    ]);
-  });
-
-  it("says a comparison failed when every panel failed, its queue handed back", async () => {
-    tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 500 }));
-    const ends = [];
-    onArenaEnded((event) => ends.push(event));
-    sendArena({ question: "q" });
-    sendArena({ question: "queued" });
-    await settle();
-    expect(ends[0]).toMatchObject({ outcome: "failed", queued: 0 });
-  });
-
-  it("says nothing of a comparison stopped or taken back", async () => {
-    const listener = vi.fn();
-    onArenaEnded(listener);
-    sendArena({ question: "q" });
-    await settle();
-    stopArena();
-    await settle();
-    sendArena({ question: "again" });
-    await settle();
-    takeBackArena();
-    await settle();
-    expect(isEngineBusy()).toBe(false);
-    expect(listener).not.toHaveBeenCalled();
-  });
-
-  it("says nothing of a regenerate whose panel was removed before it ran", async () => {
-    sendArena({ question: "q" });
-    await settle();
-    streams.forEach((s) => s.end());
-    await settle();
-    const listener = vi.fn();
-    onArenaEnded(listener);
-    const [first] = getArenaSnapshot().panels;
-    regeneratePanel(first.id);
-    removePanel(first.id);
-    await settle();
-    expect(isEngineBusy()).toBe(false);
-    expect(listener).not.toHaveBeenCalled();
-  });
-
-  it("keeps ending the comparison when a listener throws", async () => {
-    onArenaEnded(() => {
-      throw new Error("listener bug");
-    });
-    sendArena({ question: "q" });
-    await settle();
-    streams.forEach((s) => s.end());
-    await settle();
-    expect(getArenaSnapshot().running).toBe(false);
-    expect(isEngineBusy()).toBe(false);
-    expect(logMock.error).toHaveBeenCalledWith("An Arena-ended listener failed", expect.any(Error));
-  });
-
-  it("does not mark a comparison that ended while the Arena is shown", async () => {
+    expect(getArenaStatus()).toBe("done-unseen");
     setArenaViewing(true);
-    sendArena({ question: "q" });
-    await settle();
-    streams.forEach((s) => s.end());
-    await settle();
     expect(getArenaStatus()).toBe("idle");
   });
 
-  it("gives the panels built with no model the models found later", () => {
-    resetArenaStore();
-    initArena([]);
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["", ""]);
-    initArena(MODELS);
-    expect(getArenaSnapshot().panels.map((p) => p.selectedModel)).toEqual(["m1", "m2"]);
-  });
-
-  it("keeps the panels when initialized again (the page comes back)", async () => {
+  it("announces a waiting card at once", async () => {
+    await openArena();
+    const ends = vi.fn();
+    onArenaEnded(ends);
     sendArena({ question: "q" });
     await settle();
-    const before = getArenaSnapshot().panels;
-    initArena(MODELS);
-    expect(getArenaSnapshot().panels).toBe(before);
-    streams.forEach((s) => s.end());
+    lastTurn().pause("ap-1", CALL);
     await settle();
+    expect(ends).toHaveBeenCalledWith({ outcome: "approval", answers: [] });
+  });
+
+  it("never shows a side as a conversation: no status, no badge, no notification", async () => {
+    const [a, b] = await openArena();
+    const chatEnds = vi.fn();
+    onTurnEnded(chatEnds);
+    const source = createConversationAttentionSource();
+    const announced = vi.fn();
+    source.onAnswerEnded(announced);
+    sendArena({ question: "q" });
+    await settle();
+    expect(getStatuses().has(a)).toBe(false);
+    lastTurn().finish("A");
+    await settle();
+    lastTurn().pause("ap-1", CALL);
+    await settle();
+    expect([...getStatuses().keys()]).toEqual([]);
+    expect(getStatuses().has(b)).toBe(false);
+    expect(source.unseenKeys()).toEqual([]);
+    expect(chatEnds).not.toHaveBeenCalled();
+    expect(announced).not.toHaveBeenCalled();
+  });
+});
+
+describe("a backend restarted under the window", () => {
+  it("starts the sides over and gives the waiting prompts back", async () => {
+    const before = await openArena();
+    sendArena({ question: "running" });
+    sendArena({ question: "waiting" });
+    await settle();
+    lastTurn().start();
+    await settle();
+    holdForBackendRestart();
+    lastTurn().cut();
+    await settle();
+    backend.restart();
+
+    reopenArenaAfterRestart();
+    resumeAfterBackendRestart();
+    await settle();
+
+    expect(sides().every((id) => id && !before.includes(id))).toBe(true);
+    expect(getArenaSnapshot()).toMatchObject({ cleared: true, running: false, sentSeq: null });
+    expect(restored()).toEqual(["waiting"]);
+    // Nothing went to the conversations that are gone.
+    expect(backend.turns).toHaveLength(1);
   });
 });

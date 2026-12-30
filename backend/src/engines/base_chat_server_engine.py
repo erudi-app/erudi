@@ -825,7 +825,7 @@ class BaseChatServerEngine(BaseEngine):
     @classmethod
     def consume_brake_notice(cls) -> Optional[str]:
         """The loaded child's pending brake notice, consumed (``"acted"`` or
-        ``"external"``); a stateful turn end shows it."""
+        ``"external"``); a turn end shows it."""
         handle = cls._model
         state = handle.get("brake") if isinstance(handle, dict) else None
         return state.take_notice() if isinstance(state, BrakeState) else None

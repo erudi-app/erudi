@@ -273,6 +273,12 @@ describe("Sidebar", () => {
     expect(screen.getByRole("status", { name: "Answer failed" }).className).toContain("bg-red-400");
   });
 
+  it("marks the Arena entry when a panel waits for an approval", () => {
+    mockArenaStatus.value = "approval";
+    renderAt("/erudi/models");
+    expect(link(/Arena/).contains(screen.getByLabelText(/approval/i))).toBe(true);
+  });
+
   it("shows no Arena badge when nothing is unseen", () => {
     renderAt("/erudi/models");
     expect(screen.queryByRole("status", { name: /Answer/ })).toBeNull();

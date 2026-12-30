@@ -11,8 +11,7 @@ from:
 - custom instructions: saved > empty.
 
 Covered here: the resolver, the entity, the two routes and the deletion of a
-model. Conversation creation, the model switch, the turn log line and the
-Arena are in ``test_conversation_model_defaults.py``.
+model. Conversation creation, the model switch and the turn log line are in ``test_conversation_model_defaults.py``.
 """
 
 from __future__ import annotations

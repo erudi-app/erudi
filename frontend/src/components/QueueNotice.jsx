@@ -13,13 +13,16 @@ const NOTICE_KEYS = {
   queuedBehind: "chat:queue.notice.queuedBehind",
   queuedBehindArena: "chat:queue.notice.queuedBehindArena",
   gone: "chat:queue.notice.gone",
+  arenaQueuedHere: "arena:queue.queuedHere",
+  arenaQueuedBehind: "arena:queue.queuedBehind",
 };
 
 /**
  * The discreet line near the composer about a message that did not start at
  * once (1.4.0): queued behind this conversation's answer, waiting behind
  * another conversation or behind the Arena, or a queued message that was
- * already sent. It goes on its own about four seconds after it was said, so
+ * already sent; in the Arena, a prompt queued behind its answers or behind a
+ * conversation. It goes on its own about four seconds after it was said, so
  * coming back to the conversation later shows nothing stale. The
  * `CommandNotice` vocabulary, without a close button.
  */

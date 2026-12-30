@@ -1,8 +1,8 @@
 // The models an update replaced in this session, and the ones that took their
-// place. A page that holds a model by its id or its name (the home page's pick,
-// an Arena panel, the Knowledge Base form) moves to the new model once the old
-// one has left the list, as its conversations did, instead of falling back on
-// another model.
+// place. What holds a model by its id or its name (the home page's pick, the
+// Knowledge Base form, an Arena panel, a conversation not read again yet) goes
+// to the new model once the old one has left the list, instead of falling back
+// on another model.
 
 // The replaced model's id -> { name, successorId }.
 const replaced = new Map();
@@ -23,3 +23,15 @@ export function successorIn(models, { id = null, name = null }) {
   }
   return undefined;
 }
+
+/**
+ * The row of a conversation's (or a panel's) model `id`. A conversation whose
+ * model an update replaced is already on the new one: until it is read again,
+ * that one answers for the id that left the list, so its model never reads as
+ * missing in between.
+ */
+export const installedModel = (models, id) =>
+  models.find((model) => model.id === id) ?? successorIn(models, { id });
+
+/** Test helper: no model was replaced. */
+export const forgetSuccessors = () => replaced.clear();

@@ -34,21 +34,6 @@
       "saveFailed": "the file could not be saved"
     }
   },
-  "header": {
-    "chatWith": "Chat with",
-    "selectModel": "Select model",
-    "selectModelPlaceholder": "Select model...",
-    "toggleSettings": "Toggle settings",
-    "creativity": "Creativity",
-    "diversity": "Diversity",
-    "customizePrompt": "Customize Prompt",
-    "apply": "Apply",
-    "tooltips": {
-      "temperature": "Controls creativity. Lower = focused, higher = creative.",
-      "topP": "Controls word variety. Lower = predictable, higher = diverse.",
-      "prompt": "Customize system instructions that guide AI behavior."
-    }
-  },
   "conversationHeader": {
     "chattingWith": "You are chatting with <model/>",
     "attentionLine": "<gap/><model/>",
@@ -358,12 +343,6 @@
     "openFolder": "Open the folder",
     "noFolderYet": "No file in this conversation's folder yet.",
     "folderGone": "This conversation's folder is not at its place any more."
-  },
-  "prompt": {
-    "title": "Customize System Prompt",
-    "description": "Define custom instructions that guide how the AI responds. This will be applied to all messages in this conversation.",
-    "placeholder": "Enter your custom system prompt here...",
-    "saveChanges": "Save Changes"
   },
   "download": {
     "confirmTitle": "Are you sure you want to download <model>{{name}}</model>?",
