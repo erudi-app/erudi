@@ -541,3 +541,39 @@ def test_a_projector_is_never_the_model():
 
     assert pick_model_gguf(["x-mmproj-Q8_0.gguf", "x-PQ2_0.gguf"]) == "x-PQ2_0.gguf"
     assert pick_model_gguf(["x.BF16-mmproj.gguf"]) is None
+
+
+def test_a_previous_folder_that_cannot_be_removed_stops_the_promotion(tmp_path, monkeypatch):
+    """On Windows a locked file survives rmtree(ignore_errors=True), and
+    shutil.move would then nest the new download inside the old folder."""
+    import shutil
+
+    from src.core.exceptions import FileSystemException
+    from src.domains.llms import services
+
+    temp = tmp_path / "temp_42"
+    temp.mkdir()
+    (temp / "new-Q4_K_M.gguf").write_bytes(b"")
+    final = tmp_path / "42"
+    final.mkdir()
+    (final / "old-Q4_K_M.gguf").write_bytes(b"")
+    monkeypatch.setattr(shutil, "rmtree", lambda *_a, **_k: None)  # a locked file stays
+
+    with pytest.raises(FileSystemException):
+        services._promote_download(str(temp), str(final))
+    assert not (final / "temp_42").exists()
+    assert (temp / "new-Q4_K_M.gguf").exists()
+
+
+def test_a_download_is_promoted_over_the_previous_folder(tmp_path):
+    from src.domains.llms import services
+
+    temp = tmp_path / "temp_42"
+    temp.mkdir()
+    (temp / "new-Q4_K_M.gguf").write_bytes(b"")
+    final = tmp_path / "42"
+    final.mkdir()
+    (final / "old-Q4_K_M.gguf").write_bytes(b"")
+
+    services._promote_download(str(temp), str(final))
+    assert sorted(p.name for p in final.iterdir()) == ["new-Q4_K_M.gguf"]

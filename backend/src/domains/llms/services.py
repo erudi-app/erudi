@@ -74,6 +74,7 @@ from src.core.logging import logger
 from src.engines.gguf_files import is_byte_split_gguf, pick_mmproj, pick_model_gguf
 from src.core.exceptions import (
     DownloadJobNotFoundException,
+    FileSystemException,
     ModelNotFoundException,
     InvalidInputException,
     StateConflictException,
@@ -381,6 +382,24 @@ def _select_download_files(
         mmproj_files=mmproj_files,
         small_aux=small_aux,
     )
+
+
+def _promote_download(temp_save_dir: str, final_save_dir: str) -> None:
+    """Move a finished download to its final folder, replacing a previous one.
+
+    A file still open in the previous folder (Windows locks it) survives
+    ``rmtree(ignore_errors=True)``, and ``shutil.move`` into an existing folder
+    nests the source inside it: the new download would land beside the old
+    files. A folder that cannot be removed stops the promotion instead.
+    """
+    if os.path.exists(final_save_dir):
+        shutil.rmtree(final_save_dir, ignore_errors=True)
+        if os.path.exists(final_save_dir):
+            raise FileSystemException(
+                f"The previous model folder {final_save_dir} could not be removed",
+                trace="rmtree left files behind",
+            )
+    shutil.move(temp_save_dir, final_save_dir)
 
 
 def has_downloadable_gguf(repo_id: str, hf_api) -> bool:
@@ -1025,9 +1044,7 @@ async def download_llm(
         if not os.path.exists(temp_save_dir):
             logger.warning(f"temp dir {temp_save_dir} missing (cancelled?), skipping move")
             return temp_save_dir
-        if os.path.exists(final_save_dir):
-            shutil.rmtree(final_save_dir, ignore_errors=True)
-        shutil.move(temp_save_dir, final_save_dir)
+        _promote_download(temp_save_dir, final_save_dir)
 
         try:
             await eta_task
