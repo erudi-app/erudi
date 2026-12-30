@@ -30,6 +30,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
@@ -76,6 +77,7 @@ KINDS: Tuple[Tuple[str, str], ...] = (
     ("distill", r"distill|-qwen3-\d|r1-0528-qwen"),
     ("guard", r"guard|shield|safeguard|safety|reward"),
     ("translation", r"(^|-)mt(-|$)|translat"),
+    ("task", r"chart2csv"),
     ("medical", r"^med|medgemma|cellgemma"),
     ("function", r"function"),
     ("agent", r"autoglm|phone|webvia|ui2code|agentworld|webworld|kimi-dev|embodied"),
@@ -109,6 +111,7 @@ _YYMM = re.compile(r"2[0-9](0[1-9]|1[0-2])")
 _PREVIEW = re.compile(r"(^|-)(preview|exp)(-|$)")
 _THINKING = re.compile(r"thinking|reasoning")
 # Billions per unit of a size token (``b``, ``m``, ``t``).
+_LANGUAGE_WORDS = frozenset({"jpn", "japanese", "korean", "hindi", "arabic", "chinese"})
 _SIZE_UNIT = dict(zip("bmt", (1.0, 1e-3, 1e3)))
 
 
@@ -132,8 +135,10 @@ _MISTRAL_LINES = (
 
 
 def _parse_line(family: str, n: str) -> Tuple[str, Optional[Tuple[int, ...]]]:
-    """(line, version) of a lowercased name of a retained family; the version is
-    ``None`` when the name states none the rules can read."""
+    """(line, version) of a lowercased name of a retained family. The version is
+    what the name states, never a guess: ``None`` when it states none the rules
+    can read (``gpt-oss-20b``, ``medgemma-4b-it``, ``Nemotron-Labs-Cascade-3``),
+    and such a model is neither judged nor a target."""
     if family == "Qwen":
         m = re.match(r"qwen(\d+(?:\.\d+)?)", n)
         return "qwen", _version(m.group(1)) if m else None
@@ -148,10 +153,10 @@ def _parse_line(family: str, n: str) -> Tuple[str, Optional[Tuple[int, ...]]]:
         if m:
             return f"deepseek-{sub}", _version(m.group(2))
         m = re.match(r"deepseek-(?:vl|coder)(\d+)(?=-|$)", n)
-        return f"deepseek-{sub}", _version(m.group(1)) if m else (1,)
+        return f"deepseek-{sub}", _version(m.group(1)) if m else None
     if family == "GLM":
         if "autoglm" in n:
-            return "autoglm", (1,)
+            return "autoglm", None
         m = re.match(r"glm-z(\d+(?:\.\d+)?)", n)
         if m:
             return "glm-z", _version(m.group(1))
@@ -162,7 +167,7 @@ def _parse_line(family: str, n: str) -> Tuple[str, Optional[Tuple[int, ...]]]:
         if m:
             return "kimi-k", _version(m.group(1))
         m = re.match(r"kimi-(linear|vl|dev|audio)", n)
-        return (f"kimi-{m.group(1)}", (1,)) if m else ("kimi", None)
+        return (f"kimi-{m.group(1)}" if m else "kimi"), None
     if family == "MiniMax":
         m = re.match(r"minimax-(m|text-|vl-)(\d+(?:\.\d+)?)", n)
         if m:
@@ -178,28 +183,30 @@ def _parse_line(family: str, n: str) -> Tuple[str, Optional[Tuple[int, ...]]]:
         if vm and not _YYMM.fullmatch(vm.group(1)):
             return line, _version(vm.group(1))
         # Mistral-7B-Instruct-v0.3: the size sits where the version would be;
-        # a dated-only name (Devstral-Small-2507) is ordered by its date.
-        return line, _vsuffix(n) or (0,)
+        # a name that states only a date (Devstral-Small-2507) is version 0,
+        # ordered by that date; a name that states neither has no version.
+        dated = _DATE.search(_EXPERT_SIZE.sub(" ", _SIZE.sub(" ", n)))
+        return line, _vsuffix(n) or ((0,) if dated else None)
     if family == "Gemma":
         pm = re.match(r"([a-z0-9]*?)gemma", n)
         line = (pm.group(1) if pm else "") + "gemma"
         m = re.search(r"gemma-?(\d+(?:\.\d+)?)n?(?=-|$)", n)
         if m:
             return line, _version(m.group(1))
-        return line, (1,)
+        return line, None
     if family == "Llama":
         gm = re.search(r"(llama-?guard|prompt-guard)(?:-(\d+(?:\.\d+)?)(?=-|$))?", n)
         if gm:
             line = "prompt-guard" if gm.group(1) == "prompt-guard" else "llama-guard"
-            return line, _version(gm.group(2)) if gm.group(2) else (1,)
+            return line, _version(gm.group(2)) if gm.group(2) else None
         m = re.search(r"llama-?(\d+(?:\.\d+)?)(?=-|$)", n)
         return "llama", _version(m.group(1)) if m else None
     if family == "Amazon Ergo":
         m = re.search(r"ergo-(\d+(?:\.\d+)?)(?=-|$)", n)
-        return "ergo", _version(m.group(1)) if m else (1,)
+        return "ergo", _version(m.group(1)) if m else None
     if family == "Meta Muse":
         m = re.search(r"muse-[a-z]+-(\d+(?:\.\d+)?)(?=-|$)", n)
-        return "muse", _version(m.group(1)) if m else (1,)
+        return "muse", _version(m.group(1)) if m else None
     if family == "NVIDIA Nemotron":
         # Nemotron-4 (2024: 340B, Mini-Hindi) predates Nemotron 3 and 3.5 (2026):
         # its own line, never compared with them.
@@ -208,19 +215,18 @@ def _parse_line(family: str, n: str) -> Tuple[str, Optional[Tuple[int, ...]]]:
         m = re.search(r"nemotron-(\d+(?:\.\d+)?)(?=-|$)", n)
         if m:
             return "nemotron", _version(m.group(1))
-        return "nemotron", _vsuffix(n) or (1,)
+        return "nemotron", _vsuffix(n)
     if family == "IBM Granite":
         m = re.search(r"granite-(?:vision-|guardian-|switch-|speech-)?(\d+(?:\.\d+)?)", n)
         return "granite", _version(m.group(1)) if m else None
     if family == "gpt-oss":
-        return "gpt-oss", (1,)
+        return "gpt-oss", None
     if family == "Tencent Hy":
         m = re.match(r"hy-?(\d+(?:\.\d+)?)", n)
-        # Hunyuan-*-Instruct (2025) is generation 1 of the line Hy3 continues.
-        return "hy", _version(m.group(1)) if m else (1,)
+        return "hy", _version(m.group(1)) if m else None
     if family == "Xiaomi MiMo":
         m = re.match(r"mimo-v(\d+(?:\.\d+)?)", n)
-        return "mimo", _version(m.group(1)) if m else (1,)
+        return "mimo", _version(m.group(1)) if m else None
     return family.lower(), None
 
 
@@ -297,6 +303,11 @@ def derive_lineage(repo: str) -> Lineage:
     family = rule[0]
     kind = next((k for k, rx in KINDS if re.search(rx, n)), KIND_GENERAL)
     line, version = _parse_line(family, n)
+    # A language variant (gemma-2-2b-jpn-it) is a line of its own: never
+    # "updated" to the general model of the family.
+    language = next((w for w in re.split(r"[-.]", n) if w in _LANGUAGE_WORDS), None)
+    if language:
+        line = f"{line}-{language}"
     unsized = _EXPERT_SIZE.sub(" ", _SIZE.sub(" ", n))
     dm = _DATE.search(unsized)
     return Lineage(
@@ -369,6 +380,10 @@ def build_catalog_facts(
     the name says so (``-a3b``, ``-16e``, ``8x7b``), and unknown otherwise.
     """
     lineage = derive_lineage(base_repo)
+    total_b = params_total / 1e9 if params_total else None
+    if total_b and lineage.size_b and total_b < lineage.size_b / 10:
+        # The Hub counted something else (0.001 B for a 9B model): missing.
+        total_b = None
     moe = moe_from_config(config)
     if moe is None and lineage.moe_in_name:
         moe = True
@@ -379,7 +394,7 @@ def build_catalog_facts(
         "kind": lineage.kind,
         "generation": lineage.generation(),
         "size_b": lineage.size_b,
-        "params_total_b": round(params_total / 1e9, 3) if params_total else None,
+        "params_total_b": round(total_b, 3) if total_b else None,
         "moe": moe,
         "multimodal": pipeline_tag in VISION_PIPELINES if pipeline_tag else None,
         "thinking": lineage.thinking if lineage.family else None,
@@ -436,23 +451,16 @@ class Candidate:
 
     def effective_params_b(self) -> Optional[float]:
         """What fitting this model costs, in billions of 4-bit parameters: the
-        measured artifact converted back, else the total count. An artifact
-        lighter than ``MIN_GB_PER_BILLION_PARAMS`` per total parameter was
-        mismeasured (a split GGUF counted by one file): the floor stands."""
-        total = self.params_total_b or self.param_size
+        measured artifact converted back, else the total count (the Models
+        page's ``fitForCatalogModel``, so both judge one number)."""
         if self.artifact_size_bytes:
-            gb = self.artifact_size_bytes / 1e9
-            if total:
-                gb = max(gb, total * MIN_GB_PER_BILLION_PARAMS)
-            return gb / GB_PER_BILLION_PARAMS_Q4
-        return total
+            return self.artifact_size_bytes / 1e9 / GB_PER_BILLION_PARAMS_Q4
+        return self.params_total_b or self.param_size
 
 
 # The 4-bit footprint per billion parameters, as the hardware window computes it
 # (``src.domains.hardware.services._GB_PER_BILLION_PARAMS_Q4``).
 GB_PER_BILLION_PARAMS_Q4 = 0.6
-# No quant the engines load stores a weight in fewer than about 1.2 bits.
-MIN_GB_PER_BILLION_PARAMS = 0.15
 # The ideal / good boundary of the frontend's fit tiers (``fitForModel`` in
 # ``frontend/src/utils/hardwareFit.js``): "fits this computer" is either tier.
 FIT_GRACE = 1.12
@@ -480,33 +488,43 @@ def _size_key(ratio: float, size: float) -> Tuple[float, float]:
 def is_newer(candidate: Candidate, installed: Candidate) -> bool:
     """Whether ``candidate`` is a later release than ``installed`` of one line.
 
-    A higher version is newer. Within one version, two checkpoints with the
-    same release suffix are one release (``-Instruct-2507`` and
+    Never when it was created before the installed model, whatever the names
+    say. Else a higher version is newer. Within one version, two checkpoints
+    with the same release suffix are one release (``-Instruct-2507`` and
     ``-Thinking-2507``), except that the final release follows its preview;
     otherwise the creation dates decide when both are known (an ``MMDD``
-    suffix carries no year, and ``Hunyuan-7B-Instruct-0124`` predates the
-    undated ``Hunyuan-7B-Instruct``), else the suffixes do.
+    suffix carries no year), else the suffixes do.
     """
+    mine, theirs = _created(installed), _created(candidate)
+    if mine and theirs and theirs < mine:
+        return False
     a, b = candidate.lineage, installed.lineage
     if a.version != b.version:
         return a.version > b.version
     if (a.date or 0) == (b.date or 0):
         return b.preview and not a.preview
-    mine, theirs = _day(installed), _day(candidate)
     if mine and theirs and mine != theirs:
         return theirs > mine
     return (a.date or 0) > (b.date or 0)
 
 
-def _day(c: Candidate) -> str:
-    """The creation time, to the second, of an ISO-8601 string (the Hub writes
-    ``...000Z``, ``isoformat`` writes ``+00:00``: both are UTC)."""
-    return (c.release_date or "")[:19]
+def _created(c: Candidate) -> Optional[datetime]:
+    """The creation time in UTC (a naive time is UTC: the Hub's), or None."""
+    if not c.release_date:
+        return None
+    try:
+        moment = datetime.fromisoformat(c.release_date.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
 
 
 def _release_order(c: Candidate) -> Tuple[Any, ...]:
     f = c.lineage
-    return (f.version, _day(c), f.date or 0, 0 if f.preview else 1)
+    created = _created(c)
+    return (f.version, created.timestamp() if created else 0.0, f.date or 0, 0 if f.preview else 1)
 
 
 def update_target(
@@ -521,7 +539,8 @@ def update_target(
     and architecture (a dense model never moves to a mixture of experts, nor
     the reverse); a vision model may also move to a general model that is
     itself multimodal. Never a preview. Its size lies within ``SIZE_WINDOW`` of
-    the installed model's, and it fits the computer (``fits``). The newest
+    the installed model's, it keeps image input when the installed model has
+    it, and it fits the computer (``fits``). The newest
     release that has one wins; within it the closest size, the larger on a
     tie; then the checkpoint matching ``prefer_thinking`` (``None``: no
     preference), then the most downloaded.
@@ -554,7 +573,9 @@ def update_target(
         if not is_newer(c, installed):
             continue
         any_newer = True
-        if installed.moe is not None and c.moe == installed.moe:
+        # A target keeps the architecture and never loses image input.
+        keeps_images = c.multimodal or not installed.multimodal
+        if installed.moe is not None and c.moe == installed.moe and keeps_images:
             newer.setdefault(f.generation_key, []).append(c)
     if not line_listed:
         # A catalog without this line (or without facts) knows nothing of it.
@@ -564,13 +585,16 @@ def update_target(
     if installed.moe is None:
         return UpdateVerdict(STATE_NONE)
     my_size = installed.compare_size()
+    if not my_size:
+        # Nothing can be compared with a size nobody knows.
+        return UpdateVerdict(STATE_NONE)
     low, high = SIZE_WINDOW
     ordered = sorted(newer.values(), key=lambda g: max(_release_order(c) for c in g), reverse=True)
     for group in ordered:
         ranked = []
         for c in group:
             size = c.compare_size()
-            if not size or not my_size:
+            if not size:
                 continue
             ratio = size / my_size
             if not low <= ratio <= high or not fits(c):

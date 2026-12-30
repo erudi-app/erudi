@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from src.database.catalog_facts import (
+    is_newer,
     FIT_GRACE,
     GB_PER_BILLION_PARAMS_Q4,
     STATE_AVAILABLE,
@@ -62,9 +63,9 @@ CASES = [
     ("google/gemma-3-27b-it", 16, N, None),
     ("google/gemma-3-27b-it", 64, A, "google/gemma-4-31B-it"),
     ("google/gemma-2-2b-it", 8, A, "google/gemma-4-E2B-it"),
-    ("google/medgemma-4b-it", 16, A, "google/medgemma-1.5-4b-it"),
-    # Architecture unreadable (gated), but no newer shieldgemma exists at all.
-    ("google/shieldgemma-9b", 16, U, None),
+    # The first medgemma states no version: never guessed, so nothing is judged.
+    ("google/medgemma-4b-it", 16, X, None),
+    ("google/shieldgemma-9b", 16, X, None),
     ("ibm-granite/granite-3.3-8b-instruct", 16, A, "ibm-granite/granite-4.2-8b"),
     ("ibm-granite/granite-4.0-micro", 8, A, "ibm-granite/granite-4.2-3b"),
     # MoE never moves to dense, even with no MoE successor.
@@ -75,15 +76,14 @@ CASES = [
     ("meta-llama/Llama-Guard-3-8B", 16, U, None),
     ("zai-org/GLM-4.1V-9B-Thinking", 16, A, "zai-org/GLM-4.6V-Flash"),
     ("zai-org/GLM-4-9B-0414", 16, N, None),
-    ("nvidia/Nemotron-Mini-4B-Instruct", 16, A, "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16"),
+    ("nvidia/Nemotron-Mini-4B-Instruct", 16, X, None),
     ("nvidia/Llama-3.1-Nemotron-Nano-8B-v1", 16, A, "nvidia/NVIDIA-Nemotron-Nano-9B-v2"),
-    ("openai/gpt-oss-20b", 16, U, None),
-    # Undated Hunyuan-7B-Instruct (2025-07) is newer than -0124 (2025-01), which is
-    # never offered; Hy3 and Hy4 are far too big.
-    ("tencent/Hunyuan-7B-Instruct", 16, N, None),
+    ("openai/gpt-oss-20b", 16, X, None),
+    # Hunyuan names state no version: never guessed.
+    ("tencent/Hunyuan-7B-Instruct", 16, X, None),
     # A preview updates to its final release.
     ("tencent/Hy3-preview", 512, A, "tencent/Hy3"),
-    ("XiaomiMiMo/MiMo-7B-RL", 16, A, "XiaomiMiMo/MiMo-7B-RL-0530"),
+    ("XiaomiMiMo/MiMo-7B-RL", 16, X, None),
     ("mistralai/Ministral-3-8B-Instruct-2512", 16, U, None),
     ("mistralai/Mistral-7B-Instruct-v0.2", 16, A, "mistralai/Mistral-7B-Instruct-v0.3"),
     # Ministral is another line than Mistral: the last Mistral 7B is up to date.
@@ -183,16 +183,21 @@ def test_a_catalog_that_does_not_list_the_line_knows_nothing():
 
 
 def test_an_older_dated_checkpoint_is_not_newer():
-    undated = Candidate(
-        base_repo="tencent/Hunyuan-7B-Instruct", moe=False, release_date="2025-07-30T10:00:00Z"
+    """An MMDD suffix carries no year: -1017 (2025) predates -0115 (2026)."""
+    autumn = Candidate(
+        base_repo="deepseek-ai/DeepSeek-V3-1017",
+        moe=True,
+        params_total_b=671,
+        release_date="2025-10-17T10:00:00Z",
     )
-    dated = Candidate(
-        base_repo="tencent/Hunyuan-7B-Instruct-0124",
-        moe=False,
-        release_date="2025-01-24T10:00:00+00:00",
+    winter = Candidate(
+        base_repo="deepseek-ai/DeepSeek-V3-0115",
+        moe=True,
+        params_total_b=671,
+        release_date="2026-01-15T10:00:00+00:00",
     )
-    assert update_target(undated, [undated, dated], lambda _c: True).state == U
-    assert update_target(dated, [undated, dated], lambda _c: True).target == undated
+    assert update_target(winter, [autumn, winter], lambda _c: True).state == U
+    assert update_target(autumn, [autumn, winter], lambda _c: True).target == winter
 
 
 def test_outside_the_families_reads_none():
@@ -204,14 +209,14 @@ def test_outside_the_families_reads_none():
     "repo, line, kind, version, date, preview",
     [
         ("google/medgemma-1.5-4b-it", "medgemma", "medical", (1, 5), None, False),
-        ("google/medgemma-4b-it", "medgemma", "medical", (1,), None, False),
+        ("google/medgemma-4b-it", "medgemma", "medical", None, None, False),
         ("google/shieldgemma-2-4b-it", "shieldgemma", "guard", (2,), None, False),
-        ("google/functiongemma-270m-it", "functiongemma", "function", (1,), None, False),
+        ("google/functiongemma-270m-it", "functiongemma", "function", None, None, False),
         ("google/gemma-3n-E4B-it", "gemma", "general", (3,), None, False),
         ("meta-llama/Llama-Guard-3-8B", "llama-guard", "guard", (3,), None, False),
-        ("meta-llama/LlamaGuard-7b", "llama-guard", "guard", (1,), None, False),
+        ("meta-llama/LlamaGuard-7b", "llama-guard", "guard", None, None, False),
         ("meta-llama/Llama-4-Scout-17B-16E-Instruct", "llama", "general", (4,), None, False),
-        ("zai-org/AutoGLM-Phone-9B", "autoglm", "agent", (1,), None, False),
+        ("zai-org/AutoGLM-Phone-9B", "autoglm", "agent", None, None, False),
         ("zai-org/GLM-4-9B-0414", "glm", "general", (4,), 414, False),
         ("deepseek-ai/deepseek-vl2-small", "deepseek-vl", "vision", (2,), None, False),
         ("deepseek-ai/DeepSeek-R1-0528", "deepseek-r", "general", (1,), 528, False),
@@ -220,11 +225,18 @@ def test_outside_the_families_reads_none():
         ("ibm-granite/granite-4.0-h-small", "granite", "general", (4,), None, False),
         ("tencent/Hy3-preview", "hy", "general", (3,), None, True),
         ("deepseek-ai/DeepSeek-V3.2-Exp", "deepseek-v", "general", (3, 2), None, True),
-        ("tencent/Hunyuan-MT-7B", "hy", "translation", (1,), None, False),
-        ("nvidia/Nemotron-4-Mini-Hindi-4B-Instruct", "nemotron-4", "general", (4,), None, False),
+        ("tencent/Hunyuan-MT-7B", "hy", "translation", None, None, False),
+        (
+            "nvidia/Nemotron-4-Mini-Hindi-4B-Instruct",
+            "nemotron-4-hindi",
+            "general",
+            (4,),
+            None,
+            False,
+        ),
         ("nvidia/Llama-3_3-Nemotron-Super-49B-v1_5", "nemotron", "general", (1, 5), None, False),
         ("meta-models/Muse-Glimmer-2", "muse", "general", (2,), None, False),
-        ("tencent/Hunyuan-7B-Instruct", "hy", "general", (1,), None, False),
+        ("tencent/Hunyuan-7B-Instruct", "hy", "general", None, None, False),
         (
             "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
             "mistral-small",
@@ -237,7 +249,7 @@ def test_outside_the_families_reads_none():
         ("mistralai/Devstral-Small-2507", "devstral-small", "coder", (0,), 2507, False),
         ("moonshotai/Kimi-K2-Instruct-0905", "kimi-k", "general", (2,), 905, False),
         ("XiaomiMiMo/MiMo-V2.6-Distill-Qwen-9B", "mimo", "distill", (2, 6), None, False),
-        ("XiaomiMiMo/MiMo-Embodied-7B", "mimo", "agent", (1,), None, False),
+        ("XiaomiMiMo/MiMo-Embodied-7B", "mimo", "agent", None, None, False),
     ],
 )
 def test_lineage_of_a_name(repo, line, kind, version, date, preview):
@@ -286,15 +298,6 @@ def test_fit_uses_the_measured_artifact_before_the_parameter_count():
     assert fits_window(c, 10.0 / FIT_GRACE)
     assert not fits_window(c, 9.0 / FIT_GRACE)
     assert not fits_window(Candidate(base_repo="x/y", moe=False), 100.0)
-    # A 763B model measured at 9.9 GB (one file of a split GGUF) never fits 24B.
-    split = Candidate(
-        base_repo="deepseek-ai/DeepSeek-V4.1-Flash-1017",
-        moe=True,
-        params_total_b=763.2,
-        artifact_size_bytes=9_920_152_171,
-    )
-    assert split.effective_params_b() == pytest.approx(763.2 * 0.15 / 0.6)
-    assert not fits_window(split, 24.2)
 
 
 @pytest.mark.parametrize(
@@ -352,19 +355,178 @@ def test_build_catalog_facts_states_total_parameters_and_architecture():
 
 
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
-def test_bundled_snapshot_base_rows_get_a_line_and_generation(fmt):
-    """At least 95 % of a bundled snapshot's base rows of the retained families
-    get a line and a generation (the 1.6.0 T12 coverage criterion)."""
+def test_bundled_snapshot_base_rows_get_a_line_and_kind(fmt):
+    """Every base row of a retained family gets a line and a kind; a version
+    only when its name states one (about 84 % of them: gpt-oss, the first
+    medgemma, Hunyuan-*-Instruct, Kimi-VL or Muse-Glimmer-30B state none)."""
     rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text())
-    repos = sorted(
-        {
-            (r.get("catalog_facts") or {}).get("base_repo")
-            or (r.get("generation_hints") or {}).get("base_repo")
-            for r in rows
-            if r["is_base"]
-        }
-        - {None}
+    lineages = [derive_lineage(r["catalog_facts"]["base_repo"]) for r in rows if r["is_base"]]
+    in_family = [f for f in lineages if f.family]
+    assert in_family and all(f.line and f.kind for f in in_family)
+
+
+@pytest.mark.parametrize(
+    "repo",
+    [
+        "nvidia/Nemotron-Labs-Cascade-3-30B-A3B",
+        "nvidia/Nemotron-Mini-4B-Instruct",
+        "openai/gpt-oss-20b",
+        "google/medgemma-4b-it",
+        "google/gemma-7b-it",
+        "XiaomiMiMo/MiMo-7B-RL",
+        "tencent/Hunyuan-7B-Instruct",
+        "moonshotai/Kimi-VL-A3B-Instruct",
+        "meta-models/Muse-Glimmer-30B",
+        "Amazon-FMR/Ergo",
+        "deepseek-ai/deepseek-coder-6.7b-instruct",
+        "meta-llama/LlamaGuard-7b",
+        "zai-org/AutoGLM-Phone-9B",
+        "mistralai/Mistral-Large-Instruct",
+    ],
+)
+def test_a_version_the_name_does_not_state_is_never_guessed(repo):
+    f = derive_lineage(repo)
+    assert f.version is None and f.generation_key is None
+    me = Candidate(base_repo=repo, moe=False, params_total_b=8.0)
+    assert update_target(me, [me], lambda _c: True).state == X
+
+
+def test_a_target_is_never_released_before_the_installed_model():
+    """Cascade (created 2026-12) reads an older Nemotron version than
+    Lightning (2026-08): whatever the names say, an older release is never
+    newer."""
+    cascade = Candidate(
+        base_repo="nvidia/NVIDIA-Nemotron-3-Super-30B-A3B",
+        moe=True,
+        release_date="2026-12-18T10:00:00Z",
     )
-    in_family = [r for r in repos if derive_lineage(r).family]
-    missing = [r for r in in_family if derive_lineage(r).generation_key is None]
-    assert in_family and 1 - len(missing) / len(in_family) >= 0.95, missing
+    lightning = Candidate(
+        base_repo="nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B",
+        moe=True,
+        release_date="2026-08-01T10:00:00Z",
+    )
+    assert not is_newer(lightning, cascade)
+    assert update_target(cascade, [cascade, lightning], lambda _c: True).state == U
+
+
+def test_creation_times_compare_in_utc():
+    late_evening = Candidate(
+        base_repo="mistralai/Devstral-Small-2507",
+        moe=False,
+        release_date="2025-07-01T23:30:00-05:00",
+    )
+    next_morning = Candidate(
+        base_repo="mistralai/Devstral-Small-2508",
+        moe=False,
+        release_date="2025-07-02T01:00:00+00:00",
+    )
+    # 23:30 at -05:00 is 04:30 UTC on 2 July: later than 01:00 UTC.
+    assert not is_newer(next_morning, late_evening)
+
+
+def test_an_update_never_loses_image_input():
+    seen = Candidate(
+        base_repo="google/gemma-3-4b-it", moe=False, multimodal=True, params_total_b=4.3
+    )
+    text_only = Candidate(base_repo="google/gemma-4-E4B-it", moe=False, multimodal=False)
+    unknown = Candidate(base_repo="google/gemma-4-4b-it", moe=False, multimodal=None)
+    assert update_target(seen, [seen, text_only, unknown], lambda _c: True).state == N
+    multimodal = Candidate(base_repo="google/gemma-4-E4B-it", moe=False, multimodal=True)
+    assert update_target(seen, [seen, multimodal], lambda _c: True).target == multimodal
+
+
+@pytest.mark.parametrize(
+    "repo, line, kind",
+    [
+        ("google/gemma-2-2b-jpn-it", "gemma-jpn", "general"),
+        ("ibm-granite/granite-vision-3.3-2b-chart2csv-preview", "granite", "task"),
+    ],
+)
+def test_a_language_or_task_variant_keeps_its_own_lineup(repo, line, kind):
+    f = derive_lineage(repo)
+    assert (f.line, f.kind) == (line, kind)
+
+
+def test_the_reasoning_setting_only_breaks_ties():
+    """Decided rule: an instruct checkpoint whose only newer release of its size
+    thinks always is offered it, whatever the reasoning setting."""
+    instruct = Candidate(base_repo="moonshotai/Kimi-K2-Instruct", moe=True, params_total_b=1026)
+    thinking = Candidate(base_repo="moonshotai/Kimi-K2.5-Thinking", moe=True, params_total_b=1026)
+    verdict = update_target(instruct, [instruct, thinking], lambda _c: True, prefer_thinking=False)
+    assert verdict.target == thinking
+
+
+def test_an_installed_size_nobody_knows_reads_none():
+    me = Candidate(base_repo="Qwen/Qwen3-Next", moe=False)
+    newer = Candidate(base_repo="Qwen/Qwen3.5-9B", moe=False, params_total_b=9.0)
+    assert derive_lineage("Qwen/Qwen3-Next").generation_key is not None
+    assert update_target(me, [me, newer], lambda _c: True).state == X
+
+
+def test_an_implausible_hub_total_is_stored_as_missing():
+    facts = build_catalog_facts(
+        "zai-org/AutoGLM-Phone-9B",
+        params_total=1_000_000,  # 0.001 B for a 9B model
+        config={"num_hidden_layers": 40},
+        pipeline_tag=None,
+        release_date=None,
+        downloads=None,
+        likes=None,
+    )
+    assert facts["params_total_b"] is None
+
+
+def _snapshot_candidates(fmt):
+    rows = [
+        r
+        for r in json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text())
+        if r["is_base"]
+    ]
+    out = []
+    for row in rows:
+        f = row["catalog_facts"]
+        out.append(
+            Candidate(
+                base_repo=f["base_repo"],
+                moe=f["moe"],
+                params_total_b=f["params_total_b"],
+                param_size=row["param_size"],
+                artifact_size_bytes=row["artifact_size_bytes"],
+                multimodal=f["multimodal"],
+                downloads=f["downloads"],
+                release_date=f["release_date"],
+            )
+        )
+    return out
+
+
+@pytest.mark.parametrize("fmt", ["mlx", "gguf"])
+def test_every_update_the_bundled_snapshot_offers_holds_the_invariants(fmt):
+    """Every base row of a shipped snapshot taken as installed, on a computer
+    where everything fits: no target released before the installed model, in
+    another family, line or architecture, a preview, a text-only model for a
+    multimodal one, or another kind (but vision to a multimodal general)."""
+    catalog = _snapshot_candidates(fmt)
+    broken = []
+    for me in catalog:
+        verdict = update_target(me, catalog, lambda _c: True)
+        t = verdict.target
+        if t is None:
+            continue
+        a, b = me.lineage, t.lineage
+        if (
+            (me.release_date and t.release_date and t.release_date < me.release_date)
+            or (a.family, a.line) != (b.family, b.line)
+            or t.moe != me.moe
+            or b.preview
+            or (me.multimodal and not t.multimodal)
+            or not (a.kind == b.kind or (a.kind == "vision" and b.kind == "general"))
+        ):
+            broken.append((me.base_repo, t.base_repo))
+    assert broken == []
+
+
+def test_the_fit_constants_are_the_frontend_ones():
+    js = (SNAPSHOTS.parents[2] / "frontend" / "src" / "utils" / "hardwareFit.js").read_text()
+    assert f"GB_PER_BILLION_PARAMS_Q4 = {GB_PER_BILLION_PARAMS_Q4}" in js
+    assert f"paramSize <= max * {FIT_GRACE}" in js

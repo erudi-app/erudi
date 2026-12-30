@@ -59,9 +59,9 @@ Each curated base row carries `catalog_facts`, a JSON object built with the cata
 |-----|--------|---------|
 | `base_repo` | the base repository id | What the other facts describe |
 | `family` | the org and a name check | One of the 15 retained families (`Qwen`, `DeepSeek`, `GLM`, `Kimi`, `MiniMax`, `Mistral`, `Gemma`, `Llama`, `Amazon Ergo`, `Meta Muse`, `NVIDIA Nemotron`, `IBM Granite`, `gpt-oss`, `Tencent Hy`, `Xiaomi MiMo`), or `null` |
-| `line` | the name | What one version counter counts: `deepseek-v` and `deepseek-r`, `mistral` and `ministral`, `gemma` and `medgemma` are separate lines |
-| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `medical`, `function`, `agent` (embodied models included), `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion` |
-| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read |
+| `line` | the name | What one version counter counts: `deepseek-v` and `deepseek-r`, `mistral` and `ministral`, `gemma` and `medgemma` are separate lines, and so is a language variant (`gemma-jpn` for `gemma-2-2b-jpn-it`) |
+| `kind` | the name | `general` (the family's chat lineup, thinking and instruct checkpoints alike) or a specialised kind: `coder`, `vision`, `distill`, `guard` (reward models included), `translation`, `task` (`chart2csv`), `medical`, `function`, `agent` (embodied models included), `pretrained`, `embedding`, `speech`, `media`, `math`, `diffusion` |
+| `generation` | the name | `{"version": [3, 5], "date": 2507, "preview": false}`: the version, the release suffix (`YYMM` or `MMDD`, one format per line) and whether it is a preview or an experimental release (`-preview`, `-Exp`); `null` when the name states no version the rules read: a version is never guessed, so `gpt-oss-20b`, the first `medgemma-4b-it`, `Hunyuan-7B-Instruct`, `Kimi-VL-A3B-Instruct` or `Nemotron-Labs-Cascade-3-30B-A3B` carry none (about 16 % of the retained-family base rows) and read `none` |
 | `size_b` | the name | The size the name states, in billions (`E4B` reads 4, `30B-A3B` reads 30) |
 | `params_total_b` | `safetensors.total` of the base | **Total** parameters in billions, never the active count a mixture-of-experts name states (`Llama-4-Scout-17B-16E` holds about 108.6) |
 | `moe` | `config.json` (the quant's when the base is gated) | `true` for a mixture of experts (an expert count above 1), `false` for dense; without a readable config, `true` only when the name states experts (`-A3B`, `-16E`, `8x7B`), else `null` |
@@ -422,8 +422,8 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
 |---------|------|
 | `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes; `installed_llm_id` an installed row of that base, if any) |
 | `up_to_date` | The catalog lists the model's line, and no newer release of its family, line and kind |
-| `no_fit` | Newer releases exist, but none of the same architecture and a close size fits this computer |
-| `none` | A line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
+| `no_fit` | Newer releases exist, but none of the same architecture, with the installed model's image input and of a close size, fits this computer |
+| `none` | A line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
 
 The rule, in order:
 
@@ -431,11 +431,14 @@ The rule, in order:
   model that is itself multimodal. A distill only follows a newer distill, a coder a newer coder.
 - **Same architecture.** A dense model never moves to a mixture of experts, nor the reverse; a row
   whose architecture is unknown is never a target.
-- **Newer.** A higher version is newer. Within one version, two checkpoints with the same release
+- **Same capabilities.** A model with image input never moves to one without it (nor to one whose
+  image input is unknown).
+- **Newer.** A release created before the installed model is never newer, whatever the names say.
+  Else a higher version is newer. Within one version, two checkpoints with the same release
   suffix are one release (`-Instruct-2507` and `-Thinking-2507`), except that a final release
   follows its preview (`Hy3-preview` updates to `Hy3`); otherwise the creation dates decide when
-  both are known, since an `MMDD` suffix carries no year (`Hunyuan-7B-Instruct-0124` predates the
-  undated `Hunyuan-7B-Instruct`), else the suffixes do. Nemotron-4 (2024) is a line of its own,
+  both are known, since an `MMDD` suffix carries no year (`DeepSeek-V3-1017` of 2025 predates a
+  `-0115` of 2026), else the suffixes do. Creation times compare in UTC. Nemotron-4 (2024) is a line of its own,
   never compared with Nemotron 3 and 3.5.
 - **Never a preview** nor an experimental release as the target.
 - **Size window** x0.75 to x2 of the installed model's size, compared on the size the name states,
@@ -443,29 +446,35 @@ The rule, in order:
   the hand-checked cases (`backend/tests/test_catalog_facts.py`): x0.5 offered a 4B model a 2B one.
 - **Fits this computer**: the ideal or good tier of the Models page, that is the measured download
   size (else the total parameters) within 1.12 x the recommended maximum of
-  `recommended_param_range`. A download size below 0.15 GB per billion total parameters (about
-  1.2 bits per weight, lighter than any quant the engines load) was mismeasured, such as a split
-  GGUF counted by one file, and that floor stands in for it.
+  `recommended_param_range`: the number `fitForCatalogModel` judges on the card, with the same
+  constants (`backend/tests/test_catalog_facts.py` reads them in `hardwareFit.js`).
 - **The newest generation that has a candidate wins**; within it the closest size (sizes within
   about 15 % tie, the larger wins), then the checkpoint matching the default reasoning effort
   (`none` prefers the one that does not think, `high` and `xhigh` the one that does, `low` and
   `medium` state no preference), then the most downloaded.
 
-The installed row is known by its `Model ID:` line. Its architecture is its own `catalog_facts`,
-copied from the catalog row at download, else the catalog row of the same base repository; a model
-installed before the facts existed gets them at startup (`backfill_local_catalog_facts`): the
-catalog row lends its facts, or, when the catalog no longer lists that base, the weights on disk
-tell the architecture (`config.json` of an MLX folder, the expert count of a GGUF header), else a
-name that states experts. The same backfill completes a row whose copied facts lack the
+The installed row is known by the `base_repo` of its own `catalog_facts`, else by its `Model ID:`
+line. Its facts are copied from the catalog row at download, by id, or by link when the fetched
+repository is a catalog row's own. Its architecture, total parameters, image input and release date
+are its own facts, else those of the catalog row of the same base repository. A model whose
+architecture is still unknown gets it at startup (`backfill_local_catalog_facts`): the catalog row
+lends its facts, or, when the catalog no longer lists that base, the weights on disk tell it
+(`config.json` of an MLX folder, the expert count of the GGUF header the engine loads, the first
+part of a split; a header that names no architecture is unknown), else a name that states experts.
+Weights that read dense under a name that states experts stay unknown. A row nobody could tell
+records the reader version that tried (`architecture_read_by`), so later starts do not read its
+weights again; the backfill logs only when it completed a row. The same backfill completes a row whose copied facts lack the
 architecture: on Windows and Linux a gated base (Llama) hides its `config.json` and its GGUF quant
 has none, so the catalog row reads `moe: null` (never a target there) while the installed row
 learns it from its own weights. A rebuild that cannot read a config keeps the architecture the
 previous catalog knew for that base. If the rule fails, `/llms/local` still serves the list, every
-row reading `none` (one WARNING).
+row reading `none` (one WARNING per process).
 
 Consequences of the rule: `Mistral-7B-Instruct-v0.3` reads `up_to_date` (Ministral is another
 line); `DeepSeek-R1` never points to a V model; a dense model whose only successors are mixtures of
-experts (`granite-4.0-h-small` is the reverse case) reads `no_fit`.
+experts (`granite-4.0-h-small` is the reverse case) reads `no_fit`; the reasoning setting only
+breaks ties, so `Kimi-K2-Instruct` is offered a newer thinking-only checkpoint of its size even
+when the default reasoning is `none`.
 
 The Models page marks a catalog or search card as installed (its button reads "Installed" and
 offers no second download) when it shares a Hugging Face repository with an installed row
