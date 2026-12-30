@@ -32,6 +32,8 @@ test.describe.configure({ mode: "serial" });
 const card = (page) => page.getByTestId("approval-card");
 const conversationOf = (api, id) => api.get(`/conversations/${id}`);
 
+const WAITING_FOR_APPROVAL = "[Waiting for the user's approval.]";
+
 /** The stored rows of `id` once the last one answers `question` and no card waits. */
 async function answered(api, id, question) {
   return pollUntil(
@@ -40,7 +42,11 @@ async function answered(api, id, question) {
       const all = conversation.messages;
       const at = all.findIndex((r) => r.sender === "user" && r.content === question);
       const last = all.at(-1);
-      return at >= 0 && last.sender === "llm" && !conversation.pending_approval ? all : null;
+      // A resumed answer is written when its turn ends, after its card's rows
+      // flipped: until then the row still holds the pending line.
+      const settled =
+        last?.sender === "llm" && !String(last.content ?? "").includes(WAITING_FOR_APPROVAL);
+      return at >= 0 && settled && !conversation.pending_approval ? all : null;
     },
     { timeoutMs: 30_000, what: `the stored answer to ${JSON.stringify(question)}` }
   );
