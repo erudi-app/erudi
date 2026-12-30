@@ -666,3 +666,32 @@ def test_the_endpoint_says_to_pick_a_model_first(client, mock_llm, test_db_sessi
 
     assert response.status_code == 409
     assert response.json()["error"]["detail"] == {"reason": "no_model"}
+
+
+_FILE_RULES = ("files.read", "files.create", "files.move", "files.overwrite", "files.delete")
+
+
+async def test_the_shell_is_counted_until_every_file_rule_refuses(
+    test_db_session, mock_llm, monkeypatch
+):
+    from src.domains.permissions.repository import PermissionRepository
+
+    mock_llm.supports_tools = mock_llm.supports_tools_wire = True
+    conversation = _conversation(test_db_session, mock_llm.id)
+    spy = _Spy(monkeypatch)
+    service = ConversationService(test_db_session, InMemorySaver())
+    rules = PermissionRepository(test_db_session)
+
+    async def counted():
+        await service.context_usage(conversation.id)
+        return [t.name for t in spy.kwargs["tools"]]
+
+    for key in _FILE_RULES[1:]:
+        rules.set_rule(None, key, "refuse")
+    # Reading is still allowed: the agent can look into the folder.
+    assert await counted() == ["bash"]
+    rules.set_rule(None, "files.read", "refuse")
+    assert await counted() == []
+    # The conversation's own rule wins over the global one.
+    rules.set_rule(conversation.id, "files.create", "ask")
+    assert await counted() == ["bash"]

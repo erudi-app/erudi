@@ -31,6 +31,7 @@ from src.domains.conversations.services import (
 )
 from src.utils.kb_utils import KbExcerpt
 from src.agents.answer_notices import notice_text
+from src.agents.curated_turns import curated_text
 from src.agents.runner import ERROR_SENTINEL
 from src.domains.conversations.schemas import ConversationQuery
 
@@ -912,7 +913,7 @@ class TestConversationService:
         self, test_db_session, mock_llm_with_kb, monkeypatch
     ):
         """A KB-attached assistant retrieves chunks per question and injects
-        them into the system prompt (same contract as the arena)."""
+        them into the system prompt."""
         llm, _kb = mock_llm_with_kb
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
         monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("27 jours."))
@@ -1019,15 +1020,15 @@ class TestConversationService:
         assert captured["kb_context_block"] is None
         assert captured["context"] is not None and captured["context"].kb_id == kb.id
 
-    async def test_query_stream_empty_final_persists_last_tool_result(
+    async def test_query_stream_empty_after_a_tool_persists_the_curated_line(
         self, test_db_session, mock_llm_with_kb, monkeypatch
     ):
         """#90/#84: agentic KB path — the model calls search_knowledge_base, the
         tool returns grounded text, then the model emits an EMPTY final answer
-        (the Gemma pattern). The turn must NOT crash the empty-content guard in
-        ``_persist_assistant_message``: the last tool result is streamed and
-        persisted as the assistant message so the correct answer still reaches
-        the user."""
+        (the Gemma pattern), and another when asked again. The turn must NOT
+        crash the empty-content guard in ``_persist_assistant_message``: the
+        curated line is streamed and persisted, and the excerpts stay in the
+        trace, never the answer."""
         llm, _kb = mock_llm_with_kb
         llm.supports_tools = True
         test_db_session.commit()
@@ -1041,8 +1042,8 @@ class TestConversationService:
                 {"name": "search_knowledge_base", "args": {"query": "preavis"}, "id": "k1"}
             ],
         )
-        # Successful tool call, then an EMPTY final answer.
-        msgs = iter([tool_call, AIMessage(content="")])
+        # Successful tool call, then an EMPTY final answer, twice.
+        msgs = iter([tool_call, AIMessage(content=""), AIMessage(content="")])
         monkeypatch.setattr(
             agent_runner, "build_chat_model", lambda llm, **kw: ToolableFakeChatModel(messages=msgs)
         )
@@ -1059,20 +1060,24 @@ class TestConversationService:
             result = [t async for t in service.query_and_respond_stream(conversation.id, payload)]
 
         events = _parse_ndjson(result)
-        # The fallback lands as answer text (#90) and no error event is emitted.
-        assert "90 jours" in _answer_text(result)
+        # The line lands as answer text (#90) and no error event is emitted.
+        line = curated_text("empty_answer_after_tools")
+        assert _answer_text(result) == line
         assert not any(e.get("t") == "error" for e in events)
         # The tool step is captured in the wire trace (and persisted, below).
         assert any(e.get("t") == "tool_result" for e in events)
 
-        # No crash: the user message + the fallback assistant message are persisted.
+        # No crash: the user message + the curated line are persisted.
         messages = service.message_repo.get_messages_by_conversation(conversation.id)
         assert len(messages) == 2
         assert messages[1].sender == "llm"
-        assert "90 jours" in messages[1].content
+        assert messages[1].content == line
         # The tool activity is persisted as a replayable trace on the assistant turn.
         assert messages[1].trace is not None
-        assert any(e.get("t") == "tool_result" for e in messages[1].trace)
+        assert any("90 jours" in e.get("text", "") for e in messages[1].trace)
+        assert [e["kind"] for e in messages[1].trace if e["t"] == "curated_error"] == [
+            "empty_answer_after_tools"
+        ]
 
     async def test_query_stream_retracted_narration_is_stored_as_reasoning(
         self, test_db_session, mock_llm_with_kb, monkeypatch

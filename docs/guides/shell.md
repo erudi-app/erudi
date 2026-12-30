@@ -23,6 +23,9 @@ and what your permissions ask about waits for your answer on a card
   that never writes a file has none. **Open the folder**, in the steps of an answer that ran a command, opens it in the
   Finder or the Explorer (`GET /erudi/conversations/{id}/workdir`; the Electron side opens
   only a work folder of the home).
+- Each panel of the [Arena](conversations.md#the-arena) is a conversation, with a work folder of its
+  own. The Arena offers no [folder of yours](#a-folder-of-yours): several models would change the
+  same files.
 - The agent sees it at `/workspace`, where the answer's first command starts. A `cd` lasts
   for the rest of the answer, across an approved card too: the card's row keeps where the
   shell stood, and the answer resumed after an approval starts there again (after a refusal
@@ -41,7 +44,8 @@ and what your permissions ask about waits for your answer on a card
 
 The shell is offered on the same gate as the web search: a model whose tool calls are
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on
-the systematic knowledge-base path; the Arena has none. It adds only the tool and its
+the systematic knowledge-base path. It is not offered either when every
+[file rule](permissions.md) in effect is Refuse. It adds only the tool and its
 description to the request: the system prompt is the same as without it.
 
 ## A folder of yours
@@ -187,6 +191,12 @@ A command never acts on the work folder directly (`backend/src/shell/cow.py`):
    (`user.erudi.mirror`), which a folder the command makes lacks; a volume that does not
    keep that attribute gets the fallback mode, below. A swap, a chain of renames, a case-only or
    a Unicode-normalisation rename are moves, never a delete and a create.
+   A file written again with the bytes it already held (a `sed -i` that matches nothing) is
+   not modified: it is compared by size, then by bytes, with your file as the command read it
+   (`cow.without_identical_rewrites`), and yours stays, with its date. Other rights, or a file
+   you save during the comparison, make it a change like any other; so does, on a hard-link
+   mirror, a file that has another name (the rewrite takes one of them away). A new date given
+   to such a file by the same command is dropped with it.
 4. **The permissions decide** from those effects ([Permissions](permissions.md)): created
    files, and moves of what the agent itself created here, under `files.create`, your items
    moved or renamed under `files.move`, replaced content under
@@ -323,7 +333,15 @@ empty folder and creates nothing.
 
 ## What the model reads
 
-The command's output, its standard error after a `[stderr]` line, then `[exit code N]`; an
+The command's output, its standard error after a `[stderr]` line, what the command changed,
+then `[exit code N]`. What it changed is one line, `[changed in /workspace: created out/ (1 file);
+moved a.txt -> out/a.txt]`, or `none` (`effects.changed_line`): what was applied to the folder,
+never what the command attempted, 10 paths of each kind and 1,000 characters at most, then a
+number. A name that could be read as the list itself is quoted, one with invisible characters
+written in escapes. A command that deleted or
+replaced something says that it is in the Trash, that you can put it back, and that the model
+cannot. A command that ran without a copy (the fallback mode) and is no pure read says nothing
+of its changes: they are not known. An
 output longer than 8 000 characters keeps its first 6 000 and its last 2 000 with the number
 left out between them. On a later turn, a past command's result is sent as its light copy:
 its first 800 and last 400 characters (`past_result_text`). When a command is refused or not

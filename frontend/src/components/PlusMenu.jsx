@@ -23,8 +23,8 @@ const enabledItems = (menu) =>
  * dropped, a folder too; `attachDisabled` when the caps are reached); then, after a line, one
  * item per command of `commands` (the "+" menu's commands the page offers,
  * from the registry), each with its slash form as a hint, run through
- * `onCommand` exactly as typing it does. On the new-conversation page and in
- * the Arena no command is offered: the menu holds the attach item alone.
+ * `onCommand` exactly as typing it does. On the new-conversation page no
+ * command is offered: the menu holds the attach item alone.
  *
  * The menu is drawn in `menuHost` (outside the composer's pill, whose
  * overflow is hidden), above the composer or, with `placement="below"`, under

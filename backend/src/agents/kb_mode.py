@@ -1,4 +1,4 @@
-"""Per-turn KB mode routing for conversation/arena (issue #84).
+"""Per-turn KB mode routing (issue #84).
 
 The KB mode is DERIVED from the model, never a user toggle:
   - KB attached & the size tier allows context & the model's tool calls are
@@ -23,10 +23,8 @@ Flag None (default) = per-model routing on the verified capability; True =
 force agentic (debug); False = force systematic (kill switch). A NULL/False
 wire verdict always routes systematic.
 
-Factored here so conversation and arena share one decision. Retrieval is
-injected as a callable so each caller keeps its own failure policy
-(conversation degrades to no-context, arena raises); it is only invoked in
-systematic mode.
+Retrieval is injected as a callable, which keeps its own failure policy (a
+conversation degrades to no-context); it is only invoked in systematic mode.
 """
 
 from __future__ import annotations
@@ -105,8 +103,7 @@ def plan_turn(
     ``bound_starred_messages``): the beginning of each, oldest first.
 
     ``web_search_enabled`` is the conversation's toggle (#310, set at creation
-    from the model's saved defaults or the global default; arena passes the
-    global setting directly). The
+    from the model's saved defaults or the global default). The
     web_search tool joins the turn iff the toggle is on AND the model is
     wire-capable — the SAME gate as agentic KB (#301): supports_tools AND
     supports_tools_wire is True. It rides plain turns (plain+web becomes a
@@ -116,8 +113,7 @@ def plan_turn(
     The tool is ALWAYS exposed when gated in, online or not: offline turns get
     the tool's honest deterministic failure text instead of a missing tool.
 
-    ``shell`` is the conversation's shell (``src.shell.tool.ShellTurn``; the
-    Arena has none): the ``bash`` tool joins the turn under the same wire
+    ``shell`` is the conversation's shell (``src.shell.tool.ShellTurn``): the ``bash`` tool joins the turn under the same wire
     gate as the web tool, on the agentic and the plain paths (a plain turn
     with the shell is a tool turn), never on the systematic path. Its
     description is all it adds: the prompt is the same as without it. The

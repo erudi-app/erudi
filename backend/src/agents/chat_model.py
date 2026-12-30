@@ -138,7 +138,12 @@ from src.agents.token_accounting import (
     messages_have_images,
     request_tokens_est,
 )
-from src.agents.tool_call_bound import CUT_WRITTEN_AS_TEXT, ToolCallBound, offered_tool_names
+from src.agents.tool_call_bound import (
+    CUT_WRITTEN_AS_TEXT,
+    NOT_WHOLE,
+    ToolCallBound,
+    offered_tool_names,
+)
 from src.core.exceptions import GenerationTimeoutException, RunawayToolCallException
 from src.core.logging import logger
 
@@ -629,7 +634,7 @@ def erudi_chat_openai_class():
         # Called once per model call with the server-reported usage
         # ``(input_tokens, output_tokens, cached_tokens, has_images)``. The
         # factory binds it to the engine handle (``note_call_usage``) on the
-        # conversation and Arena clients only, so the MLX engine can record
+        # conversation clients only, so the MLX engine can record
         # what a turn really used next to its memory prediction; the summary
         # and title clients carry none (a title generated while a turn's
         # window is open never enters it). ``None``: nothing to tell.
@@ -637,13 +642,13 @@ def erudi_chat_openai_class():
 
         # Called once per model call, BEFORE it is sent, with the client's own
         # estimate of the request in real tokens. Bound like ``usage_hook``
-        # (conversation and Arena clients only): a turn whose stream is cut
+        # (conversation clients only): a turn whose stream is cut
         # before the usage chunk -- often the heaviest -- is still measured,
         # at that estimate.
         call_start_hook: Optional[Callable[[int], None]] = Field(default=None, exclude=True)
 
         # ``thread_id=<id>`` of the turn this client serves (the conversation
-        # and Arena clients only): each call then writes one INFO line with its
+        # clients only): each call then writes one INFO line with its
         # hop number and token counts, never any content. ``None``: no line.
         call_log_label: Optional[str] = Field(default=None, exclude=True)
         _calls: int = PrivateAttr(default=0)
@@ -750,11 +755,13 @@ def erudi_chat_openai_class():
                         yield out
                 else:
                     ready = bound.finish()
-            if bound.cut and not bound.kept:
-                # Nothing to run: the runner ends the turn and writes the record.
+                    bound.read_whole = True
+            if (bound.cut or bound.not_whole) and not bound.kept:
+                # Nothing to run: the model is asked again, or the runner ends
+                # the turn; each writes the record.
                 raise RunawayToolCallException(
-                    f"No complete tool call: {bound.cut}",
-                    reason=bound.cut,
+                    f"No complete tool call: {bound.cut or NOT_WHOLE}",
+                    reason=bound.cut or NOT_WHOLE,
                     dropped=bound.dropped,
                 )
             if bound.recovered:
@@ -763,9 +770,10 @@ def erudi_chat_openai_class():
             if bound.dropped or bound.cut not in (None, CUT_WRITTEN_AS_TEXT):
                 # The app degraded on its own and the turn goes on with the
                 # calls kept: counts only, never the arguments.
+                excess = NOT_WHOLE if bound.not_whole else "excess calls dropped"
                 logger.warning(
                     f"Tool calls of one model call bounded: "
-                    f"reason={bound.cut or 'excess calls dropped'}, kept={bound.kept}, "
+                    f"reason={bound.cut or excess}, kept={bound.kept}, "
                     f"dropped={bound.dropped}, model={self.model_name}"
                 )
             for out in ready + (bound.closing() if bound.cut else []):
@@ -897,7 +905,7 @@ def erudi_chat_openai_class():
             # hook called.
             ended_normally = False
             usage_seen = False
-            bound = ToolCallBound(offered_tool_names(tools))
+            bound = ToolCallBound(offered_tool_names(tools), budget_window)
             try:
                 yielded = 0
                 started_at = time.monotonic()
@@ -946,7 +954,7 @@ def erudi_chat_openai_class():
                     )
 
                 kwargs["max_tokens"] = retry_budget
-                bound = ToolCallBound(offered_tool_names(tools))
+                bound = ToolCallBound(offered_tool_names(tools), budget_window)
                 started_at = time.monotonic()
                 # A FRESH watchdog clock on purpose: the rejection came from
                 # the preflight, before any prefill, so the first attempt
@@ -986,7 +994,8 @@ def erudi_chat_openai_class():
                         + (f" est_prompt_tokens={est}" if est is not None else "")
                         + (f" est_budget_tokens={budget_est}" if budget_est is not None else "")
                     )
-                if not ended_normally:
+                # A call that is not whole raises once the server is done.
+                if not ended_normally and not bound.read_whole:
                     self._notify_abandoned()
 
         def _get_request_payload(self, input_, *, stop=None, **kwargs):

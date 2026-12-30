@@ -1,6 +1,6 @@
 """Prefix-cache ownership through real turns: claims, teardown, cancellation.
 
-The runner claims the prefix for the conversation (``conv:<id>``) or the arena
+The runner claims the prefix for the conversation (``conv:<id>``)
 before the agent runs; titles claim nothing. Every generator in the
 services -> runner -> LangGraph chain is consumed under ``aclosing``, so a
 closed or abandoned stream closes LangGraph (and its in-flight node) inside the
@@ -157,14 +157,13 @@ class _Flag:
         self.calls += 1
 
 
-def _stream(runner, *, thread_id="1", summarize=True, question="hi"):
+def _stream(runner, *, thread_id="1", question="hi"):
     return runner.astream_text(
         llm=_Llm(),
         user_message=question,
         system_prompt="s",
         params=_PARAMS,
         thread_id=thread_id,
-        summarize=summarize,
         compaction_threshold=80,
     )
 
@@ -182,26 +181,6 @@ async def test_a_conversation_turn_claims_its_thread_after_the_model_and_before_
     assert _names("claim-start") == [("claim-start", "conv:42")]
     assert _index(("model-built", None)) < _index(("claim-start", "conv:42"))
     assert _index(("claim-end", "conv:42")) < _index(("guard-released", None))
-
-
-async def test_the_arena_claims_the_arena(monkeypatch):
-    _patch_model(monkeypatch, ToolableFakeChatModel(messages=iter([AIMessage(content="duel")])))
-    runner = AgentRunner(checkpointer=None)
-
-    out = [
-        t
-        async for t in runner.astream_text(
-            llm=_Llm(),
-            user_message="hi",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id=None,
-            summarize=False,
-        )
-    ]
-
-    assert "".join(e["text"] for e in out if e["t"] == "answer") == "duel"
-    assert _names("claim-start") == [("claim-start", "arena")]
 
 
 class _HangingOneShot:
@@ -262,7 +241,7 @@ async def test_a_failing_abandon_hook_never_replaces_a_turns_own_exit(monkeypatc
     import logging
 
     _patch_model(monkeypatch, _SlowModel(messages=iter([]), abandon_hook=_failing_hook))
-    gen = _stream(AgentRunner(checkpointer=InMemorySaver()), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=InMemorySaver()))
     assert (await gen.__anext__())["t"] == "answer"
 
     with caplog.at_level(logging.WARNING):
@@ -366,7 +345,7 @@ async def test_an_engine_without_prefix_hooks_never_starts_a_reset(monkeypatch):
 async def test_closing_the_runner_mid_stream_closes_the_node_before_the_guard(monkeypatch):
     flag = _Flag()
     _patch_model(monkeypatch, _SlowModel(messages=iter([]), abandon_hook=flag))
-    gen = _stream(AgentRunner(checkpointer=InMemorySaver()), summarize=False)
+    gen = _stream(AgentRunner(checkpointer=InMemorySaver()))
 
     first = await gen.__anext__()
     assert first == {"t": "answer", "text": "first "}
@@ -382,7 +361,7 @@ async def test_a_gc_finalized_runner_closes_the_node_before_the_guard(monkeypatc
     runner = AgentRunner(checkpointer=InMemorySaver())
 
     async def _consume_one_then_drop():
-        gen = _stream(runner, summarize=False)
+        gen = _stream(runner)
         await gen.__anext__()
 
     await _consume_one_then_drop()
@@ -435,7 +414,7 @@ async def _anyio_cancelled_turn(monkeypatch, flag):
     async def _consume():
         with anyio.CancelScope() as scope:
             holder["scope"] = scope
-            async for _ in _stream(runner, summarize=False):
+            async for _ in _stream(runner):
                 got_first.set()
 
     task = asyncio.create_task(_consume())
@@ -478,7 +457,7 @@ async def test_the_request_id_reaches_the_model_call_inside_the_node(monkeypatch
     _patch_model(monkeypatch, _ContextModel(messages=iter([])))
     token = request_id_var.set("req-node-42")
     try:
-        _ = [e async for e in _stream(AgentRunner(checkpointer=InMemorySaver()), summarize=False)]
+        _ = [e async for e in _stream(AgentRunner(checkpointer=InMemorySaver()))]
     finally:
         request_id_var.reset(token)
 
@@ -509,7 +488,7 @@ async def _next_turn(runner):
     """The next acquirer: a turn. The drain itself sits in the common acquire
     helper; tests/test_prefix_cache.py drives it for the guard and the idle
     tick with a real orphan reset."""
-    _ = [e async for e in _stream(runner, thread_id="next", summarize=False)]
+    _ = [e async for e in _stream(runner, thread_id="next")]
     _RecEngine.events.append(("next-proceeded", "turn"))
 
 
@@ -647,24 +626,6 @@ async def test_the_status_names_a_conversation_turn_and_its_id(monkeypatch):
     _ = [e async for e in _stream(AgentRunner(checkpointer=InMemorySaver()), thread_id="42")]
 
     assert seen[0]["holder"] == {"kind": "conversation", "conversation_id": 42}
-
-
-async def test_the_status_names_an_arena_run(monkeypatch):
-    seen = _spy_build(monkeypatch, ToolableFakeChatModel(messages=iter([AIMessage(content="d")])))
-
-    _ = [
-        t
-        async for t in AgentRunner(checkpointer=None).astream_text(
-            llm=_Llm(),
-            user_message="hi",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id=None,
-            summarize=False,
-        )
-    ]
-
-    assert seen[0]["holder"] == {"kind": "arena", "conversation_id": None}
 
 
 async def test_the_status_names_a_title_stream_and_its_conversation(monkeypatch):

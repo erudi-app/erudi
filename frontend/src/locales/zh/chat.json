@@ -34,21 +34,6 @@
       "saveFailed": "无法保存文件"
     }
   },
-  "header": {
-    "chatWith": "聊天对象",
-    "selectModel": "选择模型",
-    "selectModelPlaceholder": "选择模型...",
-    "toggleSettings": "显示或隐藏设置",
-    "creativity": "创造力",
-    "diversity": "多样性",
-    "customizePrompt": "自定义提示词",
-    "apply": "应用",
-    "tooltips": {
-      "temperature": "控制创造力。越低越专注，越高越有创意。",
-      "topP": "控制用词的多样性。越低越可预测，越高越丰富。",
-      "prompt": "自定义引导 AI 行为的系统提示词。"
-    }
-  },
   "conversationHeader": {
     "chattingWith": "正在与 <model/> 对话",
     "attentionLine": "<gap/><model/>",
@@ -359,12 +344,6 @@
     "noFolderYet": "此对话的文件夹中还没有文件。",
     "folderGone": "此对话的文件夹已不在原处。"
   },
-  "prompt": {
-    "title": "自定义系统提示词",
-    "description": "定义引导 AI 回答方式的自定义指令。这将应用于此对话中的所有消息。",
-    "placeholder": "在此输入您的自定义系统提示词...",
-    "saveChanges": "保存更改"
-  },
   "download": {
     "confirmTitle": "确定要下载 <model>{{name}}</model> 吗？",
     "confirmBody": "它将安装在您的本地系统上。"
@@ -401,7 +380,9 @@
     "loop_limit": "无法为此请求得出最终回答（模型一直在重试却没有进展）。请尝试换一种方式提问。",
     "metal_out_of_memory": "模型回答时，这台电脑的显存已耗尽：此模型目前对它来说可能过大。请关闭其他占用大量内存的应用，或改用更小的模型，然后重试。",
     "empty_answer_length": "生成在推理过程中停止，尚未写出回答。请发送后续消息，直接要求给出最终回答，或降低推理强度。",
-    "empty_answer_stop": "模型结束了本轮，但没有写出回答。请发送后续消息，请它继续。"
+    "empty_answer_stop": "模型结束了本轮，但没有写出回答。请发送后续消息，请它继续。",
+    "empty_answer_after_tools": "模型调用了工具，但结束本轮时没有写出回答。工具所做的更改均已保留。请发送后续消息，询问它做了什么或找到了什么。",
+    "tool_call_cut": "模型的最后一次工具调用在完成前被截断或无法读取，因此没有执行。此前已完成的操作均已保留。请分成更小的步骤来要求完成其余部分。"
   },
   "notices": {
     "images_ignored": "此模型不支持图片：已忽略你的图片。",

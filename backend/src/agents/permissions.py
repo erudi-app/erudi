@@ -144,17 +144,6 @@ def call_kind(tool_name: str) -> str:
     return entry.kind if entry is not None else KIND_TOOL
 
 
-def refused_tool_names(tool_names: Iterable[str], global_rules: Mapping[str, str]) -> frozenset:
-    """The tools among ``tool_names`` whose global rule is ``refuse``: what a
-    turn that cannot show a card (the Arena) does not offer. Ask and the
-    modes need a card, so they do not apply there."""
-    return frozenset(
-        name
-        for name in tool_names
-        if effective_rule(tool_key_of(name), {}, global_rules) == RULE_REFUSE
-    )
-
-
 # The rule key of the knowledge base: its search tool, and the systematic
 # retrieval a model without verified tool calls gets instead.
 KNOWLEDGE_BASE_KEY = "knowledge_base"
@@ -168,6 +157,17 @@ def kb_retrieval_refused(
     runs). Allow and Ask keep it: attaching the knowledge base is the user's
     consent, and there is no call to ask about."""
     return effective_rule(KNOWLEDGE_BASE_KEY, conversation_rules, global_rules) == RULE_REFUSE
+
+
+def shell_refused(conversation_rules: Mapping[str, str], global_rules: Mapping[str, str]) -> bool:
+    """Whether no command can run: every file rule, reading included, is
+    Refuse. The turn then does not offer the shell, whose description every
+    request would carry for calls that are all refused."""
+    return all(
+        effective_rule(entry.key, conversation_rules, global_rules) == RULE_REFUSE
+        for entry in PERMISSION_TOOLS
+        if entry.group == GROUP_FILES
+    )
 
 
 def default_rule(tool_key: str) -> str:

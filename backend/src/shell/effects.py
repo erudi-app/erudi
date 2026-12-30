@@ -15,7 +15,10 @@ The shell's calls are decided from what they DO, measured on the mirror
 * the card's sentences (``sentences_of``) are built here, deterministically,
   one template key per effect (``permissions:explain.shell.<key>``), with the
   paths whole (beyond one, a count), where they happen, and what happens to
-  what is lost (the Trash). No model writes them;
+  what is lost (the Trash). A folder deleted or replaced names the user's
+  files lost with it (``NAMED_FILES`` at most). No model writes them;
+* what the model reads of the effects once they are applied
+  (``changed_line``, ``IN_THE_TRASH``);
 * Auto mode's paths (``auto_paths``): what the asking effects touch, which
   Auto lets run without a card only when every one is a file the agent
   created in this conversation or one the user named (``named_paths``).
@@ -29,6 +32,7 @@ online (``may_download``).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
@@ -59,8 +63,9 @@ class ShellEffects:
     measured: Optional[Effects] = None
     unknown: bool = False
     safe: Optional[str] = None
-    # Files lost with each destroyed folder, for the card ("and its 42 files").
-    folder_files: tuple = ()
+    # Each folder deleted or replaced, with the files lost with it (links
+    # included): the card counts them and names the user's.
+    folders_lost: tuple = ()
     # Every path lost with a destroyed or replaced folder: what Auto mode
     # must find in its scope too.
     subtree: tuple = ()
@@ -147,17 +152,42 @@ def destroyed_subtree(effects: Effects, R0: dict, lost) -> tuple:
     return tuple(sorted({q for root in roots for q in _descendants(paths, root) if q in lost}))
 
 
-def folder_file_counts(effects: Effects, R0: dict, lost) -> tuple:
-    """For each destroyed folder, the files lost with it (the card counts
-    them): ``lost`` as in ``destroyed_subtree``."""
+def folders_lost(effects: Effects, R0: dict, lost) -> tuple:
+    """Each folder the command deletes or replaces, with its files that are
+    lost (``lost`` as in ``destroyed_subtree``): what it moved elsewhere
+    first is not. O(n log n)."""
     paths = sorted(R0)
-    out = []
-    for path in effects.deleted:
-        node = R0.get(path)
-        if node is not None and node.kind == "d":
-            under = _descendants(paths, path)
-            out.append((path, sum(1 for q in under if q in lost and R0[q].kind == "f")))
-    return tuple(out)
+    roots = (*effects.deleted, *effects.modified, *(p for p, _by in effects.overwritten))
+    return tuple(
+        (root, tuple(q for q in _descendants(paths, root) if q in lost and R0[q].kind != "d"))
+        for root in roots
+        if root in R0 and R0[root].kind == "d"
+    )
+
+
+# Files the systems write by themselves in a folder someone only opens: never
+# the user's own, so no card names them and an approval holds without them.
+# Nothing else is exempt.
+_SYSTEM_FILES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
+
+
+def written_by_the_system(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return name.casefold() in _SYSTEM_FILES or name.startswith("._")
+
+
+def files_asked(effects: ShellEffects, asking: Iterable[str]) -> list:
+    """The files a card asks about without the command naming them: those its
+    folders take along (a deleted folder is under delete, one replaced under
+    overwrite), but the system's. An approval covers no other."""
+    asking, deleted = set(asking), set((effects.measured or Effects()).deleted)
+    return sorted(
+        path
+        for root, files in effects.folders_lost
+        if (FILES_DELETE if root in deleted else FILES_OVERWRITE) in asking
+        for path in files
+        if not written_by_the_system(path)
+    )
 
 
 def moved_folders(effects: Effects, R0: dict) -> tuple:
@@ -295,6 +325,33 @@ def _moved(moves: list, effects: ShellEffects) -> list:
     return [{"key": "moved_many", "params": {"count": len(moves)}}]
 
 
+# How many of the user's files a card names, of those a folder takes along.
+NAMED_FILES = 5
+
+
+def _users_files(effects: ShellEffects, roots) -> list:
+    """The sentence naming the user's files lost with the folders ``roots``,
+    right after the one that says those go: what the agent created here, still
+    its version, is not theirs. The visible ones first, the least deep first."""
+    found = []
+    for root, files in effects.folders_lost:
+        if root not in roots:
+            continue
+        for path in files:
+            if path not in effects.agents and not written_by_the_system(path):
+                inside = path[len(root) + 1 :].split("/")
+                hidden = any(part.startswith(".") for part in inside)
+                found.append((hidden, len(inside), path))
+    if not found:
+        return []
+    names = [quoted_if_unclear(path) for _hidden, _depth, path in sorted(found)[:NAMED_FILES]]
+    params = {"names": ", ".join(names)}
+    more = len(found) - NAMED_FILES
+    if more <= 0:
+        return [{"key": "users_files", "params": params}]
+    return [{"key": "users_files_more", "params": {**params, "count": more}}]
+
+
 def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
     """The card's sentences, one per kind of effect under an asking key,
     most destructive first: ``{"key", "params"}`` each, the template key
@@ -309,8 +366,8 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
     e = effects.measured or Effects()
     users, agents = effects.moves()
     out = []
+    folders = {root: len(files) for root, files in effects.folders_lost}
     if FILES_DELETE in asking:
-        folders = dict(effects.folder_files)
         if len(e.deleted) == 1 and e.deleted[0] in folders:
             out.append(
                 {
@@ -328,17 +385,27 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
                     "params": {"count": len(e.deleted)},
                 }
             )
+        out.extend(_users_files(effects, e.deleted))
         if e.unlinked:
             out.append({"key": "unlinked", "params": {"count": len(e.unlinked)}})
     if FILES_OVERWRITE in asking:
+        replaced = [p for p in e.modified if p in folders]
+        rewritten = sorted(p for p in e.modified if p not in folders)
+        if len(replaced) == 1:
+            params = {"name": replaced[0], "count": folders[replaced[0]]}
+            out.append({"key": "replaced_folder", "params": params})
+        elif replaced:
+            out.append({"key": "replaced_folders", "params": {"count": len(replaced)}})
+        out.extend(_users_files(effects, replaced))
         if e.overwritten:
             if len(e.overwritten) == 1:
                 path, by = e.overwritten[0]
                 out.append({"key": "overwritten", "params": {"name": path, "by": by}})
             else:
                 out.append({"key": "overwritten_many", "params": {"count": len(e.overwritten)}})
-        if e.modified:
-            out.append(_one_or_many(sorted(e.modified), "modified_file", "modified_many"))
+            out.extend(_users_files(effects, [p for p, _by in e.overwritten]))
+        if rewritten:
+            out.append(_one_or_many(rewritten, "modified_file", "modified_many"))
         if e.inplace_writes:
             # A hard-link mirror shares the file: such a write reached it
             # before any decision, and its previous content is gone.
@@ -358,6 +425,78 @@ def sentences_of(effects: ShellEffects, asking_keys: Iterable[str]) -> list:
     return out
 
 
+# What the model reads of an applied command that sent something to the Trash.
+IN_THE_TRASH = (
+    "Note: what this command deleted or replaced is in the Trash of the user's computer. The "
+    "user can put it back from there; you cannot."
+)
+# How many paths of a kind of change the model reads, and how long the names of
+# all of them may get: a small window holds few deep paths.
+CHANGED_NAMES = 10
+CHANGED_CHARS = 1000
+
+
+def quoted_if_unclear(name: str) -> str:
+    """``name`` as it is written in a list of names. One that could be read as
+    the list itself (a comma, "and 5 more", "(3 files)") is quoted; one that
+    holds what shows nothing or turns the line around (a line break, a
+    direction mark, a byte that is no character) is written in escapes."""
+    unclear = re.search(r'[,;"\[\]()]| and | -> ', name) or name == "none" or name != name.strip()
+    if name.isprintable() and not unclear:
+        return name
+    return json.dumps(name, ensure_ascii=not name.isprintable())
+
+
+def _path_name(path: str, nodes: dict) -> str:
+    """A path as the model reads it: a folder ends with a slash."""
+    return quoted_if_unclear(path + "/" if path in nodes and nodes[path].kind == "d" else path)
+
+
+def _with_files(path: str, nodes: dict) -> str:
+    """A created or deleted folder with how many files it holds."""
+    name = _path_name(path, nodes)
+    if path not in nodes or nodes[path].kind != "d":
+        return name
+    count = sum(1 for p, n in nodes.items() if n.kind != "d" and p.startswith(path + "/"))
+    return f"{name} ({count} file{'' if count == 1 else 's'})"
+
+
+def changed_line(effects: Effects, R0: dict, M1: dict) -> str:
+    """What an applied command changed, for the model: the paths of the work
+    folder (``/workspace``), whole, ``CHANGED_NAMES`` of each kind and
+    ``CHANGED_CHARS`` in all at most, then their number; or ``none``. ``R0`` and ``M1``: the folder before and after."""
+    e = effects
+    kinds = (
+        ("created", [*e.created, *(q for _c, q in e.linked)], lambda p: _with_files(p, M1)),
+        (
+            "changed",
+            [*e.modified, *(p for p, _by in e.overwritten), *e.inplace_writes],
+            lambda p: _path_name(p, M1),
+        ),
+        ("deleted", [*e.deleted, *e.unlinked], lambda p: _with_files(p, R0)),
+        ("moved", e.moved, lambda m: f"{_path_name(m[0], R0)} -> {_path_name(m[1], M1)}"),
+        ("date or rights changed", e.metadata_only, lambda p: _path_name(p, M1)),
+    )
+    parts = []
+    room = CHANGED_CHARS
+    for word, items, written in kinds:
+        if not items:
+            continue
+        names = []
+        for item in items[:CHANGED_NAMES]:
+            name = written(item)
+            if len(name) > room:
+                break
+            room -= len(name)
+            names.append(name)
+        more = len(items) - len(names)
+        if not names:
+            parts.append(f"{word} {more} path{'' if more == 1 else 's'}")
+        else:
+            parts.append(f"{word} {', '.join(names)}" + (f" and {more} more" if more else ""))
+    return f"[changed in /workspace: {'; '.join(parts) or 'none'}]"
+
+
 # Every template key ``sentences_of`` can return (the interface carries one
 # template per key in every language: tests/test_shell_effects.py and
 # frontend/src/utils/shellSentences.test.js hold both sides to this list).
@@ -366,11 +505,15 @@ SENTENCE_KEYS = (
     "deleted_folder",
     "deleted_files",
     "deleted_items",
+    "users_files",
+    "users_files_more",
     "unlinked",
     "overwritten",
     "overwritten_many",
     "modified_file",
     "modified_many",
+    "replaced_folder",
+    "replaced_folders",
     "modified_in_place",
     "created_file",
     "created_many",
@@ -391,9 +534,12 @@ COUNTED_KEYS = frozenset(
         "deleted_folder",
         "deleted_files",
         "deleted_items",
+        "users_files_more",
         "unlinked",
         "overwritten_many",
         "modified_many",
+        "replaced_folder",
+        "replaced_folders",
         "modified_in_place",
         "created_many",
         "moved_folder",

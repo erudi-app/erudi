@@ -34,21 +34,6 @@
       "saveFailed": "le fichier n'a pas pu être enregistré"
     }
   },
-  "header": {
-    "chatWith": "Discuter avec",
-    "selectModel": "Sélectionner un modèle",
-    "selectModelPlaceholder": "Sélectionner un modèle...",
-    "toggleSettings": "Afficher ou masquer les réglages",
-    "creativity": "Créativité",
-    "diversity": "Diversité",
-    "customizePrompt": "Personnaliser le prompt",
-    "apply": "Appliquer",
-    "tooltips": {
-      "temperature": "Contrôle la créativité. Plus bas = ciblé, plus haut = créatif.",
-      "topP": "Contrôle la variété des mots. Plus bas = prévisible, plus haut = varié.",
-      "prompt": "Personnalisez les instructions système qui guident le comportement de l'IA."
-    }
-  },
   "conversationHeader": {
     "chattingWith": "Vous discutez avec <model/>",
     "attentionLine": "<gap/><model/>",
@@ -359,12 +344,6 @@
     "noFolderYet": "Le dossier de cette conversation ne contient encore aucun fichier.",
     "folderGone": "Le dossier de cette conversation n'est plus à sa place."
   },
-  "prompt": {
-    "title": "Personnaliser le prompt système",
-    "description": "Définissez des instructions personnalisées qui guident les réponses de l'IA. Elles s'appliqueront à tous les messages de cette conversation.",
-    "placeholder": "Saisissez votre prompt système personnalisé ici...",
-    "saveChanges": "Enregistrer les modifications"
-  },
   "download": {
     "confirmTitle": "Voulez-vous vraiment télécharger <model>{{name}}</model> ?",
     "confirmBody": "Il sera installé localement sur votre système."
@@ -401,7 +380,9 @@
     "loop_limit": "Je n'ai pas pu aboutir à une réponse finale pour cette demande (le modèle a réessayé sans progresser). Essayez de reformuler votre question.",
     "metal_out_of_memory": "La mémoire graphique de cet ordinateur a été saturée pendant que le modèle répondait : ce modèle est probablement trop volumineux pour lui en ce moment. Fermez les autres applications gourmandes en mémoire ou passez à un modèle plus petit, puis réessayez.",
     "empty_answer_length": "La génération s'est arrêtée pendant le raisonnement, avant qu'une réponse ne soit écrite. Envoyez un message demandant directement la réponse finale, ou baissez l'effort de raisonnement.",
-    "empty_answer_stop": "Le modèle a terminé son tour sans écrire de réponse. Envoyez un message lui demandant de continuer."
+    "empty_answer_stop": "Le modèle a terminé son tour sans écrire de réponse. Envoyez un message lui demandant de continuer.",
+    "empty_answer_after_tools": "Le modèle a appelé ses outils, puis a terminé son tour sans écrire de réponse. Ce qu'ils ont pu modifier est conservé. Envoyez un message lui demandant ce qu'il a fait ou trouvé.",
+    "tool_call_cut": "Le dernier appel d'outil du modèle a été coupé avant la fin ou n'a pas pu être lu : il n'a pas été exécuté. Ce qui a été fait avant est conservé. Demandez la suite en plus petites étapes."
   },
   "notices": {
     "images_ignored": "Ce modèle ne prend pas en charge les images : votre image a été ignorée.",

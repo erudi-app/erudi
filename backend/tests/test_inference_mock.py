@@ -1401,7 +1401,7 @@ class TestRunnerTurn:
                     system_prompt="s",
                     params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
                     thread_id="hold-expires",
-                    summarize=False,
+                    compaction_threshold=80,
                 )
             ]
         answer = "".join(e["text"] for e in events if e["t"] == "answer")
