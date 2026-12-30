@@ -304,8 +304,9 @@ From top to bottom (`frontend/src/pages/LandingPage.jsx`, the selection and the 
    that stays offline keeps its section.
 
 Every list of cards comes four a page and puts what runs on this computer first: newest to oldest for
-a domain and the models of the moment, by fit or by the chosen sort for a search. Community rows
-(`is_base: false`) show nowhere on the page; the search finds those models.
+a domain and the models of the moment, by fit or by the chosen sort for a search (by fit: the largest
+first among what runs comfortably, the smallest first above it). Community rows (`is_base: false`)
+show nowhere on the page; the search finds those models.
 
 A list that cannot be read says so in its place, with **Try again** (the installed models and the
 catalog are read separately, and a failure is logged); a list already on screen stays.
@@ -779,10 +780,19 @@ The update is over in `done` and `not_applied`, and as soon as there is an `erro
 **In the window**, the **Update** button of the installed model's row reads the preview and asks
 (`UpdateModelModal`); what the preview does not know is left out of its sentences. A `target_changed`
 or a `disk_full` at the start asks again with the new facts, any other refusal is said and the list
-read again. The new model downloads in the download widget, with its Cancel. `useUpdateFollowUp` then
-polls the job until the update is over, and the row and the widget say the step. The updates under
-way are kept in the window's storage, so a reload, or the next launch, takes them up and says how they
-ended. Each step bumps `completionCount` of the download context: every page that lists the models
+read again. `useUpdateFollowUp` then polls the job from the download to the end of the update, and the
+row and the download widget say the step, with a Cancel during the download. Only the backend's answers
+move it on: a poll without an answer is tried again (after 2 s, then up to 15 s apart), and a cancel
+that could not be sent says so and changes nothing. The updates under way are kept in the window's
+storage, so a reload, or the next launch, takes them up and says how they ended.
+
+An update does not start while a model downloads (`download_running`), but `POST /llms/{id}/download`
+accepts a download while an update runs: both go on. The one widget shows, in this order
+(`widgetOrder` in `utils/downloadWidget.js`): what stopped and waits for the user, the latest first;
+what downloads, the first started first; the last steps of an update; what ended as asked. Each other
+one has a line in the panel, which a click brings to the front.
+
+Each step bumps `completionCount` of the download context: every page that lists the models
 reads them again, an open conversation reads its model and its settings with them, and a page that
 held the old model (the home page's pick, an Arena panel, the Knowledge Base form) moves to the new
 one (`modelSuccessors.js`).
