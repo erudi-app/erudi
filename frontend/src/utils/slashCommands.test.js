@@ -1,3 +1,4 @@
+import arena from "../locales/en/arena.json";
 import { describe, it, expect } from "vitest";
 import {
   COMMAND_SCOPES,
@@ -16,6 +17,12 @@ import {
 const ALL = commandsFor(COMMAND_SCOPES.CONVERSATION);
 
 describe("the registry", () => {
+  it("has a reason to give for every command the Arena leaves out", () => {
+    for (const { name } of commandsOutside(COMMAND_SCOPES.ARENA)) {
+      expect(typeof arena.commands[name]?.unavailable, name).toBe("string");
+    }
+  });
+
   it("offers the eight commands in a conversation, and three on the new-conversation page", () => {
     expect(SLASH_COMMANDS.map((c) => c.name)).toEqual([
       "config",

@@ -30,6 +30,9 @@
     "effort": {
       "description": "Ajustar el esfuerzo de razonamiento de todos los paneles"
     },
+    "memory": {
+      "unavailable": "La Arena no tiene memoria: una comparación no se guarda y sus modelos no leen nada de lo que Erudi recuerda."
+    },
     "model": {
       "description": "Dar el mismo modelo a todos los paneles"
     },
