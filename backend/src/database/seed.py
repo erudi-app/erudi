@@ -213,6 +213,10 @@ class Model_Config:
 # pass with its own small quota and a higher downloads floor to filter noise.
 FRESH_TOP_N: int = 5
 FRESH_MIN_DOWNLOADS: int = 50_000
+# Places of the downloads pass over the releases the pipeline listings miss: more than the
+# listed passes have, because one publisher alone, Mistral, states no pipeline at all.
+MISSED_TOP_N: int = 16
+MISSED_VISION_TOP_N: int = 12
 # Depth of the one listing of all an org's repositories: one page of the Hub API, past the
 # 2,000-download floor of every foundation org (NVIDIA, the largest, has 336 repositories
 # above it).
@@ -305,6 +309,8 @@ class Model_Seeder:
         min_downloads: int = 2000,
         fresh_top_n: int = FRESH_TOP_N,
         fresh_min_downloads: int = FRESH_MIN_DOWNLOADS,
+        missed_top_n: int = MISSED_TOP_N,
+        missed_vision_top_n: int = MISSED_VISION_TOP_N,
     ) -> List[Model_Config]:
         """Discover an org's chat-capable models (text + multimodal) as base candidates.
 
@@ -322,7 +328,8 @@ class Model_Seeder:
           set — they never displace it.
 
         Then the same two passes over the releases those listings miss, with quotas of
-        their own, so they displace nothing: those that state no pipeline (Mistral states
+        their own (``missed_top_n``/``missed_vision_top_n``, then ``fresh_top_n``), so they
+        displace nothing: those that state no pipeline (Mistral states
         none on its open releases), and those the Hub does not tag as conversational
         (``_is_unlabelled_chat``). ONE listing of all the org's repositories, deep enough
         to reach the downloads floor, serves both passes, and carries what decides. The
@@ -406,7 +413,7 @@ class Model_Seeder:
             if (self._is_chat_release(m) and getattr(m, "pipeline_tag", None) is None)
             or self._is_unlabelled_chat(m, pretrains)
         ]
-        take(missed, min_downloads, {False: top_n, True: vision_top_n}, None)
+        take(missed, min_downloads, {False: missed_top_n, True: missed_vision_top_n}, None)
         missed.sort(key=lambda m: m.created_at, reverse=True)
         take(missed, fresh_min_downloads, {False: fresh_top_n, True: fresh_top_n}, None)
         return list(rows.values())

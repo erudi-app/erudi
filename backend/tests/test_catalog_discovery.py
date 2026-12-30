@@ -6,6 +6,7 @@ on 2026-12-30 (2,000 downloads or more): id, pipeline, downloads, declared relat
 """
 
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -218,15 +219,31 @@ def test_the_untagged_pass_costs_one_listing_and_one_config_per_release(configs_
 def test_the_untagged_releases_have_quotas_of_their_own(configs_read):
     tagged = [_repo(f"org/Tagged-{i}-Instruct", TEXT, 9000 - i) for i in range(5)]
     untagged = [_repo(f"org/Untagged-{i}-Instruct", None, 99_000 - i) for i in range(5)]
-    found, _hub = _discover(tagged + untagged, "org", top_n=3, fresh_top_n=0)
+    found, _hub = _discover(tagged + untagged, "org", top_n=3, missed_top_n=3, fresh_top_n=0)
     assert list(found) == [m.id for m in tagged[:3] + untagged[:3]]
+
+
+def test_the_missed_releases_have_more_places_than_the_listed_ones(configs_read):
+    """One publisher alone, Mistral, has more releases without a pipeline than the listed
+    passes' 14 text and 8 vision places."""
+    facts = {"tags": (), "template": True, "architecture": "LlamaForCausalLM"}
+    repos = [
+        # Two names per place: beside its chat release, a name without the suffix is a pretrain.
+        _repo(f"org/{kind}-{name}-{i}{suffix}", pipeline, 9000 - i, **extra)
+        for kind, pipeline in (("Text", TEXT), ("Vision", IMAGE))
+        for name, suffix, extra in (("Listed", "-Instruct", {}), ("Missed", "", facts))
+        for i in range(20)
+    ]
+    found, _hub = _discover(repos, "org", fresh_top_n=0)
+    places = Counter((c.pipeline_tag, link.endswith("-Instruct")) for link, c in found.items())
+    assert places == {(TEXT, True): 14, (IMAGE, True): 8, (TEXT, False): 16, (IMAGE, False): 12}
 
 
 def test_the_newest_untagged_releases_pass_beside_the_downloaded_ones(configs_read):
     old = [_repo(f"org/Old-{i}-Instruct", None, 900_000 - i) for i in range(4)]
     new = _repo("org/New-Instruct", None, 60_000, created=2026)
     rare = _repo("org/Newer-Instruct", None, 40_000, created=2027)
-    found, _hub = _discover([*old, new, rare], "org", top_n=2, fresh_top_n=1)
+    found, _hub = _discover([*old, new, rare], "org", missed_top_n=2, fresh_top_n=1)
     assert list(found) == [old[0].id, old[1].id, new.id]
 
 
@@ -277,7 +294,7 @@ def test_every_unlabelled_repository_gets_its_verdict(configs_read):
     for org, listed in cases.items():
         siblings = {c["chat_sibling"] for c in listed if "chat_sibling" in c}
         repos = [_unlabelled(c) for c in listed] + [_repo(s, TEXT, 1) for s in siblings]
-        kept |= set(_discover(repos, org, top_n=99, vision_top_n=99)[0])
+        kept |= set(_discover(repos, org, missed_top_n=99, missed_vision_top_n=99)[0])
     assert kept == {c["repo"] for c in UNLABELLED if c["verdict"] == "kept"}
     # The newest generations of the retained families are among them.
     assert {

@@ -66,11 +66,12 @@ model names. A community quant or fine-tune is not in it; the
 
 For each publisher, `Model_Seeder.discover_instruct_models` lists the repositories of the chat
 pipelines (`text-generation`, `image-text-to-text`, `any-to-any`), the most downloaded then the
-newest, with one quota for text and one for vision. One more listing, of all the publisher's
-repositories, finds the releases those miss, with quotas of their own: those that state no pipeline
-(Mistral states none on its open releases; their `config.json` then says whether they take images,
-and without a readable one it stays unknown), and those the Hub does not label as chat models. All
-of them go through the same rules:
+newest, with one quota for text (14 of the most downloaded) and one for vision (8). One more
+listing, of all the publisher's repositories, finds the releases those miss, with quotas of their
+own (16 for text and 12 for vision of the most downloaded): those that state no pipeline (Mistral
+states none on its open releases; their `config.json` then says whether they take images, and
+without a readable one it stays unknown), and those the Hub does not label as chat models. All of
+them go through the same rules:
 
 - **A chat release only**: the Hub's `conversational` tag, or a name that says so (`-Instruct`,
   `-it`, `-chat`). A release with neither (DeepSeek V3.2 and V4, Qwen4, Mistral Small 4) is one when
