@@ -7,6 +7,8 @@ import SettingsCard from "../components/SettingsCard";
 import ToggleSwitch from "../components/ToggleSwitch";
 import UpdatePreferencesCard from "../components/UpdatePreferencesCard";
 import UpdatesCard from "../components/UpdatesCard";
+import McpSettingsCard from "../components/mcp/McpSettingsCard";
+import { SETTINGS_FOCUS_MCP } from "../components/mcp/ConversationMcp";
 import MemorySettingsCard from "../components/memory/MemorySettingsCard";
 import PermissionsSettingsCard from "../components/permissions/PermissionsSettingsCard";
 import { SETTINGS_FOCUS_PERMISSIONS } from "../components/permissions/ConversationPermissions";
@@ -57,7 +59,8 @@ export function showsInferenceEngineSetting(backendType, inferenceBackend) {
  *
  * Sections: the global Web Search default (#310), the agent's permissions
  * (its mode and a rule per tool, `PermissionsSettingsCard`; a conversation's
- * "All the rules in Settings" link lands here scrolled to it), what the agent
+ * "All the rules in Settings" link lands here scrolled to it), its external tools
+ * (`McpSettingsCard`, #543, reached the same way), what the agent
  * remembers (`MemorySettingsCard`, #578), the defaults new
  * conversations copy (reasoning effort, compaction threshold #607), how long
  * an unused model stays loaded (#619, applied by the backend at once), the
@@ -90,14 +93,14 @@ export default function SettingsPage() {
   const { settings, loading, updateSettings } = useUserSettings();
   const { startupInfo, refetchesAfterReady } = useAppStartupInfo();
   // A conversation's "All the rules in Settings" link opens the page on the
-  // permissions card.
+  // permissions card, and "Manage the servers in Settings" on the MCP one.
   const location = useLocation();
   const permissionsRef = useRef(null);
+  const mcpRef = useRef(null);
   const focus = location.state?.focus ?? null;
   useEffect(() => {
-    if (focus === SETTINGS_FOCUS_PERMISSIONS) {
-      permissionsRef.current?.scrollIntoView?.({ block: "start" });
-    }
+    const refs = { [SETTINGS_FOCUS_PERMISSIONS]: permissionsRef, [SETTINGS_FOCUS_MCP]: mcpRef };
+    refs[focus]?.current?.scrollIntoView?.({ block: "start" });
   }, [focus]);
   const persistInferenceBackend = useCallback(
     (next) => updateSettings({ inference_backend: next }),
@@ -222,6 +225,8 @@ export default function SettingsPage() {
           />
 
           <PermissionsSettingsCard ref={permissionsRef} />
+
+          <McpSettingsCard ref={mcpRef} />
 
           <MemorySettingsCard
             settings={settings}

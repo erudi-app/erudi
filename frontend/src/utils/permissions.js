@@ -59,6 +59,12 @@ export function toolHint(toolKey) {
   return lookup(`permissions:tools.${toolKey}.hint`);
 }
 
+/** A rule's name and hint: an MCP tool's are its own and its server's. */
+export function ruleWords({ tool_key: toolKey, origin }) {
+  if (origin) return { label: origin.tool, hint: origin.server };
+  return { label: toolLabel(toolKey), hint: toolHint(toolKey) };
+}
+
 /** A group of rules' heading: the catalog's, else the group's code. */
 export function groupLabel(group) {
   return lookup(`permissions:groups.${group}`) ?? String(group ?? "");
@@ -133,7 +139,9 @@ export function callText(call) {
 
 /** The tool's name for the user and its first argument's value, on one line. */
 export function callSummary(call) {
-  const name = call?.tool_key ? toolLabel(call.tool_key) : String(call?.tool ?? "");
+  // An MCP tool's key is made of ids: the name the model calls it by says more.
+  const named = call?.tool_key && !String(call.tool_key).startsWith("mcp:");
+  const name = named ? toolLabel(call.tool_key) : String(call?.tool ?? "");
   const args = call?.args && typeof call.args === "object" ? Object.values(call.args) : [];
   const first = args.length > 0 ? argumentText(args[0]).replace(/\s+/g, " ").trim() : "";
   return first ? `${name} · ${first}` : name;

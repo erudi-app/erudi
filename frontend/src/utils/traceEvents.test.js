@@ -8,6 +8,7 @@ import {
   manualCompactions,
   openApprovalRequest,
   permissionItemsOf,
+  serversMissedBy,
 } from "./traceEvents";
 
 const done = (summarized) => ({
@@ -145,5 +146,20 @@ describe("permission events", () => {
       request("a1"),
       decision("a1"),
     ]);
+  });
+});
+
+describe("serversMissedBy", () => {
+  it("names each MCP server the answer went without, once", () => {
+    const missed = (...names) => ({
+      t: "mcp_unavailable",
+      servers: names.map((server) => ({ server, state: "failed" })),
+    });
+    expect(serversMissedBy([missed("A", "B"), { t: "answer" }, null, missed("B", "C")])).toEqual([
+      "A",
+      "B",
+      "C",
+    ]);
+    expect(serversMissedBy(null)).toEqual([]);
   });
 });

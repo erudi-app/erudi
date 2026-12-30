@@ -17,6 +17,7 @@ import enErrors from "../locales/en/errors.json";
 import enKnowledgeBase from "../locales/en/knowledgeBase.json";
 import enLanding from "../locales/en/landing.json";
 import enMain from "../locales/en/main.json";
+import enMcp from "../locales/en/mcp.json";
 import enMemory from "../locales/en/memory.json";
 import enModels from "../locales/en/models.json";
 import enPermissions from "../locales/en/permissions.json";
@@ -31,6 +32,7 @@ import frErrors from "../locales/fr/errors.json";
 import frKnowledgeBase from "../locales/fr/knowledgeBase.json";
 import frLanding from "../locales/fr/landing.json";
 import frMain from "../locales/fr/main.json";
+import frMcp from "../locales/fr/mcp.json";
 import frMemory from "../locales/fr/memory.json";
 import frModels from "../locales/fr/models.json";
 import frPermissions from "../locales/fr/permissions.json";
@@ -45,6 +47,7 @@ import esErrors from "../locales/es/errors.json";
 import esKnowledgeBase from "../locales/es/knowledgeBase.json";
 import esLanding from "../locales/es/landing.json";
 import esMain from "../locales/es/main.json";
+import esMcp from "../locales/es/mcp.json";
 import esMemory from "../locales/es/memory.json";
 import esModels from "../locales/es/models.json";
 import esPermissions from "../locales/es/permissions.json";
@@ -59,6 +62,7 @@ import zhErrors from "../locales/zh/errors.json";
 import zhKnowledgeBase from "../locales/zh/knowledgeBase.json";
 import zhLanding from "../locales/zh/landing.json";
 import zhMain from "../locales/zh/main.json";
+import zhMcp from "../locales/zh/mcp.json";
 import zhMemory from "../locales/zh/memory.json";
 import zhModels from "../locales/zh/models.json";
 import zhPermissions from "../locales/zh/permissions.json";
@@ -67,6 +71,7 @@ import zhSettings from "../locales/zh/settings.json";
 export const NAMESPACES = [
   "common",
   "settings",
+  "mcp",
   "memory",
   "models",
   "downloads",
@@ -93,6 +98,7 @@ export const resources = {
     knowledgeBase: enKnowledgeBase,
     landing: enLanding,
     main: enMain,
+    mcp: enMcp,
     memory: enMemory,
     models: enModels,
     permissions: enPermissions,
@@ -108,6 +114,7 @@ export const resources = {
     knowledgeBase: frKnowledgeBase,
     landing: frLanding,
     main: frMain,
+    mcp: frMcp,
     memory: frMemory,
     models: frModels,
     permissions: frPermissions,
@@ -123,6 +130,7 @@ export const resources = {
     knowledgeBase: esKnowledgeBase,
     landing: esLanding,
     main: esMain,
+    mcp: esMcp,
     memory: esMemory,
     models: esModels,
     permissions: esPermissions,
@@ -138,6 +146,7 @@ export const resources = {
     knowledgeBase: zhKnowledgeBase,
     landing: zhLanding,
     main: zhMain,
+    mcp: zhMcp,
     memory: zhMemory,
     models: zhModels,
     permissions: zhPermissions,

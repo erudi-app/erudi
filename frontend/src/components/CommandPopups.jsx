@@ -6,6 +6,7 @@ import ConfigGlobalPopup from "./modals/ConfigGlobalPopup";
 import ConfirmDialog from "./modals/ConfirmDialog";
 import EffortPopup from "./modals/EffortPopup";
 import ModelPopup from "./modals/ModelPopup";
+import McpWindow from "./mcp/McpWindow";
 import MemoryWindow from "./memory/MemoryWindow";
 import { CONVERSATIONS_SHAPE } from "./permissions/ConversationPermissions";
 import PermissionsWindow from "./permissions/PermissionsWindow";
@@ -33,6 +34,8 @@ const MEMORY = { name: "memory", arg: null };
  * `saveDefaultsDisabled` (an answer is being written, a compaction runs);
  * without `onCommand` there is none.
  *
+ * /mcp opens the window of the MCP servers (#543), and the settings window has
+ * their section, on the draft too.
  * /memory opens the memory window of the page's one conversation. An
  * `ephemeral` conversation has no memory: the window says so, and the settings
  * window has no Memory section.
@@ -67,6 +70,7 @@ export default function CommandPopups({
     model: isOpen("model"),
     compact: isOpen("compact"),
     permissions: isOpen("permissions"),
+    mcp: isOpen("mcp"),
     memory: isOpen("memory"),
   };
   return (
@@ -112,6 +116,9 @@ export default function CommandPopups({
           onSettled={onPermissionsSettled}
           onModePicked={onModePicked}
         />
+      )}
+      {conversations !== null && (
+        <McpWindow isOpen={open.mcp} onClose={onClose} conversations={conversations} />
       )}
       {conversations !== null && !settings.everyPanel && (
         <MemoryWindow

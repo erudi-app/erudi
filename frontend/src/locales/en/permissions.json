@@ -79,6 +79,7 @@
     "knowledge_base": "Searches the assistant's documents for “{{query}}”.",
     "calculator": "Calculates {{expression}}.",
     "generic": "Uses the tool “{{tool}}” with the arguments above.",
+    "mcp": "Uses the “{{tool}}” tool of the {{server}} server, with the arguments above.",
     "shell": {
       "where": {
         "conversation": "in this conversation's folder",

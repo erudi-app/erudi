@@ -110,6 +110,9 @@ beforeEach(() => {
   getMock.mockReset();
   postMock.mockReset();
   patchMock.mockImplementation(async (_p, body) => ({ ...CONVERSATION, ...body }));
+  getMock.mockImplementation(async (path) =>
+    path.startsWith("/mcp/") ? { servers: [] } : undefined
+  );
 });
 
 afterEach(() => {

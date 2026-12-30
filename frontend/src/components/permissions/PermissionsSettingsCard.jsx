@@ -10,8 +10,7 @@ import {
   RULE_DECISIONS,
   groupLabel,
   groupRules,
-  toolHint,
-  toolLabel,
+  ruleWords,
 } from "../../utils/permissions";
 
 // The tone of each rule decision in its segmented control.
@@ -95,8 +94,7 @@ function RuleList({ rules, onDecide, disabled }) {
             {groupLabel(group)}
           </h3>
           {grouped.map((rule) => {
-            const label = toolLabel(rule.tool_key);
-            const hint = toolHint(rule.tool_key);
+            const { label, hint } = ruleWords(rule);
             return (
               <div
                 key={rule.tool_key}
@@ -131,6 +129,7 @@ RuleList.propTypes = {
       tool_key: PropTypes.string.isRequired,
       group: PropTypes.string,
       decision: PropTypes.string,
+      origin: PropTypes.shape({ server: PropTypes.string, tool: PropTypes.string }),
     })
   ).isRequired,
   onDecide: PropTypes.func.isRequired,

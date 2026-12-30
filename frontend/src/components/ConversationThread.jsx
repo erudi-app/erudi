@@ -2,7 +2,17 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
-import { Check, Copy, FileText, LoaderCircle, Pencil, RotateCcw, Star, Trash2 } from "lucide-react";
+import {
+  Check,
+  Copy,
+  FileText,
+  LoaderCircle,
+  Pencil,
+  RotateCcw,
+  Star,
+  Trash2,
+  Unplug,
+} from "lucide-react";
 import CompactionMarker from "./CompactionMarker";
 import ErrorDetails from "./ErrorDetails";
 import InlineMessageEditor from "./InlineMessageEditor";
@@ -30,6 +40,7 @@ import {
   hasStripEvents,
   manualCompactions,
   permissionItemsOf,
+  serversMissedBy,
 } from "../utils/traceEvents";
 import { isWaitingForApproval, withoutApprovalMarker } from "../utils/permissions";
 
@@ -283,6 +294,17 @@ export default function ConversationThread({
                 {showTrace && (
                   <TraceStrip events={traceEvents} live={traceLive} onOpenFolder={openWorkFolder} />
                 )}
+                {!isUser &&
+                  serversMissedBy(msg.trace).map((server) => (
+                    <p
+                      key={server}
+                      data-testid="mcp-unavailable"
+                      className="mb-1 flex items-center gap-1.5 text-xs text-[var(--ink-faint)]"
+                    >
+                      <Unplug className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                      {t("mcp:trace.unavailable", { server })}
+                    </p>
+                  ))}
                 {/* Permission requests and the calls that ran without one,
                       in the answer at their place in its trace. */}
                 {!isUser && (
