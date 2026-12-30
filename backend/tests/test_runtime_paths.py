@@ -388,6 +388,27 @@ class TestEnsureHomeDir:
         assert not (folder / rp.OWNERSHIP_SENTINEL).exists()
         assert (folder / "theirs.txt").read_text() == "not Erudi's"
 
+    def test_a_crash_during_the_creation_never_leaves_an_unmarked_home(self, monkeypatch, tmp_path):
+        # N4 (round 3): the home is built with its marker under a draft name
+        # and renamed into place; a crash before the rename leaves no home,
+        # and the next call cleans the draft up and creates it marked.
+        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi")
+
+        def crash(*a, **k):
+            raise OSError("crash")
+
+        monkeypatch.setattr(rp.os, "rename", crash)
+        with pytest.raises(OSError):
+            rp.ensure_home_dir()
+        assert not (tmp_path / ".erudi").exists()
+        monkeypatch.undo()
+        self._paths(monkeypatch, tmp_path, tmp_path / ".erudi")
+
+        assert (rp.ensure_home_dir() / rp.OWNERSHIP_SENTINEL).is_file()
+        assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".erudi")) == [
+            ".erudi"
+        ]
+
     def test_a_home_erudi_created_keeps_its_marker(self, monkeypatch, tmp_path):
         self._paths(monkeypatch, tmp_path, tmp_path / ".erudi")
         rp.ensure_home_dir()

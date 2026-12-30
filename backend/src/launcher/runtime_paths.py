@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import uuid
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Optional
@@ -156,14 +157,57 @@ def ensure_home_dir() -> Path:
     """The agent's home, created if it does not exist yet. It is marked as
     Erudi's (``OWNERSHIP_SENTINEL``, which Clear All Data requires) only when
     this call creates it: a folder that was there before, at the default
-    place or where ``ERUDI_HOME_DIR`` points, is never claimed."""
+    place or where ``ERUDI_HOME_DIR`` points, is never claimed. The home is
+    built with its marker under a draft name beside it and renamed into
+    place, so it never exists unmarked; a draft a crash left (it holds the
+    marker alone) is removed by the next call."""
     folder = home_dir()
-    try:
-        folder.mkdir(parents=True)
-    except FileExistsError:
+    if folder.is_dir():
         return folder
-    _claim_folder(folder, owned=True)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    _remove_home_drafts(folder)
+    draft = folder.parent / f"{folder.name}{_HOME_DRAFT_INFIX}{uuid.uuid4().hex[:8]}"
+    draft.mkdir()
+    try:
+        (draft / OWNERSHIP_SENTINEL).write_text(_SENTINEL_TEXT, encoding="utf-8")
+        os.rename(draft, folder)
+    except OSError:
+        _remove_home_draft(draft)
+        if folder.is_dir():  # another call made it meanwhile
+            return folder
+        raise
     return folder
+
+
+# A home draft: ``<home name>.creating-<8 hex>`` beside the home.
+_HOME_DRAFT_INFIX = ".creating-"
+
+
+def _remove_home_draft(draft: Path) -> None:
+    """A draft holding the marker alone goes, entry by entry; anything more
+    stays in place."""
+    try:
+        if draft.is_symlink() or not draft.is_dir():
+            return
+        if {p.name for p in draft.iterdir()} <= {OWNERSHIP_SENTINEL}:
+            (draft / OWNERSHIP_SENTINEL).unlink(missing_ok=True)
+            draft.rmdir()
+    except OSError:
+        # Logging is not configured for every caller; the draft is retried
+        # at the next creation.
+        pass
+
+
+def _remove_home_drafts(folder: Path) -> None:
+    prefix = f"{folder.name}{_HOME_DRAFT_INFIX}"
+    for entry in folder.parent.iterdir():
+        suffix = entry.name[len(prefix) :]
+        if (
+            entry.name.startswith(prefix)
+            and len(suffix) == 8
+            and all(c in "0123456789abcdef" for c in suffix)
+        ):
+            _remove_home_draft(entry)
 
 
 def _home_override() -> Optional[Path]:
