@@ -410,6 +410,21 @@ def test_every_enclosing_heading_counts(ancestor, kept):
     assert values == ({"MMLU": 87.1, "HumanEval": 65.2} if kept else {})
 
 
+def test_a_note_saying_the_table_scores_base_models_excludes_it():
+    """Hunyuan-A13B-Instruct heads a column "Hunyuan-A13B" under "evaluated ... on several base
+    models": five base scores, and nothing else of that card is readable."""
+    res = read("tencent/Hunyuan-A13B-Instruct")
+    assert any("a note says it scores base models" in n for n in res.notes)
+    assert best_values(res) == {}
+
+
+def test_a_size_alone_never_names_a_variant():
+    """gemma-7b-it's card scores the pretrained model in a "7B Params" column, and says so
+    nowhere; Granite's names state no variant, so its "8B Dense" is the model."""
+    assert best_values(read("google/gemma-7b-it")) == {}
+    assert best_values(read("ibm-granite/granite-4.2-8b"))["MMLU-Pro"] == 74.04
+
+
 @pytest.mark.parametrize(
     "repo, header",
     [
@@ -592,6 +607,11 @@ def test_a_note_may_name_a_category_of_rows():
     assert best_values(res)["GPQA Diamond"] == 80.1
 
 
+def test_a_sentence_wrapped_over_lines_is_one_note():
+    card = f"## Results\n\n{NOTED}\nAll models were equipped with\nsearch tools.\n"
+    assert best_values(read_card("Qwen/Qwen3.5-9B", card)) == {}
+
+
 def test_an_html_caption_is_a_note_on_its_table():
     card = (
         "## Results\n\n<table>\n<caption>Scores with search tools</caption>\n"
@@ -636,6 +656,8 @@ def test_ifeval_s_strict_prompt_accuracy_comes_before_its_other_metrics():
     assert values_of("| IFEval | 80 | 70 |\n| IFEval (Prompt Strict) | 75 | 60 |\n") == {
         "IFEval": 75.0
     }
+    # an average is another accuracy: read under its own, unknown name
+    assert values_of("| IFEval Avg | 80 | 70 |\n| MMLU-Pro | 75 | 60 |\n") == {"MMLU-Pro": 75.0}
     # two unlabelled values differ: a hole
     assert values_of("| IFEval | 80 | 70 |\n| IF-Eval | 75 | 60 |\n") == {}
 

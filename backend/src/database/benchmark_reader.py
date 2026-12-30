@@ -224,12 +224,15 @@ def _is_heading(line: str) -> bool:
 
 
 def _blocks(lines: list[str]) -> list[list[str]]:
-    """Paragraphs (runs of lines between blank ones) that hold text, not markup alone."""
+    """Paragraphs (runs of lines between blank ones) that hold text, not markup alone, as
+    statements: a list item, a "<br>" part, or a sentence wrapped over several lines."""
     out: list[list[str]] = [[]]
     for line in lines:
-        text = cell_text(re.sub(r"^\s*>+", "", line))
-        parts = [p.strip() for p in text.split("\u2028") if p.strip()]
+        line = re.sub(r"^\s*>+", "", line)
+        parts = [p.strip() for p in cell_text(line).split("\u2028") if p.strip()]
         if parts:
+            if out[-1] and not re.match(r"\s*(?:[-*+•†‡§]|\d+[.)]|\[\d+\]|<)", line):
+                out[-1][-1] += " " + parts.pop(0)
             out[-1] += parts
         elif not line.strip() and out[-1]:
             out.append([])
@@ -645,6 +648,10 @@ def same_model(
             return False, None
         if h.version and h.version != subject.version:
             return False, None
+        # Gemma 1's "7B Params" is on the -it card and scores the pretrained checkpoint: a
+        # size alone names no checkpoint when the repository name states a variant
+        if subject.variant and not (h.version or h.variant or h.tier or h.lineup):
+            return False, None
         # without a family or a generation, a bare "8B" is safe only where no other family appears
         if foreign_in_table and not h.version:
             return False, None
@@ -823,6 +830,8 @@ def _resolve_one(name: str) -> BenchName:
             elif re.search(r"\b(?:no|without|w/o)[-\s]?tools?\b", low):
                 out.mode = "without-tools"  # another measure, never ranked
         out.strict = out.canonical == "IFEval" and is_prompt_strict(low)
+        if out.canonical == "IFEval" and re.search(r"\b(?:avg|average|mean|loose)\b", low):
+            out.canonical, out.assumed = None, False  # another accuracy than IFEval's own
     return out
 
 
@@ -891,6 +900,23 @@ def _named_benchmarks(sentence: str, keys: set[str]) -> tuple[set[str], bool]:
             break
         i += 1
     return named, qualified
+
+
+_BASE_NOTE = re.compile(
+    r"\b(?:base|pre-?trained(?:\s+base)?)\s+(?:models?|checkpoints?|versions?)\b", re.I
+)
+
+
+def scores_base_models(notes: Iterable[tuple[str, bool]]) -> bool:
+    """Whether a note next to the table says it scores base models: Hunyuan-A13B-Instruct's
+    card gives "several base models" one table, Gemma 1.1's its "pre-trained base models"."""
+    return any(
+        adjacent
+        and _BASE_NOTE.search(sentence)
+        and re.search(r"evaluat|benchmark|result|score|report|measur", sentence, re.I)
+        for line, adjacent in notes
+        for sentence in re.split(r"(?<=[.;])\s+", line)
+    )
 
 
 def label_key(label: str) -> str:
@@ -1111,6 +1137,9 @@ def read_table(t: Table, repo: str, subject: Ident, res: CardResult, *, ctx: Con
     excluded = excluded_by_path(t.path, subject)
     if excluded:
         res.notes.append(f"table {t.index}: skipped, {excluded}")
+        return
+    if subject.variant != "base" and scores_base_models(t.notes):
+        res.notes.append(f"table {t.index}: skipped, a note says it scores base models")
         return
     head, tool_cols = _tool_columns(head)
     model_cols = [j for j in range(len(head)) if j != nc]
