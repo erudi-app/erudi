@@ -45,6 +45,7 @@ def test_llm_dict_roundtrip():
         category="general",
         generation_hints=_HINTS,
         artifact_size_bytes=4_620_000_000,
+        catalog_facts={"base_repo": "Qwen/Qwen3-8B", "family": "Qwen", "moe": False},
     )
     d = snap.llm_to_dict(llm)
     assert d == {
@@ -60,6 +61,7 @@ def test_llm_dict_roundtrip():
         "category": "general",
         "generation_hints": _HINTS,
         "artifact_size_bytes": 4_620_000_000,
+        "catalog_facts": {"base_repo": "Qwen/Qwen3-8B", "family": "Qwen", "moe": False},
     }
     back = snap.dict_to_llm(d)
     assert (back.local, back.name, back.link, back.type, back.param_size) == (
@@ -73,6 +75,7 @@ def test_llm_dict_roundtrip():
     assert back.category == "general"
     assert back.generation_hints == _HINTS
     assert back.artifact_size_bytes == 4_620_000_000
+    assert back.catalog_facts == d["catalog_facts"]
 
 
 def test_an_old_snapshot_entry_loads_with_its_unknowns_left_unknown():
@@ -86,6 +89,7 @@ def test_an_old_snapshot_entry_loads_with_its_unknowns_left_unknown():
       Llm column default, ``test_catalog_snapshot_reconcile``);
     * ``generation_hints`` None (pre-#388) = no hints = the fallback sampling;
     * ``artifact_size_bytes`` None = size unknown;
+    * ``catalog_facts`` None = no facts (the reconcile keeps a row's own);
     * ``is_base`` False: an old entry is a derived/community row.
 
     An explicit null reads the same as an absent key (``entry.get``); the
@@ -95,6 +99,7 @@ def test_an_old_snapshot_entry_loads_with_its_unknowns_left_unknown():
     assert back.category is None
     assert back.generation_hints is None
     assert back.artifact_size_bytes is None
+    assert back.catalog_facts is None
     assert back.is_base is False
     assert back.local == 0
 
@@ -136,6 +141,14 @@ def test_build_path_emits_classified_snapshot_entries(monkeypatch):
     (cfg,) = seeder.discover_instruct_models("Qwen", "qwen", min_downloads=1)
     base_entry = snap.llm_to_dict(seeder._create_base_llm(cfg, "quanter/Qwen3-Coder-8B-GGUF"))
     assert base_entry["category"] == "code"
+    # ... and its structured facts, from the base id (no config readable here).
+    facts = base_entry["catalog_facts"]
+    assert (facts["base_repo"], facts["family"], facts["kind"], facts["moe"]) == (
+        "Qwen/Qwen3-Coder-8B",
+        "Qwen",
+        "coder",
+        None,
+    )
 
     # Derived path: _create_derived_llm classifies from the community slug/tags.
     model_info = types.SimpleNamespace(
@@ -144,6 +157,7 @@ def test_build_path_emits_classified_snapshot_entries(monkeypatch):
     search_config = types.SimpleNamespace(model_type="x", default_param_size=7.0)
     derived_entry = snap.llm_to_dict(seeder._create_derived_llm(model_info, search_config))
     assert derived_entry["category"] == "reasoning"
+    assert derived_entry["catalog_facts"] is None  # a community row has no family
 
     assert calls["n"] >= 2  # the classifier was actually consulted
 
@@ -342,3 +356,43 @@ def test_seed_initial_catalog_prefers_snapshot(monkeypatch):
     monkeypatch.setattr(seeder, "seed_base_models_offline", _offline)
     assert seeder.seed_initial_catalog() == 42
     assert tried_offline["v"] is False  # snapshot won → offline never tried
+
+
+def test_the_catalog_build_leaves_out_an_implausibly_light_download(caplog):
+    """A row whose download weighs under 0.15 GB per billion parameters
+    (about 1.2 bits a weight) measured an adapter, a draft or a patch, never
+    the model: the build leaves it out and says so, base and derived alike."""
+    import logging
+
+    from src.database.seed import Database_Seeder
+
+    def row(link, size_gb, params_b, is_base, facts=None):
+        return Llm(
+            local=0,
+            name=link,
+            link=link,
+            type="x",
+            param_size=params_b,
+            artifact_size_bytes=int(size_gb * 1e9),
+            is_base=is_base,
+            catalog_facts=facts,
+        )
+
+    base_ok = row("a/base-ok", 5.0, 8.0, True)
+    base_light = row("a/base-light", 9.9, 1.0, True, {"params_total_b": 763.0})
+    derived_ok = row("b/derived-ok", 4.0, 7.0, False)
+    lora = row("b/Muse-30B-LoRA", 0.004, 30.0, False)
+    unknown = Llm(local=0, name="c", link="c/unknown", type="x", is_base=False)
+
+    class Seeder:
+        def build_base_models(self, _orgs):
+            return [base_ok, base_light]
+
+        def build_derived_models(self, *_args, **_kwargs):
+            return [derived_ok, lora, unknown]
+
+    with caplog.at_level(logging.INFO):
+        base, derived = Database_Seeder().build_fresh_catalog(Seeder())
+    assert [r.link for r in base] == ["a/base-ok"]
+    assert [r.link for r in derived] == ["b/derived-ok", "c/unknown"]
+    assert "a/base-light" in caplog.text and "b/Muse-30B-LoRA" in caplog.text

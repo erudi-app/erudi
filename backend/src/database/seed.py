@@ -62,7 +62,12 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from src.core.logging import logger
-from src.database.generation_hints import capture_generation_hints, resolve_base_repo
+from src.database.catalog_facts import MIN_GB_PER_BILLION_PARAMS, build_catalog_facts
+from src.database.generation_hints import (
+    capture_generation_hints,
+    capture_model_config,
+    resolve_base_repo,
+)
 from src.core import config
 from src.database import core
 from src.database.core import Base, SessionLocal
@@ -85,6 +90,7 @@ from src.utils.hf_model_metadata import (
 from src.domains.hardware.repository import Hardware_Repository
 from src.domains.llms.repository import dir_size_bytes, remove_tree_reporting
 from src.domains.llms.services import has_downloadable_gguf
+from src.domains.llms.updates import backfill_local_catalog_facts
 from src.domains.hardware.services import Hardware_Service
 from src.engines.model_resolver import resolve_quant, base_key, is_gated
 from src.database.catalog_classify import (
@@ -177,6 +183,7 @@ class Model_Config:
     model_type: str
     safetensors_total: Optional[int] = None
     category: str = "general"
+    pipeline_tag: Optional[str] = None
 
     def __post_init__(self) -> None:
         """Validate model configuration."""
@@ -385,6 +392,7 @@ class Model_Seeder:
                 model_type,
                 safetensors_total=_safetensors_total(m),
                 category=categorize(name, tags, pipeline_tag),
+                pipeline_tag=pipeline_tag,
             )
 
         for pipelines, cap in ((self.TEXT_PIPELINES, top_n), (self.VISION_PIPELINES, vision_top_n)):
@@ -694,6 +702,26 @@ class Model_Seeder:
         """Check if model already exists by link."""
         return self.db.query(Llm).filter(Llm.link == link).first() is not None
 
+    def _catalog_facts(
+        self, model_config: Model_Config, quant_link: str, model_info=None
+    ) -> Dict[str, Any]:
+        """The base row's structured facts (``src.database.catalog_facts``):
+        name facts from the base id, total parameters from its
+        ``safetensors.total``, the architecture from its ``config.json`` (the
+        quant's when the base is gated; memoized with the hints capture), and
+        the release date, downloads and likes of its ``model_info`` (None when
+        that call failed)."""
+        created = getattr(model_info, "created_at", None)
+        return build_catalog_facts(
+            model_config.link,
+            params_total=model_config.safetensors_total,
+            config=capture_model_config(model_config.link, self.hf_api, quant_repo=quant_link),
+            pipeline_tag=getattr(model_info, "pipeline_tag", None) or model_config.pipeline_tag,
+            release_date=created.isoformat() if hasattr(created, "isoformat") else created,
+            downloads=getattr(model_info, "downloads", None),
+            likes=getattr(model_info, "likes", None),
+        )
+
     def _create_base_llm(self, model_config: Model_Config, quant_link: str) -> Llm:
         """Create a base LLM entity (full metadata) for a resolved engine-format quant.
 
@@ -747,6 +775,7 @@ class Model_Seeder:
                 quant_repo=quant_link,
                 quant_format=self._format_tag(),
             ),
+            catalog_facts=self._catalog_facts(model_config, quant_link, model_info),
         )
 
     def _create_base_llm_fallback(self, model_config: Model_Config, quant_link: str) -> Llm:
@@ -788,6 +817,7 @@ class Model_Seeder:
                 quant_repo=quant_link,
                 quant_format=self._format_tag(),
             ),
+            catalog_facts=self._catalog_facts(model_config, quant_link),
         )
 
     def _passes_quality_filters(self, model_info) -> bool:
@@ -1361,6 +1391,42 @@ class Startup_Initializer:
         return True
 
 
+def _drop_implausible_downloads(rows: List[Llm]) -> List[Llm]:
+    """``rows`` without those whose download weighs under
+    ``MIN_GB_PER_BILLION_PARAMS`` per billion parameters (the total the base
+    states, else the row's count): no quant the engines load is that light, so
+    the selection measured an adapter, a draft or a patch, never the model.
+    The rows left out are logged, one INFO line for the build."""
+    kept, dropped = [], []
+    for row in rows:
+        facts = row.catalog_facts if isinstance(row.catalog_facts, dict) else {}
+        params = facts.get("params_total_b") or row.param_size
+        size = row.artifact_size_bytes
+        if size and params and size / 1e9 < MIN_GB_PER_BILLION_PARAMS * params:
+            dropped.append(f"{row.link} ({size / 1e9:.2f} GB for {params:g}B)")
+        else:
+            kept.append(row)
+    if dropped:
+        logger.info(
+            f"Catalog build: {len(dropped)} row(s) left out, their download is too light "
+            f"for their parameter count: {', '.join(dropped)}"
+        )
+    return kept
+
+
+def _keep_known_architecture(old: Any, new: Dict[str, Any]) -> Dict[str, Any]:
+    """``new`` facts, with ``old``'s architecture when ``new`` could not read it
+    for the same base repository."""
+    if (
+        isinstance(old, dict)
+        and new.get("moe") is None
+        and old.get("moe") is not None
+        and old.get("base_repo") == new.get("base_repo")
+    ):
+        return {**new, "moe": old["moe"]}
+    return new
+
+
 # ============ Main Database Seeder (Facade) ============
 
 
@@ -1402,6 +1468,12 @@ class Database_Seeder:
         ("openbmb", "minicpm", "MiniCPM"),
         ("NousResearch", "hermes", "Hermes"),
         ("OpenLLM-France", "lucie", "Lucie"),
+        ("moonshotai", "kimi", "Kimi"),
+        ("MiniMaxAI", "minimax", "MiniMax"),
+        ("Amazon-FMR", "ergo", "Ergo"),
+        ("meta-models", "muse", "Muse"),
+        ("tencent", "hy", "Hunyuan"),
+        ("XiaomiMiMo", "mimo", "MiMo"),
     ]
 
     async def create_tables(self) -> None:
@@ -1448,7 +1520,7 @@ class Database_Seeder:
         # normalized slug), so each base appears once (as the curated ⭐ entry).
         base_keys = {base_key(m.link) for m in fresh_base}
         fresh_derived = [d for d in fresh_derived if base_key(d.link) not in base_keys]
-        return fresh_base, fresh_derived
+        return _drop_implausible_downloads(fresh_base), _drop_implausible_downloads(fresh_derived)
 
     # Mutable catalog fields refreshed in place on a resync. supports_tools is
     # excluded on purpose: it is detected post-download and must not be clobbered.
@@ -1464,12 +1536,14 @@ class Database_Seeder:
         "description",
         "generation_hints",
         "artifact_size_bytes",
+        "catalog_facts",
     )
     # Fields where a None in the fresh set means "unknown", never "clear": the
     # existing value is preserved (#192 for category; #388 for the sampling
     # facts, which an old snapshot simply does not carry; likewise the real
-    # artifact size, absent from snapshots that predate it or estimate-backed).
-    _PRESERVE_ON_NONE = ("category", "generation_hints", "artifact_size_bytes")
+    # artifact size, absent from snapshots that predate it or estimate-backed;
+    # likewise the catalog facts, which a snapshot built before them lacks).
+    _PRESERVE_ON_NONE = ("category", "generation_hints", "artifact_size_bytes", "catalog_facts")
 
     def reconcile_remote_catalog(
         self, db: Session, fresh_base: List[Llm], fresh_derived: List[Llm]
@@ -1510,6 +1584,10 @@ class Database_Seeder:
                     # boot). Fresh rows carrying a REAL category still propagate.
                     if field in self._PRESERVE_ON_NONE and value is None:
                         continue
+                    # A build that could not read a config this time (a
+                    # transient Hub error) does not erase a known architecture.
+                    if field == "catalog_facts":
+                        value = _keep_known_architecture(current.catalog_facts, value)
                     setattr(current, field, value)
                 updated += 1
 
@@ -1735,6 +1813,13 @@ class Database_Seeder:
             # the catalog value was a guess, never measured. Runs after orphan
             # cleanup so a to-be-removed dir is never measured; cheap and defensive.
             self.backfill_local_model_sizes(db)
+
+            # Installed models downloaded before the catalog facts existed (or
+            # by link) get them from the catalog row of their base repository,
+            # else their architecture from the weights on disk: the Update
+            # state of GET /llms/local reads them. After the reconcile, which
+            # refreshed the catalog rows' facts.
+            backfill_local_catalog_facts(db)
 
             # Initialize hardware
             logger.info("Initializing hardware info...")

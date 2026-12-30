@@ -89,10 +89,51 @@ class TestSelectGgufEdgeCases:
         _touch(tmp_path / "mmproj-model-q4_k_m.gguf")
         assert CPU_Engine._select_gguf(tmp_path) == model
 
-    def test_unknown_quants_pick_smallest(self, tmp_path):
-        _touch(tmp_path / "model-alpha.gguf", size=4096)
-        small = _touch(tmp_path / "model-beta.gguf", size=64)
-        assert CPU_Engine._select_gguf(tmp_path) == small
+    def test_unknown_quants_pick_the_first_by_name(self, tmp_path):
+        # The download's own rule (pick_model_gguf): one picker for both sides.
+        first = _touch(tmp_path / "model-alpha.gguf", size=4096)
+        _touch(tmp_path / "model-beta.gguf", size=64)
+        assert CPU_Engine._select_gguf(tmp_path) == first
+
+    def test_a_split_quant_in_a_sub_folder_loads_from_its_first_part(self, tmp_path, monkeypatch):
+        # The download keeps the repo's layout: a quant in a sub-folder, a draft
+        # beside it carrying the preferred quant name, the projectors on top.
+        from src.core import config
+
+        monkeypatch.setattr(config, "LLM_DIR", tmp_path)
+        model_dir = tmp_path / "42"
+        sub = model_dir / "UD-Q4_K_M"
+        _touch(sub / "M-UD-Q4_K_M-00002-of-00002.gguf")
+        first = _touch(sub / "M-UD-Q4_K_M-00001-of-00002.gguf")
+        _touch(model_dir / "MTP" / "dflash-M-Q4_K_M.gguf")
+        _touch(model_dir / "mmproj-F32.gguf")
+        projector = _touch(model_dir / "mmproj-F16.gguf")
+        _touch(model_dir / "mmproj-BF16.gguf")
+        assert CPU_Engine._select_gguf(model_dir) == first
+        # The projector the download kept: F16 before BF16 before F32.
+        assert CPU_Engine._find_mmproj(first) == projector
+
+    def test_the_projector_search_stays_in_the_model_folder(self, tmp_path, monkeypatch):
+        from src.core import config
+
+        monkeypatch.setattr(config, "LLM_DIR", tmp_path)
+        _touch(tmp_path / "mmproj-stray-F16.gguf")  # beside the model folders
+        model = _touch(tmp_path / "42" / "x-Q4_K_M.gguf")
+        assert CPU_Engine._find_mmproj(model) is None
+        # A projector not named mmproj-*, anywhere in the model folder.
+        projector = _touch(tmp_path / "42" / "vision" / "x.BF16-mmproj.gguf")
+        assert CPU_Engine._find_mmproj(model) == projector
+
+    def test_an_installed_full_model_named_mtp_still_loads(self, tmp_path):
+        # Installed by an earlier version: one full model carrying its MTP layers.
+        model = _touch(tmp_path / "Qwen3.5-9B-NEO-MAX-MTP-Q4_K_M.gguf")
+        assert CPU_Engine._select_gguf(tmp_path) == model
+
+    def test_a_folder_without_a_model_says_so(self, tmp_path):
+        _touch(tmp_path / "mmproj-F16.gguf")
+        with pytest.raises(EngineException) as caught:
+            CPU_Engine._select_gguf(tmp_path)
+        assert "Convert" not in str(caught.value.message)
 
 
 # =====================================================================

@@ -317,6 +317,31 @@ class TestCategoryReconcileFromSnapshot:
         row = db.query(Llm).filter(Llm.link == "org/q-GGUF").one()
         assert row.artifact_size_bytes == 3_090_000_000
 
+    def test_catalog_facts_propagate_and_survive_an_entry_without_them(
+        self, test_db_session, monkeypatch
+    ):
+        """Same #192 rule for the catalog facts: a fresh entry's facts replace
+        the row's, an entry built before them (no key, or null) keeps them."""
+        db = test_db_session
+        db.add(_llm(name="Q", local=0, link="org/q-GGUF"))
+        db.commit()
+        facts = {"base_repo": "Qwen/Qwen3-4B", "family": "Qwen", "moe": False}
+
+        _use_snapshot(monkeypatch, [_entry("org/q-GGUF", catalog_facts=facts)])
+        Database_Seeder().reconcile_catalog_from_snapshot(db)
+        assert db.query(Llm).filter(Llm.link == "org/q-GGUF").one().catalog_facts == facts
+
+        _use_snapshot(monkeypatch, [_entry("org/q-GGUF", catalog_facts=None)])
+        Database_Seeder().reconcile_catalog_from_snapshot(db)
+        assert db.query(Llm).filter(Llm.link == "org/q-GGUF").one().catalog_facts == facts
+
+        # A build that could not read the config keeps the known architecture.
+        unread = {**facts, "moe": None, "downloads": 7}
+        _use_snapshot(monkeypatch, [_entry("org/q-GGUF", catalog_facts=unread)])
+        Database_Seeder().reconcile_catalog_from_snapshot(db)
+        stored = db.query(Llm).filter(Llm.link == "org/q-GGUF").one().catalog_facts
+        assert stored == {**facts, "downloads": 7}
+
     def test_classified_entry_updates_category(self, test_db_session, monkeypatch):
         # A release whose snapshot reclassifies a model must still propagate it.
         db = test_db_session

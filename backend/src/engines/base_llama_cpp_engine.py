@@ -51,6 +51,7 @@ from src.core.logging import logger
 from src.engines import gguf_memory, memory_brake, memory_pressure
 from src.engines.base_chat_server_engine import BaseChatServerEngine
 from src.engines.child_output import ChildOutputDrainer
+from src.engines.gguf_files import pick_mmproj, pick_model_gguf
 from src.engines.memory_brake import BrakeOutcome, BrakeState
 from src.core.subprocess_flags import hidden_console_creationflags
 
@@ -294,10 +295,12 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
 
     @classmethod
     def _select_gguf(cls, llm_local_path: Union[str, Path]) -> Path:
-        """Pick the best GGUF file from `llm_local_path` (file or directory).
+        """The model's GGUF in `llm_local_path` (a file, or a downloaded folder).
 
-        Priority when a directory contains multiple GGUFs:
-        `q4_k_m > q4_0 > q5_k_m > q8_0 > f16`, then smallest file.
+        A folder is read the way the download chose its files
+        (``gguf_files.pick_model_gguf`` over every ``.gguf`` beneath it, a quant
+        in a sub-folder included): never a projector, a draft or a byte piece;
+        quant priority, then name order, so a split quant loads from part 1.
         """
         p = Path(llm_local_path).resolve()
         if not p.exists():
@@ -308,34 +311,41 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
                     message=f"Expected a .gguf file. Got: {p}",
                 )
             return p
-        ggufs = [g for g in p.glob("*.gguf") if "mmproj" not in g.name.lower()]
-        if not ggufs:
+        names = [g.relative_to(p).as_posix() for g in p.rglob("*.gguf")]
+        chosen = pick_model_gguf(names)
+        if chosen is None:
             raise EngineException(
-                message=f"No .gguf found in {p}. Convert or quantize first.",
+                message=f"No GGUF model file found in {p}.",
             )
-        if len(ggufs) == 1:
-            return ggufs[0]
-        QUANT_PRIORITY = ["q4_k_m", "q4_0", "q5_k_m", "q8_0", "f16"]
-        for quant in QUANT_PRIORITY:
-            for gguf in ggufs:
-                if quant in gguf.stem.lower():
-                    logger.info(f"[{cls.__name__}] Selected {gguf.name} (quant: {quant})")
-                    return gguf
-        smallest = min(ggufs, key=lambda x: x.stat().st_size)
-        logger.warning(f"[{cls.__name__}] No known quant pattern; using smallest: {smallest.name}")
-        return smallest
+        logger.info(f"[{cls.__name__}] Selected {chosen}")
+        return p / chosen
 
     @classmethod
     def _find_mmproj(cls, model_gguf: Path) -> Optional[Path]:
-        """Return the mmproj GGUF in the same directory as model_gguf, or None."""
-        candidates = list(model_gguf.parent.glob("mmproj-*.gguf"))
-        if not candidates:
-            return None
-        if len(candidates) > 1:
-            logger.warning(
-                f"[{cls.__name__}] Multiple mmproj files found, using {candidates[0].name}"
-            )
-        return candidates[0]
+        """The projector of `model_gguf`: the one ``gguf_files.pick_mmproj``
+        names (the one the download fetched) among the ``.gguf`` files of the
+        model's own download folder (``LLM_DIR/<id>``, any sub-folder of it), or
+        of the model file's own folder (not its sub-folders) when it lives
+        elsewhere; never above it.
+        None when there is none."""
+        from src.core import config
+
+        model_gguf = Path(model_gguf)
+        folder = model_gguf.parent
+        try:
+            relative = model_gguf.resolve().relative_to(Path(config.LLM_DIR).resolve())
+        except ValueError:
+            relative = None
+        if relative is not None and len(relative.parts) > 1:
+            # A downloaded model: its whole folder, sub-folders included.
+            folder = Path(config.LLM_DIR).resolve() / relative.parts[0]
+            files = list(folder.rglob("*"))
+        else:
+            # A model file elsewhere: its own folder only.
+            files = list(folder.glob("*")) if folder.is_dir() else []
+        names = [g.relative_to(folder).as_posix() for g in files if g.suffix.lower() == ".gguf"]
+        chosen = pick_mmproj(names)
+        return folder / chosen if chosen else None
 
     @classmethod
     def _resolve_model_artifact(cls, llm_local_path: Union[str, Path]) -> Path:
@@ -366,8 +376,8 @@ class BaseLlamaCppEngine(BaseChatServerEngine):
         if path.is_file():
             chosen = path
         else:
-            ggufs = [g for g in path.glob("*.gguf") if not g.name.lower().startswith("mmproj")]
-            if not ggufs:
+            names = [g.relative_to(path).as_posix() for g in path.rglob("*.gguf")]
+            if pick_model_gguf(names) is None:
                 raise EngineException(
                     message=integrity.incomplete_message("no GGUF weights file was found"),
                     trace=str(path),
