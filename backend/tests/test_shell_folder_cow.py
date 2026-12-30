@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -65,6 +67,89 @@ def _replace(path: Path, text: str) -> None:
     new = path.with_name(path.name + ".new")
     new.write_text(text)
     os.replace(new, path)
+
+
+# ------------------------------------------------- what a rewritten file keeps
+
+_TAG = "com.apple.metadata:_kMDItemUserTags" if sys.platform == "darwin" else "user.tag"
+
+
+def _guard(path: Path) -> None:
+    """Give a file a tag and an access list of its own, as a user does."""
+    if os.name == "nt":
+        subprocess.run(["icacls", str(path), "/deny", "*S-1-5-7:(W)"], check=True)
+    elif sys.platform == "darwin":
+        subprocess.run(["xattr", "-w", _TAG, "red", str(path)], check=True)
+        subprocess.run(["chmod", "+a", "everyone deny writeextattr", str(path)], check=True)
+    else:
+        os.setxattr(path, _TAG, b"red")
+
+
+def _guards(path: Path) -> list:
+    if os.name == "nt":
+        listed = subprocess.run(["icacls", str(path)], capture_output=True, text=True, check=True)
+        return sorted(line.replace(str(path), "").strip() for line in listed.stdout.splitlines())
+    if sys.platform == "darwin":
+        names = subprocess.run(["xattr", str(path)], capture_output=True, text=True).stdout
+        rights = subprocess.run(["ls", "-le", str(path)], capture_output=True, text=True).stdout
+        return [_TAG in names, *(line.strip() for line in rights.splitlines()[1:])]
+    return [os.getxattr(path, _TAG)]
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("file_mode", [0o640] if os.name == "nt" else [0o640, 0o440])
+def test_a_rewritten_file_keeps_its_access_list_and_its_tags(mode, file_mode, tmp_path, real):
+    target = real / "photos" / "p1.jpg"
+    _guard(target)
+    target.chmod(file_mode)
+    kept = _guards(target)
+    assert kept and all(kept)
+    run = Run(tmp_path, real, mode)
+
+    def command(m):
+        _replace(m / "photos" / "p1.jpg", "retouched\n")
+        (m / "photos" / "p1.jpg").chmod(file_mode)
+
+    run.measure(command)
+    run.apply()
+
+    assert target.read_text() == "retouched\n"
+    assert _guards(target) == kept
+    assert os.name == "nt" or target.stat().st_mode & 0o777 == file_mode
+    assert not [n for n in os.listdir(real) if n.startswith(cow.APPLY_PREFIX)]
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_an_access_list_that_cannot_be_kept_never_holds_the_apply_back(
+    mode, tmp_path, real, monkeypatch, caplog
+):
+    from src.shell import attributes
+
+    def refuse(source, target):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(attributes, "carry", refuse)
+    run = Run(tmp_path, real, mode)
+    run.measure(lambda m: [_replace(m / n, "new\n") for n in ("report.txt", "notes.txt")])
+    with caplog.at_level("WARNING"):
+        run.apply()
+    assert (real / "report.txt").read_text() == (real / "notes.txt").read_text() == "new\n"
+    assert len(run.trash.items) == 2
+    assert len([r for r in caplog.records if "access rights" in r.getMessage()]) == 1
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_attributes_of_a_file_only_online_are_not_read(mode, tmp_path, real, monkeypatch):
+    """Reading them could download it."""
+    from src.shell import attributes
+
+    inode = os.lstat(real / "report.txt").st_ino
+    monkeypatch.setattr(cow, "online_only", lambda st: st.st_ino == inode)
+    monkeypatch.setattr(attributes, "carry", lambda *a: pytest.fail("read"))
+    run = Run(tmp_path, real, mode)
+    run.measure(lambda m: _replace(m / "report.txt", "new\n"))
+    run.apply()
+    assert (real / "report.txt").read_text() == "new\n"
 
 
 # ------------------------------------------------- the user edits meanwhile

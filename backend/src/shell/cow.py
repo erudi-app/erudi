@@ -31,7 +31,10 @@ The apply never deletes and never copies an original:
                       .../s/<i> and every destroyed original into .../t/<i>/<name>.
   phase 2  attach   : shallowest first, every final path is produced by a
                       no-replace rename (or mkdir for a new dir); extra names
-                      of a file are hard links, made last.
+                      of a file are hard links, made last. Then a rewritten file
+                      gets the access list and the extended attributes of the
+                      original it replaces (``src.shell.attributes``), best
+                      effort: a failure is logged and holds nothing back.
   phase 3  trash    : destroyed originals go to the Trash, from their original
                       path when it is free again (so "Put back"/Restore point at
                       it), else from the staging folder. Trash is last.
@@ -73,6 +76,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterator
 
+from src.core.logging import logger
+from src.shell import attributes
 from src.utils.delete_tree import delete_tree, long_path, unlock
 
 # Names at a folder's root that belong to Erudi (the work folder's marker,
@@ -241,7 +246,7 @@ def _descendants(sorted_paths: list, root: str) -> list:
 
 # An apply folder's name: the prefix and a 12-hex token (what ``diff`` makes).
 _TOKEN_RE = re.compile(r"[0-9a-f]{12}")
-_OPS = {"rename", "mkdir", "link", "trash", "meta"}
+_OPS = {"rename", "mkdir", "link", "trash", "meta", "carry"}
 
 
 class InvalidJournal(Exception):
@@ -281,6 +286,7 @@ _SHAPES = {
         "dst": (str,), "ino": _INT, "mtime_ns": _INT, "mode": _INT, "old_mtime_ns": _INT,
         "old_mode": _INT, "phase": _INT,
     },
+    "carry": {"src": (str,), "dst": (str,), "ino": _INT, "phase": _INT},
     "trash": {"at": (str,), "origin": (str,), "ino": _INT, "destroyed": (bool,), "phase": _INT},
 }  # fmt: skip
 
@@ -317,6 +323,8 @@ def validate_ops(ops, token: str) -> None:
                     raise InvalidJournal(f"path {rel!r} is not this apply's staging")
         if op["op"] == "trash" and not _staging(op.get("at", ""), folder, "t"):
             raise InvalidJournal(f"trash from {op.get('at')!r}")
+        if op["op"] == "carry" and not _staging(op["src"], folder, "t"):
+            raise InvalidJournal(f"carry from {op['src']!r}")
 
 
 def _no_symlink_parent(real: Path, rel: str) -> None:
@@ -1229,6 +1237,11 @@ def diff(
             )
         if len(ops) > before and content_changed is not None:
             versions.add(names0[k][0])
+    rewritten = set(eff.modified) - set(online)
+    for i, (p, k) in enumerate(top_trash):
+        if p in rewritten and k[0] == "f" and M1[p].kind == "f":
+            t = f"{T}/t/{i}/{_base(p)}"
+            ops.append({"op": "carry", "src": t, "dst": p, "ino": real_ino[k], "phase": 2})
     for i, (p, k) in enumerate(top_trash):
         ops.append(
             {
@@ -1466,6 +1479,13 @@ def _do(
             return False
         os.link(src, dst)
         return True
+    if op["op"] == "carry":
+        src, dst = _abs(real, op["src"]), _abs(real, op["dst"])
+        s, d = _lstat(src), _lstat(dst)
+        if s is None or s.st_ino != op["ino"] or d is None or not stat.S_ISREG(d.st_mode):
+            return False  # resume: the original is in the Trash already
+        attributes.carry(src, dst)
+        return True
     if op["op"] == "trash":
         at, origin = _abs(real, op["at"]), _abs(real, op["origin"])
         a = _lstat(at)
@@ -1559,9 +1579,17 @@ def execute(
                 later[j].append(o["dst"])
             seen[o["ino"]].append(i)
     trash_bound = {o["ino"] for o in ops if o["op"] == "trash"}
+    not_carried: list[OSError] = []
     try:
         for i, op in enumerate(ops):
-            if _do(real, op, trash, resume, tuple(later[i]), op.get("ino") in trash_bound):
+            try:
+                did = _do(real, op, trash, resume, tuple(later[i]), op.get("ino") in trash_bound)
+            except OSError as exc:
+                if op["op"] != "carry":
+                    raise
+                not_carried.append(exc)
+                did = False
+            if did:
                 acted += 1
                 if op["op"] != "trash":
                     done.append(op)
@@ -1588,6 +1616,11 @@ def execute(
                 folder=APPLY_PREFIX + token,
             ) from failure
         raise
+    if not_carried:
+        logger.warning(
+            f"Shell apply {token}: access rights or attributes not kept on {len(not_carried)} "
+            f"rewritten file(s): {type(not_carried[0]).__name__}, errno {not_carried[0].errno}"
+        )
     _cleanup(real, token)
     return acted
 

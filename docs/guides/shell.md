@@ -194,6 +194,9 @@ A command never acts on the work folder directly (`backend/src/shell/cow.py`):
    folder is ever deleted with `rmtree`: an apply folder is removed entry by entry, and only
    when it holds nothing but what the apply made (the links of new content, an
    uncommitted journal, empty staging folders).
+   A file the command rewrote is a new file: it gets the mode the command left, and the access
+   list and the extended attributes (the Finder's tags) of the original it replaces
+   (`src/shell/attributes.py`; a failure there is one WARNING and never stops the apply).
 6. **The mirror is emptied** after every command, applied or not, and its entries deleted
    in the background. Every step of 1, 3, 5 and 6 runs in a thread, so a large folder never
    holds the event loop (other answers, the Stop button); the effects are computed in
@@ -234,7 +237,7 @@ folder of this instance, before the orphan sweep and before the mirror sweep:
 - it looks only at a top-level folder named `.erudi-apply-` and 12 hexadecimal digits;
   anything else of that prefix is left in place and logged (a WARNING);
 - with a journal, it checks every op first: an op `diff` makes (rename, mkdir, link, trash,
-  meta), on paths relative to the folder (no `..`, no absolute path or drive, no empty part),
+  meta, carry), on paths relative to the folder (no `..`, no absolute path or drive, no empty part),
   a staging path only inside this apply folder, a trash only from its staging; a journal
   that names anything else is left in place, untouched, and logged. Then it rolls the plan
   forward: each op is idempotent and checked by inode (a link too), and no op acts through a
@@ -320,6 +323,7 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/compose.py` | your home folder mounted without what is Erudi's in it |
 | `backend/src/shell/applies.py` | the record of the applies under way in it |
 | `backend/src/shell/cow.py` | the mirror, the identity diff, the journaled apply, `recover` |
+| `backend/src/shell/attributes.py` | the access list and the tags a rewritten file keeps |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
 | `backend/src/shell/effects.py` | effects to rule keys, the card's sentences, Auto mode's paths |
 | `backend/src/shell/tool.py` | the `bash` tool and its permission step |
