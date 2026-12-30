@@ -57,7 +57,7 @@ Useful options (all in `uv run erudi_eval.py run --help`):
 | `--flavour <name>` | `mac-mlx`, `win-cuda`, `win-cpu`, `linux-cuda`, `linux-cpu` (default: guessed from the install, then verified against the running app) |
 | `--attach` | measure an app that is already running (boot is not measured; UI phases need it to have been started with `--remote-debugging-port=9222`) |
 | `--phases a,b` / `--skip a,b` | select or skip phases by name |
-| `--opt-in kb_stress,web_search,arena` | enable the opt-in phases |
+| `--opt-in kb_stress,web_search` | enable the opt-in phases |
 | `--model-link <link>` | chat model (catalog `link`); default comes from the flavour (MLX on `mac-mlx`, GGUF elsewhere) |
 | `--no-download` | never download; phases needing a missing model are skipped with the reason |
 | `--idle-seconds`, `--warm-turns`, `--long-turns` | scenario sizes (defaults 60, 5, 20) |
@@ -166,10 +166,9 @@ The app's API refuses every request without the launch's session token (`X-Erudi
 | 11 | `kb_query` | 2 questions answered by the corpus; fails unless the stream has a `search_knowledge_base` call or `backend.log` states a KB turn mode | ~2 min |
 | 12 | `kb_stress` (opt-in) | ingests `corpus/stress/*` into a second assistant | 2–10 min |
 | 13 | `web_search` (opt-in, network) | conversation with web search on; fails without a `web_search` tool call | ~1 min |
-| 14 | `arena` (opt-in) | one arena query | ~1 min |
-| 15 | `idle_unload` | waits until the inference process exits on its own (at the default 5-minute idle delay the backend unloads about 300–330 s after last use, 300–600 s on 1.1.2 and earlier; timeout 660 s), then 60 s | 5–11 min |
-| 16 | `cleanup` | only with `--cleanup` (see deviations) | seconds |
-| 17 | `quit` | graceful quit; lists processes still alive at +5 s and +30 s; final storage snapshot | 5–35 s |
+| 14 | `idle_unload` | waits until the inference process exits on its own (at the default 5-minute idle delay the backend unloads about 300–330 s after last use, 300–600 s on 1.1.2 and earlier; timeout 660 s), then 60 s | 5–11 min |
+| 15 | `cleanup` | only with `--cleanup` (see deviations) | seconds |
+| 16 | `quit` | graceful quit; lists processes still alive at +5 s and +30 s; final storage snapshot | 5–35 s |
 
 A full default run takes **about 26–46 minutes** when the models are already on disk, plus download time otherwise. A phase whose precondition is missing is skipped with the reason; a phase that fails records why and the run continues with the phases that do not depend on it.
 

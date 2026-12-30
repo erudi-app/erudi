@@ -253,17 +253,6 @@ def build_summary(run_dir: Path) -> dict[str, Any]:
         for e in events
         if e.get("type") == "ui_turn"
     ]
-    turns += [
-        {
-            "phase": e["phase"],
-            "label": "arena",
-            "ttft_s": e.get("ttft_s"),
-            "wall_s": e.get("duration_s"),
-            "answer_chars": e.get("chars"),
-        }
-        for e in events
-        if e.get("type") == "arena_turn"
-    ]
     return {
         "run_id": _load_json(run_dir / "config.json", {}).get("run_id", run_dir.name),
         "aborted": _load_json(run_dir / "aborted.json", {}).get("reason"),

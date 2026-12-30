@@ -25,7 +25,7 @@ from .workload import Workload, default_workload_path, load_workload, workload_d
 from .util import JsonlWriter, utc_iso, wait_until, write_json
 
 HARNESS_DIR = Path(__file__).resolve().parent.parent
-OPT_IN = ("kb_stress", "web_search", "arena")
+OPT_IN = ("kb_stress", "web_search")
 # Phases after which storage is snapshotted (they write to the data root or the database).
 WRITING_PHASES = {
     "model_ready",
