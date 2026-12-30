@@ -703,11 +703,13 @@ def test_only_the_smoke_gate_marks_the_packaged_app_as_a_smoke_build():
     # An allowlist: every workflow, every script, the builder config and the
     # package manifest are scanned, and only these may name the marker or the
     # variable. The end-to-end launcher sets the variable for the app it
-    # starts; only the smoke gate and the release's macOS test build
-    # (e2e-mac.yml, held below to its one job) package an app that honours it.
+    # starts; only the smoke gate, the release's macOS test build
+    # (e2e-mac.yml, held below to its one job) and the same build on a
+    # developer's Mac (mac_e2e.sh, held below) package an app that honours it.
     allowed = {
         ".github/workflows/app-build-smoke.yml": {_SMOKE_MARKER, "ERUDI_DISABLE_AUTOUPDATE"},
         ".github/workflows/e2e-mac.yml": {_SMOKE_MARKER},
+        "scripts/dev/mac_e2e.sh": {_SMOKE_MARKER},
         "scripts/ci/launch_packaged_app.py": {"ERUDI_DISABLE_AUTOUPDATE"},
     }
     scanned = [
@@ -847,6 +849,23 @@ def test_the_mac_test_build_can_never_reach_a_release():
     for upload in uploads:
         for path in str(upload["with"]["path"]).split():
             assert "dist" not in path and not path.endswith((".app", ".dmg", ".zip")), path
+
+
+@pytest.mark.unit
+def test_the_local_mac_test_build_can_never_reach_a_release():
+    # The same test build on a developer's Mac: unpacked, signed ad hoc, never
+    # published nor notarized, and run by no workflow nor action.
+    root = _BACKEND.parent
+    script = (root / "scripts/dev/mac_e2e.sh").read_text(encoding="utf-8")
+    assert script.count("electron-builder --mac dir") == 1
+    assert "--publish never -c.mac.identity=- -c.mac.notarize=false" in script
+    assert "publish always" not in script and "release:mac" not in script
+    ci = [
+        *(root / ".github/workflows").iterdir(),
+        *(p for p in (root / ".github/actions").rglob("*") if p.is_file()),
+    ]
+    for path in ci:
+        assert "mac_e2e.sh" not in path.read_text(encoding="utf-8"), path.name
 
 
 _PROBE_STEP = "Probe the shell tool in the frozen backend"
