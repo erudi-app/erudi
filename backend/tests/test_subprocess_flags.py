@@ -81,7 +81,10 @@ class TestLlamaServerSpawnHidesConsole:
             model_path=tmp_path / "m.gguf", alias="erudi-x", port=27200
         )
 
-        assert captured["creationflags"] == hidden_console_creationflags()
+        # Every bit of the hidden-console flag; on Windows `start_child` adds
+        # CREATE_SUSPENDED beside it (the child's job, #910).
+        hidden = hidden_console_creationflags()
+        assert captured["creationflags"] & hidden == hidden
         assert handle["pid"] == 4242
 
 
