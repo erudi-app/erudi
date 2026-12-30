@@ -61,7 +61,7 @@ export function DownloadModalProvider({ children }) {
   const { t } = useTranslation();
   const [model, setModel] = useState(null);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
-  const [tooBig, setTooBig] = useState(null);
+  const [warning, setWarning] = useState(null);
   // `isDownloading` is the consumer-facing "a job is in flight" flag (sidebar
   // dimming, bug-report icon). The widget outlives it: it stays mounted through
   // the terminal state until dismissed, which `isWidgetVisible` tracks.
@@ -132,11 +132,11 @@ export function DownloadModalProvider({ children }) {
     dismissTimerRef.current = setTimeout(() => setIsWidgetVisible(false), delayMs);
   }, []);
 
-  // `tooBig` (what ConfirmationModal's prop of that name takes) asks for the
-  // confirmation of a model this computer may not run.
-  const open = useCallback((selectedModel, { onComplete, onError, tooBig: warning } = {}) => {
+  // `warn` (ConfirmationModal's `warning`) is what to say of a model this
+  // computer may not run well.
+  const open = useCallback((selectedModel, { onComplete, onError, warning: warn } = {}) => {
     setModel(selectedModel);
-    setTooBig(warning ?? null);
+    setWarning(warn ?? null);
     callbacksRef.current = { onComplete, onError };
     setErrorMessage("");
     setIsConfirmOpen(true);
@@ -501,7 +501,7 @@ export function DownloadModalProvider({ children }) {
                 onCancel={cancelConfirm}
                 onConfirm={handleConfirm}
                 text={model?.name}
-                tooBig={tooBig}
+                warning={warning}
               />
             )}
             <AnimatePresence>

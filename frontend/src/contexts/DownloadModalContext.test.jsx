@@ -22,9 +22,9 @@ vi.mock("../services/api/client", () => ({
 
 // Child UI is not under test — expose the two lifecycle triggers as plain buttons.
 vi.mock("../components/modals/ConfirmationModal", () => ({
-  default: ({ onConfirm, onCancel, tooBig }) => (
+  default: ({ onConfirm, onCancel, warning }) => (
     <div>
-      <span data-testid="tooBig">{JSON.stringify(tooBig)}</span>
+      <span data-testid="warning">{JSON.stringify(warning)}</span>
       <button onClick={onConfirm}>CONFIRM</button>
       <button onClick={onCancel}>DISMISS</button>
     </div>
@@ -129,12 +129,12 @@ const statusCalls = () =>
   );
 
 describe("DownloadModalContext confirmation", () => {
-  it("hands the opener's too-big warning to the dialog, and forgets it on the next open", async () => {
+  it("hands the opener's warning to the dialog, and forgets it on the next open", async () => {
     renderProvider();
-    act(() => seenContext.open(currentModel, { tooBig: { needsGb: 32 } }));
-    expect(val("tooBig")).toBe('{"needsGb":32}');
+    act(() => seenContext.open(currentModel, { warning: { needsGb: 32 } }));
+    expect(val("warning")).toBe('{"needsGb":32}');
     act(() => seenContext.open(currentModel));
-    expect(val("tooBig")).toBe("null");
+    expect(val("warning")).toBe("null");
   });
 });
 

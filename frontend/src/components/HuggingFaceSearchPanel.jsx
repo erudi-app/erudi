@@ -73,6 +73,9 @@ export default function HuggingFaceSearchPanel({
   useEffect(() => () => void (wantedRef.current += 1), []);
 
   const searching = Boolean(view?.term) && view.hits === null;
+  // The term being searched is still the one in the box: another one may
+  // replace it at any time.
+  const busy = searching && query.trim() === view.term;
   const domain = view?.domain ? domains.find((d) => d.category === view.domain) : null;
 
   const hits = view?.hits;
@@ -86,7 +89,7 @@ export default function HuggingFaceSearchPanel({
 
   const runSearch = async () => {
     const term = query.trim();
-    if (!term || searching) return;
+    if (!term || busy) return;
     wantedRef.current += 1;
     const mine = wantedRef.current;
     setSortBy("fit");
@@ -110,17 +113,22 @@ export default function HuggingFaceSearchPanel({
     if (wantedRef.current === mine) setView(answer);
   };
 
+  // The box keeps what was typed and not searched yet.
+  const dropSearchedTerm = () => {
+    if (query.trim() === view?.term) setQuery("");
+  };
+
   const close = () => {
     wantedRef.current += 1;
+    dropSearchedTerm();
     setView(null);
-    setQuery("");
     // The button that had the focus goes with the results.
     inputRef.current?.focus();
   };
 
   const openDomain = (category) => {
     wantedRef.current += 1;
-    setQuery("");
+    dropSearchedTerm();
     setView(view?.domain === category ? null : { domain: category });
   };
 
@@ -136,13 +144,25 @@ export default function HuggingFaceSearchPanel({
   );
   const grid = { range, onDownload, onInfo, isInstalled };
 
+  // What shows under the box, in one sentence: its title, and what a screen
+  // reader hears when it changes.
+  let said = "";
+  if (searching) said = t("models:search.searchingFor", { query: view.term });
+  else if (view?.error) said = t(view.error);
+  else if (view?.term && results.length === 0)
+    said = t("models:search.noMatch", { term: view.term });
+  else if (view?.term)
+    said = t("models:search.resultsFor", { count: results.length, term: view.term });
+  else if (domain)
+    said = t("models:search.domainModels", { count: domain.models.length, domain: domain.label });
+
   const renderSearch = () => {
     if (searching) {
       return (
         <div className="flex items-center justify-between gap-4">
-          <p role="status" className="flex items-center gap-2 text-xs text-[var(--ink-dim)]">
+          <p className="flex items-center gap-2 text-xs text-[var(--ink-dim)]">
             <span className="w-2 h-2 rounded-full bg-[var(--fit-good)] animate-pulse" />
-            {t("models:search.searchingFor", { query: view.term })}
+            {said}
           </p>
           {closeButton}
         </div>
@@ -152,26 +172,20 @@ export default function HuggingFaceSearchPanel({
       return (
         <div className="flex items-start justify-between gap-4">
           <p
-            role="status"
             className={`text-sm ${view.error ? "text-[var(--fit-tight)]" : "text-[var(--ink-dim)]"}`}
           >
-            {view.error ? t(view.error) : t("models:search.noMatch", { term: view.term })}
+            {said}
           </p>
           <span className="shrink-0">{closeButton}</span>
         </div>
       );
     }
-    const title = t("models:search.resultsFor", { count: results.length, term: view.term });
     return (
       <ModelGrid
         subject={`${view.term}-${sortBy}`}
         testId="hf-search-results"
-        label={title}
-        title={
-          <h2 role="status" className="text-[13px] text-[var(--ink-dim)]">
-            {title}
-          </h2>
-        }
+        label={said}
+        title={<h2 className="text-[13px] text-[var(--ink-dim)]">{said}</h2>}
         actions={
           <>
             <select
@@ -196,20 +210,12 @@ export default function HuggingFaceSearchPanel({
   };
 
   const renderDomain = () => {
-    const title = t("models:search.domainModels", {
-      count: domain.models.length,
-      domain: domain.label,
-    });
     return (
       <ModelGrid
         subject={domain.category}
         testId="domain-models"
-        label={title}
-        title={
-          <h2 role="status" className="text-[13px] text-[var(--ink-dim)]">
-            {title}
-          </h2>
-        }
+        label={said}
+        title={<h2 className="text-[13px] text-[var(--ink-dim)]">{said}</h2>}
         actions={closeButton}
         models={runnableFirst(domain.models, range)}
         {...grid}
@@ -223,6 +229,10 @@ export default function HuggingFaceSearchPanel({
 
   return (
     <div data-testid="hf-search" className="space-y-9">
+      {/* Always there: a live region inserted already filled is often not read. */}
+      <p role="status" data-testid="hf-search-status" className="sr-only">
+        {said}
+      </p>
       <section className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-5">
         <h2 className="eyebrow !text-[var(--fit-good)]">{t("models:search.title")}</h2>
         <p className="text-[13px] text-[var(--ink-dim)] mt-1.5 mb-4 max-w-xl">
@@ -248,10 +258,10 @@ export default function HuggingFaceSearchPanel({
             type="button"
             data-testid="hf-search-submit"
             onClick={runSearch}
-            disabled={!query.trim() || searching}
+            disabled={!query.trim() || busy}
             className={`rounded-lg bg-[var(--fit-good)] text-[#07241d] px-4 py-1.5 text-[13px] font-medium transition-[filter] hover:brightness-110 disabled:opacity-30 disabled:cursor-not-allowed ${FOCUS_RING}`}
           >
-            {searching ? t("models:search.searching") : t("common:actions.search")}
+            {busy ? t("models:search.searching") : t("common:actions.search")}
           </button>
         </div>
 

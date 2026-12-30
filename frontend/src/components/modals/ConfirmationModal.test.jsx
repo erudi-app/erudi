@@ -49,12 +49,18 @@ describe("ConfirmationModal (download confirmation)", () => {
   });
 });
 
-describe("ConfirmationModal for a model too big for this computer", () => {
-  const tooBig = { needsGb: 32.2, memoryGb: 16, graphicsCard: false, alternative: "Qwen3.5 9B" };
+describe("ConfirmationModal with a warning", () => {
+  const tooBig = {
+    kind: "tooBig",
+    needsGb: 32.2,
+    memoryGb: 16,
+    graphicsCard: false,
+    alternative: "Qwen3.5 9B",
+  };
   const text = () => screen.getByRole("dialog").textContent;
 
-  it("states the memory needed against the computer's, the risk, and what to take instead", () => {
-    setup({ tooBig });
+  it("too big: the memory needed against the computer's, the risk, what to take instead", () => {
+    setup({ warning: tooBig });
     expect(
       screen.getByRole("dialog", { name: "Gemma 4B is too big for your computer" })
     ).toBeTruthy();
@@ -63,22 +69,43 @@ describe("ConfirmationModal for a model too big for this computer", () => {
     expect(text()).toContain("we recommend Qwen3.5 9B instead");
   });
 
-  it("speaks of the graphics card where the model runs in its memory", () => {
-    setup({ tooBig: { ...tooBig, memoryGb: 8, graphicsCard: true } });
+  it("too big: speaks of the graphics card where the model runs in its memory", () => {
+    setup({ warning: { ...tooBig, memoryGb: 8, graphicsCard: true } });
     expect(text()).toContain("your graphics card has 8 GB");
   });
 
-  it("names neither a memory nor a model it does not know", () => {
-    setup({ tooBig: { needsGb: 32.2, memoryGb: null } });
+  it("too big: names neither a memory nor a model it was not given", () => {
+    setup({ warning: { kind: "tooBig", needsGb: 32.2, memoryGb: null } });
     expect(text()).toContain("more than your computer can comfortably give it");
     expect(text()).toContain("You can download it anyway.");
     expect(text()).not.toContain("we recommend");
   });
 
-  it("puts the focus on Cancel, and still lets the user download", () => {
-    const { props } = setup({ tooBig });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Download anyway" }));
-    expect(props.onConfirm).toHaveBeenCalledTimes(1);
+  it("slow: says so and nothing of memory nor of a crash", () => {
+    setup({ warning: { kind: "slow", max: 10, alternative: "Qwen3.5 9B" } });
+    expect(
+      screen.getByRole("dialog", { name: "Gemma 4B may be slow on this computer" })
+    ).toBeTruthy();
+    expect(text()).toContain("above the size that runs comfortably here (up to ~10B)");
+    expect(text()).not.toMatch(/memory|crash|GB|too big/);
+    expect(text()).toContain("we recommend Qwen3.5 9B instead");
   });
+
+  it("not assessed: asks, with the size it knows", () => {
+    setup({ warning: { kind: "unrated", needsGb: 400 } });
+    expect(
+      screen.getByRole("dialog", { name: "Is Gemma 4B too big for this computer?" })
+    ).toBeTruthy();
+    expect(text()).toContain("needs about 400 GB of memory");
+  });
+
+  it.each([tooBig, { kind: "slow", max: 10 }, { kind: "unrated", needsGb: 400 }])(
+    "puts the focus on Cancel, and still lets the user download ($kind)",
+    (warning) => {
+      const { props } = setup({ warning });
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(screen.getByRole("button", { name: "Download anyway" }));
+      expect(props.onConfirm).toHaveBeenCalledTimes(1);
+    }
+  );
 });

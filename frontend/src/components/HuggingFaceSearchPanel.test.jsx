@@ -64,8 +64,16 @@ const DOMAINS = [
       official("Oldest", "2023-06-01T00:00:00Z"),
     ],
   },
-  { category: "code", label: "Code", models: [official("Coder", "2026-01-01T00:00:00Z")] },
+  {
+    category: "code",
+    label: "Code",
+    models: ["Coder A", "Coder B", "Coder C", "Coder D", "Coder E"].map((name, i) =>
+      official(name, `2026-01-0${9 - i}T00:00:00Z`)
+    ),
+  },
+  { category: "medical", label: "Medical", models: [official("Medic", "2026-01-01T00:00:00Z")] },
 ];
+const CODERS = ["Coder A", "Coder B", "Coder C", "Coder D"];
 
 const setup = (props = {}) =>
   render(
@@ -84,6 +92,8 @@ const setup = (props = {}) =>
 const input = () => screen.getByRole("textbox", { name: "Search Hugging Face" });
 const button = (name) => screen.getByRole("button", { name });
 const names = () => screen.queryAllByTestId("model-card").map((el) => el.textContent);
+// What is on screen: the live region repeats it for a screen reader only.
+const onScreen = (text) => screen.queryByText(text, { ignore: "[role=status]" });
 const moment = () => screen.queryByText("models of the moment");
 
 async function search(term) {
@@ -133,7 +143,7 @@ describe("HuggingFaceSearchPanel search", () => {
     setup();
     await search("qwen");
     expect(
-      screen.getByText("4 results for “qwen”, those that run on your computer first")
+      onScreen("4 results for “qwen”, those that run on your computer first")
     ).toBeInTheDocument();
     expect(names()).toEqual(["qwen-7b-instruct", "llama-3b-chat", "tiny-base", "big-base"]);
     expect(moment()).toBeNull();
@@ -176,6 +186,19 @@ describe("HuggingFaceSearchPanel search", () => {
     ]);
   });
 
+  it("goes back to the first page on another sort, keeping the focus on the menu", async () => {
+    apiClient.get.mockResolvedValueOnce([...FIXTURES, hit({ name: "fifth-chat", param_size: 2 })]);
+    setup();
+    await search("qwen");
+    fireEvent.click(button("Next"));
+    expect(names()).toEqual(["big-base"]);
+    const sort = screen.getByRole("combobox");
+    sort.focus();
+    fireEvent.change(sort, { target: { value: "likes" } });
+    expect(names()).toHaveLength(4);
+    expect(sort).toHaveFocus();
+  });
+
   it("maps search hits to details-modal fields, forwarding range and callbacks", async () => {
     seenCardProps.length = 0;
     const onDownload = vi.fn();
@@ -212,7 +235,7 @@ describe("HuggingFaceSearchPanel without results", () => {
     apiClient.get.mockResolvedValueOnce([]);
     setup();
     await search("unobtainium");
-    expect(screen.getByText(/Nothing runnable matched “unobtainium”/)).toBeInTheDocument();
+    expect(onScreen(/Nothing runnable matched “unobtainium”/)).toBeInTheDocument();
     fireEvent.click(button("Clear search"));
     expect(moment()).toBeInTheDocument();
   });
@@ -222,7 +245,7 @@ describe("HuggingFaceSearchPanel without results", () => {
     setup();
     await search("qwen");
     expect(
-      screen.getByText("Search couldn’t reach Hugging Face. Check your connection and try again.")
+      onScreen("Search couldn’t reach Hugging Face. Check your connection and try again.")
     ).toBeInTheDocument();
     expect(screen.queryByText(/Nothing runnable matched/)).not.toBeInTheDocument();
   });
@@ -231,7 +254,7 @@ describe("HuggingFaceSearchPanel without results", () => {
     onLineSpy.mockReturnValue(false);
     setup();
     await search("qwen");
-    expect(screen.getByText("No internet connection for the moment.")).toBeInTheDocument();
+    expect(onScreen("No internet connection for the moment.")).toBeInTheDocument();
     expect(apiClient.get).not.toHaveBeenCalled();
   });
 });
@@ -246,14 +269,23 @@ describe("HuggingFaceSearchPanel while a search runs", () => {
     return (hits) => act(async () => answer(hits));
   };
 
-  it("says so and takes no second search", async () => {
+  it("says so, and does not send the same term twice", async () => {
     const answer = pending();
-    expect(screen.getByText(/searching hugging face for “qwen”/)).toBeInTheDocument();
+    expect(onScreen(/searching hugging face for “qwen”/)).toBeInTheDocument();
     expect(button("Searching…")).toBeDisabled();
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(apiClient.get).toHaveBeenCalledTimes(1);
     await answer(FIXTURES);
     expect(names()).toHaveLength(4);
+  });
+
+  it("lets another term replace it, whose answer alone shows", async () => {
+    const answer = pending();
+    apiClient.get.mockResolvedValueOnce([hit({ name: "llama-1b" })]);
+    await search("llama");
+    await waitFor(() => expect(names()).toEqual(["llama-1b"]));
+    await answer(FIXTURES);
+    expect(names()).toEqual(["llama-1b"]);
   });
 
   it("drops the answer of a search closed meanwhile", async () => {
@@ -268,7 +300,7 @@ describe("HuggingFaceSearchPanel while a search runs", () => {
     const answer = pending();
     fireEvent.click(button(/^Code/));
     await answer(FIXTURES);
-    expect(names()).toEqual(["Coder"]);
+    expect(names()).toEqual(CODERS);
   });
 });
 
@@ -280,7 +312,7 @@ describe("HuggingFaceSearchPanel domains", () => {
     fireEvent.click(chip);
     expect(chip).toHaveAttribute("aria-pressed", "true");
     expect(
-      screen.getByText("5 models in “General”, those that run on your computer first")
+      onScreen("5 models in “General”, those that run on your computer first")
     ).toBeInTheDocument();
     expect(names()).toEqual(["New", "Old", "Older", "Oldest"]);
     expect(moment()).toBeNull();
@@ -294,12 +326,41 @@ describe("HuggingFaceSearchPanel domains", () => {
     fireEvent.click(button(/^General/));
     fireEvent.click(button("Next"));
     fireEvent.click(button(/^Code/));
-    expect(names()).toEqual(["Coder"]);
+    expect(names()).toEqual(CODERS);
     fireEvent.click(button("Close this domain"));
     expect(moment()).toBeInTheDocument();
     fireEvent.click(button(/^Code/));
     fireEvent.click(button(/^Code/));
     expect(moment()).toBeInTheDocument();
+  });
+
+  it("keeps a term typed but not searched yet, and drops the one it replaces", async () => {
+    setup();
+    fireEvent.change(input(), { target: { value: "not yet" } });
+    fireEvent.click(button(/^Code/));
+    expect(input()).toHaveValue("not yet");
+    fireEvent.click(button("Close this domain"));
+    expect(input()).toHaveValue("not yet");
+    apiClient.get.mockResolvedValueOnce([]);
+    await search("qwen");
+    fireEvent.click(button(/^Code/));
+    expect(input()).toHaveValue("");
+  });
+
+  it("titles a list with a heading, and says what shows in one lasting live region", async () => {
+    setup();
+    const live = screen.getByTestId("hf-search-status");
+    expect(live).toHaveAttribute("role", "status");
+    expect(live).toBeEmptyDOMElement();
+    fireEvent.click(button(/^Medical/));
+    expect(screen.getByRole("heading", { name: "1 model in “Medical”" })).toBeInTheDocument();
+    expect(live).toHaveTextContent("1 model in “Medical”");
+    apiClient.get.mockResolvedValueOnce([hit()]);
+    await search("qwen");
+    expect(screen.getByRole("heading", { name: "1 result for “qwen”" })).toBeInTheDocument();
+    expect(live).toHaveTextContent("1 result for “qwen”");
+    fireEvent.click(button("Clear search"));
+    expect(live).toBeEmptyDOMElement();
   });
 
   it("shows no chip without a catalog", () => {

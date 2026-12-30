@@ -11,7 +11,7 @@
     "tab": "{{number}}. {{name}}"
   },
   "moment": {
-    "eyebrow": "当前热门模型",
+    "eyebrow": "近期新模型",
     "description": "各大开放权重系列的最新发布：先列出能在您的电脑上运行的模型，然后是其他模型。"
   },
   "messages": {
@@ -21,7 +21,10 @@
     "fetchLocalModelsFailed": "无法获取本地模型。请重试，并联系 Erudi 团队获取支持。",
     "deleteModelFailed": "无法删除该模型。请重试，并联系 Erudi 团队获取支持。",
     "rebindFailed": "无法重新绑定该助手。请重试，并联系 Erudi 团队获取支持。",
-    "hardwareEvaluationFailed": "无法评估硬件性能。请联系 Erudi 团队获取支持。"
+    "hardwareEvaluationFailed": "无法评估硬件性能。请联系 Erudi 团队获取支持。",
+    "catalogUnavailable": "无法加载模型目录。",
+    "installedUnavailable": "无法加载您的模型。",
+    "tryAgain": "重试"
   },
   "welcome": {
     "title": "欢迎！",

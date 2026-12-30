@@ -50,7 +50,7 @@ describe("InstalledModelRow facts and actions", () => {
     expect(screen.getByText("Parameters: 8B")).toBeTruthy();
     expect(screen.getByText("Last update: 2026-01-01")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete model" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete model: Local Model" }));
     expect(handlers.onDelete).toHaveBeenCalledWith(local);
     fireEvent.click(screen.getByTitle("Chat"));
     expect(handlers.onChat).toHaveBeenCalledWith(local);
@@ -58,6 +58,16 @@ describe("InstalledModelRow facts and actions", () => {
     expect(handlers.onKnowledgeBase).toHaveBeenCalledWith(local);
     fireEvent.click(screen.getByTitle("Info"));
     expect(handlers.onInfo).toHaveBeenCalledWith(local);
+  });
+
+  it("names the model in each button, so a list of rows does not read the same", () => {
+    setup();
+    expect(screen.getAllByRole("button").map((el) => el.getAttribute("aria-label"))).toEqual([
+      "Delete model: Local Model",
+      "Knowledge bases: Local Model",
+      "Chat: Local Model",
+      "Info: Local Model",
+    ]);
   });
 
   it("shows no line for a detail nobody knows", () => {

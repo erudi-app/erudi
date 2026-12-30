@@ -45,7 +45,8 @@
     "chatBlocked": "模型权重缺失 - 重新绑定后即可聊天",
     "rebindTitle": "重新绑定到另一个已安装的模型",
     "rebind": "重新绑定",
-    "noRebindTarget": "没有可用的已安装基础模型"
+    "noRebindTarget": "没有可用的已安装基础模型",
+    "actionOn": "{{action}}：{{name}}"
   },
   "explore": {
     "buildingCatalogInline": "正在构建目录…",
@@ -106,9 +107,9 @@
     "searching": "搜索中…",
     "byDomain": "按领域",
     "searchingFor": "正在 hugging face 上搜索“{{query}}”…",
-    "resultsFor_one": "“{{term}}”的 {{count}} 条结果，能在您的电脑上运行的排在前面",
+    "resultsFor_one": "“{{term}}”的 {{count}} 条结果",
     "resultsFor_other": "“{{term}}”的 {{count}} 条结果，能在您的电脑上运行的排在前面",
-    "domainModels_one": "“{{domain}}”中的 {{count}} 个模型，能在您的电脑上运行的排在前面",
+    "domainModels_one": "“{{domain}}”中的 {{count}} 个模型",
     "domainModels_other": "“{{domain}}”中的 {{count}} 个模型，能在您的电脑上运行的排在前面",
     "clear": "清除搜索",
     "closeDomain": "关闭此领域",
@@ -140,6 +141,14 @@
     "alternative": "您仍然可以下载它。对于这台电脑，我们更推荐 <model>{{name}}</model>。",
     "noAlternative": "您仍然可以下载它。",
     "confirm": "仍然下载"
+  },
+  "slow": {
+    "title": "<model>{{name}}</model> 在这台电脑上可能会较慢",
+    "body": "它超出了可在此流畅运行的大小（最高约 {{max}}B）。回答可能较慢，在此期间其他应用也可能变慢。"
+  },
+  "unrated": {
+    "title": "<model>{{name}}</model> 对这台电脑来说是否太大？",
+    "body": "Erudi 未能评估这台电脑。此模型大约需要 <value>{{needed}}</value> 内存：如果内存不足，运行它可能会使电脑严重变慢，甚至导致 Erudi 或其他应用崩溃。"
   },
   "info": {
     "noDescription": "暂无描述",

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   capabilityKeys,
+  downloadWarning,
   latestReleases,
   pickRecommendations,
   runnableFirst,
@@ -129,20 +130,61 @@ describe("latestReleases", () => {
 });
 
 describe("capabilityKeys", () => {
+  // `generation_hints` as the catalog build writes them (generation_hints.py).
+  const hinted = (generation_hints, facts) =>
+    capabilityKeys(model("m", { generation_hints, facts }));
+
   it("lists text, then only what the catalog affirms", () => {
-    expect(capabilityKeys(model("m"))).toEqual(["text"]);
-    expect(
-      capabilityKeys(
-        model("m", {
-          supports_tools: true,
-          supports_thinking: true,
-          facts: { multimodal: true },
-        })
-      )
-    ).toEqual(["text", "images", "tools", "reasoning"]);
-    expect(capabilityKeys(model("m", { facts: { thinking: true } }))).toEqual([
-      "text",
-      "reasoning",
-    ]);
+    expect(hinted(null)).toEqual(["text"]);
+    expect(hinted({ supports_tools: null, supports_thinking: null })).toEqual(["text"]);
+    expect(hinted({ supports_tools: false, supports_thinking: false })).toEqual(["text"]);
+    expect(hinted({ supports_tools: true, supports_thinking: true }, { multimodal: true })).toEqual(
+      ["text", "images", "tools", "reasoning"]
+    );
+    expect(hinted(null, { thinking: true })).toEqual(["text", "reasoning"]);
+  });
+});
+
+describe("downloadWarning", () => {
+  // The base M4 with 32 GB: 10B by its bandwidth, though a model of 20 GB loads.
+  const computer = { range: RANGE, largestModelGb: 20, memoryGb: 32, graphicsCard: false };
+  const weighing = (gb) => model("m", { param_size: 8, artifact_size_bytes: gb * 1e9 });
+  const warning = (gb, over = {}) => downloadWarning(weighing(gb), { ...computer, ...over });
+
+  it.each([
+    ["a model that runs here", 6, null],
+    ["a tight one that loads", 7.3, { kind: "slow", max: 10 }],
+    ["a heavy one that loads", 12, { kind: "slow", max: 10 }],
+    [
+      "one over what a model can use, under the total: no total that would contradict it",
+      25,
+      { kind: "tooBig", needsGb: 25, memoryGb: null, graphicsCard: false },
+    ],
+    ["one over the total", 40, { kind: "tooBig", needsGb: 40, memoryGb: 32, graphicsCard: false }],
+  ])("%s", (_, gb, expected) => {
+    expect(warning(gb)).toEqual(expected);
+  });
+
+  it("is tight and too big where the memory itself is short", () => {
+    expect(warning(7.3, { largestModelGb: 5, memoryGb: 7 })).toMatchObject({
+      kind: "tooBig",
+      memoryGb: 7,
+    });
+  });
+
+  it("asks with the size alone while the computer is not assessed", () => {
+    const unknown = { range: null, largestModelGb: null, memoryGb: null };
+    expect(warning(400, unknown)).toEqual({ kind: "unrated", needsGb: 400 });
+    // Its total memory is known all the same: enough to rule the model out.
+    expect(warning(400, { ...unknown, memoryGb: 32 })).toMatchObject({
+      kind: "tooBig",
+      memoryGb: 32,
+    });
+    expect(warning(12, { ...unknown, memoryGb: 32 })).toEqual({ kind: "unrated", needsGb: 12 });
+  });
+
+  it("is null for a model whose size nobody knows", () => {
+    expect(downloadWarning(model("m", { param_size: null }), computer)).toBeNull();
+    expect(downloadWarning(model("m", { param_size: null }), { range: null })).toBeNull();
   });
 });

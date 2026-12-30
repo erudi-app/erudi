@@ -8,7 +8,8 @@ import { render, screen, cleanup, fireEvent, waitFor } from "@testing-library/re
 // failures degrade gracefully; refresh/rebind/delete failures surface in the message modals;
 // and the card actions navigate.
 
-const { tracedFetchMock, navigateMock, ctx } = vi.hoisted(() => ({
+const { tracedFetchMock, navigateMock, ctx, logError } = vi.hoisted(() => ({
+  logError: vi.fn(),
   tracedFetchMock: vi.fn(),
   navigateMock: vi.fn(),
   ctx: { open: vi.fn(), completionCount: 0 },
@@ -22,6 +23,10 @@ vi.mock("../services/api/client", () => ({
   default: { get: vi.fn(async () => ({})) },
   apiClient: { get: vi.fn(async () => ({})) },
   tracedFetch: tracedFetchMock,
+}));
+
+vi.mock("../utils/logger", () => ({
+  createLogger: () => ({ error: logError, warn: vi.fn(), info: vi.fn(), log: vi.fn() }),
 }));
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => navigateMock }));
@@ -125,6 +130,7 @@ const hardware = {
   raw_inference_score: 70,
   recommended_param_min: 1,
   recommended_param_max: 8,
+  largest_model_gb: 24,
 };
 
 const jsonResponse = (payload) => ({ ok: true, status: 200, json: async () => payload });
@@ -153,6 +159,7 @@ beforeEach(() => {
   ctx.open = vi.fn();
   ctx.completionCount = 0;
   navigateMock.mockReset();
+  logError.mockReset();
   tracedFetchMock.mockReset();
   tracedFetchMock.mockImplementation(defaultFetch);
   apiClient.get.mockReset();
@@ -237,15 +244,16 @@ describe("LandingPage sections", () => {
   });
 });
 
-describe("LandingPage download of a model too big for the computer", () => {
+describe("LandingPage download of a model above what runs comfortably", () => {
   const warningFor = async (name) => {
     render(<LandingPage />);
     fireEvent.click(await screen.findByText(`dl:${name}`));
-    return ctx.open.mock.calls[0][1].tooBig;
+    return ctx.open.mock.calls[0][1].warning;
   };
 
   it("states its memory against the computer's and the first recommendation", async () => {
     expect(await warningFor("Heavy")).toEqual({
+      kind: "tooBig",
       needsGb: 42,
       memoryGb: 36,
       graphicsCard: false,
@@ -253,14 +261,34 @@ describe("LandingPage download of a model too big for the computer", () => {
     });
   });
 
+  it("only says it is slow when the computer can hold it", async () => {
+    apiClient.get.mockImplementation(async () => ({ ...hardware, largest_model_gb: 60 }));
+    expect(await warningFor("Heavy")).toEqual({ kind: "slow", max: 8, alternative: "First" });
+  });
+
   it("compares with the graphics card's memory on the CUDA engine", async () => {
-    detailed = { gpu_name: "RTX 4060", total_memory_gb: 64, vram_total_gb: 8 };
+    detailed = {
+      backend_type: "cuda",
+      gpu_name: "RTX 4060",
+      total_memory_gb: 64,
+      vram_total_gb: 8,
+    };
     apiClient.get.mockImplementation(async () => ({ ...hardware, backend_type: "cuda" }));
     expect(await warningFor("Heavy")).toMatchObject({ memoryGb: 8, graphicsCard: true });
   });
 
   it("asks the plain question for a model that runs here", async () => {
     expect(await warningFor("Newest")).toBeNull();
+  });
+
+  it("never asks the plain question while the computer is not assessed", async () => {
+    apiClient.get.mockRejectedValue(new Error("backend down"));
+    detailed = null;
+    expect(await warningFor("Heavy")).toEqual({
+      kind: "unrated",
+      needsGb: 42,
+      alternative: undefined,
+    });
   });
 });
 
@@ -282,13 +310,52 @@ describe("LandingPage startup reads", () => {
     expect(screen.queryByText(/close-error/)).toBeNull();
   });
 
-  it("says the installed models could not be read, rather than showing none", async () => {
+  // Answers 503 to the first read of `path`, then the real list.
+  const failingOnce = (path) => {
+    let failed = false;
     tracedFetchMock.mockImplementation(async (url, opts = {}) => {
-      if (String(url).endsWith("/llms/local")) return { ok: false, status: 503 };
+      if (!failed && String(url).endsWith(path)) {
+        failed = true;
+        return { ok: false, status: 503 };
+      }
       return defaultFetch(url, opts);
     });
+  };
+
+  it.each([
+    ["with a model installed", [baseLocal]],
+    ["with none", []],
+  ])("says the catalog could not be read, logs it, and tries again (%s)", async (_, local) => {
+    routes.local = local;
+    failingOnce("/llms/remote");
     render(<LandingPage />);
-    expect(await screen.findByText(/Error: Failed to fetch local models/)).toBeTruthy();
+    expect(await screen.findByText("The model catalog could not be loaded.")).toBeTruthy();
+    expect(logError).toHaveBeenCalledWith("Failed to fetch the model catalog", expect.anything());
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("recommended:First")).toBeTruthy();
+    expect(screen.queryByText("The model catalog could not be loaded.")).toBeNull();
+  });
+
+  it("says the installed models could not be read, rather than showing none", async () => {
+    routes.local = [baseLocal];
+    failingOnce("/llms/local");
+    render(<LandingPage />);
+    expect(await screen.findByText("Your models could not be loaded.")).toBeTruthy();
+    // The catalog is read all the same.
+    expect(await screen.findByText("recommended:First")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("base-model")).toBeTruthy();
+    expect(screen.queryByText("Your models could not be loaded.")).toBeNull();
+  });
+
+  it("keeps the catalog on screen when a later read fails", async () => {
+    render(<LandingPage />);
+    fireEvent.click(await screen.findByText("dl:First"));
+    tracedFetchMock.mockImplementation(async () => ({ ok: false, status: 503 }));
+    ctx.open.mock.calls[0][1].onError();
+    await waitFor(() => expect(logError).toHaveBeenCalled());
+    expect(screen.getByText("recommended:First")).toBeTruthy();
+    expect(screen.queryByText("The model catalog could not be loaded.")).toBeNull();
   });
 });
 

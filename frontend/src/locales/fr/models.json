@@ -45,7 +45,8 @@
     "chatBlocked": "Poids du modèle manquants - réassociez-le pour discuter",
     "rebindTitle": "Réassocier à un autre modèle installé",
     "rebind": "Réassocier",
-    "noRebindTarget": "Aucun modèle de base installé disponible"
+    "noRebindTarget": "Aucun modèle de base installé disponible",
+    "actionOn": "{{action}} : {{name}}"
   },
   "explore": {
     "buildingCatalogInline": "construction du catalogue…",
@@ -106,9 +107,9 @@
     "searching": "Recherche…",
     "byDomain": "par domaine",
     "searchingFor": "recherche sur hugging face pour « {{query}} »…",
-    "resultsFor_one": "{{count}} résultat pour « {{term}} », ceux qui tournent sur votre ordinateur d'abord",
+    "resultsFor_one": "{{count}} résultat pour « {{term}} »",
     "resultsFor_other": "{{count}} résultats pour « {{term}} », ceux qui tournent sur votre ordinateur d'abord",
-    "domainModels_one": "{{count}} modèle dans « {{domain}} », ceux qui tournent sur votre ordinateur d'abord",
+    "domainModels_one": "{{count}} modèle dans « {{domain}} »",
     "domainModels_other": "{{count}} modèles dans « {{domain}} », ceux qui tournent sur votre ordinateur d'abord",
     "clear": "Effacer la recherche",
     "closeDomain": "Fermer ce domaine",
@@ -140,6 +141,14 @@
     "alternative": "Vous pouvez quand même le télécharger. Pour cet ordinateur, nous vous conseillons plutôt <model>{{name}}</model>.",
     "noAlternative": "Vous pouvez quand même le télécharger.",
     "confirm": "Télécharger quand même"
+  },
+  "slow": {
+    "title": "<model>{{name}}</model> risque d'être lent sur cet ordinateur",
+    "body": "Il dépasse la taille qui tourne confortablement ici (jusqu'à ~{{max}}B). Les réponses peuvent être lentes, et les autres applications aussi pendant ce temps."
+  },
+  "unrated": {
+    "title": "<model>{{name}}</model> est-il trop gros pour cet ordinateur ?",
+    "body": "Erudi n'a pas pu évaluer cet ordinateur. Ce modèle demande environ <value>{{needed}}</value> de mémoire : avec moins, le lancer risque de ralentir fortement l'ordinateur, voire de faire planter Erudi ou d'autres applications."
   },
   "info": {
     "noDescription": "Aucune description disponible",

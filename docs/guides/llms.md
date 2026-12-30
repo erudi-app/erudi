@@ -219,6 +219,16 @@ python -m src.database.catalog_snapshot --format gguf --ranking-only
 The cards are read without a token, even when one is configured, so every machine reads the same. A
 gated repository's README is still served (its weights are not).
 
+### Tools and reasoning before a download
+
+`generation_hints.supports_thinking` and `generation_hints.supports_tools` say what the model's chat
+template does, read when the catalog is built from the template the sampling capture already fetches
+(the base repository's, else the quant's; no request of its own). Tools are probed the way an installed
+model is: the template is rendered with and without a tool, and a difference is a yes. `null` means no
+template could be read or rendered, which the page shows as nothing at all. They serve the
+recommendation's line on the Models page only; a turn relies on `supports_tools` and
+`supports_tools_wire`, probed on the files after the download.
+
 ### Publication date
 
 `LLMResponse.published_at` (and `published_at` on each Hugging Face search hit) is an ISO-8601
@@ -262,7 +272,8 @@ curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/har
   "global_inference_label": "Excellent",
   "raw_inference_score": 72.0,
   "recommended_param_min": 3.5,
-  "recommended_param_max": 7.0
+  "recommended_param_max": 7.0,
+  "largest_model_gb": 9.3
 }
 ```
 
@@ -296,10 +307,24 @@ Every list of cards comes four a page and puts what runs on this computer first:
 a domain and the models of the moment, by fit or by the chosen sort for a search. Community rows
 (`is_base: false`) show nowhere on the page; the search finds those models.
 
-Downloading a model of the tight or heavy tier asks a question of its own (`ConfirmationModal`,
-`tooBig`): the memory the model needs (its download size, else the estimate) against the computer's,
-or the graphics card's on the CUDA engine, what may happen, and the first recommendation instead.
-**Cancel** is the highlighted button and has the focus; **Download anyway** downloads.
+A list that cannot be read says so in its place, with **Try again** (the installed models and the
+catalog are read separately, and a failure is logged); a list already on screen stays.
+
+Downloading a model of the tight or heavy tier asks a question of its own (`downloadWarning` in
+`modelsPage.js`, shown by `ConfirmationModal`). The window's top is the smaller of a memory limit and
+a speed limit, so the question depends on which one the model is over:
+
+- **too big**: its weights are over `largest_model_gb`. The dialog states the memory it needs (its
+  download size, else the estimate) against the computer's, or the graphics card's on the CUDA engine,
+  and what may happen. A model that is under the total all the same gets no total: the system and the
+  context take the difference.
+- **slow**: it loads, above the size that runs comfortably. The dialog says that alone.
+- **not assessed**: the hardware evaluation has not answered, or failed. The dialog states the size the
+  model needs, for every model whose size is known.
+
+Each names the first recommendation when there is one, and the plain question is left to the models
+that run here. **Cancel** is the highlighted button and has the focus; **Download anyway**
+downloads.
 
 ## Downloading a model
 
@@ -595,7 +620,7 @@ columns, `LLMResponse` computes six fields at read time (no database column, so 
 | `available` | A catalog row of the active engine format is a newer generation of the same family, line, kind and architecture, fits this computer and lies within x0.75 to x2 of the installed size; `target` names it (`llm_id` is the catalog row the by-id download takes) |
 | `up_to_date` | The catalog lists the model's line, and no newer release of its family, line and kind |
 | `no_fit` | Newer releases exist, but none of the same architecture, with the installed model's image input and of a close size, fits this computer |
-| `none` | The newer release is already installed, a line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
+| `none` | The newer release is already installed with its weights, a line no catalog row with facts lists (a snapshot built before the facts reads `none` everywhere), outside the retained families (a community quant or fine-tune: its `Model ID:` names another org), a generation the name does not state, an installed size nobody knows, an architecture nobody could read while newer releases exist, a KB assistant (its base carries the state), or no hardware profile yet |
 
 The rule, in order:
 

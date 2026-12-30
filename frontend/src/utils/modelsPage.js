@@ -4,7 +4,7 @@
  * (`backend/src/database/catalog_facts.py`) and the computer's recommended
  * size window.
  */
-import { fitForCatalogModel } from "./hardwareFit";
+import { fitForCatalogModel, modelFootprintGb } from "./hardwareFit";
 import { modelSupportsVision } from "./modelCapabilities";
 
 const RECOMMENDATIONS = 3;
@@ -17,10 +17,42 @@ export function runsHere(model, range) {
   return tier === "ideal" || tier === "good";
 }
 
-/** Whether downloading the model asks for the too-big confirmation. */
-export function isTooBig(model, range) {
+/**
+ * What to warn about before downloading the model, or null when it runs here
+ * (`ConfirmationModal`, `warning`):
+ *
+ * - `tooBig`: it needs more than a model can use on this computer. `memoryGb`,
+ *   the total it is set against, is null when the model is under it: what the
+ *   system and the context take makes the difference, which the total hides.
+ * - `slow`: it loads, above the size that runs comfortably (`max`, in billions
+ *   of parameters).
+ * - `unrated`: the computer is not assessed (yet, or its reading failed), and
+ *   only the model's size is known.
+ *
+ * @param {object} computer
+ * @param {{min: number, max: number}|null} computer.range - recommended window
+ * @param {number|null} computer.largestModelGb - `largest_model_gb` of
+ *   `GET /hardware/app_startup`
+ * @param {number|null} computer.memoryGb - the total memory models run in, the
+ *   graphics card's when `graphicsCard`
+ * @param {boolean} computer.graphicsCard
+ */
+export function downloadWarning(model, { range, largestModelGb, memoryGb, graphicsCard = false }) {
+  const footprint = modelFootprintGb(model);
+  if (!footprint) return null;
+  const needsGb = footprint.gb;
+  const overTotal = Boolean(memoryGb) && needsGb > memoryGb;
+  const tooBig = {
+    kind: "tooBig",
+    needsGb,
+    memoryGb: overTotal ? memoryGb : null,
+    graphicsCard,
+  };
   const { tier } = fitForCatalogModel(model, range);
-  return tier === "tight" || tier === "heavy";
+  if (tier === "unknown") return overTotal ? tooBig : { kind: "unrated", needsGb };
+  if (tier === "ideal" || tier === "good") return null;
+  const loads = largestModelGb ? needsGb <= largestModelGb : !overTotal;
+  return loads ? { kind: "slow", max: range.max } : tooBig;
 }
 
 const releaseDate = (model) => model.catalog_facts?.release_date ?? model.publishedAt ?? null;
@@ -68,13 +100,18 @@ export function latestReleases(models) {
   return lineup.filter((m) => releaseTime(m) !== null && releaseTime(m) >= since.getTime());
 }
 
-/** What a model takes and does (`models:capabilities.*`), as the catalog affirms it. */
+/**
+ * What a model takes and does (`models:capabilities.*`), as the catalog affirms
+ * it: from its facts and from what its chat template renders
+ * (`generation_hints`); what the catalog could not read is left out.
+ */
 export function capabilityKeys(model) {
   const facts = model.catalog_facts ?? {};
+  const hints = model.generation_hints ?? {};
   return [
     "text",
     (facts.multimodal || modelSupportsVision(model)) && "images",
-    model.supports_tools && "tools",
-    (model.supports_thinking || facts.thinking) && "reasoning",
+    hints.supports_tools && "tools",
+    (hints.supports_thinking || facts.thinking) && "reasoning",
   ].filter(Boolean);
 }

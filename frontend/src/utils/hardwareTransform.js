@@ -25,6 +25,7 @@ export function transformAppStartupInfo(data) {
       raw_inference_score: 0,
       recommended_param_min: null,
       recommended_param_max: null,
+      largest_model_gb: null,
     };
   }
 
@@ -35,8 +36,11 @@ export function transformAppStartupInfo(data) {
     global_inference_label: data.global_inference_label,
     // Raw score for transparency
     raw_inference_score: data.raw_inference_score,
-    // Hardware-fit model size window (billions of params) for "Models For You" (#86)
+    // Hardware-fit model size window (billions of params), what every model of
+    // the Models page is judged against (#86)
     recommended_param_min: data.recommended_param_min,
     recommended_param_max: data.recommended_param_max,
+    // Heaviest weights the computer can hold: over the window, slow or too big
+    largest_model_gb: data.largest_model_gb ?? null,
   };
 }

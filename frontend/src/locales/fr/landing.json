@@ -21,7 +21,10 @@
     "fetchLocalModelsFailed": "Impossible de récupérer les modèles locaux. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
     "deleteModelFailed": "Impossible de supprimer le modèle. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
     "rebindFailed": "Impossible de réassocier l'assistant. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
-    "hardwareEvaluationFailed": "Impossible d'évaluer les capacités de votre matériel. Veuillez contacter l'équipe Erudi pour obtenir de l'aide."
+    "hardwareEvaluationFailed": "Impossible d'évaluer les capacités de votre matériel. Veuillez contacter l'équipe Erudi pour obtenir de l'aide.",
+    "catalogUnavailable": "Le catalogue de modèles n'a pas pu être chargé.",
+    "installedUnavailable": "Vos modèles n'ont pas pu être chargés.",
+    "tryAgain": "Réessayer"
   },
   "welcome": {
     "title": "Bienvenue !",

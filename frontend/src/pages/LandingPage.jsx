@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import InstalledModelRow from "../components/InstalledModelRow";
@@ -17,12 +18,38 @@ import { transformAppStartupInfo } from "../utils/hardwareTransform";
 import { createLogger } from "../utils/logger";
 import { homeWithModelPath, knowledgeBaseWithModelPath } from "../utils/routes";
 import { groupByCategory, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
-import { modelFootprintGb } from "../utils/hardwareFit";
-import { isTooBig, latestReleases, pickRecommendations, runnableFirst } from "../utils/modelsPage";
+import {
+  downloadWarning,
+  latestReleases,
+  pickRecommendations,
+  runnableFirst,
+} from "../utils/modelsPage";
 import { useCatalogUpdate } from "../shared/hooks/useCatalogUpdate";
 import { paramCountLabel } from "../utils/paramCount";
 import { isKbAssistant, hasMissingWeights, findBaseModelName } from "../utils/modelWeights";
 import { fetchDeleteDependents, parseConflictDependents } from "../utils/deleteGuard";
+
+/** A list the page could not read, in its place, with the way to ask again. */
+function FailedRead({ message, onTryAgain }) {
+  const { t } = useTranslation();
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <p className="text-[var(--ink-dim)]">{message}</p>
+      <button
+        type="button"
+        onClick={onTryAgain}
+        className="rounded-lg border border-[var(--line-strong)] px-3 py-1 text-[13px] text-[var(--ink)] hover:border-[var(--fit-good)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+      >
+        {t("landing:messages.tryAgain")}
+      </button>
+    </div>
+  );
+}
+
+FailedRead.propTypes = {
+  message: PropTypes.string.isRequired,
+  onTryAgain: PropTypes.func.isRequired,
+};
 
 export default function LandingPage() {
   const log = createLogger("LandingPage");
@@ -36,6 +63,9 @@ export default function LandingPage() {
   const [localModels, setLocalModels] = useState([]);
   const [remoteModels, setRemoteModels] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(true);
+  // A list whose last read failed. It is said only while there is nothing older
+  // to show, which would read as "no model".
+  const [failedReads, setFailedReads] = useState({ local: false, remote: false });
   // Only the first read shows the loading state: a later reload keeps the
   // lists on screen until the new data replaces them.
   const modelsShownRef = useRef(false);
@@ -105,8 +135,7 @@ export default function LandingPage() {
       // What the page's sections and the recommendation's card read.
       catalog_facts: model.catalog_facts,
       conversational: model.conversational,
-      supports_tools: model.supports_tools,
-      supports_thinking: model.generation_hints?.supports_thinking === true,
+      generation_hints: model.generation_hints,
       // Context windows: trained (a fact of the model) and allocated (what
       // the engine's loaded child runs with; null unless this model is the
       // currently loaded one).
@@ -159,28 +188,28 @@ export default function LandingPage() {
 
   // Stable fetcher for both models lists, reusable outside the mount effect
   // (e.g. to silently refresh a stale catalog after a failed download start, #167).
+  // Each list is read on its own: one that fails leaves the other shown.
   const loadCatalog = useCallback(async () => {
-    try {
-      const localResponse = await tracedFetch(`${API_BASE_URL}/llms/local`);
-      if (localResponse.ok) {
-        const localData = await localResponse.json();
-        setLocalModels(localData.map(transformLocal));
-      } else if (!modelsShownRef.current) {
-        // No list at all reads as "no model installed": say it failed.
-        setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
+    const read = async (path, what, apply) => {
+      try {
+        const response = await tracedFetch(`${API_BASE_URL}${path}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        apply(await response.json());
+        return false;
+      } catch (error) {
+        log.error(`Failed to fetch ${what}`, error);
+        return true;
       }
-      const remoteResponse = await tracedFetch(`${API_BASE_URL}/llms/remote`);
-      if (remoteResponse.ok) {
-        const remoteData = await remoteResponse.json();
-        setRemoteModels(remoteData.map(transformRemote));
-      }
-    } catch (error) {
-      log.error("Error fetching models:", error);
-      if (!modelsShownRef.current) setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
-    } finally {
-      modelsShownRef.current = true;
-      setModelsLoading(false);
-    }
+    };
+    const local = await read("/llms/local", "the installed models", (rows) =>
+      setLocalModels(rows.map(transformLocal))
+    );
+    const remote = await read("/llms/remote", "the model catalog", (rows) =>
+      setRemoteModels(rows.map(transformRemote))
+    );
+    setFailedReads({ local, remote });
+    modelsShownRef.current = true;
+    setModelsLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -191,6 +220,10 @@ export default function LandingPage() {
     return loadCatalog();
   }, [loadCatalog]);
   useCatalogUpdate(refreshCatalog);
+  const tryAgain = () => {
+    setModelsLoading(true);
+    loadCatalog();
+  };
 
   useEffect(() => {
     const fetchHardwareEvaluation = async () => {
@@ -239,6 +272,7 @@ export default function LandingPage() {
       if (res.ok) {
         const localData = await res.json();
         setLocalModels(localData.map(transformLocal));
+        setFailedReads((failed) => ({ ...failed, local: false }));
       } else {
         setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
       }
@@ -266,9 +300,8 @@ export default function LandingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [completionCount]);
 
-  const range = hardwareInfo
-    ? { min: hardwareInfo.recommended_param_min, max: hardwareInfo.recommended_param_max }
-    : null;
+  const { recommended_param_min: min, recommended_param_max: max } = hardwareInfo ?? {};
+  const range = useMemo(() => (max ? { min, max } : null), [min, max]);
 
   // Catalog and search cards for models already on disk (#348). The local row
   // and the card are separate records joined only by the Hugging Face repo id
@@ -307,20 +340,19 @@ export default function LandingPage() {
     range,
   };
 
-  // The memory a model runs in: the graphics card's on the CUDA engine.
-  const onGraphicsCard = machine.backend === "CUDA" && Boolean(machine.vramGb);
+  // Where models run: the graphics card's memory on the CUDA engine.
+  const onGraphicsCard = machineDetail?.backend_type === "cuda" && Boolean(machine.vramGb);
 
   const handleDownload = (model) => {
     if (open) {
+      const warning = downloadWarning(model, {
+        range,
+        largestModelGb: hardwareInfo?.largest_model_gb ?? null,
+        memoryGb: onGraphicsCard ? machine.vramGb : machine.memoryGb,
+        graphicsCard: onGraphicsCard,
+      });
       open(model, {
-        tooBig: isTooBig(model, range)
-          ? {
-              needsGb: modelFootprintGb(model).gb,
-              memoryGb: onGraphicsCard ? machine.vramGb : machine.memoryGb,
-              graphicsCard: onGraphicsCard,
-              alternative: recommendations[0]?.name,
-            }
-          : null,
+        warning: warning && { ...warning, alternative: recommendations[0]?.name },
         onComplete: async () => {
           await reloadLocalModels();
         },
@@ -411,6 +443,28 @@ export default function LandingPage() {
       setErrorMessage(t("landing:messages.rebindFailed"));
     }
   };
+  let momentSection = null;
+  if (failedReads.remote && remoteModels.length === 0) {
+    momentSection = (
+      <FailedRead message={t("landing:messages.catalogUnavailable")} onTryAgain={tryAgain} />
+    );
+  } else if (moment.length > 0) {
+    momentSection = (
+      <section data-testid="models-of-the-moment">
+        <ModelGrid
+          title={<h2 className="eyebrow">{t("landing:moment.eyebrow")}</h2>}
+          description={t("landing:moment.description")}
+          label={t("landing:moment.eyebrow")}
+          models={moment}
+          range={range}
+          onDownload={handleDownload}
+          onInfo={handleInfo}
+          isInstalled={isInstalled}
+        />
+      </section>
+    );
+  }
+
   return (
     <div className="flex h-full">
       {/* Main explore panel */}
@@ -422,6 +476,12 @@ export default function LandingPage() {
           <div className="models-column space-y-9">
             <MachineReadout machine={machine} loading={loading} />
 
+            {!modelsLoading && failedReads.local && localModels.length === 0 && (
+              <FailedRead
+                message={t("landing:messages.installedUnavailable")}
+                onTryAgain={tryAgain}
+              />
+            )}
             {localModels.length > 0 && (
               <section data-testid="installed-models">
                 <div className="flex items-center justify-between mb-4">
@@ -483,20 +543,7 @@ export default function LandingPage() {
                   {t("models:explore.buildingCatalogInline")}
                 </p>
               ) : (
-                moment.length > 0 && (
-                  <section data-testid="models-of-the-moment">
-                    <ModelGrid
-                      title={<h2 className="eyebrow">{t("landing:moment.eyebrow")}</h2>}
-                      description={t("landing:moment.description")}
-                      label={t("landing:moment.eyebrow")}
-                      models={moment}
-                      range={range}
-                      onDownload={handleDownload}
-                      onInfo={handleInfo}
-                      isInstalled={isInstalled}
-                    />
-                  </section>
-                )
+                momentSection
               )}
             </HuggingFaceSearchPanel>
           </div>

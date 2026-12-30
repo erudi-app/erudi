@@ -26,6 +26,15 @@ describe("ExploreModelCard", () => {
     expect(screen.getByText("2M")).toBeTruthy(); // likes
   });
 
+  it("gives a grid card's title a line of its own, under the category", () => {
+    render(<ExploreModelCard model={baseModel} />);
+    const title = screen.getByRole("heading", { name: "Qwen2.5 7B Instruct" });
+    const label = screen.getByText("Code");
+    // No row shared by the two: nothing the title could run under.
+    expect(label.parentElement.className).toContain("flex-col");
+    expect(label.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it("formats sub-billion sizes in millions and >=10B without decimals", () => {
     render(<ExploreModelCard model={{ ...baseModel, param_size: 0.27 }} />);
     expect(screen.getByText("270M")).toBeTruthy();

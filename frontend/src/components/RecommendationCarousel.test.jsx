@@ -13,7 +13,7 @@ const model = (id, name) => ({
   param_size: 9,
   artifact_size_bytes: 6_000_000_000,
   publishedAt: "2026-02-27T00:00:00+00:00",
-  supports_thinking: true,
+  generation_hints: { supports_thinking: true, supports_tools: true },
   catalog_facts: { family: "Qwen", multimodal: true },
 });
 const MODELS = [model(1, "Alpha"), model(2, "Beta"), model(3, "Gamma")];
@@ -33,7 +33,7 @@ describe("RecommendationCarousel", () => {
     expect(
       screen.getByText("Qwen · February 2026 · 6 GB · runs comfortably on your computer")
     ).toBeTruthy();
-    expect(screen.getByText("Text · Images · Reasoning")).toBeTruthy();
+    expect(screen.getByText("Text · Images · Tools · Reasoning")).toBeTruthy();
     expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual([
       "1. Alpha",
       "2. Beta",

@@ -69,10 +69,23 @@ export default function ExploreModelCard({
       // eslint-disable-next-line i18next/no-literal-string -- Tailwind class list, not copy
       contentClassName="relative z-10 flex flex-col h-full p-4"
     >
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-1.5 min-w-0">
+      {/* On a grid card the category has a line of its own: beside it, a title
+          of four cards a row has room for no word. */}
+      <div
+        className={
+          featured
+            ? "flex flex-row-reverse flex-wrap items-start justify-between gap-x-3 gap-y-1 mb-3"
+            : "flex flex-col gap-1 mb-3"
+        }
+      >
+        {cat && (
+          <span className="eyebrow !text-[9px] !tracking-[0.12em] pt-1 text-[var(--ink-faint)]">
+            {t(cat.labelKey)}
+          </span>
+        )}
+        <div className="flex items-center gap-1.5 min-w-0 max-w-full">
           <h3
-            className={`font-semibold text-[var(--ink)] leading-snug ${featured ? "text-xl" : "text-[15px]"}`}
+            className={`min-w-0 [overflow-wrap:break-word] font-semibold text-[var(--ink)] leading-snug ${featured ? "text-xl" : "text-[15px]"}`}
           >
             {model.name}
           </h3>
@@ -85,11 +98,6 @@ export default function ExploreModelCard({
             </span>
           )}
         </div>
-        {cat && (
-          <span className="eyebrow !text-[9px] !tracking-[0.12em] whitespace-nowrap pt-1 text-[var(--ink-faint)]">
-            {t(cat.labelKey)}
-          </span>
-        )}
       </div>
 
       {featured && (
@@ -142,7 +150,7 @@ export default function ExploreModelCard({
       )}
 
       <div className="mt-auto pt-4">
-        <div className="mono text-xs text-[var(--ink-dim)] flex items-center gap-2 mb-2.5">
+        <div className="mono text-xs text-[var(--ink-dim)] flex flex-wrap items-center gap-x-2 gap-y-1 mb-2.5">
           {/* Unmeasured size (#201): say so plainly rather than implying a value. */}
           {params ? (
             <span>{params}</span>

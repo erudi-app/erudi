@@ -183,6 +183,9 @@ export default function InstalledModelRow({
     state = <p className="text-xs text-[var(--ink-faint)]">{t("models:update.noFit")}</p>;
   }
 
+  // Every row has the same buttons: each says which model it acts on.
+  const actionOn = (action) => t("models:card.actionOn", { action, name: model.name });
+  const chatLabel = weightsMissing ? t("models:card.chatBlocked") : t("common:nav.chat");
   const layout = state ? "installed-row installed-row--state" : "installed-row";
 
   return (
@@ -254,7 +257,7 @@ export default function InstalledModelRow({
           className={`shrink-0 bg-red-500/20 hover:bg-red-500/40 ${ACTION}`}
           onClick={() => onDelete(model)}
           title={t("models:card.deleteModel")}
-          aria-label={t("models:card.deleteModel")}
+          aria-label={actionOn(t("models:card.deleteModel"))}
         >
           <Trash2 aria-hidden="true" className="w-4 h-4 text-red-400" />
         </button>
@@ -276,6 +279,7 @@ export default function InstalledModelRow({
           className={`bg-white/10 hover:bg-white/20 ${ACTION}`}
           onClick={() => onKnowledgeBase(model)}
           title={t("common:nav.knowledgeBase")}
+          aria-label={actionOn(t("common:nav.knowledgeBase"))}
         >
           <BookOpen className="w-4 h-4 text-white" />
         </button>
@@ -284,7 +288,8 @@ export default function InstalledModelRow({
           className={`${ACTION} ${weightsMissing ? "bg-white/5 opacity-40 cursor-not-allowed" : "bg-white/10 hover:bg-white/20"}`}
           onClick={() => onChat(model)}
           disabled={weightsMissing}
-          title={weightsMissing ? t("models:card.chatBlocked") : t("common:nav.chat")}
+          title={chatLabel}
+          aria-label={actionOn(chatLabel)}
         >
           <MessageSquare className="w-4 h-4 text-white" />
         </button>
@@ -293,6 +298,7 @@ export default function InstalledModelRow({
           className={`bg-white/10 hover:bg-white/20 ${ACTION}`}
           onClick={() => onInfo(model)}
           title={t("models:card.info")}
+          aria-label={actionOn(t("models:card.info"))}
         >
           <Info className="w-4 h-4 text-white" />
         </button>

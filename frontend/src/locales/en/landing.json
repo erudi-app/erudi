@@ -21,7 +21,10 @@
     "fetchLocalModelsFailed": "Failed to fetch local models. Please try again and contact the Erudi team for support.",
     "deleteModelFailed": "Failed to delete the model. Please try again and contact the Erudi team for support.",
     "rebindFailed": "Failed to re-bind the assistant. Please try again and contact the Erudi team for support.",
-    "hardwareEvaluationFailed": "Failed to evaluate hardware capabilities. Please contact the Erudi team for support."
+    "hardwareEvaluationFailed": "Failed to evaluate hardware capabilities. Please contact the Erudi team for support.",
+    "catalogUnavailable": "The model catalog could not be loaded.",
+    "installedUnavailable": "Your models could not be loaded.",
+    "tryAgain": "Try again"
   },
   "welcome": {
     "title": "Welcome!",

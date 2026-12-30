@@ -45,7 +45,8 @@
     "chatBlocked": "Faltan los pesos del modelo - vuelve a vincularlo para chatear",
     "rebindTitle": "Vincular a otro modelo instalado",
     "rebind": "Vincular",
-    "noRebindTarget": "No hay ningún modelo base instalado disponible"
+    "noRebindTarget": "No hay ningún modelo base instalado disponible",
+    "actionOn": "{{action}}: {{name}}"
   },
   "explore": {
     "buildingCatalogInline": "generando el catálogo…",
@@ -106,9 +107,9 @@
     "searching": "Buscando…",
     "byDomain": "por dominio",
     "searchingFor": "buscando en hugging face «{{query}}»…",
-    "resultsFor_one": "{{count}} resultado para «{{term}}», primero los que funcionan en tu ordenador",
+    "resultsFor_one": "{{count}} resultado para «{{term}}»",
     "resultsFor_other": "{{count}} resultados para «{{term}}», primero los que funcionan en tu ordenador",
-    "domainModels_one": "{{count}} modelo en «{{domain}}», primero los que funcionan en tu ordenador",
+    "domainModels_one": "{{count}} modelo en «{{domain}}»",
     "domainModels_other": "{{count}} modelos en «{{domain}}», primero los que funcionan en tu ordenador",
     "clear": "Borrar la búsqueda",
     "closeDomain": "Cerrar este dominio",
@@ -129,7 +130,7 @@
     "availableDate": "Hay una versión más reciente: <model>{{name}}</model> ({{date}})",
     "availableSize": "Hay una versión más reciente: <model>{{name}}</model> ({{size}})",
     "availableDateSize": "Hay una versión más reciente: <model>{{name}}</model> ({{date}}, {{size}})",
-    "upToDate": "Actualizado",
+    "upToDate": "Al día",
     "noFit": "No hay una versión más reciente que quepa en este ordenador"
   },
   "tooBig": {
@@ -140,6 +141,14 @@
     "alternative": "Puedes descargarlo de todos modos. Para este ordenador, te recomendamos <model>{{name}}</model>.",
     "noAlternative": "Puedes descargarlo de todos modos.",
     "confirm": "Descargar de todos modos"
+  },
+  "slow": {
+    "title": "<model>{{name}}</model> puede ir lento en este ordenador",
+    "body": "Supera el tamaño que funciona con comodidad aquí (hasta ~{{max}}B). Las respuestas pueden ser lentas, y las demás aplicaciones también mientras tanto."
+  },
+  "unrated": {
+    "title": "¿Es <model>{{name}}</model> demasiado grande para este ordenador?",
+    "body": "Erudi no ha podido evaluar este ordenador. Este modelo necesita unos <value>{{needed}}</value> de memoria: con menos, ejecutarlo puede ralentizar mucho el ordenador, o incluso bloquear Erudi u otras aplicaciones."
   },
   "info": {
     "noDescription": "No hay descripción disponible",

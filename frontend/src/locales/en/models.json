@@ -45,7 +45,8 @@
     "chatBlocked": "Model weights missing - re-bind to chat",
     "rebindTitle": "Re-bind to another installed model",
     "rebind": "Re-bind",
-    "noRebindTarget": "No installed base model available"
+    "noRebindTarget": "No installed base model available",
+    "actionOn": "{{action}}: {{name}}"
   },
   "explore": {
     "buildingCatalogInline": "building catalog…",
@@ -106,9 +107,9 @@
     "searching": "Searching…",
     "byDomain": "by domain",
     "searchingFor": "searching hugging face for “{{query}}”…",
-    "resultsFor_one": "{{count}} result for “{{term}}”, those that run on your computer first",
+    "resultsFor_one": "{{count}} result for “{{term}}”",
     "resultsFor_other": "{{count}} results for “{{term}}”, those that run on your computer first",
-    "domainModels_one": "{{count}} model in “{{domain}}”, those that run on your computer first",
+    "domainModels_one": "{{count}} model in “{{domain}}”",
     "domainModels_other": "{{count}} models in “{{domain}}”, those that run on your computer first",
     "clear": "Clear search",
     "closeDomain": "Close this domain",
@@ -140,6 +141,14 @@
     "alternative": "You can download it anyway. For this computer, we recommend <model>{{name}}</model> instead.",
     "noAlternative": "You can download it anyway.",
     "confirm": "Download anyway"
+  },
+  "slow": {
+    "title": "<model>{{name}}</model> may be slow on this computer",
+    "body": "It is above the size that runs comfortably here (up to ~{{max}}B). Answers may be slow, and so may your other applications in the meantime."
+  },
+  "unrated": {
+    "title": "Is <model>{{name}}</model> too big for this computer?",
+    "body": "Erudi has not been able to assess this computer. This model needs about <value>{{needed}}</value> of memory: with less, running it may slow the computer down heavily, or even crash Erudi or other applications."
   },
   "info": {
     "noDescription": "No description available",
