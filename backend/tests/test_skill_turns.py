@@ -69,6 +69,7 @@ async def test_the_agent_writes_a_skill_and_the_user_installs_it(
     test_db_session,
     llm,  # noqa: F811
     monkeypatch,
+    client,
 ):
     service, cid, _folder = _service(test_db_session, llm, ephemeral=True)
     call = {"name": "bash", "args": {"command": f"{WRITE} && {INSTALL}"}, "id": "c1"}
@@ -77,10 +78,9 @@ async def test_the_agent_writes_a_skill_and_the_user_installs_it(
     )
     assert card["calls"][0]["explanation"]["skills"][0]["name"] == "report"
     # What a window opened again shows.
-    from src.domains.conversations.approvals import pending_approval_of
-
-    again = pending_approval_of(test_db_session, cid)
-    assert again["calls"][0]["explanation"] == card["calls"][0]["explanation"]
+    again = client.get(f"/erudi/conversations/{cid}").json()["pending_approval"]
+    shown = {k: v for k, v in again["calls"][0]["explanation"].items() if v is not None}
+    assert shown == card["calls"][0]["explanation"]
 
     await _answer(service, cid, card["approval_id"], "allow_always")
     states = SkillStateRepository(test_db_session).states()
