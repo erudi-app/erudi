@@ -19,7 +19,7 @@ import useConversationSettings from "../shared/hooks/useConversationSettings";
 
 const MODEL = { id: 1, name: "Qwen3-4B" };
 
-function Harness({ conversationId, onPermissionsSettled }) {
+function Harness({ conversations, onPermissionsSettled }) {
   const settings = useConversationSettings(7);
   const [command, setCommand] = React.useState({ name: "permissions", arg: null });
   return (
@@ -31,14 +31,14 @@ function Harness({ conversationId, onPermissionsSettled }) {
       model={MODEL}
       models={[MODEL]}
       onPickModel={vi.fn()}
-      conversationId={conversationId}
+      conversations={conversations}
       onPermissionsSettled={onPermissionsSettled}
     />
   );
 }
 
 Harness.propTypes = {
-  conversationId: PropTypes.string,
+  conversations: PropTypes.array,
   onPermissionsSettled: PropTypes.func,
 };
 
@@ -63,7 +63,7 @@ describe("/permissions", () => {
       pending_approval_id: null,
       settled: true,
     });
-    render(<Harness conversationId="7" onPermissionsSettled={onPermissionsSettled} />);
+    render(<Harness conversations={[{ id: "7" }]} onPermissionsSettled={onPermissionsSettled} />);
     await screen.findByTestId("permissions-window");
     fireEvent.click(await screen.findByTestId("conversation-permission-mode-never_ask"));
     await act(async () => {});
@@ -72,7 +72,7 @@ describe("/permissions", () => {
   });
 
   it("opens nothing outside a conversation", async () => {
-    render(<Harness conversationId={null} />);
+    render(<Harness conversations={null} />);
     await act(async () => {});
     expect(screen.queryByTestId("permissions-window")).toBeNull();
   });

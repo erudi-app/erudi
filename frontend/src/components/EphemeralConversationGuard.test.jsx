@@ -13,6 +13,7 @@ vi.mock("../services/api/client", () => ({ tracedFetch: tracedFetchMock }));
 import EphemeralConversationGuard from "./EphemeralConversationGuard";
 import { markEphemeral, resetEphemeralConversations } from "../utils/ephemeralConversations";
 import { configureTurnStore, getSnapshot, send } from "../shared/turns/turnStore";
+import { initArena, resetArenaStore } from "../shared/turns/arenaStore";
 import { getDraft, resetComposerDrafts, setDraft } from "../shared/composerDrafts";
 
 // Starts a turn for `id` through the turn store, on its own injected fetch so
@@ -178,6 +179,24 @@ describe("EphemeralConversationGuard", () => {
     const [url, options] = deletes()[0];
     expect(String(url)).toMatch(/\/conversations\/5$/);
     expect(options.keepalive).toBe(true);
+  });
+
+  it("deletes the Arena's sides on pagehide, whatever the page", async () => {
+    let id = 40;
+    tracedFetchMock.mockImplementation(async (url, options = {}) =>
+      options.method === "POST"
+        ? { ok: true, json: async () => ({ id: (id += 1) }) }
+        : { ok: true, status: 200 }
+    );
+    renderAt("/erudi/chat");
+    await act(async () => initArena([{ id: 1, name: "m" }]));
+    await act(async () => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    expect(deletes().map(([url]) => String(url).split("/").pop())).toEqual(["41", "42"]);
+    expect(deletes().every(([, options]) => options.keepalive)).toBe(true);
+    resetArenaStore();
   });
 
   it("sends nothing on pagehide for a regular conversation or another page", async () => {

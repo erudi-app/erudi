@@ -459,7 +459,7 @@ def test_a_shrink_only_when_the_next_turn_compacts():
 def test_a_shrink_judges_the_last_request_at_its_conversations_threshold():
     # The last request belongs to a conversation compacting at its own share
     # of the window (#607): the shrink is useful when THAT trigger fires
-    # under the shrunk window. None -- an arena turn, a handle no turn has
+    # under the shrunk window. None -- a handle no turn has
     # stamped yet -- is the default, 80 %.
     new = int(W * SHRINK_FACTOR)
     between = (trigger_tokens(new, 50) + trigger_tokens(new, 80)) // 2

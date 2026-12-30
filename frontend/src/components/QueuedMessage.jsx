@@ -12,14 +12,16 @@ const DRAG_TOLERANCE_PX = 4;
  * being written: dimmed, labelled "Queued", and brought back into the
  * composer to be edited by a click on it or Enter / Space. Only the bubble
  * reacts, never the width of its row; its own text names it for a screen
- * reader (the hint describes it), and its text can still be selected.
+ * reader (the hint describes it), and its text can still be selected. Without
+ * `onPullBack` it only waits: a prompt of the Arena another panel is already
+ * answering.
  */
 export default function QueuedMessage({
   text,
   images,
   attachmentNames,
   bubbleClassName,
-  onPullBack,
+  onPullBack = null,
   queueId,
 }) {
   const { t } = useTranslation();
@@ -45,6 +47,21 @@ export default function QueuedMessage({
     }
   };
 
+  // The bubble is a button only when a click brings the message back.
+  const pullBackProps = onPullBack
+    ? {
+        role: "button",
+        tabIndex: 0,
+        "aria-describedby": hintId,
+        title: t("chat:queue.pullBackHint"),
+        onMouseDown: (e) => {
+          pressedAt.current = { x: e.clientX, y: e.clientY };
+        },
+        onClick: handleClick,
+        onKeyDown: handleKeyDown,
+      }
+    : {};
+
   return (
     <div
       data-testid="queued-message"
@@ -52,19 +69,12 @@ export default function QueuedMessage({
       className="flex flex-col items-end mb-2"
     >
       <div
-        role="button"
-        tabIndex={0}
-        aria-describedby={hintId}
-        title={t("chat:queue.pullBackHint")}
-        onMouseDown={(e) => {
-          pressedAt.current = { x: e.clientX, y: e.clientY };
-        }}
-        onClick={handleClick}
-        onKeyDown={handleKeyDown}
+        {...pullBackProps}
         className={[
           "flex w-fit max-w-[75%] flex-col items-end gap-2 rounded-2xl opacity-60",
-          "cursor-pointer transition-opacity hover:opacity-80 focus-visible:opacity-80",
-          "focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400/60",
+          onPullBack
+            ? "cursor-pointer transition-opacity hover:opacity-80 focus-visible:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400/60"
+            : "",
         ].join(" ")}
       >
         {images.length > 0 && (
@@ -100,7 +110,7 @@ export default function QueuedMessage({
       </div>
       <div id={hintId} className="px-1 pt-1 text-xs italic text-[var(--ink-faint)]">
         {t("chat:queue.label")}
-        <span className="sr-only">. {t("chat:queue.pullBackHint")}</span>
+        {onPullBack && <span className="sr-only">. {t("chat:queue.pullBackHint")}</span>}
       </div>
     </div>
   );
@@ -113,7 +123,7 @@ QueuedMessage.propTypes = {
   attachmentNames: PropTypes.arrayOf(PropTypes.string).isRequired,
   // The user bubble's look, from the page.
   bubbleClassName: PropTypes.string.isRequired,
-  onPullBack: PropTypes.func.isRequired,
+  onPullBack: PropTypes.func,
   // The name of its mirror row in the backend's queue (the turn store's
   // `queueId`), for the end-to-end suite's wait on it.
   queueId: PropTypes.string,

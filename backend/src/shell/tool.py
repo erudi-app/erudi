@@ -34,6 +34,7 @@ What the model reads is addressed to it, ASCII.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import stat
 from dataclasses import replace
@@ -75,9 +76,12 @@ from src.shell.effects import (
     WHERE_CONVERSATION,
     WHERE_FOLDER,
     FILES_MOVE,
+    IN_THE_TRASH,
     ShellEffects,
     auto_paths,
+    changed_line,
     created_changes,
+    files_asked,
     keys_of,
     named_paths,
     sentences_of,
@@ -161,10 +165,16 @@ def _payload(
         "safe": effects.safe,
         "keys": {key: list(paths) for key, paths in keys.items()},
         "asked_keys": list(asking),
+        "files_asked": _digest(files_asked(effects, asking)),
         "sentences": sentences_of(effects, asking),
         "where": WHERE_FOLDER if folder else WHERE_CONVERSATION,
         "folder": folder,
     }
+
+
+def _digest(paths) -> str:
+    """What stands in a row for the files a folder takes along, however many."""
+    return hashlib.sha256("\0".join(paths).encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _within_approval(keys: dict, asking: list, effects: ShellEffects, approved: dict) -> bool:
@@ -175,6 +185,10 @@ def _within_approval(keys: dict, asking: list, effects: ShellEffects, approved: 
     for key in asking:
         if key not in granted or not set(keys.get(key, [])) <= set(granted[key]):
             return False
+    # The files its card counted and named in a folder: one put there since
+    # was never shown.
+    if _digest(files_asked(effects, asking)) != approved.get("files_asked"):
+        return False
     if FILES_MOVE in asking and effects.measured is not None:
         # Each item to the place the card said, not only the same places.
         shown = {tuple(pair) for pair in (approved.get("effects") or {}).get("moved") or []}
@@ -187,7 +201,8 @@ class ShellTurn:
     reads the permissions. ``begin_run`` (the runner, as it builds the
     turn's agent: a turn and each of its resumes is a run) gives it the run's
     verdicts, read when the call's ``tool_call`` event goes out, and a fresh
-    session; ``end_run`` closes it."""
+    session; ``end_run`` closes it. Before its first run it has no session, and
+    a call is refused."""
 
     def __init__(
         self,
@@ -208,15 +223,10 @@ class ShellTurn:
         self._ensure_workdir = ensure_workdir
         self._home = home
         self.session = None
-        self.begin_run({})
 
-    def begin_run(self, verdicts: dict, *, pausable: bool = False) -> None:
-        if getattr(self, "session", None) is not None:
-            self.session.close()
+    def begin_run(self, verdicts: dict) -> None:
+        self.end_run()
         self.verdicts = verdicts
-        # A turn without a checkpointer cannot show a card: what would ask
-        # is refused, as the permission step does.
-        self.pausable = pausable
         self.session = ShellSession(
             self.workdir,
             ensure_workdir=self._ensure_workdir,
@@ -230,11 +240,14 @@ class ShellTurn:
     def end_run(self) -> None:
         """Close the run's session (its mirror folder goes in the
         background). On the event loop; safe while an exit is in flight."""
-        self.session.close()
+        if self.session is not None:
+            self.session.close()
 
     # ------------------------------------------------------------ a call
 
     async def call(self, command: str, call_id: str, state: Any) -> str:
+        if self.session is None:
+            return NOT_AUTHORIZED
         if self.chosen is None:
             return await self._call(command, call_id, state)
         # The user's folder may be another conversation's too: one command at
@@ -283,8 +296,9 @@ class ShellTurn:
             return measured.error
         settings: PermissionSettings = await self.store.settings(self.conversation_id)
         effects = measured.effects.measured
-        if effects is not None and effects.moved:
-            # Moving what the agent made here is no move of the user's items.
+        if effects is not None and (effects.moved or measured.effects.folders_lost):
+            # Moving what the agent made here is no move of the user's items,
+            # and a card names only theirs among what a folder takes along.
             created = await self.store.created_paths(self.conversation_id)
             measured.effects = replace(
                 measured.effects, agents=_still_the_agents(created, measured.R0)
@@ -318,10 +332,6 @@ class ShellTurn:
                     named=named_paths(await self.store.user_texts(self.conversation_id)),
                 ),
             )
-            if verdict.action == VERDICT_ASK and not self.pausable:
-                self.verdicts[call_id] = CallVerdict(VERDICT_REFUSE, None, NOT_AUTHORIZED)
-                self._log(measured, "refused, the turn cannot pause")
-                return NOT_AUTHORIZED
             if verdict.action == VERDICT_ASK:
                 if message_id in self._changed_steps:
                     self._log(measured, "not run, needs its own step")
@@ -383,7 +393,8 @@ class ShellTurn:
             self._log(measured, "ran on the folder (fallback mode)")
             if measured.error:
                 return f"{measured.output()}\n{measured.error}"
-            return measured.output()
+            # A proven read changed nothing; what any other did is not known.
+            return measured.output(*([] if measured.effects.unknown else [_said(measured)]))
         # Shielded: a Stop that lands here waits for the apply and its
         # record to finish whole (a short, journaled step), never cuts them;
         # the mirror is emptied only after.
@@ -400,6 +411,10 @@ class ShellTurn:
 
     async def _apply_and_record(self, measured: Measured, message_id: str) -> str:
         note = ""
+        effects = measured.effects.measured
+        said = [await asyncio.to_thread(_said, measured)]
+        if effects is not None and effects.trashed:
+            said.append(IN_THE_TRASH)
         try:
             await self.session.apply(measured, _trash)
         except cow.Conflict:
@@ -416,6 +431,7 @@ class ShellTurn:
                 f"Trash incomplete: {exc}",
                 exc_info=True,
             )
+            said.remove(IN_THE_TRASH)
             note = "\n" + APPLIED_TRASH_PENDING.format(
                 count=len(exc.pending),
                 reason=type(exc.__cause__ or exc).__name__,
@@ -437,7 +453,6 @@ class ShellTurn:
             )
             return f"{measured.output()}\n{APPLY_FAILED.format(reason=type(exc).__name__)}"
         measured.applied = True
-        effects = measured.effects.measured
         if effects is not None:
             mirrors.note_applied(self.workdir, _touched_paths(effects))
         if effects is not None and effects.any:
@@ -451,7 +466,7 @@ class ShellTurn:
             identities = await asyncio.to_thread(_identities, self.workdir, add)
             await self.store.update_created_paths(self.conversation_id, identities, remove, moves)
         self._log(measured, "applied" if not note else "applied, Trash incomplete")
-        return measured.output() + note
+        return measured.output(*said) + note
 
     def _log(self, measured: Measured, outcome: str) -> None:
         effects = measured.effects
@@ -465,6 +480,11 @@ class ShellTurn:
             f"command={truncate_for_log(measured.command, 200)!r}, exit={measured.exit_code}, "
             f"effects={summary}, outcome={outcome}"
         )
+
+
+def _said(measured: Measured) -> str:
+    """What an applied command changed, as the model reads it."""
+    return changed_line(measured.effects.measured or cow.Effects(), measured.R0, measured.M1)
 
 
 def _identity(st) -> tuple:

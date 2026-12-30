@@ -48,8 +48,10 @@ export const COLLAPSED_STORAGE_KEY = "erudi.sidebarCollapsed";
 
 // The Arena entry says a comparison ended out of sight, with the
 // conversations' vocabulary (RecentConversations' row dots): ready (a solid
-// emerald dot) or failed (a solid red dot), until the Arena is opened.
+// emerald dot) or failed (a solid red dot), until the Arena is opened, or that
+// a panel waits for the user's approval (an amber dot).
 const ARENA_INDICATORS = {
+  approval: { labelKey: "chat:history.badge.approval", className: "bg-amber-400" },
   "done-unseen": { labelKey: "chat:history.badge.ready", className: "bg-emerald-400" },
   "error-unseen": { labelKey: "chat:history.badge.failed", className: "bg-red-400" },
 };

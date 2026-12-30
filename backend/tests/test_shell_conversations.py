@@ -20,6 +20,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
 from src.agents.kb_mode import TurnPlan
+from src.agents.permission_middleware import REFUSED_BY_RULE
 from src.agents.tools import TurnToolContext
 from src.domains.conversations import approvals, workdirs
 from src.domains.conversations.services import ConversationService
@@ -27,7 +28,7 @@ from src.domains.permissions.repository import PermissionRepository
 from src.entities.ToolApproval import ToolApproval
 from src.shell.tool import bash
 from tests._helpers import ToolableFakeChatModel
-from tests.test_approval_cards import _answer, _engine, _send  # noqa: F401
+from tests.test_approval_cards import TURN_2, _answer, _engine, _send  # noqa: F401
 from tests.test_shell_turns import home  # noqa: F401
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("home")]
@@ -165,3 +166,44 @@ async def test_a_settled_shell_card_closes_its_step_and_never_runs_it(
     messages = tup.checkpoint["channel_values"]["messages"]
     assert [m.type for m in messages][-2:] == ["tool", "ai"]
     assert messages[-2].tool_call_id == "callshell1"
+
+
+async def test_a_turn_whose_file_rules_all_refuse_is_not_offered_the_shell(
+    test_db_session, mock_llm, monkeypatch, shell_plan
+):
+    """Not offered, its description costs nothing; a command its card waited
+    on is still answered, by the rule."""
+    offered = []
+    plan = conversation_services.plan_turn
+
+    def spy(llm, **kwargs):
+        offered.append(kwargs["shell"] is not None)
+        return plan(llm, **kwargs)
+
+    monkeypatch.setattr(conversation_services, "plan_turn", spy)
+    checkpointer = InMemorySaver()
+    service = ConversationService(test_db_session, checkpointer)
+    conversation = service.create_conversation(llm_id=mock_llm.id)
+    folder = workdirs.ensure_workdir(conversation.workdir_id, ephemeral=False)
+    (folder / "keep.txt").write_text("the user's")
+    _model(
+        monkeypatch,
+        [
+            AIMessage("", tool_calls=[_call("rm keep.txt", "callshell1")]),
+            AIMessage("Kept."),
+            AIMessage("Hello."),
+        ],
+    )
+    events = await _send(service, conversation.id)
+    card = next(e for e in events if e["t"] == "approval_request")
+    rules = PermissionRepository(test_db_session)
+    for name in ("read", "create", "move", "overwrite", "delete"):
+        rules.set_rule(None, f"files.{name}", "refuse")
+
+    await _answer(service, conversation.id, card["approval_id"], "allow_once")
+    await _send(service, conversation.id, turn=TURN_2)
+
+    assert offered == [True, True, False]
+    tup = await checkpointer.aget_tuple({"configurable": {"thread_id": str(conversation.id)}})
+    (result,) = [m for m in tup.checkpoint["channel_values"]["messages"] if m.type == "tool"]
+    assert result.content == REFUSED_BY_RULE and (folder / "keep.txt").exists()

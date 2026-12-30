@@ -1,6 +1,6 @@
 """System-prompt construction + KB-retrieval sizing by model size.
 
-Two helpers consumed by the conversation/arena agent layer:
+Two helpers consumed by the conversation agent layer:
     build_system_prompt: size-adaptive system prompt (tiny->xlarge tiers) with
         optional starred-message injection.
     get_prompting_strategy: maps a model's parameter count to a system-prompt

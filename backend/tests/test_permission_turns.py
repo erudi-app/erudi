@@ -4,10 +4,9 @@ The runner's half of the T6 recipes (work/160/trial-t6): a step that asks
 pauses the turn on one interrupt; the card's answer flips the step's rows and
 resumes it, and the resumed step takes each call's fate from its row -- a
 refused call never runs (E1); a mixed step runs its allowed call and refuses
-the asked one in call order; a pause skips the curated empty turn and the #90
-fallback (X2); the tool-step count survives the resumes (E2); the Arena has
-no permission step, a turn without a checkpointer refuses what would ask
-(fail closed) and a pausing step refuses to run without one (X3); a name
+the asked one in call order; a pause skips the curated empty turn and the
+second request of #90 (X2); the tool-step count survives the resumes (E2); the
+step refuses to run without a checkpointer (X3); a name
 the model invented is no permission matter (B1); the rules are read again
 at the resume (S4).
 The model is scripted, the store in memory; the graph and the checkpointer
@@ -25,8 +24,8 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import runner as runner_module
+from src.agents.curated_turns import curated_text
 from src.agents.permission_middleware import (
-    NOT_AUTHORIZED,
     REFUSED_BY_RULE,
     REFUSED_SHARED_ID,
     _PermissionMiddleware,
@@ -145,10 +144,10 @@ async def _turn(runner, store, *, resume=None, question="go", tools=(delete_file
             system_prompt="s",
             params=_PARAMS,
             thread_id="5",
-            summarize=False,
             tools=list(tools),
             permissions=TurnPermissions(5, store),
             resume=resume,
+            compaction_threshold=80,
         )
     ]
 
@@ -333,8 +332,8 @@ async def test_an_allow_rule_runs_silently(monkeypatch):
 
 
 async def test_a_pause_after_a_tool_result_does_not_answer_with_that_result(monkeypatch):
-    """X2: a pause at a later step has a tool result in hand; the #90
-    fallback would stream it as the answer and close the turn."""
+    """X2: a pause at a later step has a tool result in hand, and no answer:
+    neither that result nor a curated line may close the turn."""
     model = ToolableFakeChatModel(
         messages=iter(
             [
@@ -376,8 +375,8 @@ async def test_the_tool_step_count_survives_the_resumes(monkeypatch):
 
     assert not any(e["t"] == "approval_request" for e in events)
     assert RUNS == [("delete_file", "f0"), ("delete_file", "f1")]
-    # The loop-limit ending of #277: the last tool result stands as the answer.
-    assert _answer(events) == "deleted f1"
+    # The loop-limit ending of #277: a curated line, never the last tool result.
+    assert _answer(events) == curated_text("loop_limit")
     messages = await _messages(checkpointer)
     assert messages[-1].type == "ai" and not messages[-1].tool_calls
 
@@ -597,44 +596,6 @@ async def test_a_call_a_rule_refused_at_the_pause_keeps_the_rule_s_text(monkeypa
     messages = await _messages(checkpointer)
     assert messages[2].content == REFUSED_BY_RULE
     assert _answer(events) == "Done."
-
-
-@pytest.mark.parametrize("rule", ["ask", "refuse"])
-async def test_a_turn_without_a_checkpointer_refuses_what_would_ask(monkeypatch, rule):
-    """S7: a turn that cannot pause (no checkpointer) fails closed: a call
-    that would ask, or a rule refuses, never runs, and no card is shown.
-    (The Arena passes no permissions at all: tests/test_arena.py.)"""
-    model = ToolableFakeChatModel(
-        messages=iter(
-            [
-                AIMessage(content="", tool_calls=[_call("delete_file", "x.txt", "c1")]),
-                AIMessage(content="Done."),
-            ]
-        )
-    )
-    _patch_model(monkeypatch, model)
-    store = _Store(rules={"delete_file": rule})
-
-    events = [
-        e
-        async for e in AgentRunner(checkpointer=None).astream_text(
-            llm=_Llm(),
-            user_message="go",
-            system_prompt="s",
-            params=_PARAMS,
-            thread_id=None,
-            summarize=False,
-            tools=[delete_file],
-            permissions=TurnPermissions(5, store),
-        )
-    ]
-
-    assert RUNS == []
-    assert not any(e["t"] == "approval_request" for e in events)
-    assert store.rows == {}
-    assert _answer(events) == "Done."
-    results = [e["text"] for e in events if e["t"] == "tool_result"]
-    assert results == [NOT_AUTHORIZED if rule == "ask" else REFUSED_BY_RULE]
 
 
 async def test_the_permission_step_refuses_to_run_without_a_checkpointer():

@@ -34,7 +34,7 @@ afterEach(cleanup);
 
 describe("a conversation's permissions", () => {
   it("shows its effective mode and its own rules", async () => {
-    render(<ConversationPermissions conversationId="7" />);
+    render(<ConversationPermissions conversations={[{ id: "7" }]} />);
     const row = await screen.findByTestId("conversation-permission-rule");
     expect(getMock).toHaveBeenCalledWith("/conversations/7/permissions");
     expect(row.dataset.toolKey).toBe("web_search");
@@ -48,7 +48,7 @@ describe("a conversation's permissions", () => {
   it("sets the conversation's mode, and reads it again when a waiting card was refused", async () => {
     const onSettled = vi.fn();
     putMock.mockResolvedValue({ ...OWN, mode: "ask", effective_mode: "ask", settled: true });
-    render(<ConversationPermissions conversationId="7" onSettled={onSettled} />);
+    render(<ConversationPermissions conversations={[{ id: "7" }]} onSettled={onSettled} />);
     fireEvent.click(await screen.findByTestId("conversation-permission-mode-ask"));
     expect(putMock).toHaveBeenCalledWith("/conversations/7/permissions", { mode: "ask" });
     await waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
@@ -60,7 +60,7 @@ describe("a conversation's permissions", () => {
   it("removes a rule with a null decision", async () => {
     const onSettled = vi.fn();
     putMock.mockResolvedValue({ ...OWN, rules: [], settled: false });
-    render(<ConversationPermissions conversationId="7" onSettled={onSettled} />);
+    render(<ConversationPermissions conversations={[{ id: "7" }]} onSettled={onSettled} />);
     fireEvent.click(await screen.findByTestId("conversation-permission-rule-remove"));
     expect(putMock).toHaveBeenCalledWith("/conversations/7/permissions", {
       rules: [{ tool_key: "web_search", decision: null }],
@@ -69,9 +69,41 @@ describe("a conversation's permissions", () => {
     expect(onSettled).not.toHaveBeenCalled();
   });
 
+  it("sets the mode of several conversations at once, their rules under each label", async () => {
+    getMock.mockImplementation(async (path) =>
+      path.includes("/8/") ? { ...OWN, effective_mode: "ask", rules: [] } : OWN
+    );
+    putMock.mockResolvedValue({ ...OWN, mode: "never_ask", effective_mode: "never_ask" });
+    const onModePicked = vi.fn();
+    render(
+      <ConversationPermissions
+        conversations={[
+          { id: "7", label: "alpha" },
+          { id: "8", label: "beta" },
+        ]}
+        onModePicked={onModePicked}
+      />
+    );
+    const mode = await screen.findByTestId("conversation-permission-mode-never_ask");
+    // They differ: none is pressed.
+    expect(screen.queryByRole("button", { pressed: true })).toBe(null);
+    expect(screen.getByText("alpha").nextSibling.textContent).toContain("Web search");
+    expect(screen.getByText("beta").nextSibling.textContent).toBe("No rule of this panel's own.");
+    fireEvent.click(mode);
+    await waitFor(() => expect(mode.getAttribute("aria-pressed")).toBe("true"));
+    expect(putMock.mock.calls.map(([path]) => path)).toEqual([
+      "/conversations/7/permissions",
+      "/conversations/8/permissions",
+    ]);
+    expect(onModePicked.mock.calls).toEqual([
+      ["7", "never_ask"],
+      ["8", "never_ask"],
+    ]);
+  });
+
   it("says when a change cannot be saved", async () => {
     putMock.mockRejectedValue(new Error("HTTP 500"));
-    render(<ConversationPermissions conversationId="7" />);
+    render(<ConversationPermissions conversations={[{ id: "7" }]} />);
     fireEvent.click(await screen.findByTestId("conversation-permission-mode-never_ask"));
     expect((await screen.findByRole("alert")).textContent).toBe("The change could not be saved.");
   });
@@ -80,7 +112,7 @@ describe("a conversation's permissions", () => {
 describe("the permissions window", () => {
   it("opens on the conversation's permissions, and its link goes to Settings, closing it", async () => {
     const onClose = vi.fn();
-    render(<PermissionsWindow isOpen onClose={onClose} conversationId="7" />);
+    render(<PermissionsWindow isOpen onClose={onClose} conversations={[{ id: "7" }]} />);
     const windowBody = await screen.findByTestId("permissions-window");
     expect(windowBody.querySelector('[data-testid="conversation-permissions"]')).toBeTruthy();
     expect(screen.getByText("Permissions of this conversation")).toBeTruthy();

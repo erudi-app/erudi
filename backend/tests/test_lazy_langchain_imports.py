@@ -4,7 +4,7 @@
 
 1. The agent-layer LangChain packages — ``langchain`` (create_agent,
    middleware, tools) and ``langchain_openai`` (ChatOpenAI). Nothing needs
-   them before the FIRST conversation/arena turn, so their imports are
+   them before the FIRST conversation turn, so their imports are
    deferred to function scope in ``src.agents.{runner,model_factory,kb_mode}``.
 
 2. The ingestion stack — ``langchain_text_splitters`` (it imports every

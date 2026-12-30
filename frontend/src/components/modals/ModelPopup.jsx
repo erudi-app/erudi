@@ -9,9 +9,17 @@ import { offeredModels } from "../../utils/modelWeights";
 /**
  * /model (#585): the installed models a conversation can run on. A model
  * whose weights are missing (an orphaned knowledge-base assistant, #376) is
- * not offered. Picking the current model only closes the popup.
+ * not offered. Picking the current model only closes the popup. In the Arena's
+ * composer (`everyPanel`) the pick is every panel's.
  */
-export default function ModelPopup({ isOpen, onClose, models, currentId, onPick }) {
+export default function ModelPopup({
+  isOpen,
+  onClose,
+  models,
+  currentId,
+  onPick,
+  everyPanel = false,
+}) {
   const { t } = useTranslation();
   const offered = offeredModels(models);
   const label = t("chat:modelPopup.listLabel");
@@ -26,7 +34,7 @@ export default function ModelPopup({ isOpen, onClose, models, currentId, onPick 
       isOpen={isOpen}
       onClose={onClose}
       title={t("chat:modelPopup.title")}
-      subtitle={t("chat:modelPopup.subtitle")}
+      subtitle={t(everyPanel ? "arena:everyPanel.model" : "chat:modelPopup.subtitle")}
     >
       <Field label={label} help={t("chat:modelPopup.help")}>
         {offered.length === 0 ? (
@@ -83,4 +91,5 @@ ModelPopup.propTypes = {
   ).isRequired,
   currentId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onPick: PropTypes.func.isRequired,
+  everyPanel: PropTypes.bool,
 };

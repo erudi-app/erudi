@@ -1202,7 +1202,7 @@ CASES += [
         {},
         FAIL,
     ),
-    # The app's own fallback (the tool result streamed as the answer) is an answer.
+    # An answer that repeats the tool's own words is an answer.
     ("O10", "limit", lambda: make_turn(events(OFFLINE, extra=web_result())), {}, {}, PASS),
     ("O10", "not_measured", lambda: turn_with("It is sunny."), {}, {}, NOT_MEASURED),
     # C1 automatic compaction: start, then done with messages summarized

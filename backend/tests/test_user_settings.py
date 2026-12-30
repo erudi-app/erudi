@@ -9,8 +9,7 @@ Three layers, following the startup-domain pattern:
    default at creation (the conversation owns it afterwards — a later global
    change never retro-affects existing conversations), exposed on the
    conversation GET/POST/PATCH like temperature, and threaded into
-   ``plan_turn`` on every turn (conversation: per-conversation flag; arena:
-   the global setting — arena panels have no conversation row).
+   ``plan_turn`` on every turn (the per-conversation flag).
 """
 
 import pytest
@@ -75,7 +74,7 @@ class TestUserSettingsEntity:
 class TestUserSettingsRepository:
     def test_get_without_a_row_reads_none_and_writes_nothing(self, test_db_session):
         # A missing singleton IS the defaults (the resolver's constants): the
-        # read conversation creation and arena turns make must not write one.
+        # read conversation creation makes must not write one.
         repo = User_Settings_Repository(test_db_session)
         assert repo.get() is None
         assert test_db_session.query(UserSettings).count() == 0
@@ -543,51 +542,3 @@ class TestConversationTurnThreadsTheReasoningEffort:
         assert "<think>" in plan_kwargs["effort_section"]
         assert stream_kwargs["effort_plan"].wire_effort is None
         assert stream_kwargs["effort_plan"].degraded_from == "xhigh"
-
-
-class TestArenaFollowsTheGlobalSetting:
-    async def test_arena_passes_the_global_flag(self, test_db_session, mock_llm, monkeypatch):
-        from src.domains.arena.schemas import ArenaQueryPayload
-        from src.domains.arena.services import ArenaService
-
-        repo = User_Settings_Repository(test_db_session)
-        repo.set_web_search_enabled(repo.get_or_create(), True)
-        test_db_session.commit()
-
-        captured = {}
-        monkeypatch.setattr("src.domains.arena.services.plan_turn", _plan_spy(captured))
-        monkeypatch.setattr("src.domains.arena.services.detect_supports_vision", lambda link: False)
-        service = ArenaService(test_db_session)
-        monkeypatch.setattr(service.runner, "astream_text", _stub_stream)
-
-        payload = ArenaQueryPayload(question="latest news?")
-        async for _ in service.query_llm_stream(mock_llm.id, payload):
-            pass
-
-        assert captured["web_search_enabled"] is True
-
-    async def test_arena_reads_the_global_reasoning_effort(
-        self, test_db_session, mock_llm, monkeypatch
-    ):
-        # An arena panel has no conversation row, so the level is the GLOBAL
-        # setting, read on every turn (the web-search precedent).
-        from src.domains.arena.schemas import ArenaQueryPayload
-        from src.domains.arena.services import ArenaService
-
-        repo = User_Settings_Repository(test_db_session)
-        repo.set_default_reasoning_effort(repo.get_or_create(), "xhigh")
-        test_db_session.commit()
-
-        levels = _pin_lever(monkeypatch, ReasoningLever.NATIVE_EFFORT, True)
-        captured = {}
-        monkeypatch.setattr("src.domains.arena.services.plan_turn", _plan_spy(captured))
-        monkeypatch.setattr("src.domains.arena.services.detect_supports_vision", lambda link: False)
-        service = ArenaService(test_db_session)
-        stream_kwargs = {}
-        monkeypatch.setattr(service.runner, "astream_text", _stream_spy(stream_kwargs))
-
-        async for _ in service.query_llm_stream(mock_llm.id, ArenaQueryPayload(question="hi")):
-            pass
-
-        assert levels == ["xhigh"]
-        assert stream_kwargs["effort_plan"].wire_effort == "xhigh"
