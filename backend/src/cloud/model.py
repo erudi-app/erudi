@@ -19,7 +19,9 @@ DEFAULT_WINDOW = 128_000
 # recent models refuse tools on chat completions unless they do not reason.
 # Data, like the pages where a key is made: every other host speaks chat
 # completions, the API the compatible services have in common.
-RESPONSES_HOSTS = frozenset({"api.openai.com"})
+# A project whose data stay in one region has a host of its own
+# (``eu.api.openai.com``): each one stands for those under it.
+RESPONSES_HOSTS = ("api.openai.com",)
 
 
 @dataclass(frozen=True)
@@ -53,8 +55,10 @@ class CloudModel:
 
     @property
     def speaks_responses(self) -> bool:
-        host = urlsplit(self.base_url).hostname
-        return self.protocol == PROTOCOL_OPENAI and host in RESPONSES_HOSTS
+        host = f".{urlsplit(self.base_url).hostname}"
+        return self.protocol == PROTOCOL_OPENAI and host.endswith(
+            tuple(f".{name}" for name in RESPONSES_HOSTS)
+        )
 
     @property
     def window(self) -> int:

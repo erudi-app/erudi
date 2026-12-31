@@ -32,7 +32,7 @@ TOOL = {
 def _nothing_learnt(monkeypatch):
     monkeypatch.setattr(cloud_model, "_refused", {})
     # The double under its other name: the host whose data says Responses API.
-    monkeypatch.setattr(cloud_data, "RESPONSES_HOSTS", frozenset({"localhost"}))
+    monkeypatch.setattr(cloud_data, "RESPONSES_HOSTS", ("localhost",))
     monkeypatch.setattr(reachability, "_known", {})
 
 
@@ -380,6 +380,12 @@ def test_which_hosts_are_asked_through_the_responses_api(monkeypatch):
     monkeypatch.undo()
     of = lambda protocol, url: CloudModel(1, 1, protocol, url, None, "", "m").speaks_responses  # noqa: E731
     assert of("openai", "https://api.openai.com/v1")
+    # The hosts of the projects whose data stay in one region.
+    assert of("openai", "https://eu.api.openai.com/v1") and of(
+        "openai", "https://us.api.openai.com"
+    )
+    assert not of("openai", "https://notapi.openai.com/v1")
+    assert not of("openai", "https://api.openai.com.evil.example/v1")
     assert not of("openai", "https://openrouter.ai/api/v1")
     assert not of("anthropic", "https://api.openai.com")
 
