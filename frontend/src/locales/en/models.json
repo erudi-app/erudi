@@ -35,7 +35,9 @@
     "testedBadge": "Tested by the Erudi team — verified for chat and Knowledge Base",
     "deleteModel": "Delete model",
     "weightsMissing": "Model weights missing",
+    "modelGone": "Model no longer available",
     "usesWeightsOf": "Uses the weights of {{name}}",
+    "runsAt": "Uses {{model}} at {{provider}}",
     "itsBaseModel": "its base model",
     "size": "Size: {{size}}",
     "parameters": "Parameters: {{parameters}}",
@@ -43,9 +45,10 @@
     "published": "Published {{date}}",
     "info": "Info",
     "chatBlocked": "Model weights missing - re-bind to chat",
-    "rebindTitle": "Re-bind to another installed model",
+    "chatBlockedModelGone": "Model no longer available - re-bind to chat",
+    "rebindTitle": "Re-bind to another model",
     "rebind": "Re-bind",
-    "noRebindTarget": "No installed base model available",
+    "noRebindTarget": "No base model available",
     "actionOn": "{{action}}: {{name}}"
   },
   "explore": {
@@ -66,7 +69,8 @@
     "newNameTitle": "New Model Name",
     "newNameHint": "Choose a name for your model",
     "namePlaceholder": "Enter model name...",
-    "selectFirst": "Select a model first"
+    "selectFirst": "Select a model first",
+    "whatLeaves": "Your documents are indexed and searched on this computer. With the model of a cloud provider, the excerpts found for a question go to that provider with it."
   },
   "machine": {
     "readingHardware": "reading hardware…",

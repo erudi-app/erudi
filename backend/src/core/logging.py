@@ -458,6 +458,9 @@ def get_logger(name: str = "erudi") -> logging.Logger:
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logging.getLogger("huggingface_hub").setLevel(logging.WARNING)
+# The clients of the cloud providers log whole requests at DEBUG (#901).
+for _name in ("httpx2", "httpcore2", "openai", "anthropic"):
+    logging.getLogger(_name).setLevel(logging.WARNING)
 # uvicorn's per-request access log is replaced by the request-logging
 # middleware (src.core.api.RequestLoggingMiddleware); run.py also passes
 # access_log=False to uvicorn.Config.

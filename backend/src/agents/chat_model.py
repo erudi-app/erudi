@@ -1,7 +1,9 @@
 """The ChatOpenAI seam: what Erudi changes about the stock client, and where.
 
 ``Erudi_Chat_OpenAI`` (built lazily by :func:`erudi_chat_openai_class`) carries
-seven behaviours, each on the narrowest hook that expresses it:
+seven behaviours, each on the narrowest hook that expresses it. Those around
+``_astream`` are in :func:`erudi_client`, which the clients of the cloud
+providers share (``src.agents.cloud_model``):
 
 1. **The #573 two-phase streaming watchdog**, in ``_astream`` -- the single
    place ``ChatOpenAI`` routes async streaming through, and the only hook that
@@ -525,28 +527,20 @@ async def stream_with_two_phase_budget(
                 logger.debug("Closing the model stream raised; ignoring", exc_info=True)
 
 
-@lru_cache(maxsize=1)
-def erudi_chat_openai_class():
-    """The ``ChatOpenAI`` subclass every chat client is built from.
-
-    Built lazily, and cached: ``langchain_openai`` must not load at boot
-    (issue #160, guarded by ``tests/test_lazy_langchain_imports.py``), so the
-    class that inherits from it cannot exist at module import time.
+def erudi_client(base):
+    """``base`` (a LangChain chat client) with what every model call of the
+    app has: the watchdog, the output budget, the usage stamp, the bound on
+    tool calls, the hooks and the log line.
 
     ``_astream`` is the narrowest hook that survives a patch bump: it is where
-    ``ChatOpenAI`` routes async streaming (Chat Completions or Responses API),
-    it receives the messages positionally -- which is what the first-chunk
-    budget is computed from -- and wrapping it leaves every other path
-    (``ainvoke``, the sync ``stream``) untouched. Same logic for
-    ``_convert_chunk_to_generation_chunk``: it sees every raw streamed chunk
-    dict exactly once, before upstream throws the reasoning field away. The
-    assumptions both rest on are pinned by ``tests/test_stream_watchdog.py``.
+    a client routes async streaming, it receives the messages positionally --
+    which is what the first-chunk budget is computed from -- and wrapping it
+    leaves every other path (``ainvoke``, the sync ``stream``) untouched.
     """
-    from langchain_openai import ChatOpenAI
     from pydantic import Field, PrivateAttr
 
-    class Erudi_Chat_OpenAI(ChatOpenAI):
-        """``ChatOpenAI`` with the #573 watchdog and the #554 reasoning carry."""
+    class Erudi_Client(base):
+        """``base`` with the app's behaviours around ``_astream``."""
 
         # The ALLOCATED window of the child this client points at, stamped by
         # the factory at build time (the client is rebuilt every turn, right
@@ -601,6 +595,15 @@ def erudi_chat_openai_class():
         # names the images it has not measured yet. ``None``: the stored
         # cost, else the unknown fallback.
         image_pricer: Optional[Any] = Field(default=None, exclude=True)
+
+        # A cloud provider's client (``src.agents.cloud_model``) waits this long
+        # for every chunk, the first included, instead of the two budgets
+        # above, sized for this computer. ``None``: the budgets.
+        silence_budget_s: Optional[float] = None
+
+        # The most the model may be asked to write in one call, when its
+        # provider says so: the automatic budget never goes past it.
+        output_cap: Optional[int] = None
 
         # Whether a call the engine's context check rejected is retried once
         # with a smaller ``max_tokens`` (see ``preflight_retry_budget``). The
@@ -730,12 +733,13 @@ def erudi_chat_openai_class():
                 super()._astream(messages, *args, **kwargs),
                 # Read from the module (not captured) so the budgets stay one
                 # source of truth -- and patchable in tests.
-                first_budget_s=first_chunk_budget_s(
+                first_budget_s=self.silence_budget_s
+                or first_chunk_budget_s(
                     estimated,
                     effective_window_tokens=self.effective_context_tokens,
                     encoder_s=image_encoder_seconds(messages, self._images()),
                 ),
-                inter_budget_s=INTER_CHUNK_BUDGET_S,
+                inter_budget_s=self.silence_budget_s or INTER_CHUNK_BUDGET_S,
                 estimated_prompt_tokens=estimated,
                 model_name=self.model_name,
             )
@@ -891,7 +895,7 @@ def erudi_chat_openai_class():
                 else None
             )
             if budget is not None:
-                kwargs["max_tokens"] = budget
+                kwargs["max_tokens"] = min(budget, self.output_cap or budget)
             self._announce_call(messages, tools)
             # The call's ordinal in the turn (``Model call:`` lines): taken once
             # here, so a preflight retry below is still the same call.
@@ -997,6 +1001,27 @@ def erudi_chat_openai_class():
                 # A call that is not whole raises once the server is done.
                 if not ended_normally and not bound.read_whole:
                     self._notify_abandoned()
+
+    return Erudi_Client
+
+
+@lru_cache(maxsize=1)
+def erudi_chat_openai_class():
+    """The client of the local inference servers.
+
+    Built lazily, and cached: ``langchain_openai`` must not load at boot
+    (issue #160, guarded by ``tests/test_lazy_langchain_imports.py``), so the
+    class that inherits from it cannot exist at module import time.
+
+    ``_convert_chunk_to_generation_chunk`` sees every raw streamed chunk dict
+    exactly once, before upstream throws the reasoning field away. The
+    assumptions it and ``_astream`` rest on are pinned by
+    ``tests/test_stream_watchdog.py``.
+    """
+    from langchain_openai import ChatOpenAI
+
+    class Erudi_Chat_OpenAI(erudi_client(ChatOpenAI)):
+        """``ChatOpenAI`` with the app's behaviours and the #554 reasoning carry."""
 
         def _get_request_payload(self, input_, *, stop=None, **kwargs):
             """Send the token cap as ``max_tokens`` (see the module docstring).

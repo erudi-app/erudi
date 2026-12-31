@@ -22,11 +22,12 @@ export function hasMissingWeights(model) {
   return Boolean(model) && model.weights_available === false;
 }
 
-// The installed models a conversation can run on: an orphaned KB assistant
-// (weights missing) is never offered. Shared by the Model popup and the
-// header's model picker (#704).
+// The models a conversation can run on: an orphaned KB assistant (weights
+// missing) is never offered, nor a cloud model switched off in the Settings,
+// listed because a conversation is still on it (#901). Shared by the Model
+// popup and the header's model picker (#704).
 export function offeredModels(models) {
-  return models.filter((model) => !hasMissingWeights(model));
+  return models.filter((model) => !hasMissingWeights(model) && model.in_picker !== false);
 }
 
 // Name of the installed base model whose weights an assistant uses, derived by

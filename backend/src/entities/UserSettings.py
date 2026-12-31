@@ -111,6 +111,9 @@ class UserSettings(Base):
             ``src.memory``): off, no conversation reads or writes a memory,
             its own notes included. True by default, the value every row that
             predates the column holds.
+        cloud_memory_enabled: Boolean - whether a conversation on a cloud
+            model may use the global memory (#901). False by default: what
+            the agent remembers leaves the computer only if the user says so.
         permission_mode: One of PERMISSION_MODES (``src.agents.permissions``):
             the GLOBAL permission mode of the agent's tools (#902), which a
             conversation follows unless it set its own. "ask" by default, the
@@ -119,8 +122,8 @@ class UserSettings(Base):
     Constraints:
         - web_search_enabled must be a Boolean (enforced by validator).
         - auto_update_enabled, auto_download_updates, auto_install_updates,
-          system_notifications_enabled, catalog_refresh_enabled and agent_memory_enabled must be
-          Booleans (enforced by validator).
+          system_notifications_enabled, catalog_refresh_enabled, agent_memory_enabled and
+          cloud_memory_enabled must be Booleans (enforced by validator).
         - language must be one of SUPPORTED_LANGUAGES (enforced by validator).
         - inference_backend must be one of INFERENCE_BACKENDS (validator).
         - default_reasoning_effort must be one of REASONING_EFFORT_LEVELS.
@@ -146,6 +149,7 @@ class UserSettings(Base):
     system_notifications_enabled = Column(Boolean, default=True, nullable=False)
     catalog_refresh_enabled = Column(Boolean, default=True, nullable=False)
     agent_memory_enabled = Column(Boolean, default=True, nullable=False)
+    cloud_memory_enabled = Column(Boolean, default=False, nullable=False)
     permission_mode = Column(String(12), default=DEFAULT_PERMISSION_MODE, nullable=False)
 
     @validates("permission_mode")
@@ -224,6 +228,7 @@ class UserSettings(Base):
         "system_notifications_enabled",
         "catalog_refresh_enabled",
         "agent_memory_enabled",
+        "cloud_memory_enabled",
     )
     def validate_boolean_flags(self, key, value):
         """Ensure boolean flags are actually Boolean type.

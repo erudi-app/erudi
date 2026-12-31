@@ -194,11 +194,12 @@ test("switched off, no conversation reads the memory (CH-K5)", async ({ appPage,
       async () => ((await api.get("/user_settings/")).agent_memory_enabled === value ? true : null),
       { timeoutMs: 10_000, what: `the memory's switch saved as ${value}` }
     );
-  await memory.getByRole("switch").click();
+  // The first switch is the memory's, the second the cloud models'.
+  await memory.getByRole("switch").first().click();
   await saved(false);
   expect(await requestOfANewConversation(appPage, api)).not.toContain(TITLE);
   // The memories themselves stay.
-  await (await openSettings(appPage)).getByRole("switch").click();
+  await (await openSettings(appPage)).getByRole("switch").first().click();
   await saved(true);
   expect(await requestOfANewConversation(appPage, api)).toContain(TITLE);
 });

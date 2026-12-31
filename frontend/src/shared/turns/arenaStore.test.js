@@ -107,6 +107,15 @@ describe("the sides", () => {
     expect(backend.conversations.get(b)).toMatchObject({ llm_id: 2, ephemeral: true });
   });
 
+  it("takes a cloud model by itself only when no model is installed", async () => {
+    const cloud = { id: 9, name: "far", provider: { id: 1, name: "Mock" } };
+    await openArena([cloud, MODELS[0]]);
+    expect(getArenaSnapshot().panels.map((panel) => panel.llmId)).toEqual([1, 1]);
+    resetArenaStore();
+    await openArena([cloud]);
+    expect(getArenaSnapshot().panels.map((panel) => panel.llmId)).toEqual([9, 9]);
+  });
+
   it("keeps the sides when the page reads the models again", async () => {
     const before = await openArena();
     initArena(MODELS);

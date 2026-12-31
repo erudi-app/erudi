@@ -34,8 +34,10 @@ so two turns sent together cannot wait for each other. It is bounded
 when its generator is finalized) costs the next one that long, never the
 conversation. Each piece of work is registered with its kind (``turn``,
 ``title``, ``compact``): only a turn writes message rows, so only an earlier
-turn still open past the bound can put rows out of order (a WARNING); a title
-or a compaction still running is an INFO.
+turn still open past the bound can put rows out of order (a WARNING); a
+compaction still running is an INFO. A title is waited for by a delete alone:
+it writes the name and nothing else, and one of a cloud conversation runs
+beside its answer.
 
 An exclusive section (``exclusive``, kind ``exclusive``) rewrites the
 conversation's tail alone (``ConversationService.retract_turn``, the
@@ -90,7 +92,7 @@ from src.core.logging import logger
 # writes its question anyway (``ConversationTurns.wait_for_open``), and an
 # exclusive section before its body runs. The work it waits for is a turn
 # already ending -- the thread closure of a stopped turn is bounded at 10 s,
-# then its answer is persisted -- or a title.
+# then its answer is persisted.
 OPEN_WORK_WAIT_S = 15.0
 
 # How long the work registered after an exclusive section waits for it
@@ -112,7 +114,6 @@ _CLOSING_POLL_S = 0.05
 # the only one that writes message rows), a title, a manual compaction, or an
 # exclusive section (``ConversationTurns.exclusive``).
 WorkKind = Literal["turn", "title", "compact", "exclusive"]
-_KIND_NAMES = {"title": "title", "compact": "manual compaction"}
 _SECTION: WorkKind = "exclusive"
 
 
@@ -299,12 +300,13 @@ class ConversationTurns:
         self, conversation_id: int, before: Optional[asyncio.Event]
     ) -> List[Tuple[asyncio.Event, WorkKind]]:
         """The conversation's work still open that was registered before
-        ``before`` (all of it when ``before`` is None or not registered)."""
+        ``before`` (all of it when ``before`` is None or not registered),
+        its titles aside: they write only its name."""
         registered = self._open.get(conversation_id, {})
         open_work = list(registered.items())
         if before in registered:
             open_work = open_work[: list(registered).index(before)]
-        return [(work, kind) for work, kind in open_work if not work.is_set()]
+        return [(work, kind) for work, kind in open_work if kind != "title" and not work.is_set()]
 
     async def wait_for_sections(
         self, conversation_id: int, exclude: Optional[asyncio.Event] = None
@@ -346,8 +348,8 @@ class ConversationTurns:
         and never ends anyone's work: past ``timeout`` seconds it logs one
         line and returns, and the caller goes on -- a WARNING when an earlier
         turn is still open (its rows may land after the caller's), an INFO
-        when only a title or a compaction is (they write no message row; the
-        generation lock orders the model calls). A caller cancelled while it
+        when only a compaction is (it writes no message row; the generation
+        lock orders the model calls). A caller cancelled while it
         waits is cancelled (nothing is logged).
         """
         earlier = self._earlier(conversation_id, exclude)
@@ -369,7 +371,7 @@ class ConversationTurns:
     ) -> None:
         """Wait for ``earlier`` to end, at most ``timeout`` seconds; past it,
         one line: a WARNING naming ``turns_outcome`` when a turn is still
-        open, an INFO when only a title or a compaction is."""
+        open, an INFO when only a compaction is."""
         earlier = [(work, kind) for work, kind in earlier if not work.is_set()]
         if not earlier:
             return
@@ -386,10 +388,9 @@ class ConversationTurns:
                     f"after {timeout:g} s; {turns_outcome}"
                 )
             else:
-                names = " and ".join(sorted({_KIND_NAMES[kind] for kind in still_open}))
                 logger.info(
-                    f"Conversation {conversation_id}: its {names} still runs after "
-                    f"{timeout:g} s; the work goes on (the generation lock orders "
+                    f"Conversation {conversation_id}: its manual compaction still runs "
+                    f"after {timeout:g} s; the work goes on (the generation lock orders "
                     f"the model calls)"
                 )
 
@@ -485,8 +486,8 @@ class ConversationTurns:
         return [kind for _, kind in self._earlier(conversation_id, before)]
 
     def open_work(self, conversation_id: int) -> List[WorkKind]:
-        """The kinds of the conversation's work still open, all of it: what a
-        read-only caller (the pending-truncation detection of
+        """The kinds of the conversation's work still open: what a read-only
+        caller (the pending-truncation detection of
         ``fetch_messages``) asks to know a gesture or a turn is in flight."""
         return [kind for _, kind in self._earlier(conversation_id, None)]
 
@@ -496,7 +497,9 @@ class ConversationTurns:
         generated, name a message that is gone and must not be saved
         (``is_superseded``). A title registered after it waits for it and
         names the next first message: it stays."""
-        for work, kind in self._earlier(conversation_id, before):
+        for work, kind in self._open.get(conversation_id, {}).items():
+            if work is before:
+                break
             if kind == "title":
                 self._superseded.add(work)
 

@@ -17,7 +17,7 @@
   "messages": {
     "successTitle": "Éxito",
     "modelDeleted": "El modelo {{name}} se ha eliminado correctamente.",
-    "assistantRebound": "{{assistant}} ahora usa los pesos de {{target}}.",
+    "assistantRebound": "{{assistant}} ahora usa {{target}}.",
     "fetchLocalModelsFailed": "No se pudieron obtener los modelos locales. Inténtelo de nuevo y contacte con el equipo de Erudi para obtener ayuda.",
     "deleteModelFailed": "No se pudo eliminar el modelo. Inténtelo de nuevo y contacte con el equipo de Erudi para obtener ayuda.",
     "rebindFailed": "No se pudo volver a vincular el asistente. Inténtelo de nuevo y contacte con el equipo de Erudi para obtener ayuda.",
@@ -32,7 +32,7 @@
     "tagline": "¡Prepárese para chatear y <accent>especializar</accent> sus <accent>propios</accent> modelos de IA!",
     "notice": {
       "title": "Aviso importante",
-      "local": "Erudi se ejecuta por completo en tu dispositivo: ningún dato sale de tu ordenador. El rendimiento depende de tu hardware.",
+      "local": "Los modelos que descargas se ejecutan en tu dispositivo: con ellos, ningún dato sale de tu ordenador. El rendimiento depende de tu hardware.",
       "earlyRelease": "Esta es una versión temprana y pueden quedar algunos detalles por pulir. Si encuentra un problema, nos encantaría saberlo.",
       "feedback": "Sus comentarios definen lo que construiremos a continuación. Gracias por usar Erudi.",
       "closing": "Bienvenido a su espacio de IA privado"

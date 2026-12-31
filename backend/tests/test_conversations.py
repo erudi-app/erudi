@@ -367,6 +367,25 @@ class TestConversationService:
         updated_conv = service.conversation_repo.get_conversation_by_id(conversation.id)
         assert updated_conv.name == "AI Basics"
 
+    async def test_a_title_never_replaces_a_name_the_user_gave_meanwhile(
+        self, test_db_session, mock_llm, monkeypatch
+    ):
+        service = ConversationService(test_db_session)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+
+        async def oneshot(**_kwargs):
+            conversation.name = "My own name"
+            test_db_session.commit()
+            yield "Made Up Title"
+
+        monkeypatch.setattr(service.runner, "astream_oneshot", oneshot)
+        question = "Explain volcanoes to me"
+        shown = [t async for t in service.generate_title_stream(conversation.id, question)]
+        # Nor is it shown in the sidebar.
+        assert shown == []
+        test_db_session.refresh(conversation)
+        assert conversation.name == "My own name"
+
     async def test_generate_title_prompt_instructs_conversation_language(
         self, test_db_session, mock_llm, monkeypatch
     ):
@@ -563,9 +582,7 @@ class TestConversationService:
         pass-through path, not the #212 strip/notice."""
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
         monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("A red square."))
-        monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision", lambda _link: True
-        )
+        monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: True)
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(
             llm_id=mock_llm.id, temperature=0.7, top_p=0.9, max_tokens=1024
@@ -639,9 +656,7 @@ class TestConversationService:
         """Images + a positively vision-capable model: no notice."""
         monkeypatch.setattr(config, "LLM_Engine", _FakeEngine)
         monkeypatch.setattr(agent_runner, "build_chat_model", _fake_chat_model("A red square."))
-        monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision", lambda _link: True
-        )
+        monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: True)
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(
             llm_id=mock_llm.id, temperature=0.7, top_p=0.9, max_tokens=1024

@@ -42,7 +42,8 @@ While the app runs, a background task looks for a newer published catalog, ten s
 start, then once a day (sooner while GitHub is out of reach), unless **Refresh the model catalog** is off in Settings
 (`user_settings.catalog_refresh_enabled`). A newer one is applied by the same reconcile: rows are
 matched by `link` and keep their ids, new ones are added, those the catalog no longer lists leave.
-Installed models (`local = 1`) and downloads in progress (`local = 2`) are never touched. An open
+Installed models (`local = 1`), downloads in progress (`local = 2`) and the models of a
+[cloud provider](providers.md) (`local = 3`, which the routes of this guide list for the assistants made from one only) are never touched. An open
 Models page reads its lists again when the user looks at another window, never under their pointer.
 See [How the app reads it](../dev/catalog-publication.md#how-the-app-reads-it).
 
@@ -924,9 +925,10 @@ curl -X POST -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/e
   -d '{"new_base_llm_id": 57}'
 ```
 
-This re-copies the new base's `link` and its descriptive fields onto the assistant, keeping the
-assistant's own name, description and KB wiring. The target must be a local, non-assistant model
-whose weights exist on disk and that no update is about to delete; anything else returns 409.
+This re-copies where the new base runs (its `link`, or its provider and the provider's id for it) and
+its descriptive fields onto the assistant, keeping the assistant's own name, description and KB
+wiring. The target must be a non-assistant model: a local one whose weights exist on disk and that no
+update is about to delete, or one of a [cloud provider](providers.md); anything else returns 409.
 A child loaded for the assistant on its former weights is not reused: a loaded model is the one
 whose weights it runs.
 
@@ -937,7 +939,7 @@ Regenerated from `backend/src/domains/llms/endpoints.py`.
 | Method | Path | Purpose |
 |--------|------|---------|
 | `GET` | `/erudi/llms/` | Every model, local and remote |
-| `GET` | `/erudi/llms/local` | Installed models (`local = 1`), each with its Update state |
+| `GET` | `/erudi/llms/local` | Installed models (`local = 1`) and the assistants made from a cloud model (`local = 3`, with their `provider`), each with its Update state |
 | `GET` | `/erudi/llms/remote` | Catalog entries (`local = 0`) |
 | `GET` | `/erudi/llms/search?name=` | Search the catalog by name |
 | `GET` | `/erudi/llms/search/huggingface?q=&limit=` | Live Hugging Face search in the engine's format |

@@ -14,8 +14,8 @@ token cap):
 * the format is kept: a JPEG stays a JPEG (quality 85), a PNG stays a PNG with
   its alpha (colour and alpha resampled apart, so a transparent pixel keeps its
   colour for an engine that drops the alpha) and a 16-bit grey PNG stays
-  16-bit, a BMP stays a BMP. A GIF sends its first frame and a WebP is sent
-  as a PNG (lossless): a GIF palette cannot hold the resampled colours without
+  16-bit. A BMP becomes a PNG (lossless): the cloud providers read none. A
+  GIF sends its first frame and a WebP is sent as a PNG too: a GIF palette cannot hold the resampled colours without
   a second, lossy quantization, and llama-server decodes images with
   stb_image, which reads no WebP. A multi-picture JPEG (MPO, what many phones
   write) sends its first picture as a JPEG;
@@ -88,11 +88,11 @@ _WRITE_FORMAT = {
     "JPEG": "JPEG",
     "MPO": "JPEG",
     "PNG": "PNG",
-    "BMP": "BMP",
+    "BMP": "PNG",
     "GIF": "PNG",
     "WEBP": "PNG",
 }
-_MIME = {"JPEG": "image/jpeg", "PNG": "image/png", "BMP": "image/bmp"}
+_MIME = {"JPEG": "image/jpeg", "PNG": "image/png"}
 
 # The EXIF orientation tag, and its values that turn the stored picture a
 # quarter (its width and height swap).
@@ -178,10 +178,8 @@ def _reduce(data: bytes, max_pixels: Optional[int]) -> Optional[ModelImage]:
     buffer = io.BytesIO()
     if write_format == "JPEG":
         copy.save(buffer, "JPEG", quality=_JPEG_QUALITY, optimize=False, progressive=False)
-    elif write_format == "PNG":
-        copy.save(buffer, "PNG", compress_level=_PNG_COMPRESS_LEVEL, optimize=False)
     else:
-        copy.save(buffer, "BMP")
+        copy.save(buffer, "PNG", compress_level=_PNG_COMPRESS_LEVEL, optimize=False)
     return ModelImage(
         data=buffer.getvalue(), mime=_MIME[write_format], width=size[0], height=size[1]
     )

@@ -5,7 +5,7 @@ web-search default (#310), the interface language (#385), the three update
 switches (check, download, install, #563), the inference backend, the default
 reasoning effort, the default compaction threshold (#607), the idle unload
 delay (#619), the system notifications switch, the catalog refresh switch
-(#403) and the agent memory switch (#578); new settings slot in as additional fields.
+(#403), the agent memory switch (#578) and its use by cloud models (#901); new settings slot in as additional fields.
 """
 
 from typing import Annotated, Literal, Optional
@@ -90,6 +90,8 @@ class UserSettingsResponse(BaseModel):
             once a day. Off, it keeps the one it has and asks nothing.
         agent_memory_enabled: Whether the agent has a memory (#578). Off, no
             conversation reads or writes one, notes included; the files stay.
+        cloud_memory_enabled: Whether a conversation on a cloud model may use
+            the global memory (#901); its own notes work either way.
     """
 
     web_search_enabled: bool = Field(
@@ -139,6 +141,10 @@ class UserSettingsResponse(BaseModel):
     agent_memory_enabled: bool = Field(
         ...,
         description="Whether the agent reads and writes memories, in every conversation",
+    )
+    cloud_memory_enabled: bool = Field(
+        ...,
+        description="Whether a cloud model reads and writes the global memory",
     )
 
     class Config:
@@ -200,6 +206,10 @@ class UserSettingsUpdate(BaseModel):
         None,
         description="Turn the agent's memory on or off, in every conversation",
     )
+    cloud_memory_enabled: Optional[bool] = Field(
+        None,
+        description="Let cloud models use the global memory, or not",
+    )
 
     @model_validator(mode="after")
     def require_at_least_one_field(self):
@@ -216,6 +226,7 @@ class UserSettingsUpdate(BaseModel):
             and self.system_notifications_enabled is None
             and self.catalog_refresh_enabled is None
             and self.agent_memory_enabled is None
+            and self.cloud_memory_enabled is None
         ):
             raise ValueError("At least one setting must be provided")
         return self

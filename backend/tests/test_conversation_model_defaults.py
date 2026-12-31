@@ -385,9 +385,7 @@ class TestValueBounds:
         test_db_session.commit()
         plan_kwargs: dict = {}
         monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy(plan_kwargs))
-        monkeypatch.setattr(
-            "src.domains.conversations.services.detect_supports_vision", lambda link: False
-        )
+        monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: False)
         monkeypatch.setattr(service.runner, "astream_text", _stream_spy({}))
 
         with caplog.at_level(logging.INFO):
@@ -433,9 +431,7 @@ class TestValueBounds:
 
 async def _run_turn(service, conversation_id, monkeypatch, **payload):
     monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy({}))
-    monkeypatch.setattr(
-        "src.domains.conversations.services.detect_supports_vision", lambda link: False
-    )
+    monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: False)
     stream_kwargs: dict = {}
     monkeypatch.setattr(service.runner, "astream_text", _stream_spy(stream_kwargs))
     async for _ in service.query_and_respond_stream(
@@ -484,9 +480,7 @@ async def test_a_turn_without_instructions_uses_the_stored_ones(
     test_db_session.commit()
     plan_kwargs: dict = {}
     monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy(plan_kwargs))
-    monkeypatch.setattr(
-        "src.domains.conversations.services.detect_supports_vision", lambda link: False
-    )
+    monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: False)
     monkeypatch.setattr(service.runner, "astream_text", _stream_spy({}))
 
     async for _ in service.query_and_respond_stream(
@@ -505,9 +499,7 @@ async def test_a_turn_with_empty_instructions_runs_without_any(
     test_db_session.commit()
     plan_kwargs: dict = {}
     monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy(plan_kwargs))
-    monkeypatch.setattr(
-        "src.domains.conversations.services.detect_supports_vision", lambda link: False
-    )
+    monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: False)
     monkeypatch.setattr(service.runner, "astream_text", _stream_spy({}))
 
     with caplog.at_level(logging.INFO):

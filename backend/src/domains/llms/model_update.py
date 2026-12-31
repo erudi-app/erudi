@@ -33,7 +33,7 @@ What names a model elsewhere, and what the move does with it:
 
 * ``conversations.llm_id``: moved. With the old model kept, the ephemeral
   ones stay: an open Arena panel names the model it compares;
-* ``llms.link`` of the KB assistants (a copy of the base's): ``COPIED_FIELDS``
+* ``llms.link`` of the KB assistants (a copy of the base's): ``fields_from_base``
   are copied from the new model, as a re-bind does; the assistants keep their
   ids, so their conversations and saved values stay theirs;
 * ``model_defaults.llm_id``: ``_carry_defaults``;
