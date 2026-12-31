@@ -55,14 +55,18 @@ def index_line(entry: files.Entry) -> str:
 
 
 def _fitting(entries: list, budget: int) -> tuple:
-    """``(lines, tokens)`` of the first entries that fit ``budget``. Reads no
+    """``(lines, tokens)`` of the first entries that fit ``budget``: one title
+    too long for what is left is passed over, a second ends the list. Reads no
     file past them."""
-    lines, used = [], 0
+    lines, used, passed = [], 0, 0
     for entry in entries:
         line = index_line(entry)
         cost = counter_text_tokens(line + "\n")
         if used + cost > budget:
-            break
+            passed += 1
+            if passed > 1:
+                break
+            continue
         lines.append(line)
         used += cost
     return lines, used

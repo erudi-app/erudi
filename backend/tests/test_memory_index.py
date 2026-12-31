@@ -42,6 +42,15 @@ def test_nothing_kept_yet_says_only_how_to_keep(access):
     assert text.isascii()
 
 
+def test_one_title_too_long_does_not_hide_the_others(access):
+    _put(access.shared, "long", "\u8bb0" * 119)
+    for i in range(4):
+        _put(access.shared, f"s{i}", f"Short one {i}", age=i + 1)
+    text = index.memory_section(access, "tiny", 2_048)
+    assert "- s0: Short one 0" in text and "- long:" not in text
+    assert "(+" in text and "more: ls /erudi/memory)" in text
+
+
 def test_titles_only_newest_first_and_the_same_bytes_every_time(access):
     _put(access.shared, "old", "Old one\nsecret detail", age=5)
     _put(access.shared, "new", "Répondre en français\nsecret detail")
