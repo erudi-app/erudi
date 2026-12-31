@@ -57,7 +57,8 @@ def online(*options: str):
 def journal(path: Path) -> list[dict]:
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    return [json.loads(line) for line in lines if line.endswith("\n")]  # not one half written
 
 
 def alive(pid: int) -> bool:
