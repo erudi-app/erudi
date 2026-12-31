@@ -50,8 +50,10 @@ database knows only the *name* of the entry ([Secrets](../architecture.md#secret
 The list is read at the provider (`GET /v1/models`, every page) when you add it and on **Refresh the
 list**. Models that are not made for chat (embeddings, speech, images) are left out. The **five most
 recent** are on at first; the switch of each one says whether the picker shows it. Turning one off
-never touches a conversation that uses it. A model the provider stops listing leaves the table, and
-its conversations ask for another one.
+never touches a conversation or an assistant that uses it. A model the provider stops listing leaves
+the table, and its conversations ask for another one. **An assistant whose model or provider is gone**
+is what it is when a local base model is deleted: it keeps its documents and its conversations, cannot
+answer, and **Re-bind** on the Models page gives it another model, local or cloud.
 
 **A model the list does not have** is added by its identifier, at the bottom of the table. So is every
 model of a provider that has no list.
@@ -78,9 +80,13 @@ to another; its history follows it. What differs:
 - **Titles and summaries** are written by the same cloud model.
 - **The global [memory](memory.md) is not used**, unless **Use the global memory with cloud models** is
   on in Settings → Memory. The conversation's own notes are, and go to its provider.
-- **A knowledge-base assistant stays on this computer**: it cannot be made from a cloud model.
+- **A [knowledge-base](knowledge_base.md) assistant** can be made on a cloud model, and an orphaned one
+  bound to it. Its documents are indexed and searched on this computer; the excerpts found for a
+  question go to the provider with it. A model that calls tools searches by itself, another one
+  receives the excerpts beside the question.
 - **Creativity and diversity** are sent only once you move them; until then the provider's own
-  defaults apply. An Anthropic-compatible provider takes neither.
+  defaults apply. An Anthropic-compatible provider takes neither: version `2026-10-21` of that API, the one
+  Erudi speaks, refuses them on every model.
 - **Effort** Medium sends nothing. The other levels go to the provider in its own terms; None is
   the lowest level on an Anthropic model, whose recent versions always reason.
 - **Images** go as [the same reduced copies](conversations.md#what-the-model-reads-of-an-image). A
@@ -101,7 +107,7 @@ provider had already written may be billed.
 
 | Module | What it holds |
 |---|---|
-| `src/entities/Provider.py`, `Llm` | a provider; a cloud model is an `llms` row with `local = 3`, `provider_id`, `provider_model`, `in_picker`, its facts in `generation_hints` |
+| `src/entities/Provider.py`, `Llm` | a provider; a cloud model is an `llms` row with `local = 3`, `provider_id`, `provider_model`, `in_picker`, its facts in `generation_hints`; an assistant made from it is a row of its own with the same `provider_id` and `provider_model` |
 | `src/cloud/address.py` | the addresses accepted, and what each one reaches |
 | `src/cloud/http.py` | the HTTP clients: no redirect, a fixed list of headers (nothing of the `OPENAI_*` or `ANTHROPIC_*` variables of your environment leaves) |
 | `src/cloud/listing.py` | the list of models and what it says of each |

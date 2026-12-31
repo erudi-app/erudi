@@ -67,14 +67,15 @@ The first launch of a new version shows the release notes that came with its dow
 
 A [provider](guides/providers.md) is an address you type, with your own key. As long as a conversation is on one of its models, this goes to that address and nowhere else ([cloud_model.py](https://github.com/erudi-app/erudi/blob/main/backend/src/agents/cloud_model.py), [http.py](https://github.com/erudi-app/erudi/blob/main/backend/src/cloud/http.py)):
 
-- **the conversation**: your messages, the answers, the reduced copies of your images, the text of your attachments, your custom instructions and the messages you starred. A conversation begun with a local model and moved to a cloud one is sent with its history;
+- **the conversation**: your messages, the answers, the reduced copies of your images, the text of your attachments, your custom instructions and the messages you starred. A conversation begun with a local model and moved to a cloud one is sent with its whole history: the excerpts, the files and the memories the agent had read in it included;
 - **what the agent reads for it**: the commands of its shell and their output, so the files of the folder it works in that it opens, and its web searches' results;
+- **the excerpts of a knowledge base**, for an assistant on a cloud model: your documents are read, indexed and searched on this computer, and the passages found for a question go with it. The document itself, its other passages and the index do not;
 - **its notes**, and your **global memory** only if you turned on **Use the global memory with cloud models** (off by default): the titles with every message, a memory's text when the agent opens it;
 - **titles and summaries**: the same model writes the conversation's title and summarizes it when it grows.
 
 With each request go your key and the headers HTTP needs; the client names itself `Erudi`. The SDKs' own headers (your system, its architecture) and whatever `OPENAI_*` or `ANTHROPIC_*` variables your environment holds are held back. What the provider keeps, and for how long, is between you and it.
 
-A knowledge-base assistant cannot run on a cloud model, so your indexed documents never go there. The card in Settings, a line at the top of the conversation and an icon in Recents say where a conversation goes; for a provider on this very computer (Ollama, LM Studio on `localhost`) they do not say that it leaves it.
+The card in Settings, a line at the top of the conversation and an icon in Recents say where a conversation goes; for a provider on this very computer (Ollama, LM Studio on `localhost`) they do not say that it leaves it.
 
 **Your key** is in the credential store of your system (the Keychain, the Credential Manager, the Secret Service). On a Linux without a Secret Service it is in `secrets.json`, in the data folder, in plain text and readable by your account only; the form that takes the key says so. Any program that runs under your account can ask the store for it, as it can read the data folder.
 

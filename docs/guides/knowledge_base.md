@@ -5,14 +5,16 @@ description: How Erudi turns a base model plus your documents into a Knowledge B
 
 # Knowledge Base
 
-A **Knowledge Base (KB) assistant** is a base model you have installed, plus a set of your own
-documents. Erudi creates a second model row that reuses the base model's weights (the `link` is
-copied, not duplicated on disk), attaches a `KnowledgeBase` to it, and indexes the documents into a
+A **Knowledge Base (KB) assistant** is a base model, installed or a
+[cloud provider's](providers.md), plus a set of your own documents. Erudi creates a second model row
+that reuses the base model's weights (the `link` is copied, not duplicated on disk) or names the same
+provider and model, attaches a `KnowledgeBase` to it, and indexes the documents into a
 vector store. Chatting with that assistant answers from your documents; the base model stays
 available untouched.
 
-Everything runs locally: extraction, chunking, embeddings and search all happen in the backend
-process against the embedded PostgreSQL cluster. No document ever leaves the machine.
+Extraction, chunking, embeddings and search all run on this computer, against the embedded
+PostgreSQL cluster, whatever the model. With an installed model nothing leaves the computer; with a
+cloud one, the excerpts found for a question go to its provider with it, never the whole document.
 
 ## Supported formats
 
@@ -445,7 +447,7 @@ There is no `DELETE` route in the knowledge base domain. Deleting the assistant 
 curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/108
 ```
 
-The assistant's `link` is a copy of the base model's, so the **weights are left on disk** — they
+A local assistant's `link` is a copy of the base model's, so the **weights are left on disk** — they
 belong to the base model. The `KnowledgeBase` row is deleted instead, and server-side cascades sweep
 its `knowledge_documents` and its `rag.kb_chunks`. The assistant's conversations survive with a null
 `llm_id`.

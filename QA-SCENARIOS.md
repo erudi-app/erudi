@@ -62,7 +62,7 @@ non-functional behavior.
 - [ ] When I **cancel** an in-progress download, then it stops and the model returns to a not-downloaded state (no "Download failed" dialog); `backend.log` says `Download job N was cancelled during transfer` once at INFO, with no ERROR for the job, and Diagnostics' recent errors get no entry for it.
 - [ ] When I delete an installed model and confirm, then it is removed and a success message shows; if the delete request fails, the list is left intact with an error.
 - [ ] When I delete a base model that **powers KB assistants**, then the confirmation dialog lists the assistants and conversation count and warns they must be re-bound; **Delete anyway** removes the base while the assistants and conversations are kept.
-- [ ] When an assistant's base model was deleted, then its row shows **"Model weights missing"**, Chat is disabled, and **Re-bind** to another installed model restores it (the row then reads "Uses the weights of <that model>").
+- [ ] When an assistant's base model was deleted, then its row shows **"Model weights missing"**, Chat is disabled, and **Re-bind** to another model restores it (the row then reads "Uses the weights of <that model>").
 - [ ] When an installed model's name is long, then it is cut with an ellipsis and shows in full on hover.
 - [ ] When a row says a newer version exists, then it has an **Update** button; a click asks first: the new model and its month, the size to download, how many conversations and assistants move, that the old model goes once the update succeeded and how much more or less room the new one takes. **Keep <old model> too** is off, and turning it on changes the sentences. Nothing is said of what is unknown or of a count of zero. In French the four counts (1 and several, conversations and assistants) read right. *(automated: `model-update.spec.js`, CH-C3)*
 - [ ] When the disk has less free than the update needs, then the question says so with both figures and offers only **Close**.
@@ -593,7 +593,7 @@ What Erudi remembers, as files: the global memory (`~/.erudi/memory`, every conv
 Models that run elsewhere, with a key of mine (`docs/guides/providers.md`). Type the key in the app yourself. Use one provider of each type when you can, and a server on the local network (Ollama, LM Studio).
 
 - [ ] When I open **Settings → Cloud providers**, then the card says that what I send to these models leaves my computer; when I add a provider with a wrong key and press **Test the connection**, then it says the key is refused; with the right one, it is saved, its five most recent chat models are on, its key shows only by its two ends, and its models have their own heading in the model picker (CH-V1).
-- [ ] When I start a conversation on one of these models, then it answers, its reasoning folds as a local model's does, a line at the top names the provider and says the conversation leaves the computer, notes and memories included, and Recents marks it with a cloud (CH-V2).
+- [ ] When I start a conversation on one of these models, then it answers, its reasoning folds as a local model's does, a line at the top names the provider and says the whole conversation leaves the computer, attachments, excerpts, files and memories read included, and Recents marks it with a cloud (CH-V2).
 - [ ] When a local model is answering a conversation, then a cloud conversation answers at the same time, and the local model stays loaded (CH-V3).
 - [ ] When I ask a cloud model something a global memory answers, then it does not know it; with **Settings → Memory → Use the global memory with cloud models** on, it does (CH-V4).
 - [ ] When the provider refuses (too many requests, no credit, a key revoked at the provider), then the answer says so in plain words with what to do, and Details holds the provider's sentence, never the key; when it cannot be reached (Wi-Fi off), then the answer says so and its heading in the picker is greyed (CH-V5).
@@ -607,7 +607,9 @@ Models that run elsewhere, with a key of mine (`docs/guides/providers.md`). Type
 - [ ] When I send an image to a cloud model that reads images, then it describes it; to one that does not, then the answer says so and the next message goes through.
 - [ ] When I press **Stop** in a cloud answer, then it stops at once and what was written stays.
 - [ ] When I compare a local model and a cloud one in the **Arena**, then both answer at the same time; two local ones still answer one after the other.
-- [ ] When I open the page that creates a knowledge-base assistant, then only local models are offered and a line says why.
+- [ ] When I open the page that creates a knowledge-base assistant, then the cloud models are offered under their provider's heading and a line says that the excerpts found for a question go to that provider; when I make one, then its document is indexed here, it answers from it, its row in **Your models** reads "Uses <model> at <provider>", and when I delete the provider, then the row says the model is no longer available and **Re-bind** gives it a local or a cloud model, its conversations and documents kept (CH-V7).
+- [ ] When I make an assistant on a cloud model that calls no tool, then it receives the excerpts beside the question and answers from them.
+- [ ] When I turn off the model an assistant uses, then the assistant stays in the picker and answers.
 - [ ] When I turn a model off in the card, then the picker no longer shows it and the conversations on it go on; when I add a model by its identifier or type its context window, then `/context` counts against that window.
 - [ ] In French, Spanish and Chinese, the card, the form, the line of the conversation and the errors read naturally, and the French never says "machine".
 
