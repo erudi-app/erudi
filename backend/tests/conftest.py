@@ -131,6 +131,19 @@ def _no_gc_freeze(monkeypatch):
     monkeypatch.setattr(gc, "freeze", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def _no_mcp_server_at_start(monkeypatch):
+    """The real lifespan starts the user's MCP servers in the background, read
+    from the database: a lifespan a test runs without one would log an ERROR,
+    some of the time. A test of the servers has a hub of its own."""
+    from src.domains.mcp.store import hub
+
+    async def none():
+        return None
+
+    monkeypatch.setattr(hub, "start", none)
+
+
 _LOCAL_HOSTS = frozenset({"localhost", "0.0.0.0", "::1", "", None})
 
 
