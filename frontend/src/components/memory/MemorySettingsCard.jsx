@@ -10,7 +10,8 @@ import MemoryList from "./MemoryList";
 
 /**
  * The Settings page's Memory card (#578): the general switch
- * (`agent_memory_enabled`), the global memory's list with its search, "Open
+ * (`agent_memory_enabled`), the one for cloud models (`cloud_memory_enabled`,
+ * #901, off unless the user turns it on), the global memory's list with its search, "Open
  * the folder" and "Forget everything", confirmed: every memory, whatever the
  * search shows, and never over an edit not saved. Off, the memories stay and
  * can still be read, corrected and forgotten here.
@@ -29,9 +30,9 @@ export default function MemorySettingsCard({ settings, loading, updateSettings }
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState(null);
 
-  const toggle = async (next) => {
+  const save = async (patch) => {
     try {
-      await updateSettings({ agent_memory_enabled: next });
+      await updateSettings(patch);
     } catch {
       // Already recorded by the hook; the switch keeps what is saved.
     }
@@ -72,9 +73,29 @@ export default function MemorySettingsCard({ settings, loading, updateSettings }
             </div>
             <ToggleSwitch
               checked={settings?.agent_memory_enabled ?? true}
-              onChange={toggle}
+              onChange={(next) => save({ agent_memory_enabled: next })}
               label={t("memory:card.switch")}
               disabled={loading}
+            />
+          </div>
+          <div
+            data-testid="memory-cloud"
+            className="flex items-center justify-between gap-4 rounded-xl border border-[var(--line)] px-4 py-3"
+          >
+            <div>
+              <div className="text-[14px] text-[var(--ink)]">{t("memory:card.cloudSwitch")}</div>
+              <div className="text-[12px] text-[var(--ink-faint)]">
+                {t("memory:card.cloudSwitchHint")}
+              </div>
+            </div>
+            <ToggleSwitch
+              checked={
+                (settings?.agent_memory_enabled ?? true) &&
+                (settings?.cloud_memory_enabled ?? false)
+              }
+              onChange={(next) => save({ cloud_memory_enabled: next })}
+              label={t("memory:card.cloudSwitch")}
+              disabled={loading || settings?.agent_memory_enabled === false}
             />
           </div>
           <MemoryList
@@ -129,7 +150,10 @@ export default function MemorySettingsCard({ settings, loading, updateSettings }
 }
 
 MemorySettingsCard.propTypes = {
-  settings: PropTypes.shape({ agent_memory_enabled: PropTypes.bool }),
+  settings: PropTypes.shape({
+    agent_memory_enabled: PropTypes.bool,
+    cloud_memory_enabled: PropTypes.bool,
+  }),
   loading: PropTypes.bool,
   updateSettings: PropTypes.func.isRequired,
 };

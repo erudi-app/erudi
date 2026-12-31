@@ -1,0 +1,101 @@
+{
+  "title": "Cloud providers",
+  "description": "Add an online inference service compatible with OpenAI or Anthropic. Its models appear in the model picker, beside your local ones.",
+  "leaves": "What you send to a cloud model leaves your computer and goes to its provider, the memories it uses and the excerpts of a knowledge base included. Your local models do not change.",
+  "add": "Add a provider",
+  "loadFailed": "The providers could not be read.",
+  "protocol": {
+    "openai": "OpenAI compatible",
+    "anthropic": "Anthropic compatible"
+  },
+  "row": {
+    "noKey": "no key",
+    "keyUnread": "key unreadable",
+    "connected": "Connected",
+    "unreachable": "Unreachable",
+    "shown_one": "{{count}} model shown",
+    "shown_other": "{{count}} models shown",
+    "models": "Models of {{name}}",
+    "menu": "Actions for {{name}}",
+    "edit": "Edit",
+    "delete": "Delete"
+  },
+  "form": {
+    "addTitle": "Add a provider",
+    "editTitle": "Edit {{name}}",
+    "protocol": "Type of API",
+    "protocolHint": {
+      "openai": "OpenAI, Mistral, OpenRouter, Groq, Ollama, LM Studio, vLLM… speak the OpenAI format.",
+      "anthropic": "Anthropic, and the services that offer an address compatible with it."
+    },
+    "name": "Name",
+    "baseUrl": "Base URL",
+    "key": "API key",
+    "keyKept": "Leave empty to keep the current key",
+    "keyOptional": "Leave empty for a server without keys",
+    "showKey": "Show the key",
+    "hideKey": "Hide the key",
+    "removeKey": "Remove the key",
+    "getKey": "Get a key from {{host}}",
+    "keyInSystem": "Kept in the credential store of this computer (the Keychain on macOS, the Credential Manager on Windows); never written in clear on the disk or in the logs.",
+    "keyInFile": "This computer has no credential store: the key is kept in a file of Erudi's data folder that only your account can read. Never in the logs.",
+    "test": "Test the connection",
+    "testing": "Testing…",
+    "testOk_one": "Connected: {{count}} chat model",
+    "testOk_other": "Connected: {{count}} chat models",
+    "testNoList": "It answers, without a list of models. Check the address (an OpenAI-compatible one usually ends with /v1), or add the models by their identifier.",
+    "saving": "Saving…"
+  },
+  "models": {
+    "offered_one": "{{count}} model offered by {{name}}. The ones you turn on appear in the model picker.",
+    "offered_other": "{{count}} models offered by {{name}}. The ones you turn on appear in the model picker.",
+    "refresh": "Refresh the list",
+    "search": "Search for a model…",
+    "none": "No model matches.",
+    "empty": "No model yet. Refresh the list, or add one by its identifier.",
+    "column": {
+      "model": "Model",
+      "context": "Context",
+      "shown": "In the picker"
+    },
+    "context": "{{size}} tokens",
+    "contextAssumed": "{{size}} tokens (assumed)",
+    "editContext": "Change the context window of {{name}}",
+    "contextField": "Context window of {{name}}, in tokens",
+    "toggle": "{{name}} in the model picker",
+    "order": "The ones turned on first, then in alphabetical order",
+    "pages": "Pages of models",
+    "addLabel": "Identifier of a model the list does not have",
+    "add": "Add",
+    "remove": "Remove {{name}}"
+  },
+  "delete": {
+    "title": "Delete {{name}}?",
+    "body": "Its key is deleted from this computer and its models leave the picker.",
+    "bodyUsed_one": "Its key is deleted from this computer and its models leave the picker. {{count}} conversation uses this provider: it stays, and will ask for another model.",
+    "bodyUsed_other": "Its key is deleted from this computer and its models leave the picker. {{count}} conversations use this provider: they stay, and will ask for another model.",
+    "assistants_one": "{{count}} knowledge-base assistant uses one of its models: it keeps its documents, and can be bound to another model on the Models page.",
+    "assistants_other": "{{count}} knowledge-base assistants use one of its models: they keep their documents, and can be bound to another model on the Models page."
+  },
+  "reasons": {
+    "invalid_address": "This address is not valid. It looks like https://api.example.com/v1.",
+    "address_with_credentials": "Put the key in its own field, not in the address.",
+    "http_on_the_internet": "An address on the internet must start with https, or your key and your messages would travel in clear.",
+    "forbidden_address": "This address cannot be a provider.",
+    "invalid_key": "This key holds characters a key cannot have. Copy it again.",
+    "key_needed_again": "The address leads to another server: enter the key to use there.",
+    "invalid_model": "This identifier is not valid.",
+    "model_known": "This model is already in the list.",
+    "cloud_key_refused": "The key is refused. Check it, or create another one.",
+    "cloud_key_unavailable": "The key could not be read from this computer. Unlock its credential store, or enter the key again.",
+    "cloud_not_allowed": "The provider refuses this request for your account.",
+    "cloud_no_credit": "This account has no credit left, or reached its spending limit.",
+    "cloud_rate_limited": "Too many requests. Wait a moment, then try again.",
+    "cloud_overloaded": "The provider has a problem of its own. Try again in a few minutes.",
+    "cloud_unreachable": "No answer at this address. Check it, and your connection.",
+    "cloud_wrong_address": "What answers at this address does not speak this type of API. Check the address: an OpenAI-compatible one usually ends with /v1.",
+    "cloud_request_refused": "The server answers, but not as this type of API does.",
+    "failed": "This could not be done. Try again.",
+    "secret_store": "The credential store of this computer refused. Unlock it, then try again."
+  }
+}

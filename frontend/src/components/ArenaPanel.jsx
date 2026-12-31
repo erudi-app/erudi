@@ -103,6 +103,7 @@ export default function ArenaPanel({
             removal={removal}
             models={models}
             modelName={model?.name}
+            provider={model?.provider ?? null}
             onPickModel={nothing}
             modelLocked
             onOpenSettings={nothing}
@@ -226,6 +227,7 @@ function ArenaSide({ panel, models, modelsLoaded, keptTurns, engineFailure, remo
       <PanelHeader
         removal={removal}
         modelName={model?.name}
+        provider={model?.provider ?? null}
         attention={modelOrphaned && replacementId === null}
         models={models}
         currentModelId={values.llm_id}

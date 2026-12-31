@@ -10,7 +10,8 @@
 // The order of the answers is the turn store's: each side's turn asks for the
 // engine slot, first come first served, across the sides and the
 // conversations, so two local models answer one after the other. A side that
-// waits on a permission card holds no slot: the next side answers.
+// waits on a permission card holds no slot: the next side answers. A side on a
+// cloud model waits for nobody.
 //
 // The sides last as long as the session: leaving the page keeps them, a new
 // comparison or a removed panel deletes them, and a window that closes or
@@ -24,6 +25,7 @@ import { leaveConversation, markEphemeral } from "../../utils/ephemeralConversat
 import { withoutPastedImageFiles } from "../../utils/pastedImagePaths";
 import { hasMissingWeights, offeredModels } from "../../utils/modelWeights";
 import { createLogger } from "../../utils/logger";
+import { noteConversation, runsInCloud } from "./cloudConversations";
 import { getSlotHolder } from "./engineSlot";
 import {
   cancelQueuedRewrite,
@@ -177,9 +179,13 @@ const changePanel = (panelId, change) => {
 // ---------------------------------------------------------------------------
 // The sides: one ephemeral conversation per panel
 
+// A cloud model takes a side by itself only when there is none here: the
+// questions would leave the computer without having been sent there (#901).
 const modelAt = (index) => {
-  const installed = offeredModels(models);
-  return installed.length > 0 ? installed[index % installed.length] : null;
+  const offered = offeredModels(models);
+  const here = offered.filter((model) => !model.provider);
+  const pool = here.length > 0 ? here : offered;
+  return pool.length > 0 ? pool[index % pool.length] : null;
 };
 
 // Creates the panel's conversation on its model, on the one an update replaced
@@ -215,7 +221,9 @@ async function openSide(panelId) {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
-    const conversationId = String((await res.json()).id);
+    const conversation = await res.json();
+    noteConversation(conversation);
+    const conversationId = String(conversation.id);
     markEphemeral(conversationId);
     if (!current()) {
       leaveConversation(conversationId);
@@ -441,7 +449,10 @@ export function sendArena({ question = "", images = [], imagePaths = [], attachm
   }
   if (panels.some((panel) => isAnswering(sideOf(panel)))) {
     sayWaiting("arenaQueuedHere");
-  } else if (getSlotHolder()?.scope === "chat") {
+  } else if (
+    getSlotHolder()?.scope === "chat" &&
+    !panels.every((panel) => runsInCloud(panel.conversationId))
+  ) {
     sayWaiting("arenaQueuedBehind");
   }
   cleared = false;

@@ -10,6 +10,7 @@
 import { useSyncExternalStore } from "react";
 import apiClient from "../services/api/client";
 import { rememberConversationTitles } from "./conversationTitles";
+import { noteConversation } from "./turns/cloudConversations";
 import { approvalReadMark, syncApprovalsFromList } from "./turns/turnStore";
 
 const EMPTY = Object.freeze({ items: Object.freeze([]), loaded: false });
@@ -49,6 +50,7 @@ export async function refreshConversations() {
     return;
   }
   newestShown = read;
+  rows.forEach(noteConversation);
   commit([...rows].sort(byActivity));
   // Which conversations wait for an approval: a card the backend no longer
   // holds goes.
@@ -59,6 +61,13 @@ export async function refreshConversations() {
 export function renameInList(id, name) {
   changes += 1;
   commit(state.items.map((c) => (String(c.id) === String(id) ? { ...c, name } : c)));
+}
+
+/** A conversation went to another model: its row says where that one runs. */
+export function moveInList(id, provider) {
+  if (!state.items.some((c) => String(c.id) === String(id))) return;
+  changes += 1;
+  commit(state.items.map((c) => (String(c.id) === String(id) ? { ...c, provider } : c)));
 }
 
 /** A conversation was deleted (its DELETE succeeded): its row goes. */

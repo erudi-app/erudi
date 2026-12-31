@@ -208,8 +208,13 @@ describe("the Memory card", () => {
     const updateSettings = vi.fn().mockResolvedValue({});
     window.memoryAPI = { openFolder: vi.fn().mockResolvedValue(false) };
     showCard({ updateSettings });
-    fireEvent.click(screen.getByRole("switch"));
+    const [general, cloud] = screen.getAllByRole("switch");
+    fireEvent.click(general);
     expect(updateSettings).toHaveBeenCalledWith({ agent_memory_enabled: false });
+    // Cloud models do without the global memory unless the user says so (#901).
+    expect(cloud.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(cloud);
+    expect(updateSettings).toHaveBeenCalledWith({ cloud_memory_enabled: true });
     fireEvent.click(await screen.findByTestId("memory-open-folder"));
     await screen.findByText("The folder could not be opened.");
   });
@@ -389,6 +394,21 @@ describe("the Memory section of a conversation's settings", () => {
     await screen.findByText("Memory is off in the Settings.");
     expect(screen.getByRole("switch").disabled).toBe(true);
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("waits for the Settings' switch on a cloud model", async () => {
+    settings.cloud_memory_enabled = false;
+    render(
+      <ConversationMemory
+        conversationId={7}
+        enabled
+        cloud
+        onChange={vi.fn()}
+        onSeeNotes={vi.fn()}
+      />
+    );
+    await screen.findByText("not used with cloud models (Settings)");
+    expect(screen.getByRole("switch").disabled).toBe(true);
   });
 
   it("has no notes on a draft", () => {

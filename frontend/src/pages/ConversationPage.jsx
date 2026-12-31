@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { FolderX } from "lucide-react";
 import QuestionInput from "../components/QuestionInput";
+import { isKbAssistant } from "../utils/modelWeights";
 import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
 import ConversationNotices from "../components/ConversationNotices";
@@ -32,6 +33,7 @@ import { API_BASE_URL } from "../config/api.js";
 import { tracedFetch } from "../services/api/client";
 import { createLogger } from "../utils/logger";
 import { HOME_PATH } from "../utils/routes";
+import { withCloudModels } from "../utils/cloudModels";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import { COMMAND_SCOPES, commandsFor, waitsForAnswer } from "../utils/slashCommands";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
@@ -96,8 +98,7 @@ export default function ConversationPage() {
   // first (#217). Read again when a restarted backend is ready, and when the
   // installed models change (a download, a step of a model update).
   useEffect(() => {
-    tracedFetch(`${API_BASE_URL}/llms/local`)
-      .then((res) => res.json())
+    withCloudModels(tracedFetch(`${API_BASE_URL}/llms/local`).then((res) => res.json()))
       .then((data) => {
         setModels(Array.isArray(data) ? data : []);
       })
@@ -191,6 +192,7 @@ export default function ConversationPage() {
           <ConversationHeader
             key={id}
             modelName={model?.name ?? ""}
+            provider={model?.provider ?? null}
             attention={modelOrphaned}
             models={models}
             currentModelId={conversationSettings.values.llm_id}
@@ -223,7 +225,7 @@ export default function ConversationPage() {
                 error (#594): the assistant's document search cannot embed
                 until the model is back on disk, so say it here, with the
                 download at hand. */}
-            <KbEmbeddingBanner active={Boolean(model?.is_attached_to_kb)} />
+            <KbEmbeddingBanner active={isKbAssistant(model)} />
             <ConversationNotices
               id={id}
               thread={thread}
@@ -248,6 +250,11 @@ export default function ConversationPage() {
             )}
             <QuestionInput
               draftKey={id}
+              placeholder={
+                model?.provider
+                  ? t("chat:cloud.composer", { model: model.name, provider: model.provider.name })
+                  : undefined
+              }
               onSend={sendMessage}
               onStop={handleStop}
               onRecallQueued={recallLastQueued}

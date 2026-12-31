@@ -35,7 +35,9 @@
     "testedBadge": "Testé par l'équipe Erudi — vérifié pour la discussion et la base de connaissances",
     "deleteModel": "Supprimer le modèle",
     "weightsMissing": "Poids du modèle manquants",
+    "modelGone": "Modèle qui n'est plus disponible",
     "usesWeightsOf": "Utilise les poids de {{name}}",
+    "runsAt": "Utilise {{model}} chez {{provider}}",
     "itsBaseModel": "son modèle de base",
     "size": "Taille : {{size}}",
     "parameters": "Paramètres : {{parameters}}",
@@ -43,9 +45,10 @@
     "published": "Publié en {{date}}",
     "info": "Infos",
     "chatBlocked": "Poids du modèle manquants - réassociez-le pour discuter",
-    "rebindTitle": "Réassocier à un autre modèle installé",
+    "chatBlockedModelGone": "Modèle qui n'est plus disponible - réassociez-le pour discuter",
+    "rebindTitle": "Réassocier à un autre modèle",
     "rebind": "Réassocier",
-    "noRebindTarget": "Aucun modèle de base installé disponible",
+    "noRebindTarget": "Aucun modèle de base disponible",
     "actionOn": "{{action}} : {{name}}"
   },
   "explore": {
@@ -66,7 +69,8 @@
     "newNameTitle": "Nom du nouveau modèle",
     "newNameHint": "Choisissez un nom pour votre modèle",
     "namePlaceholder": "Saisissez le nom du modèle...",
-    "selectFirst": "Sélectionnez d'abord un modèle"
+    "selectFirst": "Sélectionnez d'abord un modèle",
+    "whatLeaves": "Vos documents sont indexés et cherchés sur cet ordinateur. Avec le modèle d'un fournisseur cloud, les extraits trouvés pour une question partent chez ce fournisseur avec elle."
   },
   "machine": {
     "readingHardware": "lecture du matériel…",

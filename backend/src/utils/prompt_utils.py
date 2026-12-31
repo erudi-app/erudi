@@ -122,6 +122,19 @@ def build_system_prompt(
     return sys_prompt
 
 
+# A cloud model's size is not published; each is far past the last tier.
+_CLOUD_SIZE = 1000.0
+
+
+def prompting_size(llm) -> float:
+    """The size, in billions of parameters, ``llm`` is prompted as: its own,
+    a small one when it was never measured (#201), a large one in the cloud."""
+    if getattr(llm, "provider_id", None) is not None:
+        return _CLOUD_SIZE
+    size = getattr(llm, "param_size", None)
+    return size if size is not None else 2
+
+
 def get_prompting_strategy(param_size: float) -> dict:
     """Select the system-prompt tier + KB context budget for a model size.
 

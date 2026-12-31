@@ -14,6 +14,7 @@ import ErrorModal from "../components/modals/ErrorModal";
 import apiClient from "../services/api/client";
 import EmbeddingModelGateModal from "../components/modals/EmbeddingModelGateModal";
 import { GATE, gateStateFromStatus, shouldPoll, isGateBlocking } from "../utils/embeddingGate";
+import { withCloudModels } from "../utils/cloudModels";
 import { isKbAssistant } from "../utils/modelWeights";
 import { createLogger } from "../utils/logger";
 import { MODELS_PATH } from "../utils/routes";
@@ -238,10 +239,9 @@ export default function KnowledgeBasePage() {
   };
 
   const fetchModels = () => {
-    apiClient
-      .get("/llms/local")
+    withCloudModels(apiClient.get("/llms/local"))
       .then((data) => {
-        const installed = data || [];
+        const installed = (data || []).filter((model) => model.in_picker !== false);
         log.log("Fetched models", { count: installed.length });
         setModels(installed);
         // An update replaced the model picked: the new one takes its place.

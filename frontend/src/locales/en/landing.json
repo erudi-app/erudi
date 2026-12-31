@@ -17,7 +17,7 @@
   "messages": {
     "successTitle": "Success",
     "modelDeleted": "Model {{name}} has been successfully deleted.",
-    "assistantRebound": "{{assistant}} now uses the weights of {{target}}.",
+    "assistantRebound": "{{assistant}} now uses {{target}}.",
     "fetchLocalModelsFailed": "Failed to fetch local models. Please try again and contact the Erudi team for support.",
     "deleteModelFailed": "Failed to delete the model. Please try again and contact the Erudi team for support.",
     "rebindFailed": "Failed to re-bind the assistant. Please try again and contact the Erudi team for support.",
@@ -32,7 +32,7 @@
     "tagline": "Get ready to chat and <accent>specialize</accent> your <accent>own</accent> AI models!",
     "notice": {
       "title": "Important Notice",
-      "local": "Erudi runs entirely on your device — no data leaves your computer. Performance depends on your hardware.",
+      "local": "The models you download run on this device: with them, no data leaves your computer. Performance depends on your hardware.",
       "earlyRelease": "This is an early release and some rough edges may remain. If you encounter an issue, we'd love to hear about it.",
       "feedback": "Your feedback shapes what we build next — thank you for using Erudi.",
       "closing": "Welcome to your private AI workspace"

@@ -252,6 +252,14 @@ def plan_reasoning_effort(llm, level) -> EffortPlan:
     1.1.2, this log is the only place a field report can be read against to see
     which mechanism actually carried the level.
     """
+    if getattr(llm, "provider_id", None) is not None:
+        # A cloud model: its client says the level in the provider's terms
+        # (``src.agents.cloud_model``, which logs it), Medium being whatever
+        # the provider does by itself.
+        level = normalize_effort(level)
+        wired = level if level != DEFAULT_REASONING_EFFORT else None
+        return EffortPlan(level=level, wire_effort=wired)
+
     # Deferred: keeps this module importable (and pure) at boot, and keeps the
     # agents -> engines direction one-way.
     from src.core.logging import logger
