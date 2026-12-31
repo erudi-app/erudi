@@ -678,6 +678,23 @@ async def test_more_folders_than_the_process_may_open_are_all_there(large, user,
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no such limit")
+def test_a_process_already_at_its_limit_is_given_room():
+    import resource
+
+    from src.shell.compose import make_room
+
+    before = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (3, before[1]))
+    try:
+        with pytest.raises(OSError):
+            os.listdir("/dev/fd")
+        make_room(10)
+        assert resource.getrlimit(resource.RLIMIT_NOFILE)[0] > 3 + 10
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, before)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such limit")
 async def test_folders_that_cannot_all_be_opened_refuse_the_command(large, user, play, monkeypatch):
     import resource
 
