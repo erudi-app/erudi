@@ -149,27 +149,6 @@ def _finish_reason(chunk: Any) -> Optional[str]:
     )
 
 
-def _images_after_results(messages: list) -> list:
-    """Chat completions take no image in a tool's result: those of a step's
-    results follow them, in a message of the user."""
-    out: list = []
-    waiting: list = []
-    for message in [*messages, None]:
-        of_a_tool = message is not None and message.get("role") == "tool"
-        if waiting and not of_a_tool:
-            note = {"type": "text", "text": "[The images of the tool results above.]"}
-            out.append({"role": "user", "content": [note, *waiting]})
-            waiting = []
-        if of_a_tool and isinstance(message["content"], list):
-            images = [part for part in message["content"] if part.get("type") == "image_url"]
-            waiting += images
-            texts = [part for part in message["content"] if part not in images]
-            message = {**message, "content": texts}
-        if message is not None:
-            out.append(message)
-    return out
-
-
 def _cloud_wire(base):
     """``base`` with the request and the failures of a cloud provider."""
 
@@ -302,7 +281,6 @@ def _openai_class():
                 # The name every compatible service knows.
                 payload["max_tokens"] = payload.pop("max_completion_tokens")
             self._pass_reasoning_back(messages, payload, attempt)
-            payload["messages"] = _images_after_results(payload["messages"])
 
         @property
         def _origin(self) -> str:

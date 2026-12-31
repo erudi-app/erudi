@@ -167,6 +167,25 @@ async def test_what_came_of_a_cut_answer_is_what_the_model_goes_on_from(
     assert CUT_ANSWER_USER_NOTE in str(follow) and "go on" in str(follow)
 
 
+@pytest.mark.parametrize("protocol", ["openai", "responses", "anthropic"])
+async def test_an_image_a_tool_returned(provider, protocol, monkeypatch):
+    """``look``, and an MCP tool, answer with images: chat completions take
+    none in a tool's result."""
+    from langchain_core.tools import tool
+
+    @tool
+    def show() -> list:
+        """Show a picture."""
+        return [{"type": "text", "text": "seen"}, PICTURE]
+
+    if protocol == "responses":
+        monkeypatch.setattr(cloud_data, "RESPONSES_HOSTS", ("127.0.0.1",))
+    llm = cloud_llm(provider, "anthropic" if protocol == "anthropic" else "openai")
+    events = await turn(AgentRunner(InMemorySaver()), llm, "[CLOUD:tool=show]", tools=[show])
+    assert text(events).startswith("tok1") and "curated_error" not in events[-1]
+    assert "iVBORw0KGgo=" in str(posts(provider)[-1])
+
+
 async def test_a_request_the_provider_refuses_for_its_own_reasons(provider):
     events = await turn(AgentRunner(InMemorySaver()), cloud_llm(provider), "[CLOUD:status=400]")
     assert events[-1]["detail"] == "Mock refusal" and "curated_error" not in events[-1]
