@@ -113,6 +113,7 @@ def _cloud_wire(base):
                         exc,
                         key=self.cloud_key,
                         has_images=messages_have_images(messages),
+                        has_tools=bool(kwargs.get("tools")),
                         optional_fields=_OPTIONAL[self.cloud.protocol],
                     )
                     if failure is None:

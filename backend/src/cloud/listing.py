@@ -68,7 +68,7 @@ class ListedModel:
     def facts(self) -> dict:
         """What the model's row keeps (``Llm.generation_hints``)."""
         known = asdict(self)
-        for column in ("id", "name", "chat", "tools"):
+        for column in ("id", "name", "chat"):
             del known[column]
         return {name: value for name, value in known.items() if value is not None}
 

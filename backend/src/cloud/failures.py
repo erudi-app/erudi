@@ -25,6 +25,7 @@ OVERLOADED = "cloud_overloaded"
 UNREACHABLE = "cloud_unreachable"
 MODEL_GONE = "cloud_model_gone"
 IMAGES_REFUSED = "cloud_images_refused"
+TOOLS_REFUSED = "cloud_tools_refused"
 CONTEXT_OVERFLOW = CLOUD_CONTEXT_OVERFLOW
 REFUSED = "cloud_request_refused"
 
@@ -48,6 +49,11 @@ _STATUS_OF_TYPE = {
 _NO_CREDIT = re.compile(r"credit|balance|quota|billing|spend_limit|usage_limit", re.IGNORECASE)
 _LOW_CREDIT_SENTENCE = "credit balance is too low"
 _IMAGES = re.compile(r"image|vision|multimodal", re.IGNORECASE)
+# Ollama: "does not support tools"; OpenRouter: "No endpoints found that support
+# tool use"; vLLM: '"auto" tool choice requires --enable-auto-tool-choice'.
+_TOOLS = re.compile(
+    r"support\w*\b.{0,20}\b(tools?|functions?)\b|tool choice requires", re.IGNORECASE
+)
 _OVERFLOW = re.compile(
     r"maximum context length|prompt is too long|context.{0,20}exceed|exceed.{0,20}context",
     re.IGNORECASE,
@@ -68,13 +74,14 @@ def failure_of(
     *,
     key: Optional[str] = None,
     has_images: bool = False,
+    has_tools: bool = False,
     optional_fields: Iterable[str] = (),
 ) -> Optional[CloudCallException]:
     """The failure ``exc`` stands for; None when it is not one of a provider or
     of the way to it (a bug of the app stays what it is).
 
     ``key`` is taken out of the provider's sentence (some quote it back),
-    ``has_images`` says the request carried some, and ``optional_fields`` are
+    ``has_images`` and ``has_tools`` say the request carried some, and ``optional_fields`` are
     those of the request the app can do without."""
     if isinstance(exc, CloudCallException):
         return exc
@@ -98,7 +105,7 @@ def failure_of(
             context_tokens=getattr(overflow, "context_tokens", None)
             or _figure(_LIMIT_FIGURES, sentence),
         )
-    kind = _kind_of(status, code, kind_name, sentence, has_images)
+    kind = _kind_of(status, code, kind_name, sentence, has_images, has_tools)
     refused = None
     if kind == REFUSED:
         refused = _refused_field(error.get("param"), sentence, optional_fields)
@@ -116,7 +123,9 @@ def _is_network(exc: BaseException) -> bool:
     )
 
 
-def _kind_of(status: int, code: str, type_name: str, sentence: str, has_images: bool) -> str:
+def _kind_of(
+    status: int, code: str, type_name: str, sentence: str, has_images: bool, has_tools: bool
+) -> str:
     if status == 402 or _LOW_CREDIT_SENTENCE in sentence.lower():
         return NO_CREDIT
     if status == 429:
@@ -126,6 +135,8 @@ def _kind_of(status: int, code: str, type_name: str, sentence: str, has_images: 
         return KEY_REFUSED
     if status == 403:
         return NOT_ALLOWED
+    if has_tools and status in (400, 404, 422) and _TOOLS.search(sentence):
+        return TOOLS_REFUSED
     if status == 404:
         return MODEL_GONE
     if status >= 500:

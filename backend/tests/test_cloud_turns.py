@@ -166,6 +166,15 @@ async def test_a_model_that_reads_no_image_is_remembered(provider, learnt):
     assert text(await turn(runner, after, "and now?", vision=False)).startswith("tok1")
 
 
+async def test_a_model_that_calls_no_tool_is_remembered(provider, learnt):
+    runner = AgentRunner(InMemorySaver())
+    llm = cloud_llm(provider)
+    events = await turn(runner, llm, "[CLOUD:notools]", tools=[calculator])
+    assert events[-1]["curated_error"]["kind"] == "cloud_tools_refused"
+    assert learnt == {"tools": False}
+    assert text(await turn(runner, llm, "[CLOUD:notools] again")).startswith("tok1")
+
+
 async def test_a_window_smaller_than_thought_is_remembered(provider, learnt, monkeypatch):
     def too_long(body):
         raise provider_mock.Refusal(

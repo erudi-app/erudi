@@ -159,6 +159,7 @@ def test_every_kind_is_english_ascii_and_formats_with_its_params():
                 "unreachable",
                 "model_gone",
                 "images_refused",
+                "tools_refused",
             )
         },
     }

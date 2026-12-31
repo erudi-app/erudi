@@ -20,7 +20,7 @@ from typing import Any, AsyncContextManager, Callable, Optional
 from fastapi.concurrency import run_in_threadpool
 
 from src.cloud import keys
-from src.cloud.failures import IMAGES_REFUSED
+from src.cloud.failures import IMAGES_REFUSED, TOOLS_REFUSED
 from src.cloud.model import CloudModel
 from src.core import config
 from src.core.exceptions import CloudCallException
@@ -160,8 +160,8 @@ class Cloud_Target:
 
     async def learn(self, failure: BaseException) -> None:
         """Keep what a refusal says of the model, so the next message fits it:
-        the window, when it is smaller than the one it was given, and that it
-        reads no image."""
+        the window, when it is smaller than the one it was given, that it reads
+        no image, that it calls no tool."""
         from src.domains.providers.repository import remember_facts
 
         if not isinstance(failure, CloudCallException):
@@ -172,6 +172,8 @@ class Cloud_Target:
             facts["context_length"] = limit
         if failure.kind == IMAGES_REFUSED:
             facts["images"] = False
+        if failure.kind == TOOLS_REFUSED:
+            facts["tools"] = False
         if not facts:
             return
         try:

@@ -21,6 +21,7 @@ message steers it with ``[CLOUD:name]`` or ``[CLOUD:name=value]``:
     status=N         HTTP N instead of an answer (429, 529...); code=<text> its error code
     cut              the connection drops after two words
     late=<type>      an ``error`` event of that type after two words
+    notools          HTTP 400 when the request has tools, as a model without them
     decline          the provider's safety system declines, without a word
 
 Stdlib only: the end-to-end launcher runs it with any Python. See README.md.
@@ -194,6 +195,8 @@ def plan_of(body: dict) -> dict:
             code=asked.get("code") or "",
             type={"429": "rate_limit_error", "529": "overloaded_error"}.get(status, "mock_error"),
         )
+    if "notools" in asked and body.get("tools"):
+        raise Refusal(400, f"{body['model']} does not support tools")
     answered = len(messages) > last + 1
     words = [f"tok{n + 1}" for n in range(int(asked.get("tokens") or 5))]
     if "echo" in asked:

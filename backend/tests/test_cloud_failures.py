@@ -111,6 +111,20 @@ def test_images_are_refused_only_by_a_request_that_had_some():
     assert failure_of(exc).kind == failures.REFUSED
 
 
+@pytest.mark.parametrize(
+    "status, sentence",
+    [
+        (400, "registry.ollama.ai/library/gemma:2b does not support tools"),
+        (404, "No endpoints found that support tool use."),
+        (400, '"auto" tool choice requires --enable-auto-tool-choice and --tool-call-parser'),
+    ],
+)
+def test_tools_are_refused_only_by_a_request_that_had_some(status, sentence):
+    exc = openai_error(status, sentence)
+    assert failure_of(exc, has_tools=True).kind == failures.TOOLS_REFUSED
+    assert failure_of(exc).kind != failures.TOOLS_REFUSED
+
+
 def test_the_optional_field_that_was_refused_is_named():
     fields = ("stream_options", "reasoning_effort", "temperature")
     by_param = openai_error(400, "Unsupported value", param="reasoning_effort")

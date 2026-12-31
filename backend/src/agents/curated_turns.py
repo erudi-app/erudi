@@ -166,6 +166,10 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "This model of {provider} does not read images. Your next messages will be sent without "
         "them: ask your question again, or switch to another model."
     ),
+    "cloud_tools_refused": CuratedKind(
+        "This model of {provider} does not use tools. Your next messages will be sent without "
+        "them: ask your question again, or switch to another model."
+    ),
     "cloud_declined": CuratedKind(
         "The provider's safety system declined to answer. Rephrase your question, or switch to "
         "another model.",
