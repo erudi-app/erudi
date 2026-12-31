@@ -199,6 +199,24 @@ class TestAdding:
         assert response.status_code == 409
         assert response.json()["error"]["detail"]["reason"] == "name_taken"
 
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"kind": "online", "url": "https://a.example/mcp", "key": "hunter22" * 2000},
+            {"kind": "online", "url": "https://a.example/mcp?k=" + "hunter22" * 1000},
+            {"kind": "local", "command": "s", "env": {"A": "hunter22" * 2000}},
+            {"kind": "local", "command": "s", "env": {"hunter22=x": "1"}},
+            {"kind": "hunter22"},
+        ],
+    )
+    def test_a_refused_value_is_never_repeated(self, client, caplog, fields):
+        with caplog.at_level(logging.DEBUG):
+            response = client.post(SERVERS, json={"name": "x", **fields})
+        assert response.status_code == 422
+        assert "hunter22" not in response.text + caplog.text
+        (refused,) = response.json()["detail"]
+        assert set(refused) == {"type", "loc", "msg"} and refused["loc"][0] == "body"
+
     def test_a_store_that_refuses_the_key_adds_nothing(self, client, memory_keyring, hub):
         import keyring.errors
 

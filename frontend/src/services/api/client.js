@@ -86,8 +86,8 @@ function isNetworkLevelError(error) {
   return error?.name !== "AbortError" && error?.status === undefined;
 }
 
-// The routes whose requests may hold a key, a token or a variable's value: their
-// body reaches no log.
+// The routes whose requests may hold a key, a token or a variable's value: neither
+// their body nor what a refusal says of it reaches a log.
 const KEYED_ROUTES = /^\/(mcp|providers)\//;
 
 /**
@@ -312,7 +312,7 @@ class APIClient {
     // A memory's words reach no log (docs/logging.md): not the text saved, not
     // a search, not the name of a file of the user's.
     const memory = isMemoryPath(endpoint);
-    const unsaid = memory || KEYED_ROUTES.test(endpoint);
+    const keyed = KEYED_ROUTES.test(endpoint);
     const path = memory ? loggedMemoryPath(endpoint) : endpoint;
 
     log.info("api.request", {
@@ -321,7 +321,7 @@ class APIClient {
       path,
       attempt,
       body:
-        typeof options.body === "string" && !unsaid
+        typeof options.body === "string" && !memory && !keyed
           ? truncateValue(options.body, BODY_PREVIEW_MAX_CHARS)
           : undefined,
     });
@@ -411,7 +411,7 @@ class APIClient {
         method,
         path,
         error: error.message,
-        ...(error.detail ? { detail: error.detail } : {}),
+        ...(error.detail && !keyed ? { detail: error.detail } : {}),
         status: error.status,
         duration_ms: durationMs,
       });

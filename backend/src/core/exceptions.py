@@ -134,6 +134,7 @@ See Also:
 import logging
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi import status
 from typing import Any, Optional
@@ -1428,6 +1429,27 @@ def app_error_response(exc: AppBaseException) -> JSONResponse:
             "error": error,
         },
     )
+
+
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """A request its schema refuses: FastAPI's 422 body, without the value that was refused.
+
+    FastAPI repeats that value (``input``, ``ctx``, and in ``loc`` when it is the name of an
+    entry), and it may be a key. The access line is the request's record.
+    """
+    refused = [
+        {
+            "type": error["type"],
+            "loc": [
+                step
+                for step, after in zip(error["loc"], (*error["loc"][1:], None))
+                if after != "[key]"
+            ],
+            "msg": error["msg"],
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": refused})
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
