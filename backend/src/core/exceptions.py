@@ -36,6 +36,11 @@ Exception Hierarchy:
     ├── LoadedModelChangedException (409, LOADED_MODEL_CHANGED)
     ├── CompactionFailedException (503, COMPACTION_FAILED)
     ├── CompactionSeparatorException (500, COMPACTION_SEPARATOR_NOT_SAVED)
+    ├── McpServerNotFoundException (404, MCP_SERVER_NOT_FOUND)
+    ├── McpAddressRefusedException (422, MCP_ADDRESS_REFUSED)
+    ├── McpCommandRefusedException (422, MCP_COMMAND_REFUSED)
+    ├── SecretStoreUnavailableException (409, SECRET_STORE_UNAVAILABLE)
+    ├── SecretStoreException (409, SECRET_STORE_LOCKED | 500, SECRET_STORE_ERROR)
     └── SessionTokenRefusedException (401, SESSION_TOKEN_REQUIRED |
         SESSION_TOKEN_INVALID | SESSION_TOKEN_NOT_CONFIGURED)
 
@@ -129,6 +134,7 @@ See Also:
 import logging
 
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi import status
 from typing import Any, Optional
@@ -1198,6 +1204,88 @@ class CompactionSeparatorException(AppBaseException):
         )
 
 
+class McpServerNotFoundException(AppBaseException):
+    """No MCP server, or none of its tools, has this id (404)."""
+
+    def __init__(self, server_id: int, trace: Optional[str] = None):
+        super().__init__(
+            message=f"MCP server {server_id} not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="MCP_SERVER_NOT_FOUND",
+            trace=trace,
+        )
+
+
+class McpAddressRefusedException(AppBaseException):
+    """The address of an MCP server cannot be used (422); ``detail.reason``:
+    ``invalid``, ``insecure`` (``http`` outside the local network) or
+    ``credentials`` (a name and a password in it)."""
+
+    def __init__(self, reason: str):
+        super().__init__(
+            message=f"This address cannot be used ({reason})",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            erudi_code="MCP_ADDRESS_REFUSED",
+            detail={"reason": reason},
+        )
+
+
+class McpCommandRefusedException(AppBaseException):
+    """The command line of an MCP server starts nothing (422): it is empty, or
+    a quote in it is never closed."""
+
+    def __init__(self):
+        super().__init__(
+            message="This command cannot be used",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            erudi_code="MCP_COMMAND_REFUSED",
+            detail={"reason": "command"},
+        )
+
+
+class SecretStoreUnavailableException(AppBaseException):
+    """The credential store that holds the secrets is not there (409).
+
+    On Linux, secrets were kept in a Secret Service (GNOME Keyring, KWallet,
+    KeePassXC) that is no longer on the session bus. Nothing is written
+    elsewhere instead.
+    """
+
+    def __init__(self, trace: Optional[str] = None):
+        super().__init__(
+            message=(
+                "The credential store that holds Erudi's keys is not running on this computer. "
+                "On Linux, start the one you use, such as GNOME Keyring or KWallet."
+            ),
+            status_code=status.HTTP_409_CONFLICT,
+            erudi_code="SECRET_STORE_UNAVAILABLE",
+            trace=trace,
+        )
+
+
+class SecretStoreException(AppBaseException):
+    """The system's credential store refused a call.
+
+    ``locked``: the store is locked, or the user refused the access (409);
+    otherwise the store failed (500). ``trace`` never carries the store's own
+    text, which could name what it holds.
+    """
+
+    def __init__(self, *, locked: bool = False, trace: Optional[str] = None):
+        super().__init__(
+            message=(
+                "The credential store of this computer is locked, or it refused the access."
+                if locked
+                else "The credential store of this computer could not be read or written."
+            ),
+            status_code=(
+                status.HTTP_409_CONFLICT if locked else status.HTTP_500_INTERNAL_SERVER_ERROR
+            ),
+            erudi_code="SECRET_STORE_LOCKED" if locked else "SECRET_STORE_ERROR",
+            trace=trace,
+        )
+
+
 class SessionTokenRefusedException(AppBaseException):
     """A request that does not carry the launch's session token (401, #89).
 
@@ -1341,6 +1429,27 @@ def app_error_response(exc: AppBaseException) -> JSONResponse:
             "error": error,
         },
     )
+
+
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """A request its schema refuses: FastAPI's 422 body, without the value that was refused.
+
+    FastAPI repeats that value (``input``, ``ctx``, and in ``loc`` when it is the name of an
+    entry), and it may be a key. The access line is the request's record.
+    """
+    refused = [
+        {
+            "type": error["type"],
+            "loc": [
+                step
+                for step, after in zip(error["loc"], (*error["loc"][1:], None))
+                if after != "[key]"
+            ],
+            "msg": error["msg"],
+        }
+        for error in exc.errors()
+    ]
+    return JSONResponse(status_code=422, content={"detail": refused})
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:

@@ -29,7 +29,7 @@ from src.agents.prompts import (
 )
 from src.agents.think_splitter import ThinkSplitter
 from src.agents.token_accounting import SUMMARY_SOURCE_MARKER, last_human_index
-from src.agents.tools import LIGHT_COPY_TOOLS, past_result_text, turn_question
+from src.agents.tools import past_result_text, turn_question
 from src.core.exceptions import RunawayToolCallException
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
@@ -945,7 +945,7 @@ class UnusedChatModel(BaseChatModel):
 
 def past_result_copy(message):
     """``message`` as a later turn sends it: a Knowledge Base or web search
-    result, or a shell command's output, becomes its light copy (``src.agents.tools.past_result_text``: the
+    result, or another tool's output, becomes its light copy (``src.agents.tools.past_result_text``: the
     content and its sources, without the instruction lines), a copy keeping
     its id, name and call id, and the images it shows; any other message, and a result with nothing
     to cut, is returned as is (the same object)."""
@@ -981,7 +981,7 @@ def strip_stale_tool_results(messages, *, all_past: bool = False) -> list:
 
 
 def past_tool_result_ids(messages) -> frozenset:
-    """Message ids of the past search results ``strip_stale_tool_results``
+    """Message ids of the past tool results ``strip_stale_tool_results``
     sends as their light copy.
 
     Message ids, not tool-call ids: a parser with deterministic call ids
@@ -999,15 +999,13 @@ def past_tool_result_ids(messages) -> frozenset:
     return frozenset(
         message.id
         for message in messages[:keep]
-        if message.type == "tool"
-        and message.id is not None
-        and getattr(message, "name", None) in LIGHT_COPY_TOOLS
+        if message.type == "tool" and message.id is not None
     )
 
 
 class _StripStaleToolResults(AgentMiddleware):
-    """Send PAST turns' search results (KB search, web search) and shell
-    outputs as their light copy.
+    """Send PAST turns' search results (KB search, web search) and the
+    outputs of the other tools (the shell, MCP) as their light copy.
 
     The checkpointer persists every ToolMessage, and a past search's
     excerpts and snippets stay in every request until a compaction absorbs

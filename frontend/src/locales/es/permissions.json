@@ -85,6 +85,7 @@
     "knowledge_base": "Busca «{{query}}» en los documentos del asistente.",
     "calculator": "Calcula {{expression}}.",
     "generic": "Usa la herramienta «{{tool}}» con los argumentos de arriba.",
+    "mcp": "Usa la herramienta «{{tool}}» del servidor {{server}}, con los argumentos de arriba.",
     "shell": {
       "where": {
         "conversation": "en la carpeta de esta conversación",

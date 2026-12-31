@@ -170,6 +170,7 @@ function makeFlow(overrides = {}) {
       return true;
     }),
     markQuitting: vi.fn(() => order.push("markQuitting")),
+    deleteSecrets: record("deleteSecrets"),
     stopBackend: record("stopBackend"),
     quietRenderer: record("quietRenderer"),
     clearStorage: record("clearStorage"),
@@ -227,6 +228,7 @@ describe("clearFromMenu", () => {
     expect(order.filter((step) => !step.startsWith("rm "))).toEqual([
       "confirm",
       "markQuitting",
+      "deleteSecrets",
       "stopBackend",
       "quietRenderer",
       "clearStorage",
@@ -243,7 +245,23 @@ describe("clearFromMenu", () => {
     expect(exists("data")).toBe(false);
     expect(exists("logs")).toBe(false);
     expect(fs.existsSync(deps.markerPath)).toBe(false);
-    expect(deps.showResult.mock.calls[0][0]).toMatchObject({ complete: true, leftInPlace: [] });
+    expect(deps.showResult.mock.calls[0][0]).toMatchObject({
+      complete: true,
+      leftInPlace: [],
+      secretsLeft: false,
+    });
+  });
+
+  it("goes on without the credential store, and says that keys may be left", async () => {
+    const { flow, deps } = makeFlow({
+      deleteSecrets: vi.fn(async () => {
+        throw new Error("the backend answered 409");
+      }),
+    });
+    await flow.clearFromMenu();
+    expect(exists("data")).toBe(false);
+    expect(deps.showResult.mock.calls[0][0]).toMatchObject({ complete: true, secretsLeft: true });
+    expect(deps.quit).toHaveBeenCalled();
   });
 
   it("does nothing when the user cancels", async () => {

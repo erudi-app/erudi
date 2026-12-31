@@ -24,6 +24,7 @@ from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.domains.conversations.checkpoint_prunes import CHECKPOINT_PRUNE_CANCEL_SECONDS
 from src.domains.conversations.ephemeral import SHUTDOWN_PURGE_SECONDS
 from src.engines.mlx_child_log import DISCARD_RETRY_S
+from src.mcp_client import hub, stdio
 from src.shell.mirrors import SHELL_MIRROR_DRAIN_SECONDS
 from src.ingestion.chunking import REAPER_JOIN_TIMEOUT_S
 
@@ -52,6 +53,7 @@ def test_the_backend_values_are_the_table_s():
     assert CHECKPOINT_PRUNE_CANCEL_SECONDS == _BACKEND["checkpoint_prune_cancel_seconds"]
     assert SHELL_MIRROR_DRAIN_SECONDS == _BACKEND["shell_mirror_drain_seconds"]
     assert CATALOG_REFRESH_STOP_SECONDS == _BACKEND["catalog_refresh_stop_seconds"]
+    assert hub.MCP_STOP_SECONDS == _BACKEND["mcp_stop_seconds"]
     assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
@@ -83,6 +85,17 @@ def test_a_clean_shutdown_fits_inside_the_backend_s_own_hard_limit():
         + _BACKEND["postgres_stop_seconds"]
     )
     assert clean < run.SHUTDOWN_HARD_LIMIT_SECONDS
+
+
+def test_a_local_mcp_server_is_gone_within_the_bound_of_them_all():
+    """They stop side by side, each through its three waits."""
+    one = stdio.LEAVE_TIMEOUT_S + stdio.TERM_TIMEOUT_S + stdio.KILL_TIMEOUT_S
+    assert one < hub.MCP_STOP_SECONDS
+
+
+def test_the_mcp_servers_never_lengthen_a_clean_shutdown():
+    """They stop beside the conversation drain (#543), whose bound is longer."""
+    assert hub.MCP_STOP_SECONDS <= api.CONVERSATION_WORK_STOP_SECONDS
 
 
 def test_the_shell_mirror_drain_never_lengthens_a_clean_shutdown():

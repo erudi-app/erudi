@@ -11,8 +11,8 @@ from __future__ import annotations
 import pytest
 
 from src.agents.tools import (
-    PAST_SHELL_HEAD_CHARS,
-    PAST_SHELL_TAIL_CHARS,
+    PAST_OUTPUT_HEAD_CHARS,
+    PAST_OUTPUT_TAIL_CHARS,
     past_result_text,
 )
 from src.shell.cow import Effects
@@ -488,7 +488,7 @@ def test_a_long_output_keeps_its_beginning_and_its_end():
 def test_a_past_shell_output_is_cut_once_and_keeps_its_exit_code():
     text = "line\n" * 2000 + "[exit code 0]"
     copy = past_result_text("bash", text)
-    assert len(copy) < PAST_SHELL_HEAD_CHARS + PAST_SHELL_TAIL_CHARS + 80
+    assert len(copy) < PAST_OUTPUT_HEAD_CHARS + PAST_OUTPUT_TAIL_CHARS + 80
     assert copy.endswith("[exit code 0]")
     assert past_result_text("bash", copy) == copy
     assert past_result_text("bash", "short\n[exit code 1]") == "short\n[exit code 1]"

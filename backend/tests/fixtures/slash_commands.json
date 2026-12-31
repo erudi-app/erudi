@@ -1,4 +1,4 @@
 {
   "_comment": "The composer's own commands, whose names no skill may take: backend/src/skills/names.py (BUILT_IN_COMMANDS) and frontend/src/utils/slashCommands.js (SLASH_COMMANDS). Read by backend/tests/test_skill_prompt.py and frontend/src/utils/slashCommands.test.js.",
-  "built_in": ["compact", "config", "context", "effort", "export", "memory", "model", "permissions"]
+  "built_in": ["compact", "config", "context", "effort", "export", "mcp", "memory", "model", "permissions"]
 }

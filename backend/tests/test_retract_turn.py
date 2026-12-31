@@ -1724,7 +1724,7 @@ class TestExclusive:
                 elapsed = time.perf_counter() - started
                 assert held
 
-        assert 0.09 <= elapsed < 1
+        assert 0.06 <= elapsed < 1  # the event loop steps by about 16 ms on Windows
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert warnings[0].getMessage().isascii()
@@ -1757,7 +1757,7 @@ class TestExclusive:
                 await turns.wait_for_sections(7, exclude=mine)
             elapsed = time.perf_counter() - started
 
-        assert 0.09 <= elapsed < 1
+        assert 0.06 <= elapsed < 1  # the event loop steps by about 16 ms on Windows
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert "conversation 7" in warnings[0].getMessage().lower()

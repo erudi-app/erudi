@@ -95,6 +95,8 @@ def test_the_launcher_mode_probes_and_exits_before_anything_starts(tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     # Only probe lines: no launcher event on stdout, and no data folder. The
-    # launcher registers the shell's copy-on-write check (src/shell/probe.py).
-    assert _results(result.stdout) == {name: "PASS" for name in [*_CHECKS, "copy_on_write"]}
+    # launcher registers the shell's copy-on-write check (src/shell/probe.py) and
+    # the MCP client's (src/mcp_client/probe.py).
+    registered = ["mcp", "copy_on_write"]
+    assert _results(result.stdout) == {name: "PASS" for name in [*_CHECKS, *registered]}
     assert not (tmp_path / "root").exists()

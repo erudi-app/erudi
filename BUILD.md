@@ -133,11 +133,12 @@ checks before it reads an `ERUDI_MOCK_*` variable: open in a source tree (dev, t
 suite), and in a frozen build open only when the PYZ's own `_erudi_build_flags` (loaded by
 PyInstaller's PYZ loader) holds `SMOKE_BUILD = True`. No module, a copy found anywhere
 else on `sys.path`, or any other value keeps it closed. `src.seams` is the package
-reserved for seam code, absent from every release: the four call sites that replace the
-inference and embedding children, and the published model catalog, with test doubles import it only behind the lock, and
+reserved for seam code, absent from every release: the call sites that replace the
+inference and embedding children, the published model catalog and the system's credential store
+with test doubles import it only behind the lock, and
 read their variables (`ERUDI_MOCK_INFERENCE_ARGV`, `ERUDI_MOCK_MLX_SERVER`,
 `ERUDI_MOCK_MLX_EMBEDDER`, `ERUDI_MOCK_EMBEDDER_ARGV`, `ERUDI_MOCK_CATALOG_URL`,
-`build_flags.SEAM_VARIABLES`) only
+`ERUDI_MOCK_KEYRING`, `build_flags.SEAM_VARIABLES`) only
 through it (`docs/dev/architecture/engines.md`, "Inference-mock seams").
 
 `backend/pyi_build_flags.py`, called by the three specs, reads `ERUDI_SMOKE_BUILD`,
@@ -577,7 +578,7 @@ Before anything is packaged or published, every leg also proves it froze a relea
 `backend --build-flags`, then a canary boot starts the frozen backend with every seam
 variable set to a value no seam could use (`ERUDI_MOCK_INFERENCE_ARGV`,
 `ERUDI_MOCK_MLX_SERVER`, `ERUDI_MOCK_MLX_EMBEDDER`, `ERUDI_MOCK_EMBEDDER_ARGV`,
-`ERUDI_MOCK_CATALOG_URL`), with
+`ERUDI_MOCK_CATALOG_URL`, `ERUDI_MOCK_KEYRING`), with
 `ERUDI_DATA_ROOT` in the runner's temporary folder and `ERUDI_FORCE_CPU=1`
 (`scripts/ci/smoke_boot.py --log-file ... --forbid-in-log "inference mock active"
 --forbid-in-log "inference mock refused" --require-in-log "seam variable set but seam
@@ -593,8 +594,8 @@ mention of the smoke variable, in the action and the release workflows alike
 
 Every leg, and every leg of the smoke gate, also runs `backend --bashkit-probe` on the
 frozen backend (`src/core/bashkit_probe.py`, `ERUDI_PROBE_TRASH=1`): the shell tool's
-dependencies must import, run their sandboxed shell and send a file to the OS Trash, and
-any `PROBE <name>=FAIL` line fails the leg.
+dependencies must import, run their sandboxed shell and send a file to the OS Trash, the MCP
+client must convert a tool and import the credential store of its system, and any `PROBE <name>=FAIL` line fails the leg.
 
 Every leg installs its requirements through
 `scripts/ci/install_backend_requirements.sh`. It creates a fresh venv under

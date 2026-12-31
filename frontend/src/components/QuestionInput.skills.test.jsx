@@ -62,7 +62,7 @@ describe("the skills in the composer", () => {
     expect(screen.getByText("Does monthly-report")).toBeTruthy();
     expect(screen.getByText("Skills")).toBeTruthy();
     type("/m");
-    expect(names()).toEqual(["memory", "model", "monthly-report"]);
+    expect(names()).toEqual(["mcp", "memory", "model", "monthly-report"]);
     expect(api.get).toHaveBeenCalledTimes(1);
   });
 

@@ -39,7 +39,6 @@ from langchain.tools import ToolRuntime
 from langchain_core.tools import tool
 
 from src.agents.language import language_deciding_text
-from src.agents.permissions import SHELL_TOOL
 from src.agents.prompts import (
     ANSWER_LANGUAGE_LINES,
     KB_REMINDERS,
@@ -557,12 +556,11 @@ def kb_then_web_result(
 
 # The search tools, whose results lose their instruction lines on later turns.
 SEARCH_TOOLS = frozenset({"search_knowledge_base", "web_search"})
-# The tools whose results a later turn sends as their light copy.
-LIGHT_COPY_TOOLS = SEARCH_TOOLS | {SHELL_TOOL}
-# What a later turn reads of a shell command's output: its beginning and its
-# end, about 300 tokens in all.
-PAST_SHELL_HEAD_CHARS = 800
-PAST_SHELL_TAIL_CHARS = 400
+# What a later turn reads of any other tool's result (a shell command's
+# output, an MCP tool's answer): its beginning and its end, about 300 tokens
+# in all.
+PAST_OUTPUT_HEAD_CHARS = 800
+PAST_OUTPUT_TAIL_CHARS = 400
 # What a later turn reads of a search call the tool node answered with an
 # error (``status="error"``: bad arguments, a raised tool): the fact alone,
 # without LangGraph's "Please fix the error and try again." order.
@@ -596,8 +594,8 @@ def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     user, a rate-limited web search its cause without the advice to try
     again later, and a call the tool node answered with an error
     (``status="error"``) becomes ``SEARCH_CALL_FAILED_TEXT``. A result with
-    no such lines (a failed search, no web results, another error text) and
-    any other tool's result are returned as they are.
+    no such lines (a failed search, no web results, another error text) is
+    returned as it is.
 
     Deterministic, and applied ONCE, to the result as the tool returned it:
     a document excerpt that ends exactly like these lines is followed by the
@@ -605,23 +603,23 @@ def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     take the document's. Whoever reads a copy already made (the summarizer's
     pool) counts it as it is.
 
-    A shell command's output (``bash``) keeps its first
-    ``PAST_SHELL_HEAD_CHARS`` and its last ``PAST_SHELL_TAIL_CHARS``
-    characters, with how many were left out between them: a later turn
-    keeps what the command did and how it ended (its exit code is the last
-    line), not a long listing. An output already that short is kept whole.
-    The images a command showed stay with it.
+    Any other tool's result (a shell command's output, an MCP tool's answer)
+    keeps its first ``PAST_OUTPUT_HEAD_CHARS`` and its last
+    ``PAST_OUTPUT_TAIL_CHARS`` characters, with how many were left out between
+    them: a later turn keeps what the command did and how it ended (its exit
+    code is the last line), not a long listing. One already that short is kept
+    whole. The images it showed stay with it.
     """
-    if name == SHELL_TOOL and isinstance(text, str):
-        return _past_shell_output(text)
-    if name == SHELL_TOOL and isinstance(text, list):
+    if name not in SEARCH_TOOLS:
+        if isinstance(text, str):
+            return _past_output(text)
         return [
-            {**part, "text": _past_shell_output(part["text"])}
-            if part.get("type") == "text"
+            {**part, "text": _past_output(part["text"])}
+            if isinstance(part, dict) and part.get("type") == "text"
             else part
             for part in text
         ]
-    if name not in SEARCH_TOOLS or not isinstance(text, str):
+    if not isinstance(text, str):
         return text
     if status == "error":
         return SEARCH_CALL_FAILED_TEXT
@@ -636,8 +634,8 @@ def past_result_text(name: Optional[str], text, status: Optional[str] = None):
     return text
 
 
-def _past_shell_output(text: str) -> str:
-    head, tail = PAST_SHELL_HEAD_CHARS, PAST_SHELL_TAIL_CHARS
+def _past_output(text: str) -> str:
+    head, tail = PAST_OUTPUT_HEAD_CHARS, PAST_OUTPUT_TAIL_CHARS
     # A copy already made is longer than the two parts only by its marker
     # line: never cut twice.
     if len(text) <= head + tail + 80:

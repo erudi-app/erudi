@@ -35,8 +35,8 @@
       "budget_seconds": 210
     },
     "gestures": {
-      "description": "Edit, regenerate and take back anywhere, on the vision fixture: the generic confirmation, Delete after the turn with an image and a document, and the summarized part after a compaction the spec forces with a 50 % threshold. Images kept until a summary absorbs them: both images of two turns sent, an image counted at its formula, a compaction that reads them, and on macOS a family that reads one image. A document and an image kept with their conversation, read again by the agent once the originals are gone, and named after a summary.",
-      "specs": ["gestures.spec.js", "images.spec.js"],
+      "description": "Edit, regenerate and take back anywhere, on the vision fixture: the generic confirmation, Delete after the turn with an image and a document, and the summarized part after a compaction the spec forces with a 50 % threshold. Images kept until a summary absorbs them: both images of two turns sent, an image counted at its formula, a compaction that reads them, and on macOS a family that reads one image. A document and an image kept with their conversation, read again by the agent once the originals are gone, and named after a summary. Then the MCP servers, on an assistant of their own: a local one the app starts, its tools that only read on by themselves, one that runs, one that asks on a card, a switch for one conversation and for all; a program that is missing, one that stops, and the answer that goes on without it; an online one with a wrong key, then the right one. They are here for the room the group's budget has.",
+      "specs": ["gestures.spec.js", "images.spec.js", "mcp.spec.js"],
       "budget_seconds": 120
     },
     "assistants": {

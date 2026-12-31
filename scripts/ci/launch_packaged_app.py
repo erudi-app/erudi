@@ -138,9 +138,14 @@ MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
 MOCK_MLX_SERVER = "ERUDI_MOCK_MLX_SERVER"
 MOCK_MLX_EMBEDDER = "ERUDI_MOCK_MLX_EMBEDDER"
 MOCK_CATALOG_URL = "ERUDI_MOCK_CATALOG_URL"
+MOCK_KEYRING = "ERUDI_MOCK_KEYRING"
 # The engine the end-to-end run drives, for the suite (the fixtures it
 # installs follow it): `mlx` on macOS, `llama` (the llama.cpp engines) elsewhere.
 E2E_ENGINE = "ERUDI_E2E_ENGINE"
+# The command, word by word (a JSON array), that starts the MCP server double: the
+# suite types it into the app's form, or runs it itself as an online server.
+E2E_MCP_SERVER = "ERUDI_E2E_MCP_SERVER"
+MCP_SERVER = pathlib.Path("tools/inference-mock/mcp_server.py")
 # Chromium's switch that keeps the app away from the login keychain (macOS).
 MOCK_KEYCHAIN_SWITCH = "--use-mock-keychain"
 MOCK_SERVER = pathlib.Path("tools/inference-mock/mock_server.py")
@@ -1228,7 +1233,10 @@ def e2e_environment(
         "ERUDI_MOCK_CONTROL_DIR": str(control_dir(data_root)),
         "HF_ENDPOINT": hf_endpoint,
         MOCK_CATALOG_URL: f"{hf_endpoint}/catalog",
+        # Never the credential store of the computer the suite runs on.
+        MOCK_KEYRING: str(pathlib.Path(data_root).resolve() / "mock-keyring.json"),
         "ERUDI_DISABLE_AUTOUPDATE": "1",
+        E2E_MCP_SERVER: json.dumps([python, str(repo_root / MCP_SERVER)]),
     }
     if (platform or PLATFORM) == "darwin":
         env[MOCK_MLX_SERVER] = str(repo_root / MOCK_SERVER)

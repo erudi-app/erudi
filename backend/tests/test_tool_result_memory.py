@@ -497,7 +497,7 @@ def test_past_result_ids_name_what_is_sent_as_a_light_copy():
     state = _round(KB, "excerpts") + _round(WEB, "snippets", n=2)
     state += _round("calculator", "4", n=3) + _round(KB, "current", n=4)[:3]
 
-    assert past_tool_result_ids(state) == frozenset({"res1", "res2"})
+    assert past_tool_result_ids(state) == frozenset({"res1", "res2", "res3"})
 
 
 def test_the_projection_counts_the_excerpts_of_the_turn_just_answered():

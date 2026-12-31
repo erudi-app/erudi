@@ -40,6 +40,7 @@ needs `ERUDI_DATA_ROOT`.
 | `ERUDI_MOCK_MLX_EMBEDDER` | `<repo>/tools/inference-mock/mock_server.py` | mlx-embeddings (macOS knowledge-base child) |
 | `ERUDI_MOCK_EMBEDDER_ARGV` | `["<python>", "<repo>/backend/tests/fixtures/fake_llama_embedding_server.py"]` | the Windows/Linux embedding double (not this file) |
 | `ERUDI_MOCK_CATALOG_URL` | `http://127.0.0.1:<port>/catalog` | the Hugging Face mock, for the published model catalog |
+| `ERUDI_MOCK_KEYRING` | `<absolute path>.json` | no double: the file that holds the secrets in place of the system's credential store |
 | `ERUDI_MOCK_CONTROL_DIR` | a directory | read by the mock alone: holds and journal |
 
 The `<python>` of the two JSON arrays must have `tokenizers` installed if the
@@ -550,3 +551,20 @@ What it does not mimic:
   `echo-history` and `echo-summary`; an image's cost on any projector but a
   Qwen-VL one, and on an MLX model; and `/slots`, `/tokenize` or any route
   Erudi does not call.
+
+## The MCP server double
+
+`mcp_server.py` stands for the MCP servers a user connects: a local one, on its input and
+output, or an online one (`--http PORT`, `http://127.0.0.1:PORT/mcp`), with a key (`--key`) or a
+sign-in (`--oauth`: it is then its own authorization server, and says yes at once). Standard
+library only. It is not a seam: the app starts it, or reaches it, from the form of its Settings
+like any other server.
+
+Its tools cover what a server may declare (read-only, not destructive, destructive, nothing) and
+what may go wrong (an error, a late answer, a long one, a crash), and its options the servers that
+misbehave: a banner on its output, no exit when its input closes, a process of its own, a refusal
+to start, a session it forgets, a list of tools that changes while it runs (`--state`). The file's
+docstring lists them. `--calls FILE` journals every call it receives.
+
+Used by `backend/tests/test_mcp_stdio.py`, `test_mcp_connection.py`, `test_mcp_real_backend.py`
+and `frontend/e2e/mcp.spec.js`.

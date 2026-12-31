@@ -151,8 +151,11 @@ def _resample(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     return colour
 
 
-def _reduce(data: bytes) -> Optional[ModelImage]:
+def _reduce(data: bytes, max_pixels: Optional[int]) -> Optional[ModelImage]:
     with Image.open(io.BytesIO(data), formats=_READ_FORMATS) as source:
+        # The header says it: nothing is decoded yet.
+        if max_pixels is not None and source.width * source.height > max_pixels:
+            raise ValueError(f"{source.width}x{source.height}, over {max_pixels} pixels")
         write_format = _WRITE_FORMAT.get(source.format or "")
         if write_format is None:
             return None
@@ -184,44 +187,47 @@ def _reduce(data: bytes) -> Optional[ModelImage]:
     )
 
 
-def downscale_image(data: bytes) -> Optional[ModelImage]:
+def downscale_image(data: bytes, max_pixels: Optional[int] = None) -> Optional[ModelImage]:
     """The copy a model reads of the image ``data``, or None (one WARNING)
-    when Pillow cannot read it. Deterministic: the same ``data`` always gives
-    the same bytes."""
+    when Pillow cannot read it or when it has more than ``max_pixels``.
+    Deterministic: the same ``data`` always gives the same bytes."""
     try:
-        reduced = _reduce(data)
+        reduced = _reduce(data, max_pixels)
     except Exception as exc:
         # Whatever a decoder raises on a file it cannot read (OSError for an
         # unidentified or truncated image or a missing codec, Pillow's own
         # error past its decompression-bomb limit, ValueError, EOFError, ...)
-        # must not fail the turn: the caller sends the image as it came, and
-        # this line names what happened.
+        # must not fail the turn: the caller goes on, and this line names what
+        # happened.
         # Pillow's messages are ASCII and carry no user data.
-        logger.warning(
-            f"Image sent as it came: it could not be reduced ({type(exc).__name__}: {exc})"
-        )
+        logger.warning(f"Image not reduced ({type(exc).__name__}: {exc})")
         return None
     if reduced is None:
-        logger.warning("Image sent as it came: Pillow read it as another format")
+        logger.warning("Image not reduced: Pillow read it as another format")
     return reduced
 
 
 def model_image_url(data_url: str) -> str:
     """The data URL of the copy a model reads of the image in ``data_url``.
-    What cannot be reduced (not a base64 data URL, or nothing Pillow reads)
-    is returned as it came, with one WARNING."""
+    What cannot be reduced is returned as it came: the user chose it."""
+    return reduced_image_url(data_url) or data_url
+
+
+def reduced_image_url(data_url: str, max_pixels: Optional[int] = None) -> Optional[str]:
+    """The same, or None, with one WARNING, for what cannot be reduced (not a
+    base64 data URL, nothing Pillow reads, or more than ``max_pixels``)."""
     header, sep, payload = data_url.partition(",")
     if not sep or not header.startswith("data:") or not header.endswith(";base64"):
-        logger.warning("Image sent as it came: not a base64 data URL")
-        return data_url
+        logger.warning("Image not reduced: not a base64 data URL")
+        return None
     try:
         data = base64.b64decode(payload, validate=True)
     except binascii.Error:
-        logger.warning("Image sent as it came: its data URL is not valid base64")
-        return data_url
-    reduced = downscale_image(data)
+        logger.warning("Image not reduced: its data URL is not valid base64")
+        return None
+    reduced = downscale_image(data, max_pixels)
     if reduced is None:
-        return data_url
+        return None
     return f"data:{reduced.mime};base64,{base64.b64encode(reduced.data).decode('ascii')}"
 
 

@@ -90,6 +90,26 @@ describe("APIClient request tracing", () => {
     expect(fetchMock.mock.calls[0][1].body).toContain("Private title");
   });
 
+  it.each(["/mcp/servers", "/providers/"])("logs no key sent to %s", async (route) => {
+    await apiClient.post(route, { name: "X", key: "sk-secret", env: { TOKEN: "sk-secret" } });
+    await apiClient.patch(`${route}/1`, { url: "https://x.test/mcp?token=sk-secret" });
+    expect(JSON.stringify(sendSpy.mock.calls)).not.toContain("sk-secret");
+    expect(fetchMock.mock.calls[0][1].body).toContain("sk-secret");
+  });
+
+  it.each(["/mcp/servers", "/providers/"])("logs no refusal of %s", async (route) => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      statusText: "no",
+      json: async () => ({ detail: [{ loc: ["body", "key"], msg: "too long: sk-secret" }] }),
+    });
+    const error = await apiClient.post(route, { key: "sk-secret" }).catch((e) => e);
+    expect(error.detail).toContain("too long");
+    expect(entryData("api.failure").status).toBe(422);
+    expect(JSON.stringify(sendSpy.mock.calls)).not.toContain("sk-secret");
+  });
+
   it("logs a failure entry with rid, error, and duration on HTTP errors", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,

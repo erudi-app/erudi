@@ -182,8 +182,9 @@ itself.
 | 503 | `HuggingFaceAPIException` |
 | 507 | `InsufficientMemoryException` |
 
-FastAPI's own request validation still returns its standard 422 body; that path does not
-go through these handlers.
+FastAPI's own request validation keeps its 422 body, `{"detail": [{"type", "loc", "msg"}]}`:
+`validation_error_handler` takes out of it the value that was refused (`input`, `ctx`), which may
+be a key.
 
 ## Frontend
 

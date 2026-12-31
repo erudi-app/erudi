@@ -57,6 +57,14 @@ describe("ContextUsagePanel", () => {
     expect(of("autocompaction_buffer")).toBe(20);
   });
 
+  it("names the MCP tools that have no room", () => {
+    const left = { mcp_tools_left_out: ["github_get_issue", "github_search"] };
+    render(<ContextUsagePanel usage={usage(left)} onDismiss={vi.fn()} />);
+    expect(notes()).toEqual([
+      "2 MCP tools have no room in this model's context and are left out: github_get_issue, github_search.",
+    ]);
+  });
+
   it("marks free space as empty blocks and the reserve distinctly", () => {
     render(<ContextUsagePanel usage={usage()} onDismiss={vi.fn()} />);
     const grid = screen.getByRole("img", { name: /Context usage/ });

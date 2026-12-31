@@ -297,10 +297,10 @@ class TestTheDataUrl:
         with caplog.at_level(logging.WARNING):
             assert model_image_url(url) == url
 
-        [record] = [r for r in caplog.records if "Image sent as it came" in r.getMessage()]
+        [record] = [r for r in caplog.records if "Image not reduced" in r.getMessage()]
         assert record.levelno == logging.WARNING
         message = record.getMessage()
-        assert "could not be reduced (UnidentifiedImageError: " in message
+        assert "Image not reduced (UnidentifiedImageError: " in message
         assert message.isascii()
         assert "base64" not in message
 
@@ -413,7 +413,7 @@ class TestEveryEntryPoint:
         reductions: list = []
         reduce = model_images.downscale_image
         monkeypatch.setattr(
-            model_images, "downscale_image", lambda data: reductions.append(1) or reduce(data)
+            model_images, "downscale_image", lambda *args: reductions.append(1) or reduce(*args)
         )
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)

@@ -243,7 +243,7 @@ def test_a_listing_with_defaults_names_every_registered_key_then_the_others():
 
 def test_a_listing_without_defaults_names_only_the_stored_rules():
     assert rules_listing({"calculator": RULE_ALLOW}, include_defaults=False) == [
-        {"tool_key": "calculator", "group": "other", "decision": RULE_ALLOW}
+        {"tool_key": "calculator", "group": "other", "decision": RULE_ALLOW, "origin": None}
     ]
 
 

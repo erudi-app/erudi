@@ -109,6 +109,28 @@
       },
       "triggers": {}
     },
+    "public.conversation_mcp_choices": {
+      "kind": "table",
+      "columns": {
+        "conversation_id": "integer not null",
+        "enabled": "boolean not null",
+        "id": "integer not null default nextval('public.conversation_mcp_choices_id_seq'::regclass)",
+        "server_id": "integer not null",
+        "tool_id": "integer"
+      },
+      "constraints": {
+        "conversation_mcp_choices_conversation_id_fkey": "FOREIGN KEY (conversation_id) REFERENCES public.conversations(id) ON DELETE CASCADE",
+        "conversation_mcp_choices_pkey": "PRIMARY KEY (id)",
+        "conversation_mcp_choices_server_id_fkey": "FOREIGN KEY (server_id) REFERENCES public.mcp_servers(id) ON DELETE CASCADE",
+        "conversation_mcp_choices_tool_id_fkey": "FOREIGN KEY (tool_id) REFERENCES public.mcp_tools(id) ON DELETE CASCADE"
+      },
+      "indexes": {
+        "conversation_mcp_choices_pkey": "CREATE UNIQUE INDEX conversation_mcp_choices_pkey ON public.conversation_mcp_choices USING btree (id)",
+        "uq_conversation_mcp_choices_server": "CREATE UNIQUE INDEX uq_conversation_mcp_choices_server ON public.conversation_mcp_choices USING btree (conversation_id, server_id) WHERE (tool_id IS NULL)",
+        "uq_conversation_mcp_choices_tool": "CREATE UNIQUE INDEX uq_conversation_mcp_choices_tool ON public.conversation_mcp_choices USING btree (conversation_id, tool_id) WHERE (tool_id IS NOT NULL)"
+      },
+      "triggers": {}
+    },
     "public.conversation_queue": {
       "kind": "table",
       "columns": {
@@ -338,6 +360,56 @@
         "ix_llms_id": "CREATE INDEX ix_llms_id ON public.llms USING btree (id)",
         "ix_llms_name": "CREATE INDEX ix_llms_name ON public.llms USING btree (name)",
         "llms_pkey": "CREATE UNIQUE INDEX llms_pkey ON public.llms USING btree (id)"
+      },
+      "triggers": {}
+    },
+    "public.mcp_servers": {
+      "kind": "table",
+      "columns": {
+        "command": "text",
+        "created_at": "timestamp without time zone not null default now()",
+        "discovered": "boolean not null default false",
+        "enabled": "boolean not null default true",
+        "env_names": "jsonb not null default '[]'::jsonb",
+        "has_key": "boolean not null default false",
+        "has_query": "boolean not null default false",
+        "id": "integer not null default nextval('public.mcp_servers_id_seq'::regclass)",
+        "instructions": "text",
+        "kind": "character varying(8) not null",
+        "name": "character varying(60) not null",
+        "url": "text"
+      },
+      "constraints": {
+        "mcp_servers_pkey": "PRIMARY KEY (id)"
+      },
+      "indexes": {
+        "mcp_servers_pkey": "CREATE UNIQUE INDEX mcp_servers_pkey ON public.mcp_servers USING btree (id)",
+        "uq_mcp_servers_name": "CREATE UNIQUE INDEX uq_mcp_servers_name ON public.mcp_servers USING btree (lower((name)::text))"
+      },
+      "triggers": {}
+    },
+    "public.mcp_tools": {
+      "kind": "table",
+      "columns": {
+        "changed": "boolean not null default false",
+        "description": "text not null default ''::text",
+        "destructive": "boolean",
+        "enabled": "boolean not null default false",
+        "gone": "boolean not null default false",
+        "id": "integer not null default nextval('public.mcp_tools_id_seq'::regclass)",
+        "input_schema": "jsonb not null",
+        "name": "character varying(128) not null",
+        "read_only": "boolean",
+        "server_id": "integer not null"
+      },
+      "constraints": {
+        "mcp_tools_pkey": "PRIMARY KEY (id)",
+        "mcp_tools_server_id_fkey": "FOREIGN KEY (server_id) REFERENCES public.mcp_servers(id) ON DELETE CASCADE",
+        "uq_mcp_tools_server_name": "UNIQUE (server_id, name)"
+      },
+      "indexes": {
+        "mcp_tools_pkey": "CREATE UNIQUE INDEX mcp_tools_pkey ON public.mcp_tools USING btree (id)",
+        "uq_mcp_tools_server_name": "CREATE UNIQUE INDEX uq_mcp_tools_server_name ON public.mcp_tools USING btree (server_id, name)"
       },
       "triggers": {}
     },

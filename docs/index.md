@@ -35,6 +35,7 @@ weights locally.
 - [The agent's shell](guides/shell.md) — work folders, copy-on-write, Stop, the fallback mode
 - [The agent's memory](guides/memory.md) — the files, the titles in the prompt, who has one
 - [Skills](guides/skills.md) — the format, `/name`, importing one, what their scripts can do
+- [External tools (MCP)](guides/mcp.md) — servers, keys, switches, permissions, what a failure does
 - [LLMs](guides/llms.md) — catalog, downloads, model management
 - [Knowledge Base](guides/knowledge_base.md) — ingestion, retrieval, attaching a KB
 - [Hardware Detection](guides/hardware.md) — engine selection and performance scores

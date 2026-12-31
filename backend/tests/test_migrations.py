@@ -1523,3 +1523,85 @@ def test_dropping_is_base_and_the_next_reconcile_keep_what_is_the_users(fresh_cl
     assert users_data() == before
     command.upgrade(cfg, "head")
     assert users_data() == before
+
+
+@pytest.mark.integration
+def test_the_mcp_tables_land_on_a_populated_database_and_go_back_down(fresh_cluster):
+    # The conversations stay, a choice goes with its conversation, its server
+    # or its tool, and a level holds one switch.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "d3a7c1e9f4b6")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO llms (name, local, link, type, quantized, category, "
+                    "is_attached_to_kb) VALUES ('m', 1, 'org/m', 't', true, 'general', false)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (llm_id, name, workdir_id) "
+                    "SELECT id, 'Old chat', 'w1' FROM llms"
+                )
+            )
+    finally:
+        engine.dispose()
+
+    run_migrations(fresh_cluster)
+
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            chat = conn.execute(text("SELECT id FROM conversations")).scalar()
+            server = conn.execute(
+                text(
+                    "INSERT INTO mcp_servers (name, kind) VALUES ('GitHub', 'online') RETURNING id"
+                )
+            ).scalar()
+            tool = conn.execute(
+                text(
+                    "INSERT INTO mcp_tools (server_id, name, input_schema) "
+                    "VALUES (:s, 'get_issue', '{}') RETURNING id"
+                ),
+                {"s": server},
+            ).scalar()
+            row = conn.execute(text("SELECT enabled, discovered, env_names FROM mcp_servers")).one()
+            assert tuple(row) == (True, False, [])
+            assert conn.execute(text("SELECT enabled, changed FROM mcp_tools")).one() == (
+                False,
+                False,
+            )
+            choice = text(
+                "INSERT INTO conversation_mcp_choices (conversation_id, server_id, tool_id, enabled) "
+                "VALUES (:c, :s, :t, true)"
+            )
+            for tool_id in (None, tool):
+                conn.execute(choice, {"c": chat, "s": server, "t": tool_id})
+        for refused in (
+            (choice, {"c": chat, "s": server, "t": None}),
+            (choice, {"c": chat, "s": server, "t": tool}),
+            (text("INSERT INTO mcp_servers (name, kind) VALUES ('GITHUB', 'local')"), {}),
+        ):
+            with pytest.raises(IntegrityError), engine.begin() as conn:
+                conn.execute(*refused)
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM mcp_tools"))
+            count = text("SELECT count(*) FROM conversation_mcp_choices")
+            assert conn.execute(count).scalar() == 1
+            conn.execute(text("DELETE FROM mcp_servers"))
+            assert conn.execute(count).scalar() == 0
+    finally:
+        engine.dispose()
+
+    command.downgrade(cfg, "d3a7c1e9f4b6")
+    engine = create_engine(url)
+    try:
+        with engine.connect() as conn:
+            tables = set(inspect(conn).get_table_names())
+            assert conn.execute(text("SELECT name FROM conversations")).scalar() == "Old chat"
+    finally:
+        engine.dispose()
+    assert not {"mcp_servers", "mcp_tools", "conversation_mcp_choices"} & tables

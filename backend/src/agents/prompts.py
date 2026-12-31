@@ -30,7 +30,7 @@ lives in the LangGraph checkpointer (via ``SummarizationMiddleware``).
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, List, Optional, Sequence
 
 from src.agents.language import names_an_answer_language, question_language
 from src.agents.token_accounting import counter_head, counter_text_tokens
@@ -266,10 +266,10 @@ def _compose_prompt(
     custom_prompt: Optional[str],
     starred_messages: Optional[List[str]],
     effort_section: Optional[str] = None,
-    shell_section: Optional[str] = None,
+    closing_sections: Sequence[str] = (),
 ) -> str:
     """Assemble a tool-carrying prompt: tier persona -> tool sections ->
-    reasoning effort -> custom -> starred -> skills and memory.
+    reasoning effort -> custom -> starred -> closing sections.
 
     The persona base is byte-identical to the plain path for the same model
     (``build_system_prompt`` without starred messages — those land in their
@@ -282,9 +282,10 @@ def _compose_prompt(
     case for every level a native lever handles, and for ``medium`` on a model
     that reasons naturally — leaves the prompt byte-identical.
 
-    ``shell_section`` (the skills, then the memory) is last: it is the part
-    most likely to change during a conversation, and the engines reuse what
-    stands before it.
+    ``closing_sections`` (the skills #542, the MCP servers #543, the memory
+    #578: ``kb_mode.plan_turn`` orders them) are last: they are what can change
+    during a conversation, and the engines reuse what stands before the first
+    change.
     """
     sections = [
         build_system_prompt(model_name=llm.name, size_category=size_category),
@@ -297,8 +298,7 @@ def _compose_prompt(
     if starred_messages:
         starred = "\n".join(f"- {message}" for message in starred_messages)
         sections.append(f"Important points from the conversation so far:\n{starred}")
-    if shell_section:
-        sections.append(shell_section)
+    sections.extend(closing_sections)
     return "\n\n".join(sections)
 
 
@@ -309,7 +309,7 @@ def build_agent_system_prompt(
     custom_prompt: Optional[str] = None,
     web_search: bool = False,
     effort_section: Optional[str] = None,
-    shell_section: Optional[str] = None,
+    closing_sections: Sequence[str] = (),
 ) -> str:
     """Build the size-adaptive system prompt for ``llm`` as a real ``SystemMessage``.
 
@@ -333,7 +333,7 @@ def build_agent_system_prompt(
             custom_prompt=custom_prompt,
             starred_messages=starred_messages,
             effort_section=effort_section,
-            shell_section=shell_section,
+            closing_sections=closing_sections,
         )
 
     sys_prompt = build_system_prompt(
@@ -348,8 +348,8 @@ def build_agent_system_prompt(
     if custom_prompt and custom_prompt.strip():
         sys_prompt += f"\nAdditional instructions: {custom_prompt.strip()}"
 
-    if shell_section:
-        sys_prompt += f"\n\n{shell_section}"
+    for section in closing_sections:
+        sys_prompt += f"\n\n{section}"
 
     return sys_prompt
 
@@ -386,7 +386,7 @@ def build_kb_agentic_system_prompt(
     starred_messages: Optional[List[str]] = None,
     web_search: bool = False,
     effort_section: Optional[str] = None,
-    shell_section: Optional[str] = None,
+    closing_sections: Sequence[str] = (),
 ) -> str:
     """SYSTEM prompt for a TOOL-CALLING KB assistant (issues #84 / #129).
 
@@ -419,7 +419,7 @@ def build_kb_agentic_system_prompt(
         custom_prompt=custom_prompt,
         starred_messages=starred_messages,
         effort_section=effort_section,
-        shell_section=shell_section,
+        closing_sections=closing_sections,
     )
 
 

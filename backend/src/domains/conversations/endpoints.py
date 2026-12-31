@@ -110,6 +110,7 @@ from src.core.exceptions import (
 from src.core.logging import logger
 from src.database.core import get_db
 from src.agents.checkpoint import get_checkpointer
+from src.domains.mcp.store import hub as mcp_hub
 from src.domains.conversations.schemas import (
     CLIENT_TURN_ID_PATTERN,
     CompactionResponse,
@@ -663,6 +664,7 @@ async def create_conversation(
             permission_mode=payload.permission_mode,
             global_memory_enabled=payload.global_memory_enabled,
             folder_path=payload.folder_path,
+            mcp_choices=payload.mcp_choices,
         )
         db.commit()
         logger.info(
@@ -677,6 +679,9 @@ async def create_conversation(
         # A new conversation on a KB assistant pre-starts the embedding
         # child (#594) like opening an existing one does.
         await run_in_threadpool(_prewarm_kb_embedder, db, payload.llm_id)
+        if payload.mcp_choices:
+            # A server it alone turned on starts now (#543).
+            mcp_hub.sync_soon()
         return conv
     except Exception:
         db.rollback()
