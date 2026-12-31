@@ -217,7 +217,8 @@ def serve_stdio(server: Server) -> None:
             with writing:
                 print(json.dumps(response), flush=True)
 
-    for line in sys.stdin:
+    # UTF-8 whatever the system's: the protocol's encoding.
+    for line in open(sys.stdin.fileno(), encoding="utf-8", closefd=False):
         threading.Thread(target=handle, args=(json.loads(line),), daemon=True).start()
     while options.ignore_eof:
         time.sleep(1)
