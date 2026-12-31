@@ -85,7 +85,9 @@ A local model has two silences with nothing in common:
   ``stream_closed_before_completion`` at 0 generated tokens. Retrying is
   structurally doomed: the history is longer every time.
 - **Between chunks** the model is decoding, one token every few milliseconds.
-  Two minutes of silence there is a genuine hang.
+  Two minutes of silence there is a genuine hang. mlx-vlm keeps a tool call out
+  of the stream until it is whole; the child is patched to send an empty chunk
+  meanwhile (``_patch_silent_tool_calls``).
 
 So the uniform knob is switched off (``stream_chunk_timeout=None``) and replaced
 by a two-phase watchdog: the first chunk gets a budget computed from the prompt
