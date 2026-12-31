@@ -79,7 +79,10 @@ from src.shell.called_as_tool import CALLED_AS_TOOLS, not_a_tool
 # to the model.
 REFUSED_BY_USER = "Refused by the user."
 REFUSED_BY_USER_WITH_REASON = "Refused by the user: {reason}"
-REFUSED_BY_RULE = "Refused: the user's permission settings do not allow this tool."
+REFUSED_BY_RULE = (
+    "Refused: the user's permission settings do not allow this tool. "
+    "Do not call it again: go on without it, and say so."
+)
 NOT_AUTHORIZED = "Refused: this tool call was not authorized."
 REFUSED_SHARED_ID = (
     "Refused: several tool calls of this step share one id; "

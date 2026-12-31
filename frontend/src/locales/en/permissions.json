@@ -92,6 +92,7 @@
         "folder": "in the folder {{folder}}"
       },
       "deleted_file": "Deletes {{name}}, which will go to the Trash.",
+      "deleted_folder_zero": "Deletes the empty folder {{name}}, which will go to the Trash.",
       "deleted_folder_one": "Deletes the folder {{name}} and its {{count}} file, which will go to the Trash.",
       "deleted_folder_other": "Deletes the folder {{name}} and its {{count}} files, which will go to the Trash.",
       "deleted_files_one": "Deletes {{count}} file {{where}}, which will go to the Trash.",
@@ -109,6 +110,7 @@
       "modified_file": "Overwrites the content of {{name}}; the previous version will go to the Trash.",
       "modified_many_one": "Modifies {{count}} file {{where}}; its previous version will go to the Trash.",
       "modified_many_other": "Modifies {{count}} files {{where}}; their previous versions will go to the Trash.",
+      "replaced_folder_zero": "Replaces the empty folder {{name}}, which will go to the Trash.",
       "replaced_folder_one": "Replaces the folder {{name}} and its {{count}} file, which will go to the Trash.",
       "replaced_folder_other": "Replaces the folder {{name}} and its {{count}} files, which will go to the Trash.",
       "replaced_folders_one": "Replaces {{count}} folder {{where}}; what it held will go to the Trash.",
@@ -120,6 +122,7 @@
       "created_many_other": "Creates {{count}} files or folders {{where}}.",
       "created_unknown": "Creates new files {{where}}.",
       "moved_one": "Moves {{name}} to {{to}}.",
+      "moved_folder_zero": "Moves the empty folder {{name}} to {{to}}.",
       "moved_folder_one": "Moves the folder {{name}} and the {{count}} file in it to {{to}}.",
       "moved_folder_other": "Moves the folder {{name}} and its {{count}} files to {{to}}.",
       "moved_many_one": "Moves or renames {{count}} file or folder {{where}}.",

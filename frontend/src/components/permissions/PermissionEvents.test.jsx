@@ -89,6 +89,27 @@ describe("the approval card", () => {
     );
   });
 
+  it("names an MCP tool and its server, never the key of its rule", () => {
+    const calls = [
+      {
+        tool: "tracker_delete_issue",
+        tool_key: "mcp:4/delete_issue",
+        args: { id: "7" },
+        explanation: { key: "mcp", params: { server: "Tracker", tool: "delete_issue" } },
+      },
+    ];
+    render(
+      <PermissionEvents
+        trace={[{ ...request(), calls }]}
+        pendingApprovalId="a1"
+        onDecide={vi.fn()}
+      />
+    );
+    const card = screen.getByTestId("approval-card");
+    expect(card.textContent).toContain("Tracker · delete_issue");
+    expect(card.textContent).not.toContain("mcp:");
+  });
+
   it.each([
     ["approval-allow-once", "allow_once"],
     ["approval-allow-conversation", "allow_conversation"],

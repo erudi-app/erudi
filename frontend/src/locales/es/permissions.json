@@ -92,6 +92,7 @@
         "folder": "en la carpeta {{folder}}"
       },
       "deleted_file": "Elimina {{name}}, que irá a la Papelera.",
+      "deleted_folder_zero": "Elimina la carpeta vacía {{name}}, que irá a la Papelera.",
       "deleted_folder_one": "Elimina la carpeta {{name}} y {{count}} archivo que contiene, que irán a la Papelera.",
       "deleted_folder_other": "Elimina la carpeta {{name}} y sus {{count}} archivos, que irán a la Papelera.",
       "deleted_files_one": "Elimina {{count}} archivo {{where}}, que irá a la Papelera.",
@@ -109,6 +110,7 @@
       "modified_file": "Sobrescribe el contenido de {{name}}; la versión anterior irá a la Papelera.",
       "modified_many_one": "Modifica {{count}} archivo {{where}}; su versión anterior irá a la Papelera.",
       "modified_many_other": "Modifica {{count}} archivos {{where}}; sus versiones anteriores irán a la Papelera.",
+      "replaced_folder_zero": "Reemplaza la carpeta vacía {{name}}, que irá a la Papelera.",
       "replaced_folder_one": "Reemplaza la carpeta {{name}} y {{count}} archivo que contiene, que irán a la Papelera.",
       "replaced_folder_other": "Reemplaza la carpeta {{name}} y sus {{count}} archivos, que irán a la Papelera.",
       "replaced_folders_one": "Reemplaza {{count}} carpeta {{where}}; lo que contenía irá a la Papelera.",
@@ -120,6 +122,7 @@
       "created_many_other": "Crea {{count}} archivos o carpetas {{where}}.",
       "created_unknown": "Crea archivos nuevos {{where}}.",
       "moved_one": "Mueve {{name}} a {{to}}.",
+      "moved_folder_zero": "Mueve la carpeta vacía {{name}} a {{to}}.",
       "moved_folder_one": "Mueve la carpeta {{name}} y {{count}} archivo que contiene a {{to}}.",
       "moved_folder_other": "Mueve la carpeta {{name}} y sus {{count}} archivos a {{to}}.",
       "moved_many_one": "Mueve o cambia el nombre de {{count}} archivo o carpeta {{where}}.",

@@ -15,7 +15,6 @@ import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
-from src.agents.permission_middleware import REFUSED_BY_RULE
 from src.agents.permissions import MODE_AUTO, MODE_NEVER_ASK
 from src.agents.runner import AgentRunner
 from src.domains.conversations import workdirs
@@ -25,7 +24,7 @@ from src.memory.access import MemoryAccess, NOTES_FOLDER, global_folder
 from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
 from src.shell import cow, session as session_module
 from src.shell.session import ChosenSpace, ShellSession
-from src.shell.tool import NEEDS_OWN_STEP, NOT_APPLIED_CHANGED, ShellTurn
+from src.shell.tool import NEEDS_OWN_STEP, NOT_APPLIED_CHANGED, ShellTurn, refused_by_rule
 from src.utils import trash
 from tests import test_shell_turns as turns
 from tests.test_shell_turns import Shell, _bash, _model, _Store, _tool_results, _turn
@@ -151,7 +150,7 @@ async def test_a_refuse_rule_takes_the_ability_away_whatever_the_mode(monkeypatc
     command = "remember a b" if key == MEMORY_GLOBAL else "note a b"
     events, said = await _run(monkeypatch, shell, f"{command}; echo x > x.txt")
 
-    assert said == [REFUSED_BY_RULE]
+    assert said == [refused_by_rule([key])]
     assert shell.kept() == {"shared": [], "notes": []} and not shell.folder.exists()
 
 

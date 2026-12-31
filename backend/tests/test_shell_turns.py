@@ -35,13 +35,15 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents import runner as runner_module
 from src.agents.permissions import (
+    KIND_COMMAND,
     MODE_ASK,
     MODE_AUTO,
     MODE_NEVER_ASK,
+    PERMISSION_TOOLS,
     PermissionSettings,
     StepRow,
 )
-from src.agents.permission_middleware import NOT_AUTHORIZED, REFUSED_BY_RULE, REFUSED_SHARED_ID
+from src.agents.permission_middleware import NOT_AUTHORIZED, REFUSED_SHARED_ID
 from src.agents.runner import AgentRunner, GenParams, TurnPermissions
 from src.agents.tools import TurnToolContext
 from src.core import config
@@ -50,7 +52,7 @@ from src.engines.base_engine import BaseEngine
 from src.launcher import runtime_paths as rp
 from src.shell import mirrors
 from src.shell.effects import IN_THE_TRASH, apply_created_changes
-from src.shell.tool import NEEDS_OWN_STEP, NOT_APPLIED_CHANGED, ShellTurn, bash
+from src.shell.tool import NEEDS_OWN_STEP, NOT_APPLIED_CHANGED, ShellTurn, bash, refused_by_rule
 from tests._helpers import ToolableFakeChatModel
 
 pytestmark = pytest.mark.unit
@@ -790,7 +792,11 @@ async def test_a_refuse_rule_set_while_a_shell_card_waits_wins_at_the_resume(mon
     # once is refused by the rule set meanwhile, and the file stays.
     assert notes.read_text() == "the user's"
     (result,) = await _tool_results(checkpointer)
-    assert result.content == REFUSED_BY_RULE
+    # The action is named, not the shell, which stays usable.
+    assert result.content == (
+        "Refused: the user's permission settings do not allow deleting files here. "
+        "Do not try it another way: tell the user."
+    )
     assert "approval_request" not in [e["t"] for e in events]
 
 
@@ -1618,3 +1624,10 @@ async def test_at_the_limit_of_steps_the_answer_says_what_was_done_stays(monkeyp
     assert made == list(range(runner_module.MAX_TOOL_HOPS))
     state = await checkpointer.aget({"configurable": {"thread_id": "5"}})
     assert state["channel_values"]["messages"][-1].text == events[-1]["text"]
+
+
+def test_every_rule_of_the_shell_names_the_action_it_refuses():
+    keys = [tool.key for tool in PERMISSION_TOOLS if tool.kind == KIND_COMMAND]
+    assert len(keys) > 5
+    for key in keys:
+        assert "do not allow" in refused_by_rule([key])

@@ -16,12 +16,11 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy.exc import OperationalError
 
-from src.agents.permission_middleware import REFUSED_BY_RULE
 from src.agents.permissions import MODE_ASK, MODE_AUTO, MODE_NEVER_ASK
 from src.domains.conversations import workdirs
 from src.shell import session as session_module
 from src.shell.session import ChosenSpace
-from src.shell.tool import NOT_APPLIED_CHANGED, ShellTurn
+from src.shell.tool import NOT_APPLIED_CHANGED, ShellTurn, refused_by_rule
 from src.skills import library, package
 from src.skills import shelf as skill_shelf
 from src.skills.shelf import (
@@ -173,7 +172,7 @@ async def test_refused_nothing_is_installed(monkeypatch, home):
 async def test_a_refuse_rule_refuses_without_a_card(monkeypatch, home):
     shell = SkillShell(home, _Store(rules={SKILL_INSTALL: "refuse"}))
     events, said = await _run(monkeypatch, shell, WRITE, INSTALL)
-    assert not _cards(events) and said[1] == REFUSED_BY_RULE
+    assert not _cards(events) and said[1] == refused_by_rule([SKILL_INSTALL])
 
 
 async def test_what_changed_since_the_card_is_not_installed(monkeypatch, home):

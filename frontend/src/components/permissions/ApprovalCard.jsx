@@ -9,7 +9,7 @@ import {
   askedKeys,
   callText,
   explanationText,
-  toolLabel,
+  askedLabels,
 } from "../../utils/permissions";
 
 const secondaryButton =
@@ -171,7 +171,7 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
   const calls = Array.isArray(request.calls) ? request.calls : [];
   // Every rule the card asks under: "Always allow" answers for all of them.
   const keys = calls.flatMap(askedKeys);
-  const tools = [...new Set(keys.map(toolLabel))];
+  const tools = [...new Set(calls.flatMap(askedLabels))];
   // Such a card is allowed once: no rule could answer the next one.
   const onceOnly = keys.some((key) => ALWAYS_ASKED.includes(key));
   const decide = (answer, withReason = null) => {

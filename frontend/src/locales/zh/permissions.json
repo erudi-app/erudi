@@ -92,6 +92,7 @@
         "folder": "文件夹“{{folder}}”中"
       },
       "deleted_file": "删除 {{name}}，它将移到废纸篓。",
+      "deleted_folder_zero": "删除空文件夹 {{name}}，它将移到废纸篓。",
       "deleted_folder_one": "删除文件夹 {{name}} 及其中的 {{count}} 个文件，它们将移到废纸篓。",
       "deleted_folder_other": "删除文件夹 {{name}} 及其中的 {{count}} 个文件，它们将移到废纸篓。",
       "deleted_files_one": "删除{{where}}的 {{count}} 个文件，它将移到废纸篓。",
@@ -109,6 +110,7 @@
       "modified_file": "覆盖 {{name}} 的内容；原版本将移到废纸篓。",
       "modified_many_one": "修改{{where}}的 {{count}} 个文件；其原版本将移到废纸篓。",
       "modified_many_other": "修改{{where}}的 {{count}} 个文件；它们的原版本将移到废纸篓。",
+      "replaced_folder_zero": "替换空文件夹 {{name}}，它将移到废纸篓。",
       "replaced_folder_one": "替换文件夹 {{name}} 及其中的 {{count}} 个文件，它们将移到废纸篓。",
       "replaced_folder_other": "替换文件夹 {{name}} 及其中的 {{count}} 个文件，它们将移到废纸篓。",
       "replaced_folders_one": "替换{{where}}的 {{count}} 个文件夹；其中的内容将移到废纸篓。",
@@ -120,6 +122,7 @@
       "created_many_other": "在{{where}}创建 {{count}} 个文件或文件夹。",
       "created_unknown": "在{{where}}创建新文件。",
       "moved_one": "将 {{name}} 移到 {{to}}。",
+      "moved_folder_zero": "将空文件夹 {{name}} 移到 {{to}}。",
       "moved_folder_one": "将文件夹 {{name}} 及其中的 {{count}} 个文件移到 {{to}}。",
       "moved_folder_other": "将文件夹 {{name}} 及其中的 {{count}} 个文件移到 {{to}}。",
       "moved_many_one": "移动或重命名{{where}}的 {{count}} 个文件或文件夹。",

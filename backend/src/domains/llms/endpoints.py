@@ -187,12 +187,14 @@ from src.database.generation_hints import (
     resolve_base_repo,
 )
 from src.core.exceptions import (
+    HuggingFaceAPIException,
     ModelNotFoundException,
     DatabaseException,
     InvalidInputException,
     StateConflictException,
     FileSystemException,
     DownloadJobNotFoundException,
+    app_error_response,
 )
 
 router = APIRouter(prefix="/llms", tags=["llms"])
@@ -802,9 +804,15 @@ async def search_huggingface_route(q: str, limit: int = 30):
     #761), so it runs in a worker thread, off the event loop.
 
     Returns:
-        List[HFSearchResult]: Downloadable matches with metadata + category.
+        List[HFSearchResult]: Downloadable matches with metadata + category. 503
+        ``HUGGINGFACE_API_ERROR`` when Hugging Face could not be asked.
     """
-    return await asyncio.to_thread(search_huggingface, q, limit=limit)
+    try:
+        return await asyncio.to_thread(search_huggingface, q, limit=limit)
+    except HuggingFaceAPIException as exc:
+        # The network's state, or the Hub's, not a defect of the app: a WARNING.
+        logger.warning(exc.message)
+        return app_error_response(exc)
 
 
 # The loaded model (#619). Declared before every ``/{llm_id}`` route, which

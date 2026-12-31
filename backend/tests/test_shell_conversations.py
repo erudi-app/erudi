@@ -20,13 +20,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
 from src.agents.kb_mode import TurnPlan
-from src.agents.permission_middleware import REFUSED_BY_RULE
 from src.agents.tools import TurnToolContext
 from src.domains.conversations import approvals, workdirs
 from src.domains.conversations.services import ConversationService
 from src.domains.permissions.repository import PermissionRepository
 from src.entities.ToolApproval import ToolApproval
-from src.shell.tool import bash
+from src.shell.tool import bash, refused_by_rule
 from tests._helpers import ToolableFakeChatModel
 from tests.test_approval_cards import TURN_2, _answer, _engine, _send  # noqa: F401
 from tests.test_shell_turns import home  # noqa: F401
@@ -206,4 +205,4 @@ async def test_a_turn_whose_file_rules_all_refuse_is_not_offered_the_shell(
     assert offered == [True, True, False]
     tup = await checkpointer.aget_tuple({"configurable": {"thread_id": str(conversation.id)}})
     (result,) = [m for m in tup.checkpoint["channel_values"]["messages"] if m.type == "tool"]
-    assert result.content == REFUSED_BY_RULE and (folder / "keep.txt").exists()
+    assert result.content == refused_by_rule(["files.delete"]) and (folder / "keep.txt").exists()

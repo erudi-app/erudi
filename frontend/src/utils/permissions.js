@@ -81,6 +81,14 @@ export function ruleWords({ tool_key: toolKey, origin }) {
   return { label: toolLabel(toolKey), hint: toolHint(toolKey) };
 }
 
+/** What a call asks to do, for the card's title: its rules' names, or an MCP
+ * tool's own and its server's, whose key is made of ids. */
+export function askedLabels(call) {
+  const { key, params } = call?.explanation ?? {};
+  if (key === "mcp") return [`${params.server} · ${params.tool}`];
+  return askedKeys(call).map(toolLabel);
+}
+
 /** A group of rules' heading: the catalog's, else the group's code. */
 export function groupLabel(group) {
   return lookup(`permissions:groups.${group}`) ?? String(group ?? "");

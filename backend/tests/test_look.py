@@ -24,7 +24,6 @@ from src.agents.middleware import (
     show_images,
     strip_images,
 )
-from src.agents.permission_middleware import REFUSED_BY_RULE
 from src.agents.runner import AgentRunner
 from src.agents.token_accounting import last_human_index
 from src.agents.tools import TurnToolContext
@@ -33,7 +32,7 @@ from src.engines import alternation_capability
 from src.engines.alternation_capability import TOOL_USER, USER_USER
 from src.engines.image_tokens import ImageTokenRule
 from src.shell.documents import Documents
-from src.shell.tool import ShellTurn, bash_tool
+from src.shell.tool import ShellTurn, bash_tool, refused_by_rule
 from tests import test_shell_turns as turns
 from tests._helpers import ToolableFakeChatModel
 from tests.test_image_cost_consumers import _entry
@@ -137,7 +136,7 @@ async def test_a_refused_read_shows_nothing(monkeypatch, home):
     shell, checkpointer = _shell(home, _Store(rules={"files.read": "refuse"})), InMemorySaver()
     await _turn(monkeypatch, shell, checkpointer, _look(), AIMessage(content="No."))
     (result,) = await _tool_results(checkpointer)
-    assert result.content == REFUSED_BY_RULE
+    assert result.content == refused_by_rule(["files.read"])
 
 
 async def test_a_strict_template_keeps_its_alternation(monkeypatch, home):
