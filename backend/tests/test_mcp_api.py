@@ -16,12 +16,12 @@ from src.domains.mcp.store import DbServerStore, read_secrets
 from src.entities.McpServer import McpServer
 from src.entities.PermissionRule import PermissionRule
 from src.mcp_client.connection import (
-    ListedTool,
     ServerUnavailable,
     SignInNotStarted,
     Status,
     oauth_secret,
 )
+from src.mcp_client.definitions import ListedTool
 
 pytestmark = pytest.mark.integration
 
@@ -303,10 +303,10 @@ class TestListing:
         tools = tools_of(client)
         assert (tools["read"]["enabled"], tools["later"]["enabled"]) == (True, False)
 
-    def test_a_first_listing_that_is_empty_is_the_first(self, client, repo, server_id):
+    def test_an_empty_listing_is_not_the_first(self, client, repo, server_id):
         repo.save_listing(server_id, None, [])
-        repo.save_listing(server_id, None, [listed("later")])
-        assert tools_of(client)["later"]["enabled"] is False
+        repo.save_listing(server_id, None, [listed("read")])
+        assert tools_of(client)["read"]["enabled"] is True
 
     @pytest.mark.parametrize(
         "change",
@@ -332,13 +332,27 @@ class TestListing:
         confirmed = tools_of(client)["read"]
         assert (confirmed["changed"], confirmed["asks"]) == (False, False)
 
-    def test_a_tool_that_is_gone_goes_with_its_rule(self, client, repo, server_id):
-        repo.save_listing(server_id, None, [listed("read"), listed("gone")])
-        repo.db.add(PermissionRule(tool_key=f"mcp:{server_id}/gone", decision="allow"))
-        repo.db.flush()
-        repo.save_listing(server_id, None, [listed("read")])
-        assert list(tools_of(client)) == ["read"]
-        assert repo.db.query(PermissionRule).count() == 0
+    def test_a_short_listing_forgets_no_choice(self, client, repo, server_id, mock_llm):
+        whole = [listed(n, read_only=None) for n in ("on", "ruled", "chosen", "untouched")]
+        repo.save_listing(server_id, None, whole)
+        tools = tools_of(client)
+        client.patch(f"{SERVERS}/{server_id}/tools/{tools['on']['id']}", json={"enabled": True})
+        repo.db.add(PermissionRule(tool_key=f"mcp:{server_id}/ruled", decision="refuse"))
+        change = {"server_id": server_id, "tool_id": tools["chosen"]["id"], "enabled": True}
+        path = f"/erudi/mcp/conversations/{new_conversation(client, mock_llm)}"
+        client.patch(path, json=change)
+        repo.save_listing(server_id, None, [])
+        assert tools_of(client) == {} and client.get(SERVERS).json()["active_tools"] == 0
+        assert client.get(path).json()["servers"][0]["tools"] == []
+        assert not [r for r in client.get("/erudi/permissions/").json()["rules"] if r["origin"]]
+        assert repo.views()[0].active == ()
+        # The user decided nothing about the last one: it is not kept.
+        assert [t.name for t in repo.views()[0].tools] == ["chosen", "on", "ruled"]
+        repo.save_listing(server_id, None, whole)
+        assert tools_of(client)["on"]["enabled"] is True
+        assert repo.db.query(PermissionRule).count() == 1
+        seen = client.get(path).json()["servers"][0]["tools"]
+        assert {t["name"] for t in seen if t["enabled"]} == {"on", "chosen"}
 
     def test_a_server_that_lists_a_name_twice(self, client, repo, server_id):
         repo.save_listing(server_id, None, [listed("read"), listed("read", description="2")])

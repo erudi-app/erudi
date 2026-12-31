@@ -96,7 +96,7 @@ class McpService:
                     asks=effective_rule(tool_key(view.id, tool.name), {}, rules, default_rule(tool))
                     == RULE_ASK,
                 )
-                for tool in view.tools
+                for tool in view.listed
             ]
             items.append(
                 McpServerItem(
@@ -141,7 +141,7 @@ class McpService:
                     detail=status.detail,
                     tools=[
                         ConversationMcpTool(id=t.id, name=t.name, enabled=t.enabled)
-                        for t in view.tools
+                        for t in view.listed
                     ],
                 )
             )

@@ -75,9 +75,10 @@ class McpRepository:
 
     def save_listing(self, server_id: int, instructions: Optional[str], listed: list) -> None:
         """What a server says of itself and of its tools, now. The tools of the
-        first listing are on when they only read; one that comes later is off;
-        one that is gone goes with its rules. One the user turned on and whose
-        definition changed is marked."""
+        first listing are on when they only read; one that comes later is off.
+        One that is gone is kept aside when it is on, or when the user decided
+        something about it: a server whose own source is down lists less for a
+        while. One the user turned on and whose definition changed is marked."""
         server = self.db.get(McpServer, server_id)
         if server is None:
             return  # Deleted while it was connecting.
@@ -101,17 +102,29 @@ class McpRepository:
                 on = not server.discovered and tool.read_only is True
                 self.db.add(McpTool(server_id=server_id, name=tool.name, enabled=on, **definition))
                 continue
+            row.gone = False
             if any(getattr(row, field) != value for field, value in definition.items()):
                 row.changed = row.changed or row.enabled
                 for field, value in definition.items():
                     setattr(row, field, value)
-        gone = [name for name in rows if name not in names]
-        self._delete_rules(tool_key(server_id, name) for name in gone)
-        for name in gone:
-            self.db.delete(rows[name])
+        decided = self._decided(server_id, rows.values())
+        for name, row in rows.items():
+            if name not in names:
+                row.gone = True
+                if not row.enabled and row.id not in decided:
+                    self.db.delete(row)
         server.instructions = instructions
-        server.discovered = True
+        server.discovered = server.discovered or bool(listed)
         self.db.flush()
+
+    def _decided(self, server_id: int, rows: Iterable[McpTool]) -> set:
+        """The tools (their ids) with a rule, or a switch in a conversation."""
+        keys = {tool_key(server_id, row.name): row.id for row in rows}
+        rules = self.db.query(PermissionRule.tool_key).filter(PermissionRule.tool_key.in_(keys))
+        choices = self.db.query(ConversationMcpChoice.tool_id).filter(
+            ConversationMcpChoice.tool_id.in_(keys.values())
+        )
+        return {keys[key] for (key,) in rules} | {tool_id for (tool_id,) in choices}
 
     # ---------------------------------------------------------- the switches
 
@@ -208,6 +221,7 @@ class McpRepository:
                     changed=row.changed,
                     enabled=choices.get((row.server_id, row.id), row.enabled),
                     general=row.enabled,
+                    gone=row.gone,
                 )
             )
         return [
@@ -229,6 +243,6 @@ class McpRepository:
         return [
             permission_entry(server, tool)
             for server in self.views()
-            for tool in server.tools
+            for tool in server.listed
             if tool.enabled or tool_key(server.id, tool.name) in stored
         ]

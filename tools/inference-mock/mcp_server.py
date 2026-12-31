@@ -27,6 +27,7 @@ Options:
                           every listing: a test changes the server while it runs
     --calls FILE          a line of JSON per call it received, {"tool", "arguments"}, and
                           {"cancelled": id} per call it is told to give up
+    --announce-changes    says that its tools changed, without a pause (a local server)
     --banner              writes a line that is no message on its output first
     --ignore-eof          stays when its input closes and ignores SIGTERM
     --child               starts a process of its own, whose pid goes to --calls first
@@ -194,6 +195,16 @@ def serve_stdio(server: Server) -> None:
     if options.banner:
         print("Welcome to the server", flush=True)
     writing = threading.Lock()
+
+    def announce() -> None:
+        change = json.dumps({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        while True:
+            with writing:
+                print(change, flush=True)
+            time.sleep(0.002)
+
+    if options.announce_changes:
+        threading.Thread(target=announce, daemon=True).start()
 
     def handle(message: dict) -> None:
         response = server.answer(message)
@@ -365,7 +376,15 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--refuse")
     parser.add_argument("--key")
     parser.add_argument("--token-seconds", type=int, default=3600)
-    for flag in ("banner", "ignore-eof", "child", "oauth", "forget-sessions", "silent-delete"):
+    for flag in (
+        "banner",
+        "announce-changes",
+        "ignore-eof",
+        "child",
+        "oauth",
+        "forget-sessions",
+        "silent-delete",
+    ):
         parser.add_argument(f"--{flag}", action="store_true")
     server = Server(parser.parse_args(argv))
     if server.options.http is None:

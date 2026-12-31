@@ -16,7 +16,7 @@ import pytest
 from src.core import secret_store
 from src.mcp_client import connection as connections
 from src.mcp_client import hub as hubs
-from src.mcp_client import oauth, stdio
+from src.mcp_client import answers, oauth, stdio
 from src.mcp_client.connection import (
     ServerConfig,
     ServerLost,
@@ -132,6 +132,20 @@ class TestLocal:
         await hub.retry(1)
         await reach(hub, "ready")
         assert asked == [True]
+
+    async def test_a_storm_of_changes_is_listed_once_in_a_while(
+        self, started, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(connections, "RELIST_AFTER_S", 0.2)
+        state = tmp_path / "state"
+        hub, store = await started(local("--state", str(state), "--announce-changes"))
+        await reach(hub, "ready")
+        await asyncio.sleep(1)
+        assert len(store.listings) == 1  # Nothing changed: nothing is written.
+        state.write_text(json.dumps({"extra": 1}))
+        await asyncio.sleep(0.6)
+        assert len(store.listings) == 2 and "extra_1" in store.listings[1][2]
+        assert hub.status(1).state == "ready"
 
     async def test_a_server_that_dies_is_started_again(self, started):
         hub, _store = await started(local())
@@ -312,6 +326,16 @@ class TestOnline:
             # A stop of its own, not one after the other's.
             assert await bounded(hub.apply(2)) < connections.GOODBYE_TIMEOUT_S
             await bounded(first)
+
+    async def test_an_answer_larger_than_a_message_ends_the_session(self, started, monkeypatch):
+        monkeypatch.setattr(answers, "MAX_MESSAGE_BYTES", 20_000)
+        with online() as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            assert len(text_of(await hub.call(1, "long", {"n": 10_000}))) == 10_000
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "long", {"n": 30_000}), 2)
+            await reach(hub, "ready")
 
     async def test_a_call_answered_by_a_failure_ends_at_once(self, started):
         with online() as url:

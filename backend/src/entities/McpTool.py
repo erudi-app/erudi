@@ -1,7 +1,7 @@
 """SQLAlchemy entity for a tool of an MCP server, as the server last described it (#543).
 
 The turns read the definitions here, never from the server: a slow or stopped one never
-holds a turn. Everything but ``enabled`` and ``changed`` is the server's own text.
+holds a turn. The definition is the server's own text, cleaned (``src.mcp_client.definitions``).
 """
 
 from sqlalchemy import Boolean, Column, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -23,7 +23,10 @@ class McpTool(Base):
             (``readOnlyHint``, ``destructiveHint``), None when it says nothing.
         enabled: The tool's general switch.
         changed: Its definition changed since the user turned it on; it asks
-            until they confirm it (``src.mcp_client.turn.default_rule_of``).
+            until they confirm it (``src.mcp_client.views.default_rule``).
+            gone: Its server does not list it any more. Kept, and shown nowhere,
+            when the user decided something about it: the next listing that has
+            it finds their switches and rules again.
     """
 
     __tablename__ = "mcp_tools"
@@ -37,4 +40,5 @@ class McpTool(Base):
     read_only = Column(Boolean, nullable=True)
     destructive = Column(Boolean, nullable=True)
     enabled = Column(Boolean, nullable=False, server_default="false", default=False)
+    gone = Column(Boolean, nullable=False, server_default="false", default=False)
     changed = Column(Boolean, nullable=False, server_default="false", default=False)

@@ -176,7 +176,7 @@ def test_from_the_form_to_the_quit(tmp_path):
                 # A tool that only reads runs by itself, with the server's own environment.
                 lines = _lines(client, query, {"question": 'items_get_item {"id": "7"}'})
                 assert _one(lines, "tool_call")["name"] == "items_get_item"
-                assert _one(lines, "tool_result")["text"] == "item 7"
+                assert _one(lines, "tool_result")["text"].endswith("\nitem 7")
                 assert "It says: item 7" in "".join(
                     line["text"] for line in lines if line["t"] == "answer"
                 )
