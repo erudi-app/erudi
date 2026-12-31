@@ -26,7 +26,7 @@
 //     `preload-error` event.
 //   - A Content Security Policy refusal of an image ("Loading the image
 //     '...' violates ..."): the policy keeps remote images out on purpose
-//     (webpack.config.js, main.js), so a model's markdown image link is
+//     (public/index.html, main.js), so a model's markdown image link is
 //     blocked by design.
 //   - An uncaught error or rejection once the global capture is installed:
 //     the capture records it and marks it handled (utils/errorCapture.js),
