@@ -274,12 +274,22 @@ token), never under 1.2. That is about 20 000 characters of Latin prose and abou
 lines dense in numbers. The counter is an estimate, not the model's tokenizer: on digit-dense
 French lines it reads about 30 % under what a digit-splitting tokenizer such as Qwen's spends, on
 English prose about 50 % over. A file that overflows the remaining budget keeps its longest head
-within it and ends with `[truncated: file too large to include fully]`. The cap is fixed, whatever
-the loaded model's window: the shortened text stays in the conversation the model reads back on
-later turns, so the same file gives the same text with any model. On a small window the shortened
-message can still not fit; the turn is then refused with the "this message alone" wording (see
-[When the prompt no longer fits](#when-the-prompt-no-longer-fits-the-context-window)), never
-"this conversation".
+within it and ends with `[truncated: file too large to include fully]`.
+
+The files then **follow the window of the loaded model**, which is known only once the model is up: the
+[memory brake](../dev/architecture/engines.md#the-memory-brake-mlx) may have shrunk it since the last turn. Right after the load the runner asks for
+the turn's request in that window (`fit`, `services._fitted_message`): when what the question carries,
+beside the system prompt, the tools and the images, leaves less than an eighth of the window (1,024
+tokens at least) for the answer, its files are shortened to what is left. A file that is cut anyway
+also leaves a model with the shell the room to read one part more (`result_room.attachments_room`), up
+to half of what is left. A file that was whole until then is named in a notice of its own. The turn is
+refused with the "this message alone" wording (see
+[When the prompt no longer fits](#when-the-prompt-no-longer-fits-the-context-window)) only when the
+words themselves do not fit.
+
+What the prompt sizes on the window — the [MCP servers' tools](mcp.md), the lists of skills and memories —
+is planned again at the same moment when the window is not the one it was planned for (a model that was
+not loaded). A turn resumed after a card keeps the tools it was made with.
 
 On a turn that carries the [shell](shell.md), a block cut short also says how long the file is and
 the command that reads on, from the page (a PDF) or the line where it stopped, and the block of a
@@ -340,7 +350,7 @@ Each notice (`src/agents/answer_notices.py`) is one `answer` event carrying
 |------|----------|--------|
 | `images_ignored` | — | The turn carries images and the model is not positively vision-capable |
 | `attachments_unreadable` | `files`: `[{"name", "reason"}]`, `reason` a key of `attachment_utils.REASON_TEXT`: `missing`, `unsupported`, `pending_vision`, `empty`, `unreadable`, `failed`, `empty_folder`, `too_large` (see [the reader's bounds](knowledge_base.md#supported-formats)), `too_many` (no `name`, with `limit`, the file cap); optional `more` | Files the reader could not turn into text |
-| `attachments_truncated` | `files`: the names; optional `more` | Files shortened to fit the budget |
+| `attachments_truncated` | `files`: the names; optional `more` | Files shortened to fit the budget, or the window of the loaded model |
 | `attachments_not_kept` | `files`: `[{"name", "reason"}]`, `reason` one of `too_large`, `conversation_full`, `disk_full`, `no_access`, `not_saved`; optional `more` | Files and images the conversation keeps no copy of |
 
 `files` names at most the first 20 files (`NOTICE_FILES_SHOWN`); `more` counts the others, said

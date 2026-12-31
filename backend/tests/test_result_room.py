@@ -15,10 +15,19 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents.reasoning_effort import NO_REASONING_PLAN
-from src.agents.result_room import KEPT_TAIL_CHARS, answer_reserve, cut_to_room, within_room
-from src.agents.runner import AgentRunner
+from src.agents.result_room import (
+    KEPT_TAIL_CHARS,
+    PART_TOKENS,
+    answer_reserve,
+    attachments_room,
+    cut_to_room,
+    within_room,
+)
+from src.agents.runner import AgentRunner, FittedTurn
+from src.agents.token_accounting import counter_text_tokens
 from src.agents.tools import _INSTRUCTION_TAILS
 from src.shell.cow import Effects
+from src.shell.documents import PART_CHARS
 from src.shell.effects import IN_THE_TRASH, changed_line
 from tests import test_compaction_keep as keep
 from tests._helpers import ToolableFakeChatModel
@@ -72,7 +81,7 @@ class _Model(ToolableFakeChatModel):
         )
 
 
-async def _run(monkeypatch, *steps, window, seed=(), saver=None, question="copy it all"):
+async def _run(monkeypatch, *steps, window, seed=(), saver=None, question="copy it all", fit=None):
     _WindowEngine.window = window
     main = _Model(messages=iter([*steps, AIMessage(content="Here.")]))
     summary = _ScriptedSummaryModel(messages=iter([]))
@@ -94,6 +103,7 @@ async def _run(monkeypatch, *steps, window, seed=(), saver=None, question="copy 
             thread_id="room",
             tools=[read],
             compaction_threshold=80,
+            fit=fit,
         )
     ]
     return events, await _state(saver, "room")
@@ -201,3 +211,41 @@ def test_a_cut_text_keeps_its_end_whatever_the_room():
 @pytest.mark.parametrize("window, reserve", [(4096, 1024), (9886, 1235), (32768, 4096)])
 def test_what_is_kept_for_the_answer(window, reserve):
     assert answer_reserve(window) == reserve
+
+
+@pytest.mark.parametrize(
+    "window, used, reads_on, room",
+    [
+        (11_080, 1_000, False, 8_695),
+        (11_080, 1_000, True, 6_495),
+        (6_730, 1_000, True, 2_506),
+        # Half of what is left when a part would take more.
+        (4_096, 1_000, True, 1_036),
+        (4_096, 4_000, True, 0),
+    ],
+)
+def test_the_files_of_a_question_leave_the_answer_and_one_part_their_room(
+    window, used, reads_on, room
+):
+    assert attachments_room(window, used, reads_on=reads_on) == room
+
+
+def test_the_part_it_leaves_room_for_is_the_one_doc_prints():
+    assert PART_TOKENS >= counter_text_tokens("a" * PART_CHARS) - 50
+
+
+async def test_what_a_turn_sends_is_fitted_once_the_window_is_known(monkeypatch):
+    asked = []
+
+    def fit(window, pricer):
+        asked.append(window)
+        notice = {"t": "answer", "text": "Shortened.", "notice": {"kind": "k", "params": {}}}
+        return FittedTurn("fitted prompt", [], "fitted question", (notice,))
+
+    events, thread = await _run(monkeypatch, window=6_730, fit=fit)
+    assert asked == [6_730]
+    assert events[0]["text"] == "Shortened." and events[-1]["text"] == "Here."
+    assert thread[0].content == "fitted question"
+    # An engine that reports no window: the turn goes as it was made.
+    _events, thread = await _run(monkeypatch, window=None, fit=fit)
+    assert asked == [6_730] and thread[0].content == "copy it all"

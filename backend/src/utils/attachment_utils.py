@@ -26,7 +26,7 @@ event loop must run it through ``run_in_threadpool``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional, Sequence
 
@@ -53,14 +53,10 @@ from src.ingestion.types import ExtractedDocument
 # lines it still reads about 30 % under Qwen's count (6 000 counted, about
 # 7 900 real), on English prose about 50 % over.
 #
-# The cap is FIXED, not derived from the loaded model's window: the shortened
-# text stays in the conversation's state, which every later turn reads back,
-# so the same file must give the same text whatever model reads it. 6 000
-# tokens is about 60 % of the 8 192-token window the smallest bundled models
-# expose: about 20 000 characters of Latin prose, about 14 000 of digit-dense
-# lines. On a small window the shortened message can still not fit; the turn
-# is then refused as "this message alone" (``runner``), never sent truncated
-# further.
+# 6 000 tokens is about 20 000 characters of Latin prose, about 14 000 of
+# digit-dense lines. It is the most a question carries: on a window too small
+# for it, known once the model is loaded, the turn shortens the text further
+# (``ResolvedAttachments.within``, ``src.agents.result_room.attachments_room``).
 ATTACHMENT_TOKEN_BUDGET = 6_000
 
 # Upper bound on the files one question may carry once folders are expanded.
@@ -138,6 +134,17 @@ class AttachmentIssue:
 
 
 @dataclass(frozen=True)
+class _Read:
+    """One file as it was read: its document, or the reason there is none.
+    ``shown_at``: where the shell shows it, if it does."""
+
+    name: str
+    document: Optional[ExtractedDocument]
+    reason: Optional[str]
+    shown_at: Optional[str]
+
+
+@dataclass(frozen=True)
 class ResolvedAttachments:
     """What the service needs after resolution.
 
@@ -152,6 +159,7 @@ class ResolvedAttachments:
             that carries the shell.
         not_kept: ``(name, reason)`` of the files the conversation could not
             keep a copy of.
+        read: What was read of each file, to write the blocks again.
     """
 
     block: str = ""
@@ -160,6 +168,12 @@ class ResolvedAttachments:
     issues: list[AttachmentIssue] = field(default_factory=list)
     truncated_names: list[str] = field(default_factory=list)
     not_kept: list[tuple] = field(default_factory=list)
+    read: list[_Read] = field(default_factory=list, repr=False, compare=False)
+
+    def within(self, budget: int) -> ResolvedAttachments:
+        """The same attachments, their text within ``budget`` tokens."""
+        block, shell_block, truncated = _blocks(self.read, budget)
+        return replace(self, block=block, shell_block=shell_block, truncated_names=truncated)
 
 
 def _supported_extensions() -> set[str]:
@@ -348,75 +362,74 @@ def resolve_attachments(
         files = keep(files)
 
     reader = DocumentReader()
+    read: list[_Read] = []
+    for path in files:
+        document, reason = _read_one(reader, path)
+        kept = readable_in is not None and path.parent == readable_in
+        read.append(
+            _Read(path.name, document, reason, f"{ATTACHMENTS_MOUNT}/{path.name}" if kept else None)
+        )
+        if reason is not None:
+            issues.append(AttachmentIssue(name=path.name, path=str(path), reason=reason))
+
+    block, shell_block, truncated = _blocks(read, ATTACHMENT_TOKEN_BUDGET)
+    logger.info(
+        f"Attachments resolved: files={len(files)}, chars={len(block)}, "
+        f"tokens={counter_text_tokens(block)}, "
+        f"issues={len(issues)}, truncated={len(truncated)}"
+    )
+    return ResolvedAttachments(
+        block=block,
+        shell_block=shell_block,
+        paths=[str(p) for p in files],
+        issues=issues,
+        truncated_names=truncated,
+        read=read,
+    )
+
+
+def _blocks(read: Sequence[_Read], budget: int) -> tuple[str, str, list[str]]:
+    """The delimited text of the files within ``budget`` tokens, the same with
+    where the rest of each is, and the names of the ones cut short."""
     blocks: list[str] = []
     shell_blocks: list[str] = []
     truncated: list[str] = []
-    remaining = ATTACHMENT_TOKEN_BUDGET
-    kept_chars = 0
-    kept_tokens = 0
+    remaining = budget
     pointed = 0
 
-    for path in files:
-        document, reason = _read_one(reader, path)
-        shown_at = (
-            f"{ATTACHMENTS_MOUNT}/{path.name}"
-            if readable_in is not None and path.parent == readable_in
-            else None
-        )
+    for file in read:
         pointer = None
-        if reason is not None:
-            issues.append(
-                AttachmentIssue(
-                    name=path.name,
-                    path=str(path),
-                    reason=reason,
-                )
-            )
-            body = _UNREADABLE_BODY.format(reason=reason_text(reason))
-            if reason == "unsupported":
-                pointer = _ITSELF.format(path=shown_at)
+        if file.reason is not None:
+            body = _UNREADABLE_BODY.format(reason=reason_text(file.reason))
+            if file.reason == "unsupported":
+                pointer = _ITSELF.format(path=file.shown_at)
         else:
-            text = document.markdown.strip()
+            text = file.document.markdown.strip()
             cost = counter_text_tokens(text)
             if cost > remaining:
                 # The longest head of the file the budget left holds.
                 text = counter_head(text, remaining)
-                cost = counter_text_tokens(text)
-                truncated.append(path.name)
+                truncated.append(file.name)
                 body = f"{text}\n{TRUNCATION_MARKER}" if text else TRUNCATION_MARKER
                 remaining = 0
-                unit, parts = document_parts(document)
+                unit, parts = document_parts(file.document)
                 pointer = _READ_ON.format(
                     total=counted(len(parts), unit),
-                    path=shown_at,
+                    path=file.shown_at,
                     start=_reached(unit, parts, len(text)),
                 )
             else:
                 remaining -= cost
                 body = text
-            kept_chars += len(text)
-            kept_tokens += cost
-        header = _BLOCK_HEADER.format(name=path.name)
+        header = _BLOCK_HEADER.format(name=file.name)
         blocks.append(f"{header}\n{body}\n{_BLOCK_FOOTER}")
-        pointed += bool(pointer and shown_at)
-        more = f"\n{pointer}" if pointer and shown_at and pointed <= MAX_POINTERS else ""
+        pointed += bool(pointer and file.shown_at)
+        more = f"\n{pointer}" if pointer and file.shown_at and pointed <= MAX_POINTERS else ""
         shell_blocks.append(f"{header}\n{body}{more}\n{_BLOCK_FOOTER}")
 
     if pointed > MAX_POINTERS:
         shell_blocks.append(OTHERS_WHOLE)
-
-    logger.info(
-        f"Attachments resolved: files={len(files)}, chars={kept_chars}, "
-        f"tokens={kept_tokens}, "
-        f"issues={len(issues)}, truncated={len(truncated)}"
-    )
-    return ResolvedAttachments(
-        block="\n\n".join(blocks),
-        shell_block="\n\n".join(shell_blocks),
-        paths=[str(p) for p in files],
-        issues=issues,
-        truncated_names=truncated,
-    )
+    return "\n\n".join(blocks), "\n\n".join(shell_blocks), truncated
 
 
 def prepend_attachment_block(block: str, question: str) -> str:
