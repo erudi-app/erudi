@@ -1335,13 +1335,6 @@ class TestPendingTruncation:
         """A title writes the conversation's name only: the turn's repair
         runs despite it, so the next question lands on a repaired table and
         the stores never diverge."""
-
-        async def quick_wait(*args, **kwargs):
-            return None
-
-        # The turn's bounded wait for the open title is not what this test
-        # measures: skipped, the title stays open when the repair decides.
-        monkeypatch.setattr(ConversationTurns, "wait_for_open", quick_wait)
         _recording(monkeypatch, "A1", "A2", "A3", "A4")
         checkpointer = InMemorySaver()
         service = ConversationService(test_db_session, checkpointer)

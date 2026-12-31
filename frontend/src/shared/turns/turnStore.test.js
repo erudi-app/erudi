@@ -32,12 +32,14 @@ import {
   isEngineBusy,
   onTurnEnded,
   regenerate,
+  retract,
   clearRegenerateNotice,
   resetTurnStore,
   send,
   setViewing,
   stop,
   subscribe,
+  takeBackLast,
   returnQueued,
   viewedConversation,
 } from "./turnStore";
@@ -272,35 +274,6 @@ describe("turnStore.send", () => {
     await vi.waitFor(() => expect(getSnapshot("9").endedSeq).toBe(1));
   });
 
-  it("asks for the title of a cloud conversation once its answer has begun, and waits for neither", async () => {
-    const title = controlledStream();
-    const ctrl = controlledStream();
-    const provider = { name: "Mock", reach: "internet" };
-    const detail = { id: 70, name: "New Conversation", ephemeral: false, messages: [], provider };
-    const fetcher = makeFetcher({
-      conversations: { 70: { detail } },
-      onQuery: () => ctrl.response,
-      onTitle: () => title.response,
-    });
-    configureTurnStore({ fetcher });
-    const asked = () => fetcher.urls().filter((u) => u.includes("generate_title")).length;
-
-    send("70", { question: "hi" });
-    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/70/query"))).toBe(true));
-    expect(asked()).toBe(0);
-    ctrl.push('{"t":"answer","text":"yes"}\n');
-    await vi.waitFor(() => expect(asked()).toBe(1));
-    ctrl.push('{"t":"done"}\n');
-    ctrl.end();
-    // The answer ends first; the title names the conversation all the same.
-    await vi.waitFor(() => expect(getSnapshot("70").endedSeq).toBe(1));
-    title.push("A good title");
-    title.end();
-    await vi.waitFor(() => expect(getSnapshot("70").titleDraft).toBe("A good title"));
-    expect(getStatuses().get("70")?.titleDraft).toBe("A good title");
-    expect(asked()).toBe(1);
-  });
-
   it("runs no title for a conversation that has rows or a name", async () => {
     const ctrl = controlledStream();
     const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
@@ -502,6 +475,99 @@ describe("stop", () => {
     expect(logMock.error).not.toHaveBeenCalled();
     expect(logMock.info).toHaveBeenCalled();
     expect(isEngineBusy()).toBe(false);
+  });
+});
+
+describe("the title of a cloud conversation", () => {
+  let title;
+  let answers;
+  let retracted;
+  let fetcher;
+  const asked = () => fetcher.calls.filter((call) => call.url.includes("generate_title"));
+  const named = (n = 0) => asked()[n].options.signal.aborted;
+  const start = (question = "hi") => {
+    send("70", { question });
+    return vi.waitFor(() => expect(answers.length).toBeGreaterThan(0));
+  };
+  const finish = async (seq) => {
+    answers.at(-1).push('{"t":"answer","text":"yes"}\n{"t":"done"}\n');
+    answers.at(-1).end();
+    await vi.waitFor(() => expect(getSnapshot("70").endedSeq).toBe(seq));
+  };
+
+  beforeEach(() => {
+    title = controlledStream();
+    answers = [];
+    const provider = { name: "Mock", reach: "internet" };
+    const detail = { id: 70, name: "New Conversation", ephemeral: false, messages: [], provider };
+    const routes = makeFetcher({
+      conversations: { 70: { detail } },
+      onQuery: (_id, options) => {
+        answers.push(controlledStream());
+        answers.at(-1).bindSignal(options.signal);
+        return answers.at(-1).response;
+      },
+      onTitle: (_id, options) => {
+        title.bindSignal(options.signal);
+        return title.response;
+      },
+    });
+    fetcher = Object.assign(
+      (url, options) => (String(url).endsWith("/retract") ? retracted : routes(url, options)),
+      { calls: routes.calls }
+    );
+    configureTurnStore({ fetcher });
+  });
+
+  it("is asked for once the question is written, and nothing waits for it", async () => {
+    await start();
+    expect(asked()).toHaveLength(0);
+    answers[0].push('{"t":"turn","user_message_id":1}\n');
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    // The answer ends first; the title names the conversation all the same.
+    await finish(1);
+    title.push("A good title");
+    title.end();
+    await vi.waitFor(() => expect(getSnapshot("70").titleDraft).toBe("A good title"));
+    expect(getStatuses().get("70")?.titleDraft).toBe("A good title");
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("is asked for when the user stopped before the first event", async () => {
+    await start();
+    stop("70");
+    answers[0].push('{"t":"turn","user_message_id":1}\n');
+    await vi.waitFor(() => expect(getSnapshot("70").live).toBeNull());
+    expect(asked()).toHaveLength(1);
+    expect(named()).toBe(false);
+  });
+
+  it("ends with a delete, before the DELETE is answered", async () => {
+    await start();
+    answers[0].push('{"t":"turn","user_message_id":1}\n');
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await finish(1);
+    beginConversationDelete("70");
+    expect(named()).toBe(true);
+  });
+
+  it.each([
+    [false, "a later exchange"],
+    [true, "the first one"],
+  ])("a take-back ends it: %s for %s", async (empties) => {
+    await start();
+    answers[0].push('{"t":"turn","user_message_id":1}\n');
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await finish(1);
+    retracted = Promise.resolve(jsonResponse({ removed: true, title_reset: empties }));
+    await takeBackLast("70", { clientTurnId: "x", fromRowId: 1 });
+    expect(named()).toBe(empties);
+
+    send("70", { question: "again" });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    retracted = Promise.resolve(jsonResponse({ removed: true, title_reset: false }));
+    await retract("70");
+    expect(named()).toBe(empties);
   });
 });
 

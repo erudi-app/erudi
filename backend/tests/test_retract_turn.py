@@ -1336,7 +1336,7 @@ class TestTheSection:
         await _send(service, conversation.id, "q1", TURN_1)
         await _send(service, conversation.id, "q2", TURN_2)
         # Work still open on the conversation holds the retract's section.
-        title = conversation_turns.begin(conversation.id, kind="title")
+        earlier = conversation_turns.begin(conversation.id, kind="compact")
         retract = asyncio.create_task(service.retract_turn(conversation.id, TURN_2))
         await asyncio.sleep(0.05)
         events: list = []
@@ -1349,7 +1349,7 @@ class TestTheSection:
         await asyncio.sleep(0.1)
         assert not retract.done()
         assert events == []
-        conversation_turns.end(conversation.id, title)
+        conversation_turns.end(conversation.id, earlier)
         await asyncio.wait_for(asyncio.gather(retract, query), 10)
 
         assert retract.result()["removed"] is True
@@ -1586,7 +1586,6 @@ class TestAfterTheSection:
     async def test_a_title_finishing_after_the_take_back_does_not_rename_the_emptied_conversation(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
         _seed_rows(

@@ -367,6 +367,25 @@ class TestConversationService:
         updated_conv = service.conversation_repo.get_conversation_by_id(conversation.id)
         assert updated_conv.name == "AI Basics"
 
+    async def test_a_title_never_replaces_a_name_the_user_gave_meanwhile(
+        self, test_db_session, mock_llm, monkeypatch
+    ):
+        service = ConversationService(test_db_session)
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+
+        async def oneshot(**_kwargs):
+            conversation.name = "My own name"
+            test_db_session.commit()
+            yield "Made Up Title"
+
+        monkeypatch.setattr(service.runner, "astream_oneshot", oneshot)
+        question = "Explain volcanoes to me"
+        shown = [t async for t in service.generate_title_stream(conversation.id, question)]
+        # Nor is it shown in the sidebar.
+        assert shown == []
+        test_db_session.refresh(conversation)
+        assert conversation.name == "My own name"
+
     async def test_generate_title_prompt_instructs_conversation_language(
         self, test_db_session, mock_llm, monkeypatch
     ):

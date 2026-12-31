@@ -917,7 +917,7 @@ async function probeConversation(record, signal) {
 // before the chat request starts its attachment and Knowledge Base
 // preparation. The sidebar reads the title as it streams (`titleDraft`).
 // A cloud provider answers requests side by side and has no such slot: there
-// the title starts once the answer does (`titleBesideAnswer`).
+// the title starts once the question is written (`titleBesideAnswer`).
 async function streamTitle(record, question, signal) {
   try {
     const res = await request(`${API_BASE_URL}/conversations/${record.id}/generate_title`, {
@@ -952,15 +952,24 @@ async function streamTitle(record, question, signal) {
   }
 }
 
-// The title of a cloud conversation, asked for while its first answer is being
-// written and never waited for: it may end after it, and a Stop leaves it. What
-// takes its message away (a take-back, a delete) ends it.
+// The title of a cloud conversation, asked for as soon as its first question is
+// written and never waited for: it may end after the answer, and a Stop leaves
+// it. What takes its message away (a take-back that empties the conversation, a
+// delete) ends it.
 function titleBesideAnswer(record, question) {
   const title = new AbortController();
   record.titleAbort = title;
   streamTitle(record, question, title.signal).catch(() => {
     log.info(`Title of conversation ${record.id} abandoned: its message is gone`);
   });
+}
+
+// A take-back emptied the conversation: what its title names is gone, and the
+// next first message gets one.
+function titleAgain(record) {
+  record.titleAbort?.abort();
+  record.titleDraft = null;
+  record.probeSettled = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1228,7 +1237,7 @@ async function runTurn(record, item) {
             paint.now();
             return undefined;
           }
-          if (live.titleQuestion && evt.t !== "turn") {
+          if (live.titleQuestion && evt.t === "turn") {
             titleBesideAnswer(record, live.titleQuestion);
             live.titleQuestion = null;
           }
@@ -2295,7 +2304,6 @@ export async function retract(id, turnId) {
     );
     live.retracted = true;
     live.controller.abort();
-    record.titleAbort?.abort();
     record.titleDraft = null;
     publish(record.id);
     try {
@@ -2307,8 +2315,7 @@ export async function retract(id, turnId) {
         const body = await res.json().catch(() => ({}));
         removed = body?.removed === true;
         if (body?.title_reset) {
-          record.probeSettled = false;
-          record.titleDraft = null;
+          titleAgain(record);
         }
       } else {
         failed = true;
@@ -2430,7 +2437,6 @@ export async function takeBackLast(id, { clientTurnId, fromRowId } = {}) {
     }),
   };
   record.takingBack = { fromRowId };
-  record.titleAbort?.abort();
   publish(record.id);
   let removed = false;
   let refused = null;
@@ -2444,8 +2450,7 @@ export async function takeBackLast(id, { clientTurnId, fromRowId } = {}) {
       const body = await res.json().catch(() => ({}));
       removed = body?.removed === true;
       if (body?.title_reset) {
-        record.probeSettled = false;
-        record.titleDraft = null;
+        titleAgain(record);
       }
     } else {
       const reason = await refusalReason(res);
@@ -2685,9 +2690,9 @@ async function adoptQueueRow(record, row, baselineRowId) {
 }
 
 /**
- * A DELETE is about to go out for this conversation: its live answer is
- * aborted (the backend deletes only once the turn has ended, and the abort
- * ends it now), and its queued messages hold — they are dropped only once the
+ * A DELETE is about to go out for this conversation: its live answer and its
+ * title are aborted (the backend deletes only once both have ended, and the
+ * abort ends them now), and its queued messages hold — they are dropped only once the
  * delete succeeded (`dropConversation`), so a failed delete loses nothing.
  */
 export function beginConversationDelete(id) {
@@ -2703,6 +2708,7 @@ export function beginConversationDelete(id) {
     record.deleteGate = { promise, open };
   }
   record.live?.controller.abort();
+  record.titleAbort?.abort();
 }
 
 /** The DELETE failed: the queue runs again, nothing was lost. */

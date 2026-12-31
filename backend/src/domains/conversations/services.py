@@ -1335,9 +1335,8 @@ class ConversationService:
             if held is None:
                 raise ConversationNotFoundException(conversation_id)
             # Anything that writes the thread or the rows: a turn, a
-            # compaction, another rewrite (a title writes the name only).
-            still_open = conversation_turns.open_before(conversation_id, turn)
-            if any(kind in ("turn", "compact", "exclusive") for kind in still_open):
+            # compaction, another rewrite.
+            if conversation_turns.open_before(conversation_id, turn):
                 raise conflict(TURN_IN_PROGRESS)
             stop = conversation_turns.stop_of(turn)
             if stop is not None and stop.requested:
@@ -2293,16 +2292,14 @@ class ConversationService:
             # model are loaded: the repair's commit (or its released read)
             # would expire them, and their next attribute read would then hit
             # the database on the event loop. The turn holds the conversation
-            # alone here (``wait_for_open`` above; later work waits for it)
-            # -- a title still open only writes the name, so it never defers
-            # the repair; any other work still open past the wait does: the
-            # repair then waits for the next gesture or turn (safe, the
+            # alone here (``wait_for_open`` above; later work waits for it).
+            # Work still open past the wait defers the repair, which
+            # then waits for the next gesture or turn (safe, the
             # ceiling bounds what it deletes -- a manual compaction has no
             # repair of its own). The writes run to their end whatever
             # cancellation is in flight; a repair failure the cancellation
             # would hide is recorded here.
-            still_open = conversation_turns.open_before(conversation_id, turn)
-            if not any(kind != "title" for kind in still_open):
+            if not conversation_turns.open_before(conversation_id, turn):
                 settle = asyncio.get_running_loop().create_task(
                     self._settle_pending_truncation(conversation_id)
                 )
@@ -2341,10 +2338,7 @@ class ConversationService:
             # beside a turn that still writes the thread.
             try:
                 if await run_in_threadpool(approvals.needs_settle, self.db, conversation_id):
-                    if any(
-                        kind != "title"
-                        for kind in conversation_turns.open_before(conversation_id, turn)
-                    ):
+                    if conversation_turns.open_before(conversation_id, turn):
                         # A conflict the client caused (another window still
                         # works on the conversation): nothing is written.
                         logger.info(
@@ -3253,8 +3247,8 @@ class ConversationService:
         """Stream an auto-generated 2-4 word title (stateless one-shot).
 
         Registered as work on the conversation like a turn: a delete waits
-        for the title to be saved, and a conversation being deleted gets no
-        title. A take-back under way (``retract_turn``) is waited for first.
+        for its end (the client that deletes stops its request first), and a
+        conversation being deleted gets no title. A take-back under way (``retract_turn``) is waited for first.
         An ephemeral conversation (#428) never gets one."""
         turn = conversation_turns.begin(conversation_id, kind="title")
         if turn is None:
@@ -3276,16 +3270,17 @@ class ConversationService:
 
     async def _store_title(
         self, conversation_id: int, title: str, work: Optional[asyncio.Event]
-    ) -> None:
-        """Save the title, unless a take-back emptied the conversation while
-        it was generated (``ConversationTurns.supersede_titles``): it names a
-        message that is gone, and the conversation keeps the default name."""
+    ) -> bool:
+        """Save the title, and whether it was. Not when a take-back emptied
+        the conversation while it was generated
+        (``ConversationTurns.supersede_titles``): it names a message that is
+        gone. Nor when the user named the conversation meanwhile."""
         if conversation_turns.is_superseded(work):
             logger.info(
                 f"Title of conversation {conversation_id} not saved: its message was taken back"
             )
-            return
-        await run_in_threadpool(self._save_title, conversation_id, title)
+            return False
+        return await run_in_threadpool(self._save_title, conversation_id, title)
 
     async def _title_stream(
         self,
@@ -3310,7 +3305,6 @@ class ConversationService:
                 f"keeping the default title",
                 exc_info=True,
             )
-            await self._store_title(conversation_id, DEFAULT_CONVERSATION_NAME, work)
             return
 
         if _conversation.ephemeral:
@@ -3320,53 +3314,39 @@ class ConversationService:
             return
 
         if not question or not question.strip():
-            await self._store_title(conversation_id, DEFAULT_CONVERSATION_NAME, work)
             return
 
         if is_greeting(question):
-            # Nothing in a greeting to title: the neutral marker, and no model
-            # call (a small model invents a name out of nothing).
+            # Nothing in a greeting to title: the default name stays, without a
+            # model call (a small model invents a name out of nothing).
             logger.info(f"Title generation: conversation {conversation_id} opens with a greeting")
-            await self._store_title(conversation_id, DEFAULT_CONVERSATION_NAME, work)
             return
 
         prompt_text = self._build_title_prompt_text(question, llm.type)
         temperature = 0.5 if llm.type == "mistral" else 1.0
         top_p = 0.9 if llm.type == "mistral" else 0.95
 
-        generated_title = ""
-        completed = False
-        try:
-            async with contextlib.aclosing(
-                self.runner.astream_oneshot(
-                    llm=llm,
-                    prompt_text=prompt_text,
-                    temperature=temperature,
-                    top_p=top_p,
-                    max_tokens=12,
-                    conversation_id=conversation_id,
-                )
-            ) as chunks:
-                async for chunk in chunks:
-                    generated_title += chunk
-            # The title is a dozen tokens: it is streamed once, after the
-            # checks, so what the sidebar shows is what is stored.
-            completed = True
-            if _checked_title(generated_title, question):
-                yield _checked_title(generated_title, question)
-        finally:
-            # A generation that failed midway stores the default name: its
-            # partial text was never streamed, so it is not what the sidebar
-            # shows.
-            final_title = (
-                _checked_title(generated_title, question) if completed else ""
-            ) or DEFAULT_CONVERSATION_NAME
-            duration_ms = (time.perf_counter() - start_s) * 1000
-            logger.info(
-                f"Title generation completed for conversation {conversation_id}: "
-                f"duration_ms={duration_ms:.0f}, title={final_title!r}"
+        async with contextlib.aclosing(
+            self.runner.astream_oneshot(
+                llm=llm,
+                prompt_text=prompt_text,
+                temperature=temperature,
+                top_p=top_p,
+                max_tokens=12,
+                conversation_id=conversation_id,
             )
-            await self._store_title(conversation_id, final_title, work)
+        ) as chunks:
+            generated_title = "".join([chunk async for chunk in chunks])
+        title = _checked_title(generated_title, question)
+        duration_ms = (time.perf_counter() - start_s) * 1000
+        logger.info(
+            f"Title generation completed for conversation {conversation_id}: "
+            f"duration_ms={duration_ms:.0f}, title={title!r}"
+        )
+        # Streamed once and only when it was stored: what the sidebar shows is
+        # what the conversation is called.
+        if title and await self._store_title(conversation_id, title, work):
+            yield title
 
     # ===================== Sync DB helpers (run in threadpool) =====================
     def _load_conversation_and_llm(self, conversation_id: int):
@@ -3551,10 +3531,17 @@ class ConversationService:
             self.db.rollback()
             raise
 
-    def _save_title(self, conversation_id: int, title: str) -> None:
-        conversation = self.conversation_repo.get_conversation_by_id(conversation_id)
-        conversation.name = title
+    def _save_title(self, conversation_id: int, title: str) -> bool:
+        """Name the conversation ``title`` unless it has a name already;
+        whether it was."""
+        named = (
+            self.db.query(Conversation)
+            .filter(Conversation.id == conversation_id)
+            .filter(Conversation.name == DEFAULT_CONVERSATION_NAME)
+            .update({"name": title})
+        )
         self.db.commit()
+        return bool(named)
 
     def _build_title_prompt_text(self, question: str, model_type: str) -> str:
         """Single merged user-message prompt for title generation (2–4 words)."""

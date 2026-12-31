@@ -953,8 +953,8 @@ with (`com.erudi.app`). A run from source shows them under Electron's name, or n
 ### Persistence of a turn
 
 A turn first waits for the work its conversation already runs to end: a turn the client stopped,
-which persists its answer after the generation lock is released, or a title. Each turn, title and
-manual compaction is registered on its conversation
+which persists its answer after the generation lock is released, or a manual compaction. Each turn,
+title and manual compaction is registered on its conversation
 (`backend/src/domains/conversations/turns.py`), and a new turn waits for what was registered before
 it (`ConversationTurns.wait_for_open`), never for itself nor for later work, so two questions sent
 together cannot wait for each other. Its question is therefore written after the previous answer,
@@ -963,9 +963,10 @@ question, stopped answer, question, answer). The wait never refuses: past 15 s
 (`OPEN_WORK_WAIT_S`) the turn goes on, so a turn whose end never comes costs the next one 15 s,
 never the conversation. The registry knows each piece of work's kind (`turn`, `title`,
 `compact`, `exclusive`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier
-turn(s) still open after 15 s; ...`), since its answer may land after the new question; a title
-or a manual compaction still running is one `INFO` line, since neither writes a message row and
-the generation lock orders the model calls. A [take-back](#take-back-a-turn), a
+turn(s) still open after 15 s; ...`), since its answer may land after the new question; a manual
+compaction still running is one `INFO` line, since it writes no message row and the generation lock
+orders the model calls. A title is waited for by a delete alone: it writes only the conversation's
+name, and only over the default one, so a name you give while it is generated stays. A [take-back](#take-back-a-turn), a
 [settle of queued messages](#queued-messages) or a [regenerate](#regenerate-the-answer)
 under way (`exclusive`) is waited for first, by a turn, a title and a `/compact` alike, up
 to its own bound of 30 s (`SECTION_WAIT_S`, one `WARNING` past it).
@@ -1511,7 +1512,8 @@ or before the first stream event) cannot end the turn at once: nothing is persis
 is abandoned and never stored, the message is still sent, and the turn ends at its first event, so
 the question is saved and carries the "Answer interrupted" marker. The title of a first message is
 what loads the model: stopped, it ends at once and leaves the load running in the background, so
-the message's request, which waits for the title, names its turn at once too.
+the message's request, which waits for the title, names its turn at once too. On a
+[cloud model](providers.md) the title is asked for when the backend names the turn, and Stop leaves it.
 
 ### Take back my message
 
