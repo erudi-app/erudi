@@ -6,8 +6,9 @@ import socket
 
 import pytest
 
-from src.cloud import keys, reachability
-from src.domains.providers import repository
+from src.cloud import failures, keys, reachability
+from src.core.exceptions import CloudCallException
+from src.domains.providers import repository, services
 from src.domains.providers.repository import remember_facts
 from src.entities.Conversation import Conversation
 from src.entities.Llm import CLOUD, Llm
@@ -227,6 +228,21 @@ def test_refreshing_adds_removes_and_keeps_the_switches(
     provider.lists = False
     assert client.post(f"{url}/refresh").status_code == 200
     assert test_db_session.query(Llm).filter(Llm.local == CLOUD).count() == 7
+
+
+def test_one_added_while_it_was_off_gets_its_newest_models_when_it_answers(client, provider):
+    added = add(client, _nobody()).json()
+    moved = {"base_url": provider.openai_url, "key": KEY}
+    client.patch(f"/erudi/providers/{added['id']}", json=moved)
+    assert shown_models(client, added["id"]) == STARTING
+
+
+def test_a_provider_too_busy_to_list_its_models_did_answer(client, monkeypatch):
+    async def busy(*_args):
+        raise CloudCallException(failures.RATE_LIMITED, "")
+
+    monkeypatch.setattr(services, "list_models", busy)
+    assert add(client, _nobody()).json()["reachable"] is True
 
 
 def test_only_a_model_added_by_hand_can_be_removed(client, provider):

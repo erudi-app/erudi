@@ -26,7 +26,7 @@ pytestmark = pytest.mark.integration
 def _fresh(monkeypatch, memory_keyring):
     monkeypatch.setattr(keys, "_read", {})
     monkeypatch.setattr(reachability, "_known", {})
-    monkeypatch.setattr(cloud_model, "_given_up", {})
+    monkeypatch.setattr(cloud_model, "_refused", {})
     # The ingestion is the local assistants': it knows nothing of the model.
     monkeypatch.setattr(kb_endpoints, "_run_kb_creation_task", lambda **_: None)
     monkeypatch.setattr(kb_endpoints, "_run_kb_update_task", lambda **_: None)
@@ -112,10 +112,15 @@ def test_what_is_learnt_of_a_model_holds_for_its_assistants(
 
     url = f"/erudi/providers/{provider}/models/{base['id']}"
     client.patch(url, json={"context_window": 9000})
-    # The list says nothing of either: what was learnt stays.
+    # Reading the list again is how a wrong verdict is undone; the window is the
+    # user's own.
     client.post(f"/erudi/providers/{provider}/refresh")
     after = installed(client)["Docs"]
-    assert (after["context_window"], after["supports_tools"]) == (9000, False)
+    assert (after["context_window"], after["supports_tools"], after["supports_vision"]) == (
+        9000,
+        True,
+        True,
+    )
     assert after["name"] == "Docs"
 
 

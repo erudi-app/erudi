@@ -10,7 +10,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from src.agents import cloud_model, turn_target
 from src.agents.curated_turns import ERROR_SENTINEL
 from src.agents.reasoning_effort import plan_reasoning_effort
-from src.agents.runner import AgentRunner, GenParams
+from src.agents.runner import CUT_ANSWER_USER_NOTE, AgentRunner, GenParams
 from src.agents.tools import calculator
 from src.cloud import keys, reachability
 from src.core import config
@@ -30,7 +30,7 @@ class OutOfReach:
 @pytest.fixture(autouse=True)
 def _alone(monkeypatch):
     monkeypatch.setattr(config, "LLM_Engine", OutOfReach())
-    monkeypatch.setattr(cloud_model, "_given_up", {})
+    monkeypatch.setattr(cloud_model, "_refused", {})
     monkeypatch.setattr(reachability, "_known", {})
     monkeypatch.setattr(keys, "_read", {"providers/k": KEY})
 
@@ -124,7 +124,9 @@ async def test_a_conversation_moves_between_providers(provider):
     [
         ("[CLOUD:status=429]", "cloud_rate_limited"),
         ("[CLOUD:status=402]", "cloud_no_credit"),
-        ("[CLOUD:cut]", "cloud_unreachable"),
+        ("[CLOUD:cut]", "cloud_cut"),
+        ("[CLOUD:end]", "cloud_cut"),
+        ("[CLOUD:page]", "cloud_wrong_address"),
         ("[CLOUD:late=overloaded_error]", "cloud_overloaded"),
         ("[CLOUD:decline]", "cloud_declined"),
     ],
@@ -164,6 +166,33 @@ async def test_a_model_that_reads_no_image_is_remembered(provider, learnt):
     assert learnt == {"images": False}
     after = cloud_llm(provider, model="mock-blind", **learnt)
     assert text(await turn(runner, after, "and now?", vision=False)).startswith("tok1")
+
+
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+@pytest.mark.parametrize(
+    "asked, kind", [("long", "answer_too_long"), ("declined", "cloud_stopped")]
+)
+async def test_an_answer_stopped_short_says_why(provider, protocol, asked, kind):
+    runner = AgentRunner(InMemorySaver())
+    llm = cloud_llm(provider, protocol)
+    events = await turn(runner, llm, f"[CLOUD:{asked}]")
+    assert text(events).startswith("tok1 tok2")
+    assert events[-1]["curated_error"]["kind"] == kind
+    # The model reads, next time, that this answer was cut.
+    await turn(runner, llm, "go on")
+    assert CUT_ANSWER_USER_NOTE in str(posts(provider)[-1]["messages"][-1])
+
+
+async def test_a_level_the_model_does_not_take_is_said_once(provider):
+    runner = AgentRunner(InMemorySaver())
+    llm = cloud_llm(provider)
+
+    async def kinds():
+        events = await turn(runner, llm, "hi [CLOUD:effort=low]", thread="effort", effort="high")
+        return [e["curated_error"]["kind"] for e in events if "curated_error" in e]
+
+    assert await kinds() == ["cloud_effort_changed"]
+    assert await kinds() == []
 
 
 async def test_a_model_that_calls_no_tool_is_remembered(provider, learnt):

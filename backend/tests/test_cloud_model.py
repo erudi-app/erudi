@@ -4,19 +4,20 @@ import asyncio
 import json
 
 import pytest
+from langchain_core.load import dumps
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from src.agents import cloud_model
 from src.agents.cloud_model import REASONING_FROM_KWARG, build_cloud_chat_model
 from src.agents.reasoning_effort import NO_REASONING_PLAN, EffortPlan
-from src.cloud import failures, reachability
+from src.cloud import failures, model as cloud_data, reachability
 from src.cloud.model import CloudModel
 from src.core.exceptions import CloudCallException
 from tests._provider_mock import KEY, running_provider
 
 pytestmark = pytest.mark.unit
 
-PROTOCOLS = ("openai", "anthropic")
+PROTOCOLS = ("openai", "responses", "anthropic")
 TOOL = {
     "type": "function",
     "function": {
@@ -29,7 +30,9 @@ TOOL = {
 
 @pytest.fixture(autouse=True)
 def _nothing_learnt(monkeypatch):
-    monkeypatch.setattr(cloud_model, "_given_up", {})
+    monkeypatch.setattr(cloud_model, "_refused", {})
+    # The double under its other name: the host whose data says Responses API.
+    monkeypatch.setattr(cloud_data, "RESPONSES_HOSTS", frozenset({"localhost"}))
     monkeypatch.setattr(reachability, "_known", {})
 
 
@@ -40,11 +43,13 @@ def provider():
 
 
 def client(provider, protocol, *, model="mock-large", key=KEY, facts=None, **kwargs):
+    spoken = "openai" if protocol == "responses" else protocol
+    url = getattr(provider, f"{spoken}_url")
     cloud = CloudModel(
         llm_id=1,
         provider_id=7,
-        protocol=protocol,
-        base_url=getattr(provider, f"{protocol}_url"),
+        protocol=spoken,
+        base_url=url.replace("127.0.0.1", "localhost") if protocol == "responses" else url,
         secret_name="providers/x",
         provider_name="Mock",
         model=model,
@@ -69,6 +74,8 @@ def bodies(provider):
 async def test_both_protocols_give_the_same_message(provider, protocol):
     said = await answer(client(provider, protocol), "hi [CLOUD:think] [CLOUD:tokens=3]")
     assert said.content == "tok1 tok2 tok3"
+    sealed = said.additional_kwargs.pop("reasoning_items", None)
+    assert (sealed is not None) is (protocol == "responses")
     assert said.additional_kwargs == {
         "reasoning_content": "Mock reasoning.",
         REASONING_FROM_KWARG: "7",
@@ -182,8 +189,10 @@ async def test_the_output_asked_for_fits_what_is_left_of_the_window(provider):
 async def test_a_title_is_short_and_asks_for_little_reasoning(provider, protocol):
     model = client(provider, protocol, title=True, effort_plan=NO_REASONING_PLAN)
     await answer(model, "hi")
-    (body,) = bodies(provider)
-    assert body.get("max_tokens", body.get("max_completion_tokens")) == 2048
+    # The Responses side of the double refuses "none", as OpenAI's recent models do.
+    assert len(bodies(provider)) == (2 if protocol == "responses" else 1)
+    body = bodies(provider)[-1]
+    assert body.get("max_tokens", body.get("max_output_tokens")) == 2048
 
 
 @pytest.mark.parametrize("protocol", PROTOCOLS)
@@ -238,13 +247,17 @@ async def test_a_provider_that_wants_the_field_of_a_conversation_it_did_not_begi
         ("[CLOUD:status=429]", failures.RATE_LIMITED),
         ("[CLOUD:status=402]", failures.NO_CREDIT),
         ("[CLOUD:status=529]", failures.OVERLOADED),
-        ("[CLOUD:cut]", failures.UNREACHABLE),
+        ("[CLOUD:cut]", failures.CUT),
+        # A server that closes cleanly before the end.
+        ("[CLOUD:end]", failures.CUT),
+        ("[CLOUD:page]", failures.WRONG_ADDRESS),
         ("[CLOUD:late=overloaded_error]", failures.OVERLOADED),
     ],
 )
 async def test_failures(provider, protocol, asked, kind):
+    model = client(provider, protocol)
     with pytest.raises(CloudCallException) as failed:
-        await answer(client(provider, protocol), asked)
+        await answer(model, asked)
     assert failed.value.kind == kind
     assert failed.value.__cause__ is None and failed.value.__suppress_context__
 
@@ -269,7 +282,7 @@ async def test_images_a_model_does_not_read(provider, protocol):
 @pytest.mark.parametrize("protocol", PROTOCOLS)
 async def test_a_provider_that_declines(provider, protocol):
     said = await answer(client(provider, protocol), "[CLOUD:decline]")
-    assert said.content == ""
+    assert said.content == (" I cannot help with that." if protocol == "responses" else "")
     assert said.response_metadata["finish_reason"] == "content_filter"
 
 
@@ -291,25 +304,131 @@ async def test_stop_closes_the_answer_at_the_provider(provider, protocol):
 
 
 @pytest.mark.parametrize("protocol", PROTOCOLS)
-async def test_nothing_of_the_users_environment_leaves(provider, protocol, monkeypatch):
+@pytest.mark.parametrize("key", [KEY, None])
+async def test_nothing_of_the_users_environment_leaves(protocol, key, monkeypatch):
+    names = ("Authorization: Bearer secret", "X-Api-Key: secret", "Host: secret", "X-Org: secret")
     for name in ("OPENAI", "ANTHROPIC"):
-        monkeypatch.setenv(f"{name}_API_KEY", "sk-from-the-environment")
-        monkeypatch.setenv(f"{name}_CUSTOM_HEADERS", "X-Company: secret")
-    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "token-from-the-environment")
-    monkeypatch.setenv("OPENAI_ORG_ID", "org-secret")
-    await answer(client(provider, protocol), "hi")
-    headers = {k.lower(): v for k, v in provider.requests[0]["headers"].items()}
-    assert set(headers) <= {
+        monkeypatch.setenv(f"{name}_API_KEY", "secret")
+        monkeypatch.setenv(f"{name}_CUSTOM_HEADERS", "\n".join(names))
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "secret")
+    monkeypatch.setenv("OPENAI_ORG_ID", "secret")
+    # A proxy sees what goes to this computer or its network: none is used.
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
+    with running_provider(key=key) as provider:
+        assert (await answer(client(provider, protocol, key=key), "hi")).content
+        headers = {k.lower(): v for k, v in provider.requests[0]["headers"].items()}
+    assert "secret" not in json.dumps(headers)
+    credentials = {k: v for k, v in headers.items() if k in ("authorization", "x-api-key")}
+    if key is None:
+        assert credentials == {}
+    elif protocol == "anthropic":
+        assert credentials == {"authorization": f"Bearer {KEY}", "x-api-key": KEY}
+    else:
+        assert credentials == {"authorization": f"Bearer {KEY}"}
+    assert set(headers) - set(credentials) <= {
         "host",
         "accept",
         "accept-encoding",
         "connection",
         "content-type",
         "content-length",
-        "authorization",
-        "x-api-key",
         "anthropic-version",
         "user-agent",
     }
-    assert headers["authorization"] == f"Bearer {KEY}"
-    assert "environment" not in json.dumps(headers)
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+async def test_a_client_never_shows_its_key(provider, protocol):
+    model = client(provider, protocol)
+    await answer(model, "hi")
+    for shown in (repr(model), str(model), dumps(model), str(model.__dict__)):
+        assert KEY not in shown
+
+
+HIGH = EffortPlan(level="high", wire_effort="high")
+
+
+async def test_openai_itself_is_asked_through_the_responses_api(provider):
+    """Its chat completions refuse the tools of a model that reasons."""
+    provider.openai_rules = True
+    with pytest.raises(CloudCallException):
+        await answer(client(provider, "openai", effort_plan=HIGH).bind_tools([TOOL]), "hi")
+    model = client(provider, "responses", effort_plan=HIGH, sampling={"temperature": 0.3})
+    assert (await answer(model.bind_tools([TOOL]), "hi")).content
+    body = bodies(provider)[-1]
+    assert (body["store"], body["reasoning"]) == (False, {"effort": "high", "summary": "auto"})
+    assert (body["include"], body["temperature"]) == (["reasoning.encrypted_content"], 0.3)
+
+
+def test_which_hosts_are_asked_through_the_responses_api(monkeypatch):
+    monkeypatch.undo()
+    of = lambda protocol, url: CloudModel(1, 1, protocol, url, None, "", "m").speaks_responses  # noqa: E731
+    assert of("openai", "https://api.openai.com/v1")
+    assert not of("openai", "https://openrouter.ai/api/v1")
+    assert not of("anthropic", "https://api.openai.com")
+
+
+async def test_sealed_reasoning_goes_back_within_its_answer_only(provider):
+    """To its own model, with the call it led to; not past the next question,
+    where an edit or a compaction may have rewritten what it was about."""
+    model = client(provider, "responses").bind_tools([TOOL])
+    question = HumanMessage('[CLOUD:think] [CLOUD:tool=lookup] [CLOUD:args={"q": "x"}]')
+    called = await answer(model, [question])
+    found = ToolMessage("found", tool_call_id=called.tool_calls[0]["id"])
+    assert (await answer(model, [question, called, found])).content
+    kinds = [item["type"] for item in bodies(provider)[-1]["input"]]
+    assert kinds == ["message", "reasoning", "function_call", "function_call_output"]
+
+    def sent(messages, **kwargs):
+        other = client(provider, "responses", **kwargs).bind_tools([TOOL])
+        payload = other.bound._get_request_payload(messages)
+        return "reasoning" in [item["type"] for item in payload["input"]]
+
+    assert sent([question, called, found])
+    assert not sent([question, called, found], model="mock-small")
+    assert not sent([question, called, found, AIMessage("Done."), HumanMessage("and now?")])
+
+
+@pytest.mark.parametrize("protocol", ["openai", "responses"])
+async def test_a_refused_level_leaves_the_others(provider, protocol):
+    """A model that takes only high: what a title is refused is not the
+    user's, and what one level is refused is not another's."""
+    ask = "hi [CLOUD:effort=high]"
+    title = client(provider, protocol, title=True, effort_plan=NO_REASONING_PLAN)
+    await answer(title, ask)
+    assert cloud_model._refused[(title.cloud.base_url, "mock-large")] == set()
+
+    def efforts():
+        return [
+            b.get("reasoning_effort") or (b.get("reasoning") or {}).get("effort")
+            for b in bodies(provider)
+        ]
+
+    low = client(provider, protocol, effort_plan=EffortPlan(level="low", wire_effort="low"))
+    await answer(low, ask)
+    assert low.effort_changed
+    before = len(efforts())
+    high = client(provider, protocol, effort_plan=HIGH)
+    await answer(high, ask)
+    assert efforts()[before:] == ["high"] and not high.effort_changed
+    again = client(provider, protocol, effort_plan=EffortPlan(level="low", wire_effort="low"))
+    await answer(again, ask)
+    assert efforts()[before + 1 :] == [None] and again.effort_changed
+
+
+async def test_two_calls_refused_together_both_go_on(provider):
+    calls = [client(provider, "openai", model="mock-strict", effort_plan=HIGH) for _ in range(4)]
+    said = await asyncio.gather(*(answer(model, "hi") for model in calls))
+    assert all(message.content for message in said)
+    before = len(bodies(provider))
+    await answer(client(provider, "openai", model="mock-strict", effort_plan=HIGH), "hi")
+    assert len(bodies(provider)) == before + 1
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("asked, end", [("declined", "content_filter"), ("long", "length")])
+async def test_why_an_answer_stopped(provider, protocol, asked, end):
+    said = await answer(client(provider, protocol), f"[CLOUD:{asked}]")
+    assert said.content.startswith("tok1 tok2")
+    assert said.response_metadata["finish_reason"] == end

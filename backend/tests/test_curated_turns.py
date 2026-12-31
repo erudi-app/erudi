@@ -147,6 +147,8 @@ def test_every_kind_is_english_ascii_and_formats_with_its_params():
         "empty_answer_after_tools": {},
         "tool_call_cut": {},
         "cloud_declined": {},
+        "cloud_stopped": {},
+        "answer_too_long": {},
         **{
             f"cloud_{kind}": {"provider": "Acme"}
             for kind in (
@@ -160,6 +162,10 @@ def test_every_kind_is_english_ascii_and_formats_with_its_params():
                 "model_gone",
                 "images_refused",
                 "tools_refused",
+                "image_rejected",
+                "cut",
+                "wrong_address",
+                "effort_changed",
             )
         },
     }

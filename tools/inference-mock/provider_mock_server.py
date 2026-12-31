@@ -3,7 +3,8 @@
 
     python3 provider_mock_server.py --port-file /tmp/provider.port [--journal requests.ndjson]
 
-The OpenAI-compatible API is under ``/v1`` (base URL ``http://127.0.0.1:<port>/v1``),
+The OpenAI-compatible API is under ``/v1`` (base URL ``http://127.0.0.1:<port>/v1``;
+chat completions, and the Responses API of OpenAI's own service),
 the Anthropic-compatible one under ``/anthropic`` (base URL ``.../anthropic``). It is as
 strict as the services it stands for: an unknown field, a sampling setting on the
 Anthropic side, a ``thinking`` block, a message list that does not alternate, a tool
@@ -22,6 +23,11 @@ message steers it with ``[CLOUD:name]`` or ``[CLOUD:name=value]``:
     cut              the connection drops after two words
     late=<type>      an ``error`` event of that type after two words
     notools          HTTP 400 when the request has tools, as a model without them
+    declined         the same, after two words
+    long             the answer stops at the longest the model may write
+    end              the connection closes cleanly after two words, the answer unfinished
+    page             a login page in place of an answer
+    effort=<level>   HTTP 400 for any other reasoning effort asked for
     decline          the provider's safety system declines, without a word
 
 Stdlib only: the end-to-end launcher runs it with any Python. See README.md.
@@ -57,7 +63,7 @@ MODELS = [
 ]
 _KNOWN = {model["id"] for model in MODELS}
 _OPTIONAL_OPENAI = {"stream_options", "reasoning_effort", "temperature", "top_p"}
-_OPENAI_FIELDS = {"model", "messages", "stream", "tools", "tool_choice", "max_completion_tokens"}
+_OPENAI_FIELDS = {"model", "messages", "stream", "tools", "tool_choice", "max_tokens"}
 _ANTHROPIC_FIELDS = {
     "model",
     "max_tokens",
@@ -179,6 +185,99 @@ def check_anthropic(body: dict) -> None:
         raise Refusal(400, "This model does not support image input")
 
 
+_RESPONSES_FIELDS = {
+    "model",
+    "input",
+    "stream",
+    "store",
+    "include",
+    "reasoning",
+    "tools",
+    "tool_choice",
+    "max_output_tokens",
+    "temperature",
+    "top_p",
+}
+
+
+def _sealed(model: str) -> str:
+    return f"sealed-for-{model}"
+
+
+def check_openai_rules(body: dict) -> None:
+    """What OpenAI's own chat completions refuse of its recent models."""
+    if body.get("tools") and body.get("reasoning_effort") != "none":
+        raise Refusal(
+            400,
+            f"Function tools with reasoning_effort are not supported for {body['model']} in "
+            "/v1/chat/completions. Please use /v1/responses instead.",
+            param="reasoning_effort",
+        )
+
+
+def check_responses(body: dict) -> None:
+    model = body.get("model")
+    if model not in _KNOWN:
+        raise Refusal(404, f"The model `{model}` does not exist", code="model_not_found")
+    for field in body:
+        if field not in _RESPONSES_FIELDS:
+            raise Refusal(400, f"Unknown parameter: '{field}'", param=field)
+        if model == "mock-strict" and field in ("reasoning", "include"):
+            raise Refusal(400, f"Unsupported parameter: '{field}'", param=field)
+    if not body.get("stream"):
+        raise Refusal(400, "This mock only streams")
+    if body.get("store") is not False:
+        raise Refusal(400, "This mock keeps nothing: store must be false")
+    if (body.get("reasoning") or {}).get("effort") == "none":
+        raise Refusal(
+            400,
+            f"Unsupported value: 'none' is not supported with the '{model}' model.",
+            code="unsupported_value",
+            param="reasoning.effort",
+        )
+    for tool in body.get("tools") or []:
+        if "name" not in tool or tool.get("strict") is not False:
+            raise Refusal(400, "tools: a flat, not strict function is expected")
+    items = body.get("input") or []
+    parts = [p for i in items if isinstance(i.get("content"), list) for p in i["content"]]
+    if model == "mock-blind" and any(part.get("type") == "input_image" for part in parts):
+        raise Refusal(400, "This model does not support image input")
+    calls: dict = {}
+    thought = False
+    for index, item in enumerate(items):
+        kind = item.get("type")
+        if kind == "reasoning":
+            if item.get("encrypted_content") != _sealed(model):
+                raise Refusal(
+                    400,
+                    "The encrypted content could not be verified.",
+                    code="invalid_encrypted_content",
+                )
+            thought = True
+        elif kind == "function_call":
+            # The mock gives this id to a call it reasoned before.
+            if item["call_id"].startswith("call_thought") and not thought:
+                raise Refusal(400, f"input[{index}]: a function_call without its reasoning item")
+            calls[item["call_id"]] = True
+        elif kind == "function_call_output":
+            if item["call_id"] not in calls:
+                raise Refusal(400, f"input[{index}]: a tool result without its call")
+            thought = False
+        elif kind != "message" or item["role"] not in ("system", "developer", "user", "assistant"):
+            raise Refusal(400, f"input[{index}]: unexpected item {kind}")
+
+
+def _as_messages(items: list) -> list:
+    """The items of a Responses request as chat messages, for ``plan_of``."""
+    messages = []
+    for item in items:
+        content = item.get("content") or ""
+        if isinstance(content, list):
+            content = [{"type": "text", "text": part.get("text") or ""} for part in content]
+        messages.append({"role": item.get("role") or item["type"], "content": content})
+    return messages
+
+
 # ------------------------------------------------------------------ the answer
 
 
@@ -197,6 +296,15 @@ def plan_of(body: dict) -> dict:
         )
     if "notools" in asked and body.get("tools"):
         raise Refusal(400, f"{body['model']} does not support tools")
+    effort = body.get("reasoning_effort") or (body.get("reasoning") or {}).get("effort")
+    if "effort" in asked and effort not in (None, asked["effort"]):
+        raise Refusal(
+            400,
+            f"Unsupported value: '{effort}' is not supported with the '{body['model']}' model. "
+            f"Supported values are: '{asked['effort']}'.",
+            code="unsupported_value",
+            param="reasoning.effort" if "reasoning" in body else "reasoning_effort",
+        )
     answered = len(messages) > last + 1
     words = [f"tok{n + 1}" for n in range(int(asked.get("tokens") or 5))]
     if "echo" in asked:
@@ -206,11 +314,14 @@ def plan_of(body: dict) -> dict:
         "reasoning": ["Mock ", "reasoning."] if "think" in asked else [],
         "tool": tool,
         "args": asked.get("args") or "{}",
-        "words": [] if tool or "decline" in asked else words,
+        "words": words[:2] if "declined" in asked else [] if tool or "decline" in asked else words,
         "hold": "hold" in asked,
         "cut": "cut" in asked,
         "late": asked.get("late"),
-        "decline": "decline" in asked,
+        "decline": "decline" in asked or "declined" in asked,
+        "long": "long" in asked,
+        "end": "end" in asked,
+        "page": "page" in asked,
         "prompt_tokens": max(1, len(json.dumps(body)) // 4),
     }
 
@@ -235,6 +346,8 @@ def openai_chunks(body: dict, plan: dict):
         yield chunk({"tool_calls": [{"index": 0, "function": {"arguments": plan["args"]}}]})
     if plan["decline"]:
         finish = "content_filter"
+    if plan["long"]:
+        finish = "length"
     yield chunk({}, finish)
     if (body.get("stream_options") or {}).get("include_usage"):
         usage = {"prompt_tokens": plan["prompt_tokens"], "completion_tokens": 5}
@@ -275,12 +388,73 @@ def anthropic_events(body: dict, plan: dict):
         )
     if plan["decline"]:
         stop = "refusal"
+    if plan["long"]:
+        stop = "max_tokens"
     delta = {"stop_reason": stop, "stop_sequence": None}
     yield {"type": "message_delta", "delta": delta, "usage": {**usage, "output_tokens": 5}}
     yield {"type": "message_stop"}
 
 
+def responses_events(body: dict, plan: dict):
+    response = {"id": "resp_mock", "object": "response", "created_at": 1, "model": body["model"]}
+    response.update(status="in_progress", output=[], parallel_tool_calls=True, tools=[])
+    response.update(tool_choice="auto")
+    number = 0
+
+    def event(kind: str, **fields: Any) -> dict:
+        nonlocal number
+        number += 1
+        return {"type": kind, "sequence_number": number, **fields}
+
+    yield event("response.created", response=response)
+    index = 0
+    if plan["reasoning"]:
+        item = {"type": "reasoning", "id": "rs_mock", "summary": []}
+        where = {"item_id": "rs_mock", "output_index": index, "summary_index": 0}
+        yield event("response.output_item.added", output_index=index, item=item)
+        part = {"type": "summary_text", "text": ""}
+        yield event("response.reasoning_summary_part.added", part=part, **where)
+        for text in plan["reasoning"]:
+            yield event("response.reasoning_summary_text.delta", delta=text, **where)
+        item = {
+            **item,
+            "summary": [{"type": "summary_text", "text": "".join(plan["reasoning"])}],
+            "encrypted_content": _sealed(body["model"]),
+        }
+        yield event("response.output_item.done", output_index=index, item=item)
+        index += 1
+    if plan["words"]:
+        where = {"item_id": "msg_mock", "output_index": index, "content_index": 0}
+        item = {"type": "message", "id": "msg_mock", "role": "assistant", "content": []}
+        item["status"] = "in_progress"
+        yield event("response.output_item.added", output_index=index, item=item)
+        for at, word in enumerate(plan["words"]):
+            delta = word if at == 0 else f" {word}"
+            yield event("response.output_text.delta", delta=delta, logprobs=[], **where)
+        index += 1
+    if plan["tool"]:
+        kind = "thought" if plan["reasoning"] else "plain"
+        call = {"type": "function_call", "id": "fc_mock", "name": plan["tool"], "arguments": ""}
+        call["call_id"] = f"call_{kind}_{len(body['input'])}"
+        yield event("response.output_item.added", output_index=index, item=call)
+        where = {"item_id": "fc_mock", "output_index": index}
+        yield event("response.function_call_arguments.delta", delta=plan["args"], **where)
+    if plan["decline"]:
+        where = {"item_id": "msg_mock", "output_index": index, "content_index": 0}
+        yield event("response.refusal.delta", delta=" I cannot help with that.", **where)
+    usage = {"input_tokens": plan["prompt_tokens"], "output_tokens": 5}
+    usage["total_tokens"] = usage["input_tokens"] + 5
+    usage["input_tokens_details"] = {"cached_tokens": 0, "cache_write_tokens": 0}
+    usage["output_tokens_details"] = {"reasoning_tokens": 0}
+    status = "incomplete" if plan["long"] else "completed"
+    details = {"reason": "max_output_tokens"} if plan["long"] else None
+    ended = {**response, "status": status, "usage": usage, "incomplete_details": details}
+    yield event(f"response.{status}", response=ended)
+
+
 def _is_word(event: dict) -> bool:
+    if event.get("type") == "response.output_text.delta":
+        return True
     if event.get("type") == "content_block_delta":
         return event["delta"]["type"] == "text_delta"
     choices = event.get("choices") or [{}]
@@ -328,19 +502,38 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = json.loads(raw)
         self._note("POST", body)
         anthropic = self.path == "/anthropic/v1/messages"
+        responses = self.path == "/v1/responses"
         try:
-            if not anthropic and self.path != "/v1/chat/completions":
+            if not (anthropic or responses or self.path == "/v1/chat/completions"):
                 raise Refusal(404, "Not found", type="not_found_error")
             if not self._authorized(anthropic):
                 raise Refusal(401, f"Incorrect API key provided: {self._key()}")
-            (check_anthropic if anthropic else check_openai)(body)
-            plan = plan_of(body)
+            if responses:
+                check_responses(body)
+                plan = plan_of({**body, "messages": _as_messages(body["input"])})
+            else:
+                (check_anthropic if anthropic else check_openai)(body)
+                if self.server.openai_rules and not anthropic:
+                    check_openai_rules(body)
+                plan = plan_of(body)
         except Refusal as refusal:
             return self._refuse(refusal, anthropic)
-        events = anthropic_events(body, plan) if anthropic else openai_chunks(body, plan)
-        self._stream(events, plan, anthropic)
+        if plan["page"]:
+            return self._page()
+        write = responses_events if responses else anthropic_events if anthropic else openai_chunks
+        self._stream(write(body, plan), plan, anthropic or responses)
 
-    def _stream(self, events, plan: dict, anthropic: bool) -> None:
+    def _page(self) -> None:
+        raw = b"<html><body>Sign in to this network</body></html>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _stream(self, events, plan: dict, named: bool) -> None:
+        """``named``: each event has its name, as on Anthropic's side and in
+        the Responses API; chat completions end on ``[DONE]`` instead."""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         # Chunked, so that a connection that drops is not a normal end.
@@ -350,20 +543,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         words = 0
         try:
             for event in events:
-                self._event(event, anthropic)
+                self._event(event, named)
                 words += _is_word(event)
                 if words == 1 and plan["hold"]:
                     self._until_the_client_leaves()
                     return
                 if words == 2 and plan["cut"]:
                     return
+                if words == 2 and plan["end"]:
+                    break
                 if words == 2 and plan["late"]:
                     error = {"type": plan["late"], "message": "Mock failure midway"}
-                    late = {"type": "error", "error": error} if anthropic else {"error": error}
-                    self._event(late, anthropic)
+                    late = {"type": "error", "error": error} if named else {"error": error}
+                    self._event(late, named)
                     break
             else:
-                if not anthropic:
+                if not named:
                     self._chunk(b"data: [DONE]\n\n")
             self._chunk(b"")
         except (BrokenPipeError, ConnectionResetError):
@@ -374,8 +569,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             time.sleep(0.05)
             self._chunk(b": still here\n\n")
 
-    def _event(self, event: dict, anthropic: bool) -> None:
-        name = f"event: {event['type']}\n" if anthropic else ""
+    def _event(self, event: dict, named: bool) -> None:
+        name = f"event: {event['type']}\n" if named else ""
         self._chunk(f"{name}data: {json.dumps(event)}\n\n".encode())
 
     def _chunk(self, data: bytes) -> None:
@@ -451,7 +646,9 @@ class Provider_Mock(http.server.ThreadingHTTPServer):
         self.journal = journal
         self.requests: list = []
         self.left = threading.Event()
-        # For the tests: a provider without a list, or one that redirects.
+        # For the tests: a provider without a list, one that redirects, one that
+        # refuses what OpenAI's chat completions do.
+        self.openai_rules = False
         self.lists = True
         self.redirect_to: Optional[str] = None
 

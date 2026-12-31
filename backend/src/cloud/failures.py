@@ -10,7 +10,7 @@ carries once it has started, which have a type or a code but no useful status.
 from __future__ import annotations
 
 import re
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from src.agents.overflow import CLOUD_CONTEXT_OVERFLOW, parse_context_overflow
 from src.core.error_detail import clean_detail
@@ -23,16 +23,19 @@ NO_CREDIT = "cloud_no_credit"
 RATE_LIMITED = "cloud_rate_limited"
 OVERLOADED = "cloud_overloaded"
 UNREACHABLE = "cloud_unreachable"
+CUT = "cloud_cut"
+WRONG_ADDRESS = "cloud_wrong_address"
 MODEL_GONE = "cloud_model_gone"
 IMAGES_REFUSED = "cloud_images_refused"
+IMAGE_REJECTED = "cloud_image_rejected"
 TOOLS_REFUSED = "cloud_tools_refused"
 CONTEXT_OVERFLOW = CLOUD_CONTEXT_OVERFLOW
 REFUSED = "cloud_request_refused"
 
 # The failures the next message can expect not to meet again.
-TRANSIENT = frozenset({RATE_LIMITED, OVERLOADED, UNREACHABLE})
+TRANSIENT = frozenset({RATE_LIMITED, OVERLOADED, UNREACHABLE, CUT})
 
-# What an error type says when no status came with it: Anthropic's types.
+# What an error type or code says when no status came with it.
 _STATUS_OF_TYPE = {
     "authentication_error": 401,
     "billing_error": 402,
@@ -40,6 +43,7 @@ _STATUS_OF_TYPE = {
     "not_found_error": 404,
     "request_too_large": 413,
     "rate_limit_error": 429,
+    "rate_limit_exceeded": 429,
     "api_error": 500,
     "timeout_error": 504,
     "overloaded_error": 529,
@@ -48,7 +52,24 @@ _STATUS_OF_TYPE = {
 # ``credit_balance_exhausted``, ``insufficient_quota``, ``project_spend_limit_exceeded``...
 _NO_CREDIT = re.compile(r"credit|balance|quota|billing|spend_limit|usage_limit", re.IGNORECASE)
 _LOW_CREDIT_SENTENCE = "credit balance is too low"
-_IMAGES = re.compile(r"image|vision|multimodal", re.IGNORECASE)
+# A model that takes no image, in the words of the services: "does not support
+# image input", "No endpoints found that support image input", "is not a multimodal
+# model", "image_url is only supported by certain models".
+_NO_IMAGES = re.compile(
+    r"(\bnot|n't|no endpoints found that) support\w*( \w+)? (images?|vision|multimodal)\b"
+    r"(?! (types?|format|size|dimension|media|mime|file|encod)\w*)"
+    r"|\bimages?( inputs?)? (is|are) not supported|\bnot an? (multimodal|vision)\b"
+    r"|image_url\W* is only supported by",
+    re.IGNORECASE,
+)
+# One image it does not take, for its size or its format.
+_BAD_IMAGE = re.compile(
+    r"(?=.*\bimages?\b).*(exceed|too (large|big|many|small)|dimension|pixel|could not process"
+    r"|invalid|unsupported|format|mime|image types?|media.type|decod)",
+    re.IGNORECASE | re.DOTALL,
+)
+# A 404 about the model, not about the address or the API it is served by.
+_MODEL_GONE = re.compile(r"\bmodels?\b(?!.*\b(only supported in|v1/\w+|endpoint)\b)", re.I | re.S)
 # Ollama: "does not support tools"; OpenRouter: "No endpoints found that support
 # tool use"; vLLM: '"auto" tool choice requires --enable-auto-tool-choice'.
 _TOOLS = re.compile(
@@ -69,6 +90,16 @@ _PROMPT_FIGURES = (
 )
 
 
+class Refusal_Answer(Exception):
+    """An answer that is an error, read without an SDK: ``failure_of`` reads it
+    as one of theirs."""
+
+    def __init__(self, status_code: Optional[int], body: Any):
+        super().__init__()
+        self.status_code = status_code
+        self.body = body
+
+
 def failure_of(
     exc: BaseException,
     *,
@@ -87,7 +118,7 @@ def failure_of(
         return exc
     error = _error_body(exc)
     code, kind_name = str(error.get("code") or ""), str(error.get("type") or "")
-    sentence = str(error.get("message") or getattr(exc, "message", "") or "")
+    sentence = str(error.get("message") or error.get("detail") or getattr(exc, "message", "") or "")
     status = _status_of(exc, code, kind_name)
     message = _readable(sentence, key)
     if status is None:
@@ -108,7 +139,7 @@ def failure_of(
     kind = _kind_of(status, code, kind_name, sentence, has_images, has_tools)
     refused = None
     if kind == REFUSED:
-        refused = _refused_field(error.get("param"), sentence, optional_fields)
+        refused = _refused_field(error.get("param"), f"{sentence} {code}", optional_fields)
     return CloudCallException(kind, message, http_status=status, refused_field=refused)
 
 
@@ -138,14 +169,17 @@ def _kind_of(
     if has_tools and status in (400, 404, 422) and _TOOLS.search(sentence):
         return TOOLS_REFUSED
     if status == 404:
-        return MODEL_GONE
+        known = code == "model_not_found" or _MODEL_GONE.search(sentence)
+        return MODEL_GONE if known else WRONG_ADDRESS
     if status >= 500:
         return OVERLOADED
     if status == 408 or 300 <= status < 400:
         # A redirect is never followed: the key would go with it.
         return UNREACHABLE
-    if has_images and _IMAGES.search(sentence):
+    if has_images and _NO_IMAGES.search(sentence):
         return IMAGES_REFUSED
+    if has_images and "tool_use" not in sentence and _BAD_IMAGE.search(sentence):
+        return IMAGE_REJECTED
     return REFUSED
 
 
@@ -153,9 +187,13 @@ def _error_body(exc: BaseException) -> dict:
     """The provider's error object: ``{"error": {...}}``, or the object itself
     (the OpenAI client takes it out of its envelope), else empty."""
     body = getattr(exc, "body", None)
+    if isinstance(body, list) and body:
+        body = body[0]
     if not isinstance(body, dict):
         return {}
     inner = body.get("error")
+    if isinstance(inner, str):
+        return {"message": inner}
     return inner if isinstance(inner, dict) else body
 
 
@@ -166,8 +204,9 @@ def _status_of(exc: BaseException, code: str, type_name: str) -> Optional[int]:
     # An error inside a stream that had started with a 200.
     if code.isdigit() and 400 <= int(code) < 600:
         return int(code)
-    if type_name in _STATUS_OF_TYPE:
-        return _STATUS_OF_TYPE[type_name]
+    said = _STATUS_OF_TYPE.get(type_name) or _STATUS_OF_TYPE.get(code)
+    if said:
+        return said
     if _NO_CREDIT.search(code) or _NO_CREDIT.search(type_name):
         return 402
     return 500 if type_name or code else None

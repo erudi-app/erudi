@@ -1,11 +1,11 @@
 """The providers and their models in the database (#901)."""
 
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 
-from src.cloud.listing import ListedModel
+from src.cloud.listing import ListedModel, starting_models
 from src.database import core
 from src.entities.Conversation import Conversation
 from src.entities.Llm import CLOUD, Llm
@@ -144,20 +144,30 @@ class Provider_Repository:
         )
         set_tools(llm, listed.tools)
         self.db.add(llm)
-        self.db.flush()
         return llm
 
-    def take_list(
-        self, provider_id: int, listed: Iterable[ListedModel], shown: Iterable[str] = ()
-    ) -> None:
-        """Make its models those of ``listed``: the new ones are added (in the
-        picker when named in ``shown``), the known ones brought up to date,
-        those it no longer offers removed, unless typed by hand."""
-        shown = set(shown)
+    def forget_told(self, provider_id: int) -> None:
+        """Forget what its models were only told by a refusal: a list read
+        again is how the user has a wrong one undone."""
+        for row in self.db.query(Llm).filter(Llm.provider_id == provider_id):
+            row.generation_hints = {
+                name: fact
+                for name, fact in (row.generation_hints or {}).items()
+                if name not in ("images", "tools")
+            }
+            set_tools(row, None)
+
+    def take_list(self, provider_id: int, listed: List[ListedModel]) -> None:
+        """Make its models those of ``listed``: the new ones are added, the
+        known ones brought up to date, those it no longer offers removed,
+        unless typed by hand. The newest are in the picker when the provider
+        had none of them: it was added while it did not answer, or its address
+        leads to another service."""
         rows = {
             row.provider_model: row
             for row in self.db.query(Llm).filter(Llm.provider_id == provider_id, _OFFERED)
         }
+        shown = set() if any(m.id in rows for m in listed) else set(starting_models(listed))
         for model in listed:
             row = rows.pop(model.id, None)
             if row is None:
@@ -190,15 +200,11 @@ def set_tools(llm: Llm, verdict: Optional[bool]) -> None:
 
 
 def _up_to_date(known: dict, model: ListedModel) -> dict:
-    """The facts of the list, over what it does not say and a refusal told."""
-    listed = model.facts()
-    facts = dict(listed)
+    """The facts of the list; a window the user set, or a refusal gave, holds."""
+    facts = model.facts()
     if known.get(CONTEXT_HELD):
         facts[CONTEXT_HELD] = True
         facts["context_length"] = known["context_length"]
-    for told in ("images", "tools"):
-        if told not in listed and told in known:
-            facts[told] = known[told]
     return facts
 
 

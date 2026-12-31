@@ -47,6 +47,7 @@ _NOT_CHAT = re.compile(
     r"|sora|video|babbage|davinci|instruct-0914|rerank\w*|ocr|guard|search-api)([-_/.:]|$)",
     re.IGNORECASE,
 )
+_NOT_JSON = object()
 _DATED = re.compile(r"[-@:]?(\d{4}-\d{2}-\d{2}|\d{8})$")
 
 
@@ -80,13 +81,15 @@ def models_url(base_url: str, protocol: str) -> str:
 async def list_models(
     base_url: str, protocol: str, key: Optional[str]
 ) -> Optional[list[ListedModel]]:
-    """The provider's models, or None when it has no such list (404, 405, an
-    answer that is not one). Anything else that goes wrong is a
-    ``CloudCallException``."""
+    """The provider's models, or None when it has no such list (404, 405, JSON
+    that is not one). Anything else that goes wrong is a
+    ``CloudCallException``; what is not even JSON (a login page) is not this
+    type of API."""
     import httpx
 
     try:
-        async with asyncio.timeout(TIMEOUT_S), async_client(httpx, silence_s=TIMEOUT_S) as client:
+        client = async_client(httpx, base_url, protocol, key, silence_s=TIMEOUT_S)
+        async with asyncio.timeout(TIMEOUT_S), client:
             entries = await _entries(client, models_url(base_url, protocol), protocol, key)
     except (TimeoutError, httpx.HTTPError) as exc:
         raise failures.failure_of(exc, key=key) from None
@@ -101,13 +104,11 @@ async def list_models(
 
 
 async def _entries(client: Any, url: str, protocol: str, key: Optional[str]) -> Optional[list]:
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    headers = {}
     params = {}
     if protocol == PROTOCOL_ANTHROPIC:
         headers["anthropic-version"] = ANTHROPIC_VERSION
         params["limit"] = "1000"
-        if key:
-            headers["x-api-key"] = key
     cursor = "after_id" if protocol == PROTOCOL_ANTHROPIC else "after"
     entries: list = []
     for _page in range(MAX_PAGES):
@@ -134,22 +135,17 @@ async def _page_of(client: Any, url: str, params: dict, headers: dict, key: Opti
                 raise CloudCallException(failures.REFUSED, "The list of models is too long.")
     try:
         body = json.loads(bytes(text))
-    except ValueError:
-        body = None
+    except (ValueError, RecursionError):
+        body = _NOT_JSON
     if response.status_code in (404, 405):
         return None
+    if body is _NOT_JSON and response.status_code < 300:
+        raise CloudCallException(failures.WRONG_ADDRESS, "")
     if response.status_code != 200:
-        raise failures.failure_of(_Answer(response.status_code, body), key=key)
+        raise failures.failure_of(
+            failures.Refusal_Answer(response.status_code, body), key=key
+        ) or CloudCallException(failures.WRONG_ADDRESS, "")
     return body
-
-
-class _Answer(Exception):
-    """An HTTP answer that is not a list, in the shape ``failure_of`` reads."""
-
-    def __init__(self, status_code: int, body: Any):
-        super().__init__()
-        self.status_code = status_code
-        self.body = body
 
 
 def starting_models(models: Iterable[ListedModel]) -> list[str]:
@@ -232,8 +228,10 @@ def _date_of(entry: dict) -> Optional[int]:
             except ValueError:
                 continue
             value = (date if date.tzinfo else date.replace(tzinfo=timezone.utc)).timestamp()
-        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-            return int(value)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            # Some write 0, and a number JSON reads as infinite is no date either.
+            if 0 < value < 2**40:
+                return int(value)
     return None
 
 

@@ -43,10 +43,11 @@ async def _check(provider_id: int, base_url: str, protocol: str) -> None:
     import httpx
 
     try:
-        async with asyncio.timeout(TIMEOUT_S), async_client(httpx, silence_s=TIMEOUT_S) as client:
+        client = async_client(httpx, base_url, protocol, silence_s=TIMEOUT_S)
+        async with asyncio.timeout(TIMEOUT_S), client:
             async with client.stream("GET", models_url(base_url, protocol)):
                 pass
-    except (TimeoutError, httpx.HTTPError):
+    except (TimeoutError, httpx.HTTPError, ValueError):
         # The answer the caller wants: noted, not a failure of the app.
         note(provider_id, False)
     else:

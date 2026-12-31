@@ -125,6 +125,54 @@ def test_tools_are_refused_only_by_a_request_that_had_some(status, sentence):
     assert failure_of(exc).kind != failures.TOOLS_REFUSED
 
 
+@pytest.mark.parametrize(
+    "sentence, kind",
+    [
+        ("No endpoints found that support image input", failures.IMAGES_REFUSED),
+        ("mock-blind is not a multimodal model", failures.IMAGES_REFUSED),
+        ("Images are not supported by this model", failures.IMAGES_REFUSED),
+        ("image exceeds 5 MB maximum: 6291456 bytes > 5242880 bytes", failures.IMAGE_REJECTED),
+        ("image dimensions exceed max allowed size: 8000 pixels", failures.IMAGE_REJECTED),
+        ("Could not process image", failures.IMAGE_REJECTED),
+        ("Invalid MIME type. Only image types are supported.", failures.IMAGE_REJECTED),
+        ("This model does not support image type image/tiff", failures.IMAGE_REJECTED),
+        ("tool_use ids were found without tool_result after the image", failures.REFUSED),
+    ],
+)
+def test_an_image_refused_is_not_a_model_without_images(sentence, kind):
+    assert failure_of(openai_error(400, sentence), has_images=True).kind == kind
+
+
+@pytest.mark.parametrize(
+    "body, kind",
+    [
+        ({"error": {"message": "The model `x` does not exist"}}, failures.MODEL_GONE),
+        ({"error": {"code": "model_not_found", "message": ""}}, failures.MODEL_GONE),
+        ({"error": {"type": "not_found_error", "message": "model: x"}}, failures.MODEL_GONE),
+        ("<html>Not Found</html>", failures.WRONG_ADDRESS),
+        (
+            {"error": {"message": "This model is only supported in v1/responses and not in v1/c"}},
+            failures.WRONG_ADDRESS,
+        ),
+    ],
+)
+def test_a_404_says_what_is_missing(body, kind):
+    assert failure_of(failures.Refusal_Answer(404, body)).kind == kind
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"detail": [{"loc": ["body", "max_tokens"], "msg": "Extra inputs are not permitted"}]},
+        [{"error": {"message": "Unknown name max_tokens"}}],
+        {"error": "max_tokens is not known here"},
+    ],
+)
+def test_the_shapes_an_error_takes(body):
+    failure = failure_of(failures.Refusal_Answer(422, body), optional_fields=("max_tokens",))
+    assert failure.refused_field == "max_tokens"
+
+
 def test_the_optional_field_that_was_refused_is_named():
     fields = ("stream_options", "reasoning_effort", "temperature")
     by_param = openai_error(400, "Unsupported value", param="reasoning_effort")

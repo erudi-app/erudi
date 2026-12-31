@@ -2,6 +2,7 @@
 
 import socket
 
+import httpx
 import pytest
 
 from src.cloud import failures, listing, reachability
@@ -150,6 +151,31 @@ async def test_a_list_without_end_is_refused(provider, monkeypatch):
 )
 def test_the_shapes_services_use(entry, expected):
     assert listing._model_of(entry) == expected
+
+
+@pytest.mark.parametrize(
+    "status, body, expected",
+    [
+        (204, b"", failures.WRONG_ADDRESS),
+        (200, b"<html>Sign in</html>", failures.WRONG_ADDRESS),
+        (200, b"[" * 200_000, failures.WRONG_ADDRESS),
+        (200, b'{"hello": 1}', None),
+        (200, b'{"data": [{"id": "m", "created": 1e999}]}', ["m"]),
+    ],
+)
+async def test_an_odd_answer_is_a_sentence_never_a_crash(monkeypatch, status, body, expected):
+    def odd(_library, *_args, **_kwargs):
+        answer = httpx.MockTransport(lambda _request: httpx.Response(status, content=body))
+        return httpx.AsyncClient(transport=answer)
+
+    monkeypatch.setattr(listing, "async_client", odd)
+    if isinstance(expected, str):
+        with pytest.raises(CloudCallException) as failed:
+            await list_models("http://localhost/v1", "openai", KEY)
+        assert failed.value.kind == expected
+    else:
+        models = await list_models("http://localhost/v1", "openai", KEY)
+        assert (models and [m.id for m in models]) == expected
 
 
 def test_the_newest_models_start_in_the_picker_without_their_dated_copies():

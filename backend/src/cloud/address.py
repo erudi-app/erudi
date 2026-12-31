@@ -8,6 +8,7 @@ the conversation somewhere else than it reads, or in clear on the internet.
 from __future__ import annotations
 
 import ipaddress
+import idna
 import re
 from typing import Optional, Union
 from urllib.parse import urlsplit, urlunsplit
@@ -28,7 +29,11 @@ CLEAR_TEXT = "http_on_the_internet"
 FORBIDDEN = "forbidden_address"
 
 # Names only a local network resolves.
-_LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa")
+_LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa", ".ts.net")
+# Tailscale's, whose links are encrypted.
+_SHARED_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+# Where a cloud machine hands out its credentials, beside the link-local ones.
+_METADATA = ("metadata.google.internal", "fd00:ec2::254")
 _HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
 # A last label of digits is an IPv4 address written another way (127.1).
 _NUMERIC_LABEL = re.compile(r"(0x[0-9a-f]*|[0-9]+)")
@@ -55,7 +60,8 @@ def normalized(raw: str, protocol: str) -> str:
         host, port = parts.hostname, parts.port
     except ValueError:
         raise AddressRefused(INVALID) from None
-    if parts.scheme not in ("http", "https") or not host or port == 0:
+    # The HTTP libraries refuse some international names only when they connect.
+    if parts.scheme not in ("http", "https") or not host or port == 0 or not _is_encodable(host):
         raise AddressRefused(INVALID)
     if "@" in parts.netloc or parts.query or parts.fragment or "?" in text or "#" in text:
         raise AddressRefused(CREDENTIALS)
@@ -68,6 +74,16 @@ def normalized(raw: str, protocol: str) -> str:
         path = path.removesuffix("/v1")
     netloc = shown if port is None else f"{shown}:{port}"
     return urlunsplit((parts.scheme, netloc, path, "", ""))
+
+
+def _is_encodable(host: str) -> bool:
+    if "xn--" not in host:
+        return True
+    try:
+        idna.decode(host)
+    except idna.IDNAError:
+        return False
+    return True
 
 
 def origin(base_url: str) -> tuple:
@@ -83,6 +99,8 @@ def reach(base_url: str) -> str:
 
 
 def _reach_of(host: str) -> str:
+    if host in _METADATA:
+        raise AddressRefused(FORBIDDEN)
     address = _ip(host)
     if address is None:
         if not _HOST_NAME.fullmatch(host) or _NUMERIC_LABEL.fullmatch(host.rsplit(".", 1)[-1]):
@@ -96,7 +114,8 @@ def _reach_of(host: str) -> str:
         raise AddressRefused(FORBIDDEN)
     if address.is_loopback:
         return THIS_COMPUTER
-    return LOCAL_NETWORK if address.is_private else INTERNET
+    shared = address.version == 4 and address in _SHARED_NETWORK
+    return LOCAL_NETWORK if address.is_private or shared else INTERNET
 
 
 def _ip(host: str) -> Optional[Union[ipaddress.IPv4Address, ipaddress.IPv6Address]]:

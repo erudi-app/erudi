@@ -8,14 +8,14 @@ another scheme, host or port asks for it again.
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 
 from src.cloud import address, failures, keys, reachability
 from src.cloud.address import AddressRefused
-from src.cloud.listing import MAX_ID_CHARS, ListedModel, list_models, starting_models
+from src.cloud.listing import MAX_ID_CHARS, ListedModel, list_models
 from src.cloud.model import CloudModel
 from src.core import secret_store
 from src.core.exceptions import (
@@ -93,23 +93,21 @@ class Provider_Service:
     async def create(self, payload: ProviderCreate) -> ProviderResponse:
         base_url = _checked_address(payload.base_url, payload.protocol)
         key = _checked_key(payload.key)
-        listed = await self._list_or_none(base_url, payload.protocol, key)
+        listed, reached = await self._list_now(base_url, payload.protocol, key)
 
         key_ref = new_key_ref() if key else None
         draft = Provider(key_ref=key_ref)
         if key:
             await keys.save(draft.secret_name, key)
         try:
-            provider = await run_in_threadpool(
-                self._insert, payload, base_url, key_ref, listed or []
-            )
+            provider = await run_in_threadpool(self._insert, payload, base_url, key_ref, listed)
         except Exception:
             await keys.forget(draft.secret_name)
             raise
-        reachability.note(provider.id, listed is not None)
+        reachability.note(provider.id, reached)
         logger.info(
             f"Provider added: id={provider.id}, protocol={provider.protocol}, "
-            f"key={'yes' if key else 'no'}, models={len(listed or [])}"
+            f"key={'yes' if key else 'no'}, models={len(listed)}"
         )
         return await self._shown(provider)
 
@@ -126,7 +124,7 @@ class Provider_Service:
             base_url=base_url,
             key_ref=key_ref,
         )
-        self.repo.take_list(provider.id, listed, shown=starting_models(listed))
+        self.repo.take_list(provider.id, listed)
         self.db.commit()
         self.db.refresh(provider)
         return provider
@@ -143,10 +141,10 @@ class Provider_Service:
             raise ProviderRefusedException(KEY_NEEDED_AGAIN, status_code=409)
 
         changed = base_url != provider.base_url or key is not None or payload.remove_key
-        listed = None
+        listed, reached = [], False
         if changed:
             tried = key or (None if payload.remove_key else await keys.read(old_secret))
-            listed = await self._list_or_none(base_url, provider.protocol, tried)
+            listed, reached = await self._list_now(base_url, provider.protocol, tried)
 
         key_ref = provider.key_ref
         if key is not None:
@@ -176,7 +174,7 @@ class Provider_Service:
         if old_secret is not None and old_secret != provider.secret_name:
             await keys.forget(old_secret)
         if changed:
-            reachability.note(provider_id, listed is not None)
+            reachability.note(provider_id, reached)
         return await self._shown(provider)
 
     async def delete(self, provider_id: int) -> None:
@@ -211,7 +209,8 @@ class Provider_Service:
     # --------------------------------------------------------------- the models
 
     async def refresh(self, provider_id: int) -> ProviderResponse:
-        """Read its list again. A provider without one keeps what it has."""
+        """Read its list again, and forget what refusals told of its models. A
+        provider without a list keeps the models it has."""
         provider = await self._get(provider_id)
         try:
             listed = await list_models(
@@ -222,13 +221,14 @@ class Provider_Service:
                 reachability.note(provider_id, False)
             raise
         reachability.note(provider_id, True)
-        if listed:
 
-            def write() -> None:
+        def write() -> None:
+            self.repo.forget_told(provider_id)
+            if listed:
                 self.repo.take_list(provider_id, _chat(listed))
-                self.db.commit()
+            self.db.commit()
 
-            await run_in_threadpool(write)
+        await run_in_threadpool(write)
         return await self._shown(provider)
 
     async def models(self, provider_id: int, search: str, page: int) -> ProviderModelsPage:
@@ -334,17 +334,17 @@ class Provider_Service:
             raise ProviderNotFoundException(provider_id)
         return row
 
-    async def _list_or_none(
+    async def _list_now(
         self, base_url: str, protocol: str, key: Optional[str]
-    ) -> Optional[List[ListedModel]]:
-        """Its chat models, [] for a provider without a list, None for one
-        that does not answer now: it can be saved all the same. A key it
-        refuses cannot."""
+    ) -> Tuple[List[ListedModel], bool]:
+        """Its chat models, none for a provider without a list or that cannot
+        give it now, and whether it answered: it can be saved all the same. A
+        key it refuses cannot."""
         try:
-            return _chat(await list_models(base_url, protocol, key) or [])
+            return _chat(await list_models(base_url, protocol, key) or []), True
         except CloudCallException as exc:
             if exc.kind in failures.TRANSIENT:
-                return None
+                return [], exc.kind != failures.UNREACHABLE
             raise
 
     async def _shown(self, provider: Provider) -> ProviderResponse:

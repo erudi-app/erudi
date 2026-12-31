@@ -159,6 +159,15 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "{provider} could not be reached. Check your connection and the address of the provider "
         "in Settings, or switch to a model of this computer."
     ),
+    "cloud_cut": CuratedKind(
+        "The connection to {provider} ended before the answer did. What came is above: ask it to "
+        "go on, or send your message again."
+    ),
+    "cloud_wrong_address": CuratedKind(
+        "What answers at the address of {provider} does not serve this model through this type of "
+        "API. Check the address in Settings, under Cloud providers: an OpenAI-compatible one "
+        "usually ends with /v1."
+    ),
     "cloud_model_gone": CuratedKind(
         "{provider} no longer offers this model to your account. Pick another one."
     ),
@@ -170,6 +179,21 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "This model of {provider} does not use tools. Your next messages will be sent without "
         "them: ask your question again, or switch to another model."
     ),
+    "cloud_image_rejected": CuratedKind(
+        "{provider} refused an image of this conversation, for its size or its format: Details "
+        "says which. Take back the message that carries it and send a smaller one or a PNG, or "
+        "switch to another model."
+    ),
+    "cloud_stopped": CuratedKind(
+        "The provider's safety system stopped the answer here. Rephrase your question, or switch "
+        "to another model.",
+        error=False,
+    ),
+    "cloud_effort_changed": CuratedKind(
+        "This model does not offer the reasoning effort chosen here, so {provider} used another "
+        "one.",
+        error=False,
+    ),
     "cloud_declined": CuratedKind(
         "The provider's safety system declined to answer. Rephrase your question, or switch to "
         "another model.",
@@ -180,6 +204,12 @@ CURATED_KINDS: dict[str, CuratedKind] = {
     # exactly what explains these. ``length``: cut mid-reasoning (the line
     # never names the removed Max Tokens control); ``stop``: the model closed
     # its turn without writing an answer.
+    # Under what the model wrote (``finish_reason`` ``length``), on every engine.
+    "answer_too_long": CuratedKind(
+        "The answer stops here: there was no room to write more at once. Ask for the rest to go "
+        "on.",
+        error=False,
+    ),
     "empty_answer_length": CuratedKind(
         "Generation stopped during reasoning, before an answer was written. "
         "Send a follow-up asking for the final answer directly, or lower the reasoning effort.",

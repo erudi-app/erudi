@@ -2805,6 +2805,29 @@ def _stream_timeout_answer(exc: GenerationTimeoutException) -> dict:
     return _prefill_timeout_answer(exc.budget_s)
 
 
+# What is said under an answer the model did not end, by its finish reason.
+# ``content_filter`` is a cloud provider's; no local engine reports it.
+_STOPPED_SHORT = {"length": "answer_too_long", "content_filter": "cloud_stopped"}
+
+# The conversations told, since the app started, that their model does not take
+# their reasoning effort: said under one answer, not under each.
+_effort_said: set = set()
+
+
+def _say_once(thread_id: str, llm: Any) -> bool:
+    told = (thread_id, getattr(llm, "id", None))
+    if told in _effort_said:
+        return False
+    _effort_said.add(told)
+    return True
+
+
+def _line_below(kind: str, **params: Any) -> dict:
+    """A curated line under the text of an answer that has some."""
+    event = curated_answer(kind, **params)
+    return {**event, "text": f"\n\n{event['text']}"}
+
+
 def _cloud_failure_answer(exc: CloudCallException, provider: str) -> dict:
     """The answer event of a cloud call that failed: the curated turn of its
     kind, naming ``provider``, or the generic failure for a request the
@@ -3969,6 +3992,19 @@ class AgentRunner:
                             # interface translates it (``curated_error``).
                             await self._write_curated_empty_turn(agent, run_config, curated["text"])
                             yield _record(curated)
+                        elif finish_reason in _STOPPED_SHORT:
+                            # Marked first, for the same reason as above.
+                            await self._mark_cut_answer(agent, run_config)
+                            logger.info(
+                                f"Answer stopped short: llm={getattr(llm, 'id', '?')}, "
+                                f"thread_id={thread_id}, finish_reason={finish_reason}"
+                            )
+                            yield _record(_line_below(_STOPPED_SHORT[finish_reason]))
+                        elif getattr(model, "effort_changed", False) and _say_once(thread_id, llm):
+                            provider_name = target.cloud.provider_name
+                            yield _record(
+                                _line_below("cloud_effort_changed", provider=provider_name)
+                            )
                         # The turn's memory ends here: the window closes and the
                         # memory brake takes its turn_end sample, before the warning
                         # check below reads what the brake decided.
@@ -5629,6 +5665,23 @@ class AgentRunner:
             # no better recovery than proceeding -- retrying here would block
             # the turn on a checkpointer that just failed.
             logger.exception("Failed to write the curated empty-answer turn into the thread state")
+
+    async def _mark_cut_answer(self, agent, run_config) -> None:
+        """Mark the answer the turn just committed as cut, like one a Stop cut
+        (``CUT_ANSWER_KWARG``): the model reads of it on the next request."""
+        try:
+            state = await agent.aget_state(run_config)
+            messages = (state.values or {}).get("messages", []) if state else []
+            if not messages or messages[-1].type != "ai" or messages[-1].tool_calls:
+                return
+            last = messages[-1]
+            kwargs = {**last.additional_kwargs, CUT_ANSWER_KWARG: True}
+            marked = last.model_copy(update={"additional_kwargs": kwargs})
+            await agent.aupdate_state(run_config, {"messages": [marked]}, as_node="model")
+        except Exception:
+            # The user still reads the line under the answer; the model reads
+            # an answer that stops mid-sentence.
+            logger.warning("Marking a cut answer in the thread state failed", exc_info=True)
 
     async def _write_compaction_state(self, agent, run_config, values: dict) -> None:
         """Write the compaction's own state values (the pause) that a refused

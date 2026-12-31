@@ -53,6 +53,10 @@ def test_accepted(raw, protocol, stored):
         ("http://[fe80::1]/v1", address.FORBIDDEN),
         ("http://[::ffff:169.254.169.254]/v1", address.FORBIDDEN),
         ("http://0.0.0.0:11434/v1", address.FORBIDDEN),
+        ("http://metadata.google.internal/v1", address.FORBIDDEN),
+        ("http://[fd00:ec2::254]/v1", address.FORBIDDEN),
+        # An international name no HTTP library can ask for.
+        ("https://xn--a.com/v1", address.INVALID),
     ],
 )
 def test_refused(raw, reason):
@@ -73,6 +77,8 @@ def test_a_key_belongs_to_a_scheme_a_host_and_a_port():
     [
         ("http://localhost:1/v1", address.THIS_COMPUTER),
         ("http://127.0.0.1:1/v1", address.THIS_COMPUTER),
+        ("http://100.101.102.103:11434/v1", address.LOCAL_NETWORK),
+        ("http://studio.tail1234.ts.net/v1", address.LOCAL_NETWORK),
         ("http://[::1]:1/v1", address.THIS_COMPUTER),
         ("http://10.0.0.4/v1", address.LOCAL_NETWORK),
         ("http://bureau:11434/v1", address.LOCAL_NETWORK),

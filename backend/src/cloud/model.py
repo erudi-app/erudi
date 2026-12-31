@@ -8,9 +8,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any, Optional
+from urllib.parse import urlsplit
+
+from src.entities.Provider import PROTOCOL_OPENAI
 
 # The window of a model whose provider gives none.
 DEFAULT_WINDOW = 128_000
+
+# The hosts served through the Responses API of the OpenAI protocol: their
+# recent models refuse tools on chat completions unless they do not reason.
+# Data, like the pages where a key is made: every other host speaks chat
+# completions, the API the compatible services have in common.
+RESPONSES_HOSTS = frozenset({"api.openai.com"})
 
 
 @dataclass(frozen=True)
@@ -41,6 +50,11 @@ class CloudModel:
             model=llm.provider_model,
             facts=dict(llm.generation_hints or {}),
         )
+
+    @property
+    def speaks_responses(self) -> bool:
+        host = urlsplit(self.base_url).hostname
+        return self.protocol == PROTOCOL_OPENAI and host in RESPONSES_HOSTS
 
     @property
     def window(self) -> int:
