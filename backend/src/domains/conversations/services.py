@@ -61,6 +61,7 @@ from src.agents.runner import (
     PENDING_CLEAR_SETTLED_TIMEOUT_S,
     TurnPermissions,
     not_last_turn_conflict,
+    summary_cap,
     without_retracted,
 )
 from src.agents.token_accounting import (
@@ -927,6 +928,24 @@ class ConversationService:
                 f"the next message sent tries again",
                 exc_info=True,
             )
+
+    def _history_kept(self, conversation_id: int, question_id: int, window: int) -> int:
+        """The tokens of the conversation before ``question_id`` that a request
+        still carries once compacted: a summary and the last answer, or the whole
+        when it is shorter."""
+        before = [
+            message
+            for message in self.message_repo.get_messages_by_conversation(conversation_id)
+            if message.id < question_id
+        ]
+        last = next((m.content for m in reversed(before) if m.sender == "llm"), "")
+        most = summary_cap(window) + counter_text_tokens(last or "")
+        total = 0
+        for message in before:
+            total += counter_text_tokens(message.content or "")
+            if total >= most:
+                return most
+        return total
 
     def _attachments_listing(
         self, conversation_id: int, workdir_id: str, *, with_shell: bool, vision: bool
@@ -2828,11 +2847,16 @@ class ConversationService:
 
             def fit(window: int, pricer: ImagePricer) -> FittedTurn:
                 """The request in the window of the loaded model: planned again
-                when it is not the one of the plan (a plan without tools holds
-                nothing sized on it), its files shortened if they do not fit."""
+                when it is not the one of the plan (one without tools, that left
+                none out, holds nothing sized on it), its files shortened if they
+                do not fit."""
                 fitted = plan
-                if plan.tools and window != planned_window:
+                if (plan.tools or plan.mcp_left_out) and window != planned_window:
                     fitted = make_plan(window=window)
+                carried = attachments is not None and attachments.block
+                kept = (
+                    self._history_kept(conversation_id, user_message_id, window) if carried else 0
+                )
                 message, notices = _fitted_message(
                     self.db,
                     question,
@@ -2840,7 +2864,7 @@ class ConversationService:
                     user_message,
                     with_shell,
                     window,
-                    _tokens_beside(fitted, user_message, pricer),
+                    _tokens_beside(fitted, user_message, pricer) + kept,
                 )
                 return FittedTurn(fitted.system_prompt, fitted.tools, message, notices)
 
@@ -2931,8 +2955,8 @@ class ConversationService:
                     permissions=TurnPermissions(conversation_id, DbPermissionStore()),
                     resume={"approval_id": resume.approval_id} if resume is not None else None,
                     attachments=attached,
-                    # A resumed turn keeps the tools its paused step was made
-                    # with, and its question is in the thread.
+                    # The question of a resumed turn is in the thread, and its
+                    # paused step names a tool a new plan could leave out.
                     fit=fit if resume is None else None,
                 )
             ) as events:

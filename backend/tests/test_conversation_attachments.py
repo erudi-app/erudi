@@ -360,6 +360,31 @@ async def test_a_long_file_is_shortened_to_the_window_the_brake_left(
     assert [e["notice"]["kind"] for e in events if e.get("notice")] == ["attachments_truncated"]
 
 
+async def test_the_last_answer_and_a_summary_keep_their_place_beside_a_file(
+    test_db_session, llm, monkeypatch, tmp_path
+):
+    service, cid, _folder = _service(test_db_session, llm)
+    before = "The house is near the river and the old mill was closed. " * 100
+    _loads_in(monkeypatch, 32_768, [AIMessage(before)])
+    await _ask(service, cid, "Tell me", TURN_1)
+    asked = service.message_repo.get_messages_by_conversation(cid)[-1].id + 1
+    answer = counter_text_tokens(before)
+    kept = service._history_kept(cid, asked, 4_096)
+    assert answer < kept <= answer + 512
+    assert service._history_kept(cid, 0, 4_096) == 0
+
+    rooms = []
+    room = conversation_services.attachments_room
+    monkeypatch.setattr(
+        conversation_services,
+        "attachments_room",
+        lambda window, used, **kw: rooms.append(used) or room(window, used, **kw),
+    )
+    _loads_in(monkeypatch, 8_192, [AIMessage("A report.")] * 3)
+    await _ask(service, cid, "Translate it", TURN_2, attachments=[str(_long_text(tmp_path))])
+    assert len(rooms) == 1 and rooms[0] > kept
+
+
 async def test_a_file_that_was_whole_until_the_window_is_known_is_said_shortened(
     test_db_session, llm, monkeypatch, tmp_path
 ):
