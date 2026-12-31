@@ -401,6 +401,7 @@
         "description": "text not null default ''::text",
         "destructive": "boolean",
         "enabled": "boolean not null default false",
+        "gone": "boolean not null default false",
         "id": "integer not null default nextval('public.mcp_tools_id_seq'::regclass)",
         "input_schema": "jsonb not null",
         "name": "character varying(128) not null",

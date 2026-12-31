@@ -155,6 +155,18 @@ class TestDeletion:
         await secret_store.delete_all()
 
 
+@pytest.mark.parametrize("damage", ["", "{", "[]", '{"location": "system"}'])
+async def test_a_damaged_list_of_names_hides_no_secret_and_promises_nothing(store, root, damage):
+    await secret_store.set("a", "1")
+    (root("data") / "secret_names.json").write_text(damage)
+    assert await secret_store.location() == "system"
+    assert await secret_store.get("a") == "1"
+    with pytest.raises(SecretStoreException):
+        await secret_store.delete_all()
+    await secret_store.set("b", "2")
+    assert await secret_store.get("b") == "2"
+
+
 class TestWhatIsWrittenElsewhere:
     async def test_the_data_folder_holds_names_only(self, store, root):
         await secret_store.set("mcp/one", _SECRET * 100)

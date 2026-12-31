@@ -7,8 +7,11 @@ exchanges and refreshes the tokens. This module gives it what an app on a comput
   port, that takes one answer carrying the ``state`` of this very sign-in, for
   ``SIGN_IN_TIMEOUT_S``. Any other request is turned away and the wait goes on. The port
   changes at each sign-in, so Erudi registers again each time.
-* **No browser from the background**: only a sign-in the user asked for opens one. Otherwise a
-  refused token is refreshed once, then :class:`SignInNeeded` says the user has to act.
+* **No browser from the background**: only a sign-in the user asked for opens one, until the
+  session it opened is ready (:meth:`SignIn.finish`). Otherwise a refused token is refreshed
+  once, then :class:`SignInNeeded` says the user has to act.
+* **Requests that do not wait for each other**: the library holds its lock until a request is
+  answered, so one slow call would hold every other. Here it runs only to get a token.
 * **What survives a restart** (:class:`SavedSignIn`, in the credential store): the tokens, and
   what the library forgets with its process, when they expire and where they are refreshed.
 * **Where its requests may go**: the server names the addresses of the authorization server.
@@ -143,6 +146,7 @@ class SignIn:
         self._state: Optional[str] = None
         self._listener: Optional[asyncio.Server] = None
         self.redirect_uri = ""
+        self.over = False
 
     async def __aenter__(self) -> "SignIn":
         self._listener = await asyncio.start_server(
@@ -153,8 +157,15 @@ class SignIn:
         return self
 
     async def __aexit__(self, *_exc) -> None:
+        self.finish()
+
+    def finish(self) -> None:
+        """Nothing is listened to any more, and no browser is opened."""
+        self.over = True
         self._listener.close()
         self._answer.cancel()
+        if self._answer.done() and not self._answer.cancelled():
+            self._answer.exception()  # Read, or asyncio reports it.
 
     async def open_browser(self, address: str) -> None:
         """The library's redirect: the interface opens ``address``."""
@@ -210,7 +221,7 @@ class ServerSignIn(OAuthClientProvider):
 
     def __init__(self, url: str, saved: SavedSignIn, sign_in: Optional[SignIn]):
         self._url = url
-        self._interactive = sign_in is not None
+        self._sign_in = sign_in
         # In the background nothing is registered: the address is never used.
         back = sign_in.redirect_uri if sign_in else "http://127.0.0.1/callback"
         super().__init__(
@@ -225,32 +236,52 @@ class ServerSignIn(OAuthClientProvider):
             callback_handler=sign_in.answer if sign_in else None,
             timeout=SIGN_IN_TIMEOUT_S,
         )
-        if self._interactive:
+        if sign_in is not None:
             saved.forget()
         saved.restore(self)
 
     async def async_auth_flow(self, request):
-        """The library's flow, each of its requests checked, and stopped where
-        it would send the user to a browser they did not ask for."""
+        """Each request with the token there is; the library's flow only where a
+        token is missing, each of its requests checked."""
+        context = self.context
+        if not self._initialized:
+            async with context.lock:
+                await self._initialize()
+        refused = None
         for last_try in (False, True):
+            if context.is_token_valid() or not context.can_refresh_token():
+                used = context.current_tokens
+                self._add_auth_header(request)
+                refused = yield request
+                if not _wants_sign_in(refused):
+                    return
+                if last_try:
+                    break
+                if context.current_tokens is not used:
+                    continue  # Another request got a new one meanwhile.
+                if not self._interactive:  # Else the library signs in, from this answer.
+                    if not context.can_refresh_token():
+                        break
+                    context.token_expiry_time = time.time() - 1
             flow = super().async_auth_flow(request)
             try:
                 outgoing = await flow.__anext__()
-                while True:
+                if outgoing is request and refused is not None and self._interactive:
+                    outgoing = await flow.asend(refused)
+                while outgoing is not request:
                     self._refuse_unsafe(outgoing.url)
                     response = yield outgoing
-                    asked = outgoing is request and _wants_sign_in(response)
-                    if asked and not self._interactive:
-                        break
+                    if not self._interactive and response.status_code >= 500:
+                        # The refresh token may be good: the user has nothing to do.
+                        response.raise_for_status()
                     outgoing = await flow.asend(response)
-            except StopAsyncIteration:
-                return
             finally:
                 await flow.aclose()
-            if last_try or not self.context.can_refresh_token():
-                raise SignInNeeded()
-            # The server refused a token that had time left: refresh it, once.
-            self.context.token_expiry_time = time.time() - 1
+        raise SignInNeeded()
+
+    @property
+    def _interactive(self) -> bool:
+        return self._sign_in is not None and not self._sign_in.over
 
     def _refuse_unsafe(self, url) -> None:
         if url.scheme != "https" and _origin(url) != _origin(self._url):

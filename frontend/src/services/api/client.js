@@ -86,6 +86,10 @@ function isNetworkLevelError(error) {
   return error?.name !== "AbortError" && error?.status === undefined;
 }
 
+// The routes whose requests may hold a key, a token or a variable's value: their
+// body reaches no log.
+const KEYED_ROUTES = /^\/(mcp|providers)\//;
+
 /**
  * Loggable preview of a request body. Strings are truncated; FormData and
  * binary payloads are summarized as kind + size instead of being dumped.
@@ -308,8 +312,7 @@ class APIClient {
     // A memory's words reach no log (docs/logging.md): not the text saved, not
     // a search, not the name of a file of the user's.
     const memory = isMemoryPath(endpoint);
-    // Nor the body of a provider's request: it may hold an API key.
-    const unsaid = memory || endpoint.startsWith("/providers/");
+    const unsaid = memory || KEYED_ROUTES.test(endpoint);
     const path = memory ? loggedMemoryPath(endpoint) : endpoint;
 
     log.info("api.request", {

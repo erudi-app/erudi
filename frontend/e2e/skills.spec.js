@@ -70,7 +70,13 @@ async function requestOfANewConversation(page, api) {
   return lastAnswer(api, id, question);
 }
 
+/** The Settings opened anew: its list is read as it opens, and an earlier spec
+ * may have left the window there. */
 async function openSettings(page) {
+  await page.evaluate(() => {
+    window.location.hash = "#/erudi/models";
+  });
+  await expect(page.getByTestId("models-page")).toBeVisible();
   await page.evaluate(() => {
     window.location.hash = "#/erudi/settings";
   });

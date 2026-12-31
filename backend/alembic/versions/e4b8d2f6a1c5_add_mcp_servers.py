@@ -61,6 +61,7 @@ def upgrade() -> None:
         sa.Column("destructive", sa.Boolean(), nullable=True),
         _switch("enabled", False),
         _switch("changed", False),
+        _switch("gone", False),
         sa.UniqueConstraint("server_id", "name", name="uq_mcp_tools_server_name"),
     )
     op.create_table(

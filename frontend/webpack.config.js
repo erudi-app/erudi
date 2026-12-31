@@ -11,7 +11,6 @@
 // built index.html (see src/main.js entry resolution).
 
 const path = require("path");
-const HtmlWebpackPlugin = require("html-webpack-plugin");
 const MinimizerPlugin = require("minimizer-webpack-plugin");
 const baseRules = require("./webpack.rules");
 
@@ -66,6 +65,12 @@ const rendererRules = [
     type: "asset/resource",
   },
   {
+    // The window's document, copied beside the bundle as it is written.
+    test: /\.html$/,
+    type: "asset/resource",
+    generator: { filename: "[name][ext]" },
+  },
+  {
     // Self-hosted fonts (Montserrat via @fontsource, KaTeX math fonts). Inlined
     // as data URIs so they load offline and over file:// in the packaged app,
     // with no extra fetch. KaTeX's CSS also references .ttf fallbacks, which
@@ -112,7 +117,9 @@ const renderer = {
   name: "renderer",
   mode,
   target: "web",
-  entry: "./src/renderer.js",
+  // public/index.html is an entry so that it is emitted, and watched in dev; it
+  // names the bundle itself.
+  entry: ["./src/renderer.js", "./public/index.html"],
   output: {
     path: RENDERER_OUT,
     filename: "index.js",
@@ -122,28 +129,6 @@ const renderer = {
   module: { rules: rendererRules },
   resolve,
   optimization,
-  plugins: [
-    new HtmlWebpackPlugin({
-      template: "./public/index.html",
-      inject: true,
-      scriptLoading: "blocking",
-      // CSP for the prod (file://) load, where main.js's onHeadersReceived does
-      // not apply. Mirrors the policy the forge renderer config used to inject.
-      // `img-src` deliberately omits `https:`, exactly like the header in
-      // src/main.js: the window never needs a remote image, and allowing the
-      // scheme would let an image link written by a model, or carried by a
-      // knowledge-base document, reveal the user's IP to the host it points at.
-      meta: {
-        "Content-Security-Policy": {
-          "http-equiv": "Content-Security-Policy",
-          content:
-            "default-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; " +
-            "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
-            "img-src 'self' data:; font-src 'self' data:;",
-        },
-      },
-    }),
-  ],
   devtool: isDev ? "source-map" : false,
   devServer: {
     port: 3000,

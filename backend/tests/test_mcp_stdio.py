@@ -84,9 +84,10 @@ async def test_a_program_that_cannot_start_raises():
             pass
 
 
-async def test_the_stop_takes_what_the_server_started(tmp_path):
+@pytest.mark.parametrize("options", [[], ["--detach"]])
+async def test_the_stop_takes_what_the_server_started(tmp_path, options):
     calls = tmp_path / "calls"
-    server = _server("--child", "--calls", str(calls))
+    server = _server("--child", *options, "--calls", str(calls))
     async with stdio.messages_of(server):
         await _until(lambda: journal(calls))
         (child,) = [entry["child"] for entry in journal(calls)]

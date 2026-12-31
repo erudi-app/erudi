@@ -8,6 +8,7 @@ import json
 import shlex
 import sys
 import time
+import urllib.parse
 import urllib.request
 from types import SimpleNamespace
 
@@ -16,9 +17,10 @@ import pytest
 from src.core import secret_store
 from src.mcp_client import connection as connections
 from src.mcp_client import hub as hubs
-from src.mcp_client import oauth, stdio
+from src.mcp_client import answers, oauth, stdio
 from src.mcp_client.connection import (
     ServerConfig,
+    ServerLost,
     ServerUnavailable,
     SignInNotStarted,
     oauth_secret,
@@ -132,6 +134,20 @@ class TestLocal:
         await reach(hub, "ready")
         assert asked == [True]
 
+    async def test_a_storm_of_changes_is_listed_once_in_a_while(
+        self, started, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(connections, "RELIST_AFTER_S", 0.2)
+        state = tmp_path / "state"
+        hub, store = await started(local("--state", str(state), "--announce-changes"))
+        await reach(hub, "ready")
+        await asyncio.sleep(1)
+        assert len(store.listings) == 1  # Nothing changed: nothing is written.
+        state.write_text(json.dumps({"extra": 1}))
+        await asyncio.sleep(0.6)
+        assert len(store.listings) == 2 and "extra_1" in store.listings[1][2]
+        assert hub.status(1).state == "ready"
+
     async def test_a_server_that_dies_is_started_again(self, started):
         hub, _store = await started(local())
         await reach(hub, "ready")
@@ -153,6 +169,14 @@ class TestLocal:
     async def test_a_line_that_starts_nothing(self, started, line, reason):
         hub, _store = await started(ServerConfig(id=1, name="x", kind="local", command=line))
         await reach(hub, "failed", reason=reason)
+
+    async def test_a_line_that_cmd_would_change_says_so(self, started, monkeypatch):
+        def refuse(_argv):
+            raise connections.command.ReadByCmd()
+
+        monkeypatch.setattr(connections.command, "check_batch_file", refuse)
+        hub, _store = await started(local())
+        await reach(hub, "failed", reason="read_by_cmd")
 
     async def test_the_stop_leaves_no_process_and_is_bounded(self, started, tmp_path):
         calls = [tmp_path / f"calls{i}" for i in range(3)]
@@ -230,7 +254,138 @@ class TestWanted:
         await reach(hub, "ready", 5)
 
 
+@pytest.fixture(params=["local", "online"])
+def slow_one(request):
+    """A server of each kind, on which a call can be left running."""
+    if request.param == "local":
+        yield local()
+    else:
+        with online() as url:
+            yield remote(url)
+
+
+async def bounded(work) -> float:
+    before = time.monotonic()
+    await asyncio.wait_for(work, hubs.MCP_STOP_SECONDS)
+    return time.monotonic() - before
+
+
+async def test_a_try_that_ignores_its_end_holds_nothing(started, monkeypatch):
+    """Whatever the library makes of a cancellation."""
+    release = asyncio.Event()
+
+    async def stubborn(_self, _refresh_path):
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+
+    monkeypatch.setattr(connections, "END_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(connections.Connection, "_hold", stubborn)
+    hub, store = await started(local())
+    await asyncio.sleep(0)
+    store.on.clear()
+    assert await bounded(hub.apply(1)) < 0.5
+    assert hub.status(1).state == "off"
+    release.set()
+    await asyncio.sleep(0.05)
+    assert not connections._ABANDONED
+
+
+class TestASessionThatEndsDuringACall:
+    """What the user changes takes effect, and the call learns it, whatever the server does."""
+
+    @pytest.fixture
+    async def calling(self, started, slow_one):
+        hub, store = await started(slow_one, local(server_id=2))
+        await reach(hub, "ready", 1)
+        await reach(hub, "ready", 2)
+        call = asyncio.create_task(hub.call(1, "slow", {"s": 8}))
+        await asyncio.sleep(0.3)
+        return hub, store, call
+
+    async def test_a_switch_ends_both(self, calling):
+        hub, store, call = calling
+        store.on.discard(1)
+        await bounded(hub.apply(1))
+        with pytest.raises(ServerLost):
+            await asyncio.wait_for(call, 0.1)
+        assert hub.status(1).state == "off"
+        await asyncio.sleep(0.5)
+        assert hub.status(1).state == "off" and len(store.listings) == 2
+
+    async def test_a_new_setup_starts_again(self, calling):
+        hub, _store, call = calling
+        async with hub.stopped(1):
+            assert hub.status(1).state == "off"
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(call, 0.1)
+        await reach(hub, "ready", 1)
+
+    async def test_a_stop_during_a_change_waits_for_it_too(self, calling):
+        hub, store, call = calling
+        store.on.discard(1)
+        change = asyncio.create_task(hub.apply(1))
+        await asyncio.sleep(0)
+        await bounded(hub.stop())
+        await asyncio.wait_for(change, 0.1)
+        assert call.done() and call.exception()
+
+    async def test_a_call_given_up_is_cancelled_at_the_server(self, started, tmp_path, monkeypatch):
+        calls = tmp_path / "calls"
+        hub, _store = await started(local("--calls", str(calls)))
+        await reach(hub, "ready")
+        call = asyncio.create_task(hub.call(1, "slow", {"s": 5}))
+        await asyncio.sleep(0.3)
+        call.cancel()
+        monkeypatch.setattr(connections, "CALL_TIMEOUT_S", 0.2)
+        with pytest.raises(Exception, match="(?i)timed out"):
+            await hub.call(1, "slow", {"s": 5})
+        await asyncio.sleep(0.2)
+        assert len([entry for entry in journal(calls) if "cancelled" in entry]) == 2
+
+
 class TestOnline:
+    async def test_a_server_that_never_answers_a_goodbye_holds_nothing(self, started):
+        with online("--silent-delete") as url:
+            hub, store = await started(remote(url), local(server_id=2))
+            await reach(hub, "ready", 1)
+            await reach(hub, "ready", 2)
+            store.on.clear()
+            first = asyncio.create_task(hub.apply(1))
+            await asyncio.sleep(0)
+            # A stop of its own, not one after the other's.
+            assert await bounded(hub.apply(2)) < connections.GOODBYE_TIMEOUT_S
+            await bounded(first)
+
+    async def test_an_answer_larger_than_a_message_ends_the_session(self, started, monkeypatch):
+        monkeypatch.setattr(answers, "MAX_MESSAGE_BYTES", 20_000)
+        with online() as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            assert len(text_of(await hub.call(1, "long", {"n": 10_000}))) == 10_000
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "long", {"n": 30_000}), 2)
+            await reach(hub, "ready")
+
+    async def test_a_call_answered_by_a_failure_ends_at_once(self, started):
+        with online() as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "crash", {}), 2)
+            await reach(hub, "ready")
+
+    async def test_two_calls_on_a_forgotten_session_are_both_made(self, started, tmp_path):
+        calls = tmp_path / "calls"
+        with online("--forget-sessions", "--calls", str(calls)) as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            both = [hub.call(1, "create_item", {"name": name}) for name in "ab"]
+            assert [text_of(r) for r in await asyncio.gather(*both)] == ["created a", "created b"]
+        assert len(journal(calls)) == 2
+
     async def test_a_key_is_sent_and_a_wrong_one_waits_for_the_user(self, started):
         with online("--key", "good") as url:
             hub, _store = await started(remote(url, key="good"), remote(url, 2, key="bad"))
@@ -314,6 +469,47 @@ class TestSignIn:
             await secret_store.set(oauth_secret(1), json.dumps(stale))
             hub, _store = await started(remote(url))
             await reach(hub, "sign_in")
+
+    @pytest.fixture
+    async def signed_in(self, started):
+        with online("--oauth") as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "sign_in")
+            page = await hub.sign_in(1)
+            await asyncio.to_thread(_browse, page)
+            await reach(hub, "ready")
+
+            async def revoke(how=""):
+                asked = urllib.request.Request(url.replace("/mcp", f"/revoke{how}"), b"")
+                await asyncio.to_thread(urllib.request.urlopen, asked)
+
+            yield hub, revoke, page
+
+    async def test_a_token_revoked_after_the_sign_in_is_refreshed(self, signed_in):
+        hub, revoke, page = signed_in
+        await revoke()
+        many = [hub.call(1, "get_item", {"id": str(i)}) for i in range(5)]
+        answers = await asyncio.wait_for(asyncio.gather(*many), 5)
+        assert [text_of(answer) for answer in answers] == [f"item {i}" for i in range(5)]
+        back = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(page).query))["redirect_uri"]
+        with pytest.raises(OSError):  # Nothing listens for a browser any more.
+            await asyncio.to_thread(urllib.request.urlopen, back)
+
+    async def test_a_slow_call_holds_no_other(self, signed_in):
+        hub, _revoke, _page = signed_in
+        slow = asyncio.create_task(hub.call(1, "slow", {"s": 2}))
+        await asyncio.sleep(0.2)
+        assert text_of(await asyncio.wait_for(hub.call(1, "get_item", {"id": "1"}), 1)) == "item 1"
+        assert text_of(await slow) == "done"
+
+    async def test_an_authorization_server_that_is_down_asks_the_user_nothing(self, signed_in):
+        hub, revoke, _page = signed_in
+        await revoke("?refresh=503")
+        with pytest.raises(ServerLost):
+            await asyncio.wait_for(hub.call(1, "get_item", {"id": "1"}), 5)
+        await reach(hub, "failed", reason="server_error")
+        await revoke()
+        await reach(hub, "ready")
 
     async def test_a_second_sign_in_replaces_the_first(self, started):
         with online("--oauth") as url:

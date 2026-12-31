@@ -2,7 +2,7 @@
  * The window's Content-Security-Policy, pinned as text.
  *
  * Two copies ship: the response header main.js installs (dev, http://) and the
- * <meta http-equiv> webpack injects into index.html (prod, file://, where
+ * <meta http-equiv> of public/index.html (prod, file://, where
  * onHeadersReceived never fires). Both must agree, and neither may allow
  * `https:` images: a model that writes a markdown image link into an answer, or
  * a knowledge-base document that contains one, would make the window fetch that
@@ -33,7 +33,7 @@ function imgSrcDirectives(source) {
 
 describe("Content-Security-Policy", () => {
   const header = read("./main.js");
-  const meta = read("../webpack.config.js");
+  const meta = read("../public/index.html");
 
   it("does not let the main-process header load images from remote hosts", () => {
     expect(imgSrcDirectives(header)).toEqual(["img-src 'self' data:"]);

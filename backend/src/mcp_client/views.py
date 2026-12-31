@@ -29,7 +29,8 @@ _KEY_CHARS = 64
 @dataclass(frozen=True)
 class ToolView:
     """A tool. ``enabled`` is its switch where it is read (a conversation's own
-    choice, else the general one); ``general`` is the general one."""
+    choice, else the general one); ``general`` is the general one. ``gone``:
+    its server does not list it now, so no screen shows it and no turn has it."""
 
     id: int
     name: str
@@ -40,6 +41,7 @@ class ToolView:
     changed: bool
     enabled: bool
     general: bool
+    gone: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,9 +57,13 @@ class ServerView:
     tools: tuple = ()
 
     @property
+    def listed(self) -> tuple:
+        return tuple(tool for tool in self.tools if not tool.gone)
+
+    @property
     def active(self) -> tuple:
         """The tools a turn may offer."""
-        return tuple(t for t in self.tools if t.enabled) if self.enabled else ()
+        return tuple(tool for tool in self.listed if tool.enabled) if self.enabled else ()
 
 
 def default_rule(tool: ToolView) -> str:

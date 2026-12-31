@@ -42,7 +42,7 @@ Labelled.propTypes = {
  * local (a command and its variables), or the `server` to change, whose kind
  * stays. `onSave(fields)` sends what the form holds; what it refuses is said
  * under the fields. A key already stored is never shown: left empty it stays,
- * and a variable written without a value keeps the one it has.
+ * unless the address changes, and a variable written without a value keeps the one it has.
  * `secretsLocation` says where the keys go (`system` or `file`).
  */
 export default function ServerForm({ server = null, secretsLocation, onSave, onCancel }) {
@@ -58,6 +58,9 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
   const [saving, setSaving] = useState(false);
   const id = useId();
   const local = kind === LOCAL;
+  // Another address is another server: the backend keeps neither key nor "always" for it.
+  const moved = server !== null && !local && url.trim() !== server.url;
+  const hasKey = server?.has_key && !moved;
   const complete = name.trim() !== "" && (local ? command : url).trim() !== "";
 
   const submit = async (event) => {
@@ -81,7 +84,7 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
     } else {
       fields.url = url.trim();
       if (key.trim()) fields.key = key.trim();
-      else if (removeKey) fields.key = "";
+      else if (hasKey && removeKey) fields.key = "";
     }
     setProblem(null);
     setSaving(true);
@@ -182,11 +185,11 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
               autoComplete="off"
               className={INPUT}
               value={key}
-              placeholder={server?.has_key ? t("mcp:form.keyKept") : ""}
+              placeholder={hasKey ? t("mcp:form.keyKept") : ""}
               onChange={(event) => setKey(event.target.value)}
             />
           </Labelled>
-          {server?.has_key && (
+          {hasKey && (
             <label className="mt-2 flex items-center gap-2 text-[12px] text-[var(--ink-dim)]">
               <input
                 type="checkbox"
@@ -199,6 +202,14 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
             </label>
           )}
         </div>
+      )}
+      {moved && (
+        <p data-testid="mcp-moved" role="note" className="text-[12px] text-amber-100">
+          {t("mcp:form.moved")}
+        </p>
+      )}
+      {!local && (
+        <p className="text-[12px] text-[var(--ink-faint)]">{t("mcp:form.keyInAddress")}</p>
       )}
       <p className="flex items-start gap-2 text-[12px] text-[var(--ink-faint)]">
         <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />

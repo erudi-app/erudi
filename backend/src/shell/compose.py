@@ -193,7 +193,11 @@ def make_room(count: int) -> None:
     import resource
 
     soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    needed = len(os.listdir("/dev/fd")) + count + _FILES_KEPT
+    try:
+        opened = len(os.listdir("/dev/fd"))
+    except OSError:  # Listing them opens one: the limit is reached.
+        opened = soft
+    needed = opened + count + _FILES_KEPT
     if soft == resource.RLIM_INFINITY or needed <= soft:
         return
     asked = max(needed, _FILES_ASKED)

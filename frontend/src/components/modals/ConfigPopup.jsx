@@ -407,45 +407,41 @@ export default function ConfigPopup({
           </Field>
         </div>
       </div>
-      {isDraft && isOpen && (
-        <div className="mt-6 border-t border-white/10 pt-5">
-          <DraftPermissionMode
-            value={settings.draftPermissionMode ?? null}
-            onChange={settings.setDraftPermissionMode}
-          />
-        </div>
-      )}
-      {conversations !== null && isOpen && (
-        <div className="mt-6 border-t border-white/10 pt-5">
-          <ConversationPermissions
-            conversations={conversations}
-            onSettled={onPermissionsSettled}
-            onModePicked={onModePicked}
-            onNavigate={close}
-          />
-        </div>
-      )}
       {isOpen && (
-        <div className="mt-6 border-t border-white/10 pt-5">
+        <div className="mt-6 grid items-start gap-6 border-t border-white/10 pt-5 md:grid-cols-2">
+          <div className="flex flex-col gap-6">
+            {isDraft && (
+              <DraftPermissionMode
+                value={settings.draftPermissionMode ?? null}
+                onChange={settings.setDraftPermissionMode}
+              />
+            )}
+            {conversations !== null && (
+              <ConversationPermissions
+                conversations={conversations}
+                onSettled={onPermissionsSettled}
+                onModePicked={onModePicked}
+                onNavigate={close}
+              />
+            )}
+            {hasMemory && (
+              <ConversationMemory
+                conversationId={conversations?.[0].id ?? null}
+                enabled={values.global_memory_enabled !== false}
+                onChange={setGlobalMemory}
+                cloud={Boolean(provider)}
+                onSeeNotes={() => {
+                  saveInstructions();
+                  onSeeNotes();
+                }}
+              />
+            )}
+          </div>
           <ConversationMcp
             conversations={conversations}
             choices={settings.draftMcpChoices}
             onChoices={settings.setDraftMcpChoices}
             onNavigate={close}
-          />
-        </div>
-      )}
-      {hasMemory && isOpen && (
-        <div className="mt-6 border-t border-white/10 pt-5">
-          <ConversationMemory
-            conversationId={conversations?.[0].id ?? null}
-            enabled={values.global_memory_enabled !== false}
-            onChange={setGlobalMemory}
-            cloud={Boolean(provider)}
-            onSeeNotes={() => {
-              saveInstructions();
-              onSeeNotes();
-            }}
           />
         </div>
       )}
