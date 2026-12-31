@@ -413,7 +413,7 @@ class TestEveryEntryPoint:
         reductions: list = []
         reduce = model_images.downscale_image
         monkeypatch.setattr(
-            model_images, "downscale_image", lambda data: reductions.append(1) or reduce(data)
+            model_images, "downscale_image", lambda *args: reductions.append(1) or reduce(*args)
         )
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)

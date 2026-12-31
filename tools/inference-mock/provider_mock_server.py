@@ -40,6 +40,7 @@ import argparse
 import http.server
 import json
 import re
+import socketserver
 import threading
 import time
 from pathlib import Path
@@ -647,6 +648,12 @@ class Provider_Mock(http.server.ThreadingHTTPServer):
 
     daemon_threads = True
 
+    def server_bind(self) -> None:
+        # No reverse DNS lookup (HTTPServer names itself with socket.getfqdn,
+        # about 30 s on GitHub's hosted macOS runners): the name is unused.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
     def __init__(self, port: int = 0, *, key: Optional[str] = KEY, journal: Optional[Path] = None):
         super().__init__(("127.0.0.1", port), Handler)
         self.key = key
@@ -658,12 +665,6 @@ class Provider_Mock(http.server.ThreadingHTTPServer):
         self.openai_rules = False
         self.lists = True
         self.redirect_to: Optional[str] = None
-
-    def server_bind(self) -> None:
-        # Not HTTPServer's: it asks the resolver for this computer's name.
-        self.allow_reuse_address = True
-        super(http.server.HTTPServer, self).server_bind()
-        self.server_name, self.server_port = self.server_address[:2]
 
     @property
     def openai_url(self) -> str:

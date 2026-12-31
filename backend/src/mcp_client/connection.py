@@ -4,8 +4,8 @@
 runs nothing of the library, so nothing holds it. Each try is a task of its own (``_hold``),
 which enters the transport and the session, lists the tools, and stays there until the session
 is over. The library may raise something else than the cancellation it was given, or wait for a
-server that never answers: the owner reads neither, it gives a try a bounded time to end
-(``_end``) and goes on.
+server that never answers, even to say goodbye: whatever ended the session, the owner gives the
+try a bounded time to end (``_end``) and goes on.
 
 **The turns borrow the session** (:meth:`Connection.call`), and each session says when it is over
 (``_Open.over``): a call never outlives the session it was made on.
@@ -29,7 +29,7 @@ from src.mcp_client import command
 from src.mcp_client.definitions import (
     INSTRUCTIONS_CHARS,
     MAX_TOOLS,
-    readable_tools,
+    Listing,
     short_line,
 )
 
@@ -156,6 +156,9 @@ class Connection:
         self._saved: Optional[tuple] = None
         self._task: Optional[asyncio.Task] = None
         self.stopping = False
+        # Set once the session of the try is over, with the failure that ended it.
+        self._leaving = asyncio.Event()
+        self._failure: Optional[Exception] = None
         # Set when an answer of the session was no message, or too large for one.
         self._broken = asyncio.Event()
         # Set to end the try in progress, or the wait before the next one.
@@ -226,16 +229,22 @@ class Connection:
 
     async def _try(self, refresh_path: bool) -> Status:
         """One try, until its session is over or ``_again`` is set: how it ended."""
+        self._open = self._failure = None
+        self._leaving.clear()
         attempt = asyncio.create_task(self._hold(refresh_path))
-        again = asyncio.create_task(self._again.wait())
-        await asyncio.wait({attempt, again}, return_when=asyncio.FIRST_COMPLETED)
-        again.cancel()
+        waits = [asyncio.create_task(event.wait()) for event in (self._again, self._leaving)]
+        await asyncio.wait({attempt, *waits}, return_when=asyncio.FIRST_COMPLETED)
+        for wait in waits:
+            wait.cancel()
         if not attempt.done():
             await self._end(attempt)
+        if self._again.is_set():
             return self.status
-        if attempt.cancelled() or attempt.exception() is None:
-            return Status(STATE_FAILED, "protocol")
-        return self._status_of(attempt.exception())
+        # The session's own failure first: the library may turn it into another.
+        failure = self._failure
+        if failure is None and attempt.done() and not attempt.cancelled():
+            failure = attempt.exception()
+        return Status(STATE_FAILED, "protocol") if failure is None else self._status_of(failure)
 
     async def _end(self, attempt: asyncio.Task) -> None:
         """End a try, whatever it is doing."""
@@ -244,9 +253,9 @@ class Connection:
             if live.forgotten and live.calls and not self.stopping:
                 await asyncio.wait(live.calls, timeout=GOODBYE_TIMEOUT_S)
             live.over.set()
-            if self.config.kind == ONLINE:
-                # Leaving by itself, the library tells the server.
-                await asyncio.wait({attempt}, timeout=GOODBYE_TIMEOUT_S)
+        if self._leaving.is_set() or (live is not None and self.config.kind == ONLINE):
+            # Leaving by itself, the library tells an online server.
+            await asyncio.wait({attempt}, timeout=GOODBYE_TIMEOUT_S)
         attempt.cancel()
         _done, late = await asyncio.wait({attempt}, timeout=END_TIMEOUT_S)
         if late:
@@ -274,16 +283,30 @@ class Connection:
         self._broken = asyncio.Event()
         if self.config.kind == LOCAL:
             async with self._local(refresh_path) as (read, write, ended, server):
-                try:
-                    await self._session_over(read, write, ended, LOCAL_CONNECT_TIMEOUT_S)
-                except Exception as exc:
-                    await self._explain_exit(server, ended)
-                    raise exc
-                if ended.is_set():
-                    await self._explain_exit(server, ended)
+                with self._told():
+                    try:
+                        await self._session_over(read, write, ended, LOCAL_CONNECT_TIMEOUT_S)
+                    except Exception as exc:
+                        await self._explain_exit(server, ended)
+                        raise exc
+                    if ended.is_set():
+                        await self._explain_exit(server, ended)
         else:
             async with self._online() as (read, write, timeout):
-                await self._session_over(read, write, asyncio.Event(), timeout)
+                with self._told():
+                    await self._session_over(read, write, asyncio.Event(), timeout)
+
+    @contextlib.contextmanager
+    def _told(self):
+        """Tell the owner that the session is over, before the transport is left: that may wait
+        for the server without an end."""
+        try:
+            yield
+        except Exception as exc:
+            self._failure = exc
+            raise
+        finally:
+            self._leaving.set()
 
     async def _session_over(self, read, write, ended: asyncio.Event, timeout: float) -> None:
         from mcp.types import Implementation, ServerNotification, ToolListChangedNotification
@@ -326,14 +349,18 @@ class Connection:
                 live.over.set()
 
     async def _list(self, session, instructions: Optional[str]) -> None:
-        tools, cursor = [], None
-        while len(tools) < MAX_TOOLS:
-            page = await session.list_tools(cursor)
-            tools += page.tools
-            cursor = page.nextCursor
-            if not cursor:
-                break
-        kept = await asyncio.to_thread(readable_tools, tools[:MAX_TOOLS])
+        reading, kept, seen, cursor = Listing(), [], 0, None
+        try:
+            while seen < MAX_TOOLS:
+                page = await session.list_tools(cursor)
+                kept += await asyncio.to_thread(reading.read, page.tools[: MAX_TOOLS - seen])
+                seen += len(page.tools)
+                cursor = page.nextCursor
+                if not cursor:
+                    break
+        finally:
+            # A cancelled wait does not end its thread.
+            reading.given_up = True
         listing = short_line(instructions or "", INSTRUCTIONS_CHARS), kept
         if listing == self._saved:
             return
@@ -398,7 +425,7 @@ class Connection:
             if config.key:
                 access: dict = {"headers": {"Authorization": f"Bearer {config.key}"}}
             else:
-                saved = SavedSignIn(oauth_secret(config.id))
+                saved = SavedSignIn(oauth_secret(config.id), config.url or "")
                 await saved.load()
                 access = {"auth": ServerSignIn(config.url or "", saved, sign_in)}
             # The read of a response may wait for a slow tool; the call has its own bound.

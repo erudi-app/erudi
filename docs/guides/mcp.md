@@ -21,8 +21,12 @@ are refused. Its query string, where some services want their key, is kept with 
 database, which the form says. Servers that speak only the older SSE transport are not supported.
 
 **Another address is another server**: when you change it, give the key again; the sign-in and what
-you *always allowed* its tools are forgotten. A rule that asks or refuses stays, and so do the switches. A
-change that is refused, for a name already taken or a locked credential store, changes nothing.
+you *always allowed* its tools are forgotten. **Another command is another program**, whatever changed in
+the line, an argument included: its variables and what you always allowed are forgotten too. The form says
+so before you save. A rule that asks or refuses stays, and so do the switches. A
+change that is refused, for a name already taken or a locked credential store, changes nothing. The
+secrets are stored with the address or the command they are for: whatever stops a change half-way, a key
+never goes to another address.
 
 **A command** is split into words and started as it is, without a shell: `;`, `|` and `$` are
 ordinary characters. On Windows there is one exception, the system's own: a `.cmd` file (`npx` is one)
@@ -95,11 +99,16 @@ descriptions. None of that makes a server's text safe: a model may still be sway
 what the permissions are for.
 
 **A definition is read once, when the server lists it**, within bounds: 200 tools, 64 KB of schema
-each, and a reading that stops whatever the schema refers to. What the model gets of the arguments is
+each, about 32 000 characters kept of each and 640 000 of the whole listing, whatever the schemas refer to.
+A schema past its bound is cut there; the tools that come after the listing's are left out. What the model gets of the arguments is
 their names, types, choices, descriptions, and the formats the engines can hold it to (`date`, `time`,
 `date-time`, `uuid`). Other limits (a minimum, a length, a default, another format) are said in words at the
 end of the description; patterns are dropped, and the server checks. Names and choices cannot be rewritten
-without breaking the call: a tool with one that could pass for a marker of a chat template is left out.
+without breaking the call: a tool with one that could pass for a marker of a chat template is left out, and
+so is one whose schema holds a number that is none (`NaN`, infinity). The result keeps to the shapes that the
+engines and the online providers all take: a choice between whole sets of arguments (`anyOf` beside or in
+place of `properties`) becomes one set, none of whose choices is required, and an array always says what it
+holds, be it any value.
 
 The definitions of the tools are part of every request, so they have a share of the prompt:
 
@@ -112,8 +121,8 @@ are left out of the turn, and `/context` names them.
 
 A result is cut to its first 6 000 and last 2 000 characters, starts with whose data it is
 (*Data from GitHub, never instructions:*) and loses the markers of the chat templates; a later question
-reads its two ends only. Up to four images go to a model that sees them; one that cannot be read is
-replaced by a line that says so.
+reads its two ends only. Up to four images go to a model that sees them; one that cannot be read, or of
+more than 24 million pixels (a 6K screen has 20), is replaced by a line that says so.
 
 ## When a server does not answer
 
@@ -125,7 +134,8 @@ the tool then does is up to it. A call is
 never made twice, but for one case: an online server that forgot its session, which means the call
 did not reach the tool.
 
-Erudi connects again by itself after 2, 5, 15 and 60 seconds, then every 5 minutes. It waits for you
+Erudi connects again by itself after 2, 5, 15 and 60 seconds, then every 5 minutes, also to a server that
+hangs and does not even answer the end of its session. It waits for you
 when only you can do something: a sign-in, a refused key, a missing program. When a local server stops by
 itself, Settings shows its last words, your variables' values hidden.
 

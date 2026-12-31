@@ -75,6 +75,7 @@
     "keyKept": "Gardée telle quelle",
     "removeKey": "Retirer la clé enregistrée",
     "moved": "Une autre adresse, c'est un autre serveur : donnez-lui sa clé. Ce que vous aviez toujours autorisé aux outils de l'ancienne est oublié.",
+    "movedCommand": "Une autre commande, c'est un autre programme : redonnez leur valeur à ses variables. Ce que vous aviez toujours autorisé aux outils de l'ancienne est oublié.",
     "keyInAddress": "Une clé placée après ? dans l'adresse est rangée avec les clés. Une clé écrite dans son chemin reste dans l'adresse, affichée à l'écran et gardée dans la base de données d'Erudi.",
     "command": "Commande",
     "variables": "Variables (facultatif)",

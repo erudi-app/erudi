@@ -41,8 +41,9 @@ Labelled.propTypes = {
  * The form of an MCP server (#543): a new one, online (an address and a key) or
  * local (a command and its variables), or the `server` to change, whose kind
  * stays. `onSave(fields)` sends what the form holds; what it refuses is said
- * under the fields. A key already stored is never shown: left empty it stays,
- * unless the address changes, and a variable written without a value keeps the one it has.
+ * under the fields. A key already stored is never shown: left empty it stays, and a
+ * variable written without a value keeps the one it has, unless the address or the
+ * command changes.
  * `secretsLocation` says where the keys go (`system` or `file`).
  */
 export default function ServerForm({ server = null, secretsLocation, onSave, onCancel }) {
@@ -58,9 +59,14 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
   const [saving, setSaving] = useState(false);
   const id = useId();
   const local = kind === LOCAL;
-  // Another address is another server: the backend keeps neither key nor "always" for it.
-  const moved = server !== null && !local && url.trim() !== server.url;
+  // Another address is another server, another command another program: the backend keeps
+  // neither key, variable nor "always" for it. The hidden part of an address is not shown
+  // in `server.url`, so it is left out of what is typed too.
+  const moved =
+    server !== null &&
+    (local ? command.trim() !== server.command : url.trim().split(/[?#]/)[0] !== server.url);
   const hasKey = server?.has_key && !moved;
+  const kept = moved ? [] : (server?.env_names ?? []);
   const complete = name.trim() !== "" && (local ? command : url).trim() !== "";
 
   const submit = async (event) => {
@@ -72,9 +78,7 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
       const env = parseVariables(variables);
       const unknown =
         env &&
-        Object.entries(env).find(
-          ([variable, value]) => value === null && !server?.env_names.includes(variable)
-        );
+        Object.entries(env).find(([variable, value]) => value === null && !kept.includes(variable));
       if (env === null || unknown) {
         setProblem(t("mcp:errors.variables"));
         return;
@@ -170,7 +174,7 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
               onChange={(event) => setVariables(event.target.value)}
             />
             <p className="mt-1.5 text-[12px] text-[var(--ink-faint)]">
-              {t(server ? "mcp:form.variablesKept" : "mcp:form.variablesHint")}
+              {t(server && !moved ? "mcp:form.variablesKept" : "mcp:form.variablesHint")}
             </p>
           </Labelled>
         </>
@@ -205,7 +209,7 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
       )}
       {moved && (
         <p data-testid="mcp-moved" role="note" className="text-[12px] text-amber-100">
-          {t("mcp:form.moved")}
+          {t(local ? "mcp:form.movedCommand" : "mcp:form.moved")}
         </p>
       )}
       {!local && (
