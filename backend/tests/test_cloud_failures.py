@@ -235,6 +235,7 @@ RESPONSES_FIELDS = ("reasoning.effort", "reasoning", "include", "temperature", "
         ("Unsupported parameter: 'include'", {}, "include"),
         ("temperature: Extra inputs are not permitted", {}, "temperature"),
         ("`temperature` is not supported", {}, "temperature"),
+        ("This model does not support temperature", {}, "temperature"),
         ("Unsupported value", {"param": "reasoning.effort"}, "reasoning.effort"),
         ("Unsupported value", {"param": "include[0]"}, "include"),
         ("No", {"param": "input[3].encrypted_content"}, "encrypted_content"),

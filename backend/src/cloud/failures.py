@@ -84,6 +84,10 @@ _MODEL_GONE = re.compile(r"\bmodels?\b(?!.*\b(only supported in|v1/\w+|endpoint)
 _TOOLS = re.compile(
     r"support\w*\b.{0,20}\b(tools?|functions?)\b|tool choice requires", re.IGNORECASE
 )
+# What a sentence says right before the name of a field, if anything.
+_FIELD_NEXT = (
+    r"(?:^|\b(?:parameter|field|argument|name|body|support|accept|allow|unsupported)s?\b)\W*"
+)
 _OVERFLOW = re.compile(
     r"maximum context length|prompt is too long|context.{0,20}exceed|exceed.{0,20}context",
     re.IGNORECASE,
@@ -244,7 +248,7 @@ def _refused_field(param: object, code: str, sentence: str, fields: Iterable[str
     (``invalid_encrypted_content``), else by the field it points at, which may
     be another one, else by its sentence. There, a name that is a word too
     (``include``, ``reasoning``, ``temperature``) counts only where a field is
-    named: first, or right after "parameter", "field"..."""
+    named (``_FIELD_NEXT``)."""
     words = {name for name in fields if re.fullmatch(r"[a-z]+", name)}
     for name in fields:
         if name not in words and name in code:
@@ -256,8 +260,8 @@ def _refused_field(param: object, code: str, sentence: str, fields: Iterable[str
                 return name
         return None
     for name in fields:
-        named = r"(?:^|\b(?:parameter|field|argument|name|body)s?\b)\W*" if name in words else r"\b"
-        if re.search(rf"{named}{re.escape(name)}\b", sentence):
+        before = _FIELD_NEXT if name in words else r"\b"
+        if re.search(rf"{before}{re.escape(name)}\b", sentence):
             return name
     return None
 
