@@ -17,6 +17,10 @@ name: Publish the model catalog
 #
 # It runs from `main` only: the environment `catalog-publish` gives its secret to no other
 # branch, and the first job refuses one before building anything.
+#
+# `build_only` runs the job `build` alone, from any branch, and leaves both catalogs as
+# artifacts: what a change of the discovery or the ranking is judged on before it is merged.
+# Nothing is signed nor published, and no job that could runs.
 
 on:
   workflow_dispatch:
@@ -26,19 +30,26 @@ on:
         type: string
         required: false
         default: ""
+      build_only:
+        description: "Only build both catalogs, from any branch, and keep them as artifacts: nothing is signed nor published"
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
 
 permissions: {}
 
-# One publication at a time, never cut by the next one.
+# One publication at a time, never cut by the next one. A build that publishes nothing
+# queues apart, per branch: a second pending run would take a publication's place.
 concurrency:
-  group: catalog-publish
+  group: ${{ inputs.build_only && format('catalog-build-{0}', github.ref) || 'catalog-publish' }}
   cancel-in-progress: false
 
 jobs:
   ready:
     name: Check that a catalog can be published
+    if: ${{ !inputs.build_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -74,7 +85,8 @@ jobs:
   build:
     name: Build the ${{ matrix.format }} catalog
     needs: ready
-    if: needs.ready.outputs.ready == 'true'
+    # `!cancelled()`: a build-only run skips `ready`, which would skip this job too.
+    if: ${{ !cancelled() && (inputs.build_only || needs.ready.outputs.ready == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -115,8 +127,9 @@ jobs:
 
       # The guard compares with the snapshot on disk: the last published catalog, or the
       # bundled one before the first publication. It also stops the run at once when the
-      # release is not ready.
+      # release is not ready. A build-only run compares with the branch's own snapshots.
       - name: Take the last published catalog as the reference
+        if: ${{ !inputs.build_only }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python scripts/dev/pull_catalog.py --repo "$GITHUB_REPOSITORY" --if-published
@@ -144,6 +157,7 @@ jobs:
   pack:
     name: Pack the catalog
     needs: build
+    if: ${{ !inputs.build_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -185,7 +199,7 @@ jobs:
   sign:
     name: Sign the manifest
     needs: pack
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.build_only
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: catalog-publish
@@ -220,6 +234,7 @@ jobs:
   publish:
     name: Publish and read back
     needs: sign
+    if: ${{ !inputs.build_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

@@ -5,7 +5,7 @@ them, and the switches a conversation changes for itself. Their keys are in the
 system's credential store, never in the database.
 
 Revision ID: e4b8d2f6a1c5
-Revises: c8e1f5b3a9d2
+Revises: d3a7c1e9f4b6
 Create Date: 2026-12-31
 """
 
@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 
 
 revision: str = "e4b8d2f6a1c5"
-down_revision: Union[str, Sequence[str], None] = "c8e1f5b3a9d2"
+down_revision: Union[str, Sequence[str], None] = "d3a7c1e9f4b6"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

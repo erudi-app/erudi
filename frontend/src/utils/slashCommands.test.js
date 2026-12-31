@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import arena from "../locales/en/arena.json";
 import { describe, it, expect } from "vitest";
 import {
@@ -162,5 +164,19 @@ describe("matchCommands: the drop-up list", () => {
     expect(matchCommands("hello /config", ALL)).toEqual([]);
     expect(matchCommands("/zzz", ALL)).toEqual([]);
     expect(matchCommands(" /config", ALL)).toEqual([]);
+  });
+});
+
+describe("the commands and the skills", () => {
+  it("shares the names no skill may take with the backend", () => {
+    const table = JSON.parse(
+      fs.readFileSync(
+        fileURLToPath(
+          new URL("../../../backend/tests/fixtures/slash_commands.json", import.meta.url)
+        ),
+        "utf8"
+      )
+    );
+    expect([...SLASH_COMMANDS.map((c) => c.name)].sort()).toEqual(table.built_in);
   });
 });

@@ -23,6 +23,9 @@ export default defineConfig({
     // Initializes i18next (English, inline resources) before every test file so
     // components render the exact English copy the assertions expect (#385).
     setupFiles: ["./src/test/setup.js"],
+    // The longest page tests take a second alone; a busy machine multiplies it,
+    // and a test cut in the middle fails the ones after it.
+    testTimeout: 15_000,
     coverage: {
       provider: "v8",
       include: ["src/**/*.{js,jsx}"],

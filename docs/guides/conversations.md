@@ -1707,13 +1707,15 @@ are fixed English identifiers in every interface language
 (`frontend/src/utils/slashCommands.js`); their descriptions and popups are translated. A message
 runs a command only when it is exactly one of `/config`, `/config global`, `/context`, `/compact`,
 `/effort`, `/export`, `/mcp`, `/memory`, `/model` or `/permissions` (surrounding spaces aside); anything else is an
-ordinary message sent to the model — an unknown name (`/foo`), an argument a command does not take
+ordinary message sent to the model — the name of a [skill](skills.md#name-use-a-skill-yourself), which then goes
+with the message, an unknown name (`/foo`), an argument a command does not take
 (`/effort high`, `/compact now`), or text before the command. A command never reaches the model, clears the composer and keeps the files
 attached to it for the next message.
 
 The composer is a combobox whose popup is that drop-up. Typing `/` at the start of the composer
-opens a drop-up listing the commands with a one-line
-description, narrowed as the name is typed. Arrow Up/Down move the highlight, Enter runs it (the
+opens a drop-up listing the commands, then the [skills](skills.md) in use, with a one-line
+description, narrowed as the name is typed. Picking a skill writes its name and a space: the message is
+then yours to finish. The skills are read when the slash is typed (`useUsableSkills.js`). Arrow Up/Down move the highlight, Enter runs it (the
 first entry until the highlight moves), Tab completes the name, Escape closes the list and leaves
 the text alone, and a space after a complete name closes it. When the composer already holds a
 complete command, Enter runs exactly that text, so `/config global` never turns into the
@@ -1905,6 +1907,7 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   Picking another model drops the creativity and diversity set before it (`forgetSamplingFor`), and
   the values the new model has its own for (`rememberModel`); a change that could not be saved is
   not kept either. The rules set "In this conversation" end with it.
+- **The skills** are listed and forced as in a conversation: every panel gets the skill the prompt names.
 - **The composer's commands** run for every panel (`COMMAND_SCOPES.ARENA`). `/config`, `/effort`,
   `/model` and `/permissions` open the same windows once: only a control that is really moved
   saves, in every panel (web search only in those whose model can use tools, which the window

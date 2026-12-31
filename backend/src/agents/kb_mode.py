@@ -84,7 +84,8 @@ def plan_turn(
     effort_section: Optional[str] = None,
     context_count: bool = False,
     shell: Optional[Any] = None,
-    memory_section: Optional[Callable[[str], str]] = None,
+    skills_section: Optional[Callable[[str], Optional[str]]] = None,
+    memory_section: Optional[Callable[[str], Optional[str]]] = None,
     mcp: Optional[Any] = None,
     window: Optional[int] = None,
 ) -> TurnPlan:
@@ -122,19 +123,24 @@ def plan_turn(
     ``shell`` is the conversation's shell (``src.shell.tool.ShellTurn``): the ``bash`` tool joins the turn under the same wire
     gate as the web tool, on the agentic and the plain paths (a plain turn
     with the shell is a tool turn), never on the systematic path. Its
-    description is all it adds, with the memory's section (below). The
+    description is all it adds, with its sections (below). The
     context count (``context_count``) takes a truthy ``shell`` to count the
     tool's schema.
 
-    ``memory_section`` builds the memory's section of the system prompt for a
-    size of model (#578, ``src.memory.index``). It goes with the shell, whose
-    commands read and write the memories: a turn without it has none.
+    ``skills_section`` and ``memory_section`` build what the system prompt says
+    of the skills (``src.skills.index``) and of the memory
+    (``src.memory.index``) for a size of model. They go with the shell, whose
+    commands read them: a turn without it has neither.
 
     ``mcp`` is what the conversation may use of the MCP servers
     (``src.mcp_client.turn.McpOffer``): their tools join the turn under the same
     gate and on the same paths as the shell, in the room their share of the
     prompt leaves (``window``: the model's, when it is known), with their
     section of the system prompt.
+
+    These sections close the prompt, the one that changes least first: the
+    skills change when the user installs or switches one, the servers' also when
+    one connects or drops, the memory whenever the agent keeps something.
     """
     # Deferred (#160): importing the tools module pulls the LangChain ``@tool``
     # machinery, needed on turns only — never at boot. Deterministic tools are
@@ -171,16 +177,22 @@ def plan_turn(
 
         shell_tools = [bash_tool(shell)]
     shell_context = shell if not context_count else None
-    memory = (
-        memory_section(get_prompting_strategy(_param_size(llm))["system_prompt_size_category"])
-        if shell_tools and memory_section is not None
-        else None
-    )
-
     size_category = get_prompting_strategy(_param_size(llm))["system_prompt_size_category"]
     external = mcp.turn(size_category, window) if mcp is not None and wire_capable else None
     mcp_tools = external.tools if external is not None else []
-    mcp_section = external.section if external is not None else None
+
+    def beside_shell(section):
+        return section(size_category) if shell_tools and section is not None else None
+
+    closing_sections = [
+        section
+        for section in (
+            beside_shell(skills_section),
+            external.section if external is not None else None,
+            beside_shell(memory_section),
+        )
+        if section
+    ]
     left_out = tuple(external.left_out) if external is not None else ()
     if left_out and not context_count:
         logger.info(f"Turn tools: {len(left_out)} MCP tool(s) left out, no room for them")
@@ -224,8 +236,7 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
-                mcp_section=mcp_section,
-                memory_section=memory,
+                closing_sections=closing_sections,
             ),
             tools=[
                 *base_tools,
@@ -322,8 +333,7 @@ def plan_turn(
                 starred_messages=starred_messages,
                 web_search=web,
                 effort_section=effort_section,
-                mcp_section=mcp_section,
-                memory_section=memory,
+                closing_sections=closing_sections,
             ),
             tools=[*([web_search] if web else []), *shell_tools, *mcp_tools],
             kb_context_block=None,

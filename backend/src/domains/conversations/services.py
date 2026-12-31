@@ -97,7 +97,11 @@ from src.domains.user_settings.repository import User_Settings_Repository
 from src.memory.access import NOTES_FOLDER, memory_access
 from src.memory.index import memory_section
 from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
+from src.skills.forced import with_skill
+from src.skills.index import skills_section
+from src.skills.shelf import SkillShelf
 from src.domains.conversations.mid_turn import ConversationMidTurn
+from src.domains.skills.repository import all_skills, record_installed
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
     ConversationRepository,
@@ -2762,6 +2766,7 @@ class ConversationService:
                 effort_section=effort_plan.prompt_section,
                 # #541: the shell on the conversation's work folder.
                 shell=shell_turn,
+                skills_section=self._skills_section_of(shell_turn),
                 memory_section=self._memory_section_of(conversation_id, shell_turn),
                 # #543: the tools of the MCP servers it has on.
                 mcp=mcp_offer,
@@ -2799,11 +2804,7 @@ class ConversationService:
                 ""
                 if resume is not None
                 else await run_in_threadpool(
-                    build_user_message,
-                    prepend_attachment_block(
-                        attachments.shell_block if with_shell else attachments.block, question
-                    ),
-                    images,
+                    _model_message, self.db, question, attachments, images, with_shell
                 )
             )
             params = GenParams(
@@ -3706,8 +3707,8 @@ class ConversationService:
         effort_plan = await run_in_threadpool(
             plan_reasoning_effort, llm, conversation.reasoning_effort
         )
-        # Counted as a turn carries it: the tool's schema and the memory's
-        # section. ``resumed``: without a look at the folder the user chose.
+        # Counted as a turn carries it: the tools' schemas and the closing
+        # sections. ``resumed``: without a look at the folder the user chose.
         shell = None
         vision = await run_in_threadpool(detect_supports_vision, llm.link)
         if not await run_in_threadpool(self._shell_refused, conversation_id):
@@ -3728,7 +3729,9 @@ class ConversationService:
             effort_section=effort_plan.prompt_section,
             context_count=True,
             shell=shell,
+            skills_section=self._skills_section_of(shell),
             memory_section=self._memory_section_of(conversation_id, shell),
+            # #543: the tools of the MCP servers it has on.
             mcp=await run_in_threadpool(self._mcp_offer_of, conversation_id, llm),
             window=_known_window_of(llm),
         )
@@ -3762,29 +3765,33 @@ class ConversationService:
         )
 
     def _shell_turn_of(self, conversation, llm, *, vision: bool, resumed: bool = False):
-        """The conversation's shell with the memory it may use, for the model
-        ``llm``, which sees images or not (``vision``)."""
+        """The conversation's shell with the memory it may use and the skills,
+        for the model ``llm``, which sees images or not (``vision``)."""
         settings = User_Settings_Repository(self.db).get()
         return _shell_turn_for(
             conversation,
             resumed=resumed,
             memory_enabled=settings is None or bool(settings.agent_memory_enabled),
             vision=vision,
+            skills=tuple(all_skills(self.db)),
             one_image=vision and detect_reads_one_image(llm.link),
         )
 
+    def _skills_section_of(self, shell):
+        """What builds the skills' section of the system prompt for a size of
+        model (``plan_turn``, in its thread); None without a shell."""
+        if shell is None:
+            return None
+        return functools.partial(skills_section, shell.skills.skills)
+
     def _memory_section_of(self, conversation_id: int, shell):
-        """What builds the memory's section of the system prompt for a size
-        of model (``plan_turn``, in its thread); None without a memory."""
+        """The same for the memory's section; None without a memory."""
         if shell is None or shell.memory is None:
             return None
 
         def build(size_category: str) -> str:
             permissions = PermissionRepository(self.db)
-            rules = (
-                permissions.conversation_rules(conversation_id),
-                permissions.global_rules(),
-            )
+            rules = (permissions.conversation_rules(conversation_id), permissions.global_rules())
             return memory_section(
                 shell.memory.access,
                 size_category,
@@ -3880,6 +3887,17 @@ def _known_window_of(llm) -> Optional[int]:
     return trained
 
 
+def _model_message(db, question: str, attachments, images, with_shell: bool):
+    """What the model reads of a question: the skill it names (``/name``), its
+    documents, its words as typed, and its images. Blocking."""
+    text = prepend_attachment_block(
+        attachments.shell_block if with_shell else attachments.block, question
+    )
+    if question.lstrip().startswith("/"):
+        text = with_skill(question, text, all_skills(db), with_shell=with_shell)
+    return build_user_message(text, images)
+
+
 def _keep_attachments(keeper: AttachmentKeeper, payload: ConversationQuery):
     """A question's images and documents copied into the conversation's folder:
     the payload with the images' copies, and the documents read from theirs."""
@@ -3899,6 +3917,7 @@ def _shell_turn_for(
     resumed: bool = False,
     memory_enabled: bool = True,
     vision: bool = False,
+    skills: tuple = (),
     one_image: bool = False,
 ):
     """The shell of a conversation's turn, and the permissions it reads: on
@@ -3911,9 +3930,11 @@ def _shell_turn_for(
     ``resumed`` asks the disk nothing.
 
     It carries the memory the conversation may use (``memory_access``;
-    ``memory_enabled`` is the general switch), shows what is attached to it
+    ``memory_enabled`` is the general switch) and the ``skills`` in use, which
+    every conversation has, an ephemeral one too; it shows what is attached to it
     read-only (``src.shell.documents``; ``vision``: the model sees images;
-    ``one_image``: only one per request), and never shows the notes nor the attachments in its own work folder."""
+    ``one_image``: only one per request), and never shows the notes nor the
+    attachments in its own work folder."""
     from functools import partial
 
     from src.launcher.runtime_paths import home_dir
@@ -3923,6 +3944,7 @@ def _shell_turn_for(
 
     access = memory_access(conversation, enabled=memory_enabled)
     memory = Shelf(access) if access is not None else None
+    shelf = SkillShelf(skills, on_installed=record_installed)
     documents = Documents(
         attachments_folder(conversation.workdir_id), vision=vision, one_image=one_image
     )
@@ -3940,6 +3962,7 @@ def _shell_turn_for(
             store=DbPermissionStore(),
             chosen=ChosenSpace(volume),
             memory=memory,
+            skills=shelf,
             documents=documents,
         )
     return ShellTurn(
@@ -3951,6 +3974,7 @@ def _shell_turn_for(
         home=home_dir(),
         store=DbPermissionStore(),
         memory=memory,
+        skills=shelf,
         documents=documents,
         hidden=frozenset(
             {ATTACHMENTS_FOLDER} | (set() if conversation.ephemeral else {NOTES_FOLDER})

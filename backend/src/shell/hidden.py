@@ -19,7 +19,8 @@ import unicodedata
 from pathlib import Path
 from typing import Iterable
 
-from src.shell.fallback import _absolute, _relative
+from src.shell.fallback import _relative
+from src.shell.places import absolute
 
 _BETWEEN_WORDS = re.compile(r"[\s/'\"=;|&<>(){}$`,:\[\]]+")
 
@@ -54,8 +55,8 @@ def _names(command: str, analysis, pwd: str) -> Iterable[str]:
     pwds = [pwd]
     for simple in analysis.commands:
         if simple.name == "cd" and simple.args:
-            pwds += [str(_absolute(simple.args[-1], p)) for p in pwds]
-    paths = [_relative(_absolute(word, p)) for word in words for p in pwds]
+            pwds += [str(absolute(simple.args[-1], p)) for p in pwds]
+    paths = [_relative(absolute(word, p)) for word in words for p in pwds]
     return [path.split("/")[0] for path in paths if path]
 
 

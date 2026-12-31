@@ -187,8 +187,10 @@ test("the card of a folder names the user's files in it (CH-S2)", async ({ appPa
   await sendFromComposer(appPage, question);
 
   await expect(card(appPage)).toBeVisible({ timeout: 30_000 });
+  const lang = await windowLanguage(appPage);
+  const said = (key, values) => localeText(lang, `permissions:explain.shell.${key}`, values);
   await expect(appPage.getByTestId("approval-card-explanation")).toHaveText(
-    "Deletes the folder out and its 3 files, which will go to the Trash. Your files inside: out/mine.txt."
+    `${said("deleted_folder_other", { name: "out", count: 3 })} ${said("users_files", { names: "out/mine.txt" })}`
   );
   await appPage.getByTestId("approval-refuse").click();
 

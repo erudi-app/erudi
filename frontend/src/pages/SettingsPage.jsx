@@ -10,6 +10,7 @@ import UpdatesCard from "../components/UpdatesCard";
 import McpSettingsCard from "../components/mcp/McpSettingsCard";
 import { SETTINGS_FOCUS_MCP } from "../components/mcp/ConversationMcp";
 import MemorySettingsCard from "../components/memory/MemorySettingsCard";
+import SkillsSettingsCard from "../components/skills/SkillsSettingsCard";
 import PermissionsSettingsCard from "../components/permissions/PermissionsSettingsCard";
 import { SETTINGS_FOCUS_PERMISSIONS } from "../components/permissions/ConversationPermissions";
 import EngineSwitchConfirmation from "../components/modals/EngineSwitchConfirmation";
@@ -59,9 +60,9 @@ export function showsInferenceEngineSetting(backendType, inferenceBackend) {
  *
  * Sections: the global Web Search default (#310), the agent's permissions
  * (its mode and a rule per tool, `PermissionsSettingsCard`; a conversation's
- * "All the rules in Settings" link lands here scrolled to it), its external tools
- * (`McpSettingsCard`, #543, reached the same way), what the agent
- * remembers (`MemorySettingsCard`, #578), the defaults new
+ * "All the rules in Settings" link lands here scrolled to it), what the agent
+ * remembers (`MemorySettingsCard`, #578), its skills (`SkillsSettingsCard`, #542), its external
+ * tools (`McpSettingsCard`, #543, reached as the permissions are), the defaults new
  * conversations copy (reasoning effort, compaction threshold #607), how long
  * an unused model stays loaded (#619, applied by the backend at once), the
  * Knowledge Base's embedding model (`EmbeddingModelCard`, #929), the
@@ -226,6 +227,7 @@ export default function SettingsPage() {
 
           <PermissionsSettingsCard ref={permissionsRef} />
 
+          <SkillsSettingsCard />
           <McpSettingsCard ref={mcpRef} />
 
           <MemorySettingsCard

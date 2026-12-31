@@ -79,6 +79,9 @@ describe("a shell command's card sentences", () => {
             if (["remembers", "notes", "forgets_global", "forgets_note"].includes(key)) {
               expect(sentence).toContain(PARAMS.title);
             }
+            if (key.endsWith("_skill")) {
+              expect(sentence).toContain(PARAMS.name);
+            }
             if (key.startsWith("users_files")) {
               expect(sentence).toContain(PARAMS.names);
             }
@@ -113,6 +116,7 @@ describe("a shell command's card sentences", () => {
       "forgets_global_many",
       "forgets_note",
       "forgets_note_many",
+      "replaces_skill",
     ];
     for (const language of LANGUAGES) {
       await i18n.changeLanguage(language);

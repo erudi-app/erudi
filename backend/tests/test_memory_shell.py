@@ -357,7 +357,7 @@ async def test_no_log_line_holds_a_memorys_text(monkeypatch, home, caplog):
     )
     lines = [r.getMessage() for r in caplog.records]
     assert not [line for line in lines if "Private" in line]
-    assert any("echo ok; ls" in line for line in lines)  # any other command stays
+    assert sum("Shell command: " in line for line in lines) == 4
 
 
 # ------------------------------------------------------------ no other way in

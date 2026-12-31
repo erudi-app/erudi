@@ -75,7 +75,7 @@ class ApprovalExplanation(BaseModel):
     command's card (``key`` ``shell``) carries one sentence per kind of
     effect instead (``sentences``: ``{key, params}`` each, under
     ``permissions:explain.shell``), the rule keys it asks under when there are
-    several, and the memories it would keep
+    several, and the memories and the skills it would keep
     (``src.agents.permissions.explanation``)."""
 
     key: str
@@ -83,6 +83,7 @@ class ApprovalExplanation(BaseModel):
     sentences: Optional[List[dict]] = None
     tool_keys: Optional[List[str]] = None
     memories: Optional[List[dict]] = None
+    skills: Optional[List[dict]] = None
 
 
 class ApprovalCallItem(BaseModel):

@@ -70,8 +70,7 @@ from src.domains.conversations.repository import (
 )
 from src.domains.conversations.turns import TurnStop
 from src.launcher.postgres_settings import DRAIN_POOL_TIMEOUT_SECONDS
-from src.utils.attachment_utils import prepend_attachment_block, resolve_attachments
-from src.utils.model_images import build_user_message
+from src.utils.attachment_utils import resolve_attachments
 
 # How long the take waits for a queue row another writer holds.
 LOCK_TIMEOUT = f"{DRAIN_POOL_TIMEOUT_SECONDS}s"
@@ -225,7 +224,7 @@ class ConversationMidTurn:
     async def _candidate(self, item: _Queued) -> Optional[SlippedCandidate]:
         """``item`` as it slips in, as a send of it would be read: its
         documents' blocks before its words, its images as the copies the
-        model reads (``build_user_message``), its row's content and record,
+        model reads (``services._model_message``), its row's content and record,
         and its notices. None for a message with nothing to show (it stays
         queued, with every one after it)."""
         # Imported here: the service imports this module.
@@ -260,11 +259,7 @@ class ConversationMidTurn:
         if image_paths and self.supports_vision is not True:
             answers.insert(0, images_ignored_answer())
         model_content = await run_in_threadpool(
-            build_user_message,
-            prepend_attachment_block(
-                attachments.shell_block if self.with_shell else attachments.block, item.question
-            ),
-            images,
+            self._model_message, item.question, attachments, images
         )
         facts = _Facts(
             queued=item,
@@ -273,6 +268,13 @@ class ConversationMidTurn:
             notices=[answer[NOTICE_EVENT] for answer in answers],
         )
         return SlippedCandidate(queue_id=item.queue_id, content=model_content, facts=facts)
+
+    def _model_message(self, question: str, attachments, images):
+        # Imported here: the service imports this module.
+        from src.domains.conversations.services import _model_message
+
+        with self.sessions() as db:
+            return _model_message(db, question, attachments, images, self.with_shell)
 
     def _kept(self, attached: list, image_paths: list) -> tuple:
         """The documents, read from their copies, and the images' copies."""

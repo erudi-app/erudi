@@ -120,6 +120,22 @@ def test_rows_without_what_they_carried_are_not_a_catalog(bundled, change, share
     assert codes(bundled, _empty(bundled, share, change)) == expected
 
 
+def test_newly_discovered_releases_do_not_block(bundled):
+    """Thirty more rows, a tenth of the catalog, whose publisher states no sampling settings
+    and half of them outside the retained families: more rows is no regression."""
+    template = next(r for r in bundled if r["catalog_facts"] and r["generation_hints"])
+    added = [copy.deepcopy(template) for _ in range(30)]
+    for n, row in enumerate(added):
+        row["link"] = f"new/{n}"
+        row["catalog_facts"].update(base_repo=f"new/{n}", ranking=None, benchmarks=None)
+        _no_settings(row)
+        if n % 2:
+            _no_lineup(row)
+    grown = bundled + added
+    assert codes(bundled, grown) == set()
+    assert not ranking.guard(*([r["catalog_facts"] for r in c] for c in (bundled, grown))).blocked
+
+
 def test_one_row_repeated_does_not_make_a_catalog(bundled):
     assert "repeated-links" in codes(bundled, bundled[:1] * len(bundled))
     assert codes(bundled, bundled + bundled[:1]) == {"repeated-links"}

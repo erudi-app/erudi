@@ -1,0 +1,74 @@
+{
+  "title": "Skills",
+  "description": "Des méthodes réutilisables que l'agent applique quand une tâche s'y prête, dans toutes les conversations. Commencez un message par /nom pour en utiliser une vous-même.",
+  "import": "Importer un skill",
+  "importFolder": "Depuis un dossier…",
+  "importZip": "Depuis un fichier zip…",
+  "importing": "Import en cours…",
+  "openFolder": "Ouvrir le dossier",
+  "switchLabel": "Utiliser {{name}}",
+  "deleteLabel": "Supprimer {{name}}",
+  "origin": {
+    "built_in": "Intégré à Erudi",
+    "imported": "Importé",
+    "conversation": "Créé dans une conversation",
+    "added": "Ajouté au dossier"
+  },
+  "files_one": "{{count}} fichier",
+  "files_other": "{{count}} fichiers",
+  "scripts_one": "{{count}} script",
+  "scripts_other": "{{count}} scripts",
+  "problems": {
+    "no_skill_md": "Non utilisé : ce dossier n'a pas de fichier SKILL.md.",
+    "no_description": "Non utilisé : son SKILL.md ne dit pas à quoi sert le skill.",
+    "name": "Non utilisé : le nom du dossier doit être fait de lettres, de chiffres, de tirets, de points ou de tirets bas, sans espace.",
+    "reserved_name": "Non utilisé : ce nom est celui d'une commande de la zone de message. Renommez le dossier.",
+    "link": "Non utilisé : c'est un lien. Copiez le dossier lui-même, ou importez-le.",
+    "too_large": "Non utilisé : son SKILL.md dépasse 256 Ko.",
+    "unreadable": "Non utilisé : ses fichiers ne peuvent pas être lus.",
+    "unknown": "Non utilisé : ce dossier n'est pas un skill."
+  },
+  "refused": {
+    "no_skill_md": "Ce n'est pas un skill : il n'a pas de fichier SKILL.md.",
+    "several": "Il contient plusieurs skills. Importez-les un par un.",
+    "no_description": "Son SKILL.md ne dit pas à quoi sert le skill.",
+    "name": "Le nom de ce skill ne peut pas être utilisé. Corrigez-le dans son SKILL.md.",
+    "reserved_name": "Ce skill porte le nom d'une commande de la zone de message. Changez son nom dans son SKILL.md.",
+    "path": "Un de ses fichiers a un nom ou un chemin inutilisable sur certains ordinateurs.",
+    "duplicate": "Deux de ses fichiers portent le même nom.",
+    "link": "Il contient un lien vers un autre endroit, qu'Erudi ne suit pas.",
+    "too_many_files": "Il contient plus de 500 fichiers.",
+    "too_large": "Il dépasse 20 Mo, ou son SKILL.md dépasse 256 Ko.",
+    "compressed": "Décompressé, il est démesurément plus gros, comme les fichiers faits pour remplir un disque. Si vous lui faites confiance, décompressez-le et importez le dossier.",
+    "file_there": "Le dossier des skills contient un fichier qui porte le nom de ce skill. Déplacez-le, puis réessayez.",
+    "too_many_skills": "Le dossier des skills contient déjà 200 dossiers. Retirez-en d'abord.",
+    "encrypted": "Ce fichier zip est protégé par un mot de passe.",
+    "damaged": "Ce fichier n'est pas un zip lisible.",
+    "unreadable": "Il ne peut pas être lu.",
+    "no_trash": "La Corbeille de ce disque est désactivée : rien n'a été changé. Vous pouvez supprimer vous-même le dossier du skill.",
+    "in_use": "Le dossier des skills n'a pas pu être modifié : un fichier est peut-être ouvert dans un autre programme, ou le disque est plein ou en lecture seule.",
+    "failed": "Le skill n'a pas pu être importé."
+  },
+  "replace": {
+    "title": "Remplacer ce skill ?",
+    "body": "Un skill nommé {{name}} est déjà installé. Il ira dans la Corbeille de cet ordinateur, et le nouveau prendra sa place.",
+    "confirm": "Remplacer"
+  },
+  "delete": {
+    "title": "Supprimer ce skill ?",
+    "body": "{{name}} ira dans la Corbeille de cet ordinateur, où vous pourrez encore le reprendre.",
+    "confirm": "Supprimer"
+  },
+  "errors": {
+    "load": "Les skills n'ont pas pu être lus.",
+    "switch": "Votre changement n'a pas pu être enregistré.",
+    "delete": "Le skill n'a pas pu être supprimé.",
+    "folder": "Le dossier n'a pas pu être ouvert."
+  },
+  "menu": "Skills",
+  "card": {
+    "files": "Fichiers",
+    "more_one": "et {{count}} autre",
+    "more_other": "et {{count}} autres"
+  }
+}

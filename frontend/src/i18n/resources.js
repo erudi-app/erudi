@@ -22,6 +22,7 @@ import enMemory from "../locales/en/memory.json";
 import enModels from "../locales/en/models.json";
 import enPermissions from "../locales/en/permissions.json";
 import enSettings from "../locales/en/settings.json";
+import enSkills from "../locales/en/skills.json";
 
 import frArena from "../locales/fr/arena.json";
 import frChat from "../locales/fr/chat.json";
@@ -37,6 +38,7 @@ import frMemory from "../locales/fr/memory.json";
 import frModels from "../locales/fr/models.json";
 import frPermissions from "../locales/fr/permissions.json";
 import frSettings from "../locales/fr/settings.json";
+import frSkills from "../locales/fr/skills.json";
 
 import esArena from "../locales/es/arena.json";
 import esChat from "../locales/es/chat.json";
@@ -52,6 +54,7 @@ import esMemory from "../locales/es/memory.json";
 import esModels from "../locales/es/models.json";
 import esPermissions from "../locales/es/permissions.json";
 import esSettings from "../locales/es/settings.json";
+import esSkills from "../locales/es/skills.json";
 
 import zhArena from "../locales/zh/arena.json";
 import zhChat from "../locales/zh/chat.json";
@@ -67,6 +70,7 @@ import zhMemory from "../locales/zh/memory.json";
 import zhModels from "../locales/zh/models.json";
 import zhPermissions from "../locales/zh/permissions.json";
 import zhSettings from "../locales/zh/settings.json";
+import zhSkills from "../locales/zh/skills.json";
 
 export const NAMESPACES = [
   "common",
@@ -83,6 +87,7 @@ export const NAMESPACES = [
   "main",
   "diagnostics",
   "permissions",
+  "skills",
 ];
 
 export const DEFAULT_NAMESPACE = "common";
@@ -103,6 +108,7 @@ export const resources = {
     models: enModels,
     permissions: enPermissions,
     settings: enSettings,
+    skills: enSkills,
   },
   fr: {
     arena: frArena,
@@ -119,6 +125,7 @@ export const resources = {
     models: frModels,
     permissions: frPermissions,
     settings: frSettings,
+    skills: frSkills,
   },
   es: {
     arena: esArena,
@@ -135,6 +142,7 @@ export const resources = {
     models: esModels,
     permissions: esPermissions,
     settings: esSettings,
+    skills: esSkills,
   },
   zh: {
     arena: zhArena,
@@ -151,5 +159,6 @@ export const resources = {
     models: zhModels,
     permissions: zhPermissions,
     settings: zhSettings,
+    skills: zhSkills,
   },
 };

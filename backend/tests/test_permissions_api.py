@@ -45,6 +45,7 @@ def test_the_global_permissions_list_every_registered_tool_with_its_default(clie
                 "origin": None,
             },
             {"tool_key": "memory.global", "group": "search", "decision": "ask", "origin": None},
+            {"tool_key": "skill.install", "group": "other", "decision": "ask", "origin": None},
             {"tool_key": "calculator", "group": "other", "decision": "allow", "origin": None},
         ],
     }
@@ -73,6 +74,15 @@ def test_the_global_mode_and_rules_are_updated_partially(client):
 )
 def test_an_invalid_mode_rule_or_key_is_refused(client, payload):
     assert client.put("/erudi/permissions/", json=payload).status_code in (400, 422)
+
+
+def test_installing_a_skill_is_never_allowed_by_a_rule(client, mock_llm):
+    allow = {"rules": [{"tool_key": "skill.install", "decision": "allow"}]}
+    refuse = {"rules": [{"tool_key": "skill.install", "decision": "refuse"}]}
+    own = f"/erudi/conversations/{_conversation(client, mock_llm.id)}/permissions"
+    for path in ("/erudi/permissions/", own):
+        assert client.put(path, json=allow).status_code == 422
+        assert client.put(path, json=refuse).status_code == 200
 
 
 def test_a_conversation_has_its_own_mode_and_rules(client, mock_llm):

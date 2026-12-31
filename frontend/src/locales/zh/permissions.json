@@ -43,6 +43,12 @@
         "hint": "它为所有对话记住或忘记的内容；是否读取在“记忆”卡片中设置"
       }
     },
+    "skill": {
+      "install": {
+        "label": "安装 skill",
+        "hint": "代理之后会在所有对话中遵循的方法：始终询问，或拒绝"
+      }
+    },
     "calculator": {
       "label": "计算器",
       "hint": "进行计算"
@@ -139,12 +145,16 @@
       "notes": "记下“{{title}}”，仅用于此对话。",
       "notes_many_one": "记下 {{count}} 项内容，仅用于此对话。",
       "notes_many_other": "记下 {{count}} 项内容，仅用于此对话。",
+      "installs_skill": "安装 skill“{{name}}”：代理将在所有对话中遵循它，直到您将其关闭或删除。",
+      "replaces_skill": "替换已安装的 skill“{{name}}”，其当前版本将移到废纸篓：代理将在所有对话中遵循新版本。",
+      "overrides_skill": "安装 skill“{{name}}”，代理将遵循它，而不是 Erudi 内置的版本。",
       "changes": "更改{{where}}的文件。"
     }
   },
   "card": {
     "titleTool": "允许使用此工具？",
     "titleCommand": "允许执行此命令？",
+    "titleSkill": "安装此 skill？",
     "refuseWithReason": "拒绝并说明原因…",
     "reasonLabel": "你拒绝的原因",
     "reasonPlaceholder": "模型会读取你的原因。",

@@ -1197,6 +1197,38 @@ def test_existing_conversations_stay_free_of_a_folder_and_the_columns_go_back_do
 
 
 @pytest.mark.integration
+def test_the_skills_state_lands_empty_on_a_populated_database_and_goes_back_down(fresh_cluster):
+    # No row: every skill is on (#542). The conversations are left alone.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "c8e1f5b3a9d2")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (name, web_search_enabled, workdir_id) "
+                    "VALUES ('One', false, 'w1')"
+                )
+            )
+        run_migrations(fresh_cluster)
+        assert _alembic_version(url) == _head_revision(cfg)
+        command.check(cfg)
+        with engine.begin() as conn:
+            assert conn.execute(text("SELECT count(*) FROM skills_state")).scalar() == 0
+            conn.execute(text("INSERT INTO skills_state VALUES ('report', false, 'imported')"))
+        with pytest.raises(IntegrityError):  # one row a name
+            with engine.begin() as conn:
+                conn.execute(text("INSERT INTO skills_state VALUES ('report', true, 'added')"))
+        command.downgrade(cfg, "c8e1f5b3a9d2")
+        with engine.connect() as conn:
+            assert "skills_state" not in inspect(conn).get_table_names()
+            assert conn.execute(text("SELECT count(*) FROM conversations")).scalar() == 1
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.integration
 def test_backup_database_writes_a_dump(fresh_cluster):
     # pg_dump (custom format) of the LIVE cluster produces a non-empty snapshot.
     engine = create_engine(fresh_cluster.sqlalchemy_url)
@@ -1499,7 +1531,7 @@ def test_the_mcp_tables_land_on_a_populated_database_and_go_back_down(fresh_clus
     # or its tool, and a level holds one switch.
     url = fresh_cluster.sqlalchemy_url
     cfg = _alembic_config(url)
-    command.upgrade(cfg, "c8e1f5b3a9d2")
+    command.upgrade(cfg, "d3a7c1e9f4b6")
     engine = create_engine(url)
     try:
         with engine.begin() as conn:
@@ -1564,7 +1596,7 @@ def test_the_mcp_tables_land_on_a_populated_database_and_go_back_down(fresh_clus
     finally:
         engine.dispose()
 
-    command.downgrade(cfg, "c8e1f5b3a9d2")
+    command.downgrade(cfg, "d3a7c1e9f4b6")
     engine = create_engine(url)
     try:
         with engine.connect() as conn:

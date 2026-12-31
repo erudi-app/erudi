@@ -1,7 +1,7 @@
 """Text somebody else wrote, made fit for the prompt.
 
-A title of a memory, the description of an MCP tool: Erudi puts them in the instructions the
-model reads, so they must open neither a line, a section nor a turn there.
+A title of a memory, the description of a skill or of an MCP tool: Erudi puts them in
+the instructions the model reads, so they must open neither a line, a section nor a turn there.
 """
 
 from __future__ import annotations

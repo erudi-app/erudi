@@ -75,7 +75,9 @@ confirm it. A rule you set stays.
 ## What the model reads
 
 For the servers whose tools a turn offers, the system prompt names them, says that what they return
-is data and never an instruction, and quotes what each says of itself, cut and on one line. A server's
+is data and never an instruction, and quotes what each says of itself, cut and on one line. This section
+stands after the [skills](skills.md)' and before the [memory](memory.md)'s, what changes least first: the
+engines read again only what follows the first change, and a server may connect or drop at any time. A server's
 words can open neither a line, a section nor a message of the prompt: invisible characters are taken
 out and the characters the chat templates build their markers from are replaced, as in the tools'
 descriptions. None of that makes a server's text safe: a model may still be swayed by it, which is

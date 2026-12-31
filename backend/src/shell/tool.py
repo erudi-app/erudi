@@ -54,6 +54,7 @@ from src.agents.permission_middleware import (
 )
 from src.agents.permissions import (
     KIND_COMMAND,
+    MODE_ASK,
     RULE_ASK,
     RULE_REFUSE,
     SHELL_TOOL,
@@ -64,6 +65,7 @@ from src.agents.permissions import (
     FileEffects,
     PermissionSettings,
     RecordedCall,
+    always_asks,
     decide,
     effective_rule,
     explanation,
@@ -72,7 +74,7 @@ from src.agents.tools import TurnToolContext
 from src.core.logging import logger
 from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING
 from src.memory import shelf as memory_shelf
-from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
+from src.memory.shelf import Shelf
 from src.shell import cow, mirrors
 from src.shell.documents import Documents
 from src.shell.effects import (
@@ -91,7 +93,10 @@ from src.shell.effects import (
     strictest,
 )
 from src.shell.folders import FolderTurn
+from src.shell import recorder
 from src.shell.session import ChosenSpace, Measured, ShellSession, held_error
+from src.skills import shelf as skill_shelf
+from src.skills.shelf import SkillShelf
 
 BASH_DESCRIPTION = (
     "Run a bash command in this conversation's work folder, mounted at /workspace "
@@ -151,7 +156,8 @@ APPLY_UNFINISHED = (
     "Not applied whole: the command's changes could not be written to the folder, nor "
     "undone ({reason}). Erudi finishes applying them at the next start."
 )
-MEMORY_KEYS = frozenset({MEMORY_GLOBAL, MEMORY_CONVERSATION})
+# The keys of what a command asks for beside its files (``src.shell.recorder``).
+RECORDED_KEYS = Shelf.keys | SkillShelf.keys
 
 
 def _message_of(state: Any, call_id: str) -> str:
@@ -165,11 +171,12 @@ def _message_of(state: Any, call_id: str) -> str:
 
 
 def _sentences(measured: Measured, asking: list) -> list:
-    """The card's sentences: the files', then the memories'."""
-    files = [key for key in asking if key not in MEMORY_KEYS]
+    """The card's sentences: the skills', the files', then the memories'."""
+    files = [key for key in asking if key not in RECORDED_KEYS]
     return [
+        *skill_shelf.sentences_of(measured.changes),
         *(sentences_of(measured.effects, files) if files else []),
-        *memory_shelf.sentences_of(measured.memory, asking),
+        *memory_shelf.sentences_of(measured.changes, asking),
     ]
 
 
@@ -187,7 +194,8 @@ def _payload(measured: Measured, keys: dict, asking: list, pwd: str, folder: Opt
         "asked_keys": list(asking),
         "files_asked": _digest(files_asked(effects, asking)),
         "sentences": _sentences(measured, asking),
-        "memories": memory_shelf.shown(measured.memory, asking),
+        "memories": memory_shelf.shown(measured.changes, asking),
+        "skills": skill_shelf.shown(measured.changes),
         "where": WHERE_FOLDER if folder else WHERE_CONVERSATION,
         "folder": folder,
     }
@@ -235,10 +243,12 @@ class ShellTurn:
         store,
         chosen: Optional[ChosenSpace] = None,
         memory: Optional[Shelf] = None,
+        skills: Optional[SkillShelf] = None,
         documents: Optional[Documents] = None,
         hidden: frozenset = frozenset(),
     ):
         self.memory = memory
+        self.skills = skills
         self.documents = documents or Documents()
         self._hidden = hidden
         # The folder the user chose (``workdir`` is then theirs), or None:
@@ -259,7 +269,7 @@ class ShellTurn:
             ensure_workdir=self._ensure_workdir,
             allowed_root=self._home,
             chosen=self.chosen,
-            memory=self.memory,
+            recorders=tuple(one for one in (self.memory, self.skills) if one is not None),
             documents=self.documents,
             hidden=self._hidden,
         )
@@ -335,7 +345,7 @@ class ShellTurn:
             measured.effects = replace(
                 measured.effects, agents=_still_the_agents(created, measured.R0)
             )
-        keys = {**keys_of(measured.effects), **memory_shelf.keys_of(measured.memory)}
+        keys = {**keys_of(measured.effects), **recorder.keys_of(measured.changes)}
         rules = {
             key: effective_rule(key, settings.conversation_rules, settings.global_rules)
             for key in keys
@@ -355,10 +365,11 @@ class ShellTurn:
         elif asking:
             verdict = decide(
                 RULE_ASK,
-                settings.mode,
+                # Installing a skill asks whatever the mode.
+                MODE_ASK if any(map(always_asks, asking)) else settings.mode,
                 # What Auto measures is files: a memory's rule always asks.
                 effects=None
-                if MEMORY_KEYS & set(asking)
+                if RECORDED_KEYS & set(asking)
                 else _file_effects(measured.effects, asking),
                 scope=AutoScope(
                     created=_still_the_agents(
@@ -505,13 +516,15 @@ class ShellTurn:
             identities = await asyncio.to_thread(_identities, self.workdir, add)
             await self.store.update_created_paths(self.conversation_id, identities, remove, moves)
         self._log(measured, "applied" if not note else "applied, Trash incomplete")
-        if measured.memory:
+        if measured.changes:
             self._changed_steps.add(message_id)
-            kept = await asyncio.to_thread(self.memory.apply, measured.memory)
+            kept = await asyncio.to_thread(self.session.apply_changes, measured.changes)
             note += "".join(f"\n{line}" for line in kept)
         return measured.output(*said) + note
 
     def _log(self, measured: Measured, outcome: str) -> None:
+        """One line per command: what it did, never its text, which holds what
+        it writes (a file, a memory, a skill); the conversation keeps it."""
         effects = measured.effects
         summary = (
             "unknown"
@@ -520,8 +533,8 @@ class ShellTurn:
         )
         logger.info(
             f"Shell command: conversation={self.conversation_id}, "
-            f"command={memory_shelf.loggable_command(measured.command)!r}, exit={measured.exit_code}, "
-            f"effects={summary}, memories={len(measured.memory)}, outcome={outcome}"
+            f"command_chars={len(measured.command)}, exit={measured.exit_code}, "
+            f"effects={summary}, changes={len(measured.changes)}, outcome={outcome}"
         )
 
 
