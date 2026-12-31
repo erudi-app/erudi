@@ -55,6 +55,8 @@ def test_accepted(raw, protocol, stored):
         ("http://0.0.0.0:11434/v1", address.FORBIDDEN),
         ("http://metadata.google.internal/v1", address.FORBIDDEN),
         ("http://[fd00:ec2::254]/v1", address.FORBIDDEN),
+        ("http://[fd00:0ec2::254]/v1", address.FORBIDDEN),
+        ("http://[fd00:ec2:0:0:0:0:0:254]/v1", address.FORBIDDEN),
         # An international name no HTTP library can ask for.
         ("https://xn--a.com/v1", address.INVALID),
     ],

@@ -33,7 +33,8 @@ _LOCAL_SUFFIXES = (".local", ".lan", ".internal", ".home.arpa", ".ts.net")
 # Tailscale's, whose links are encrypted.
 _SHARED_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 # Where a cloud machine hands out its credentials, beside the link-local ones.
-_METADATA = ("metadata.google.internal", "fd00:ec2::254")
+_METADATA_NAME = "metadata.google.internal"
+_METADATA_ADDRESS = ipaddress.ip_address("fd00:ec2::254")
 _HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*")
 # A last label of digits is an IPv4 address written another way (127.1).
 _NUMERIC_LABEL = re.compile(r"(0x[0-9a-f]*|[0-9]+)")
@@ -99,9 +100,9 @@ def reach(base_url: str) -> str:
 
 
 def _reach_of(host: str) -> str:
-    if host in _METADATA:
-        raise AddressRefused(FORBIDDEN)
     address = _ip(host)
+    if host == _METADATA_NAME or address == _METADATA_ADDRESS:
+        raise AddressRefused(FORBIDDEN)
     if address is None:
         if not _HOST_NAME.fullmatch(host) or _NUMERIC_LABEL.fullmatch(host.rsplit(".", 1)[-1]):
             raise AddressRefused(INVALID)
