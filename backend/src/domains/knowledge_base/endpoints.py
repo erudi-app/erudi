@@ -151,7 +151,7 @@ def create_knowledge_base(
         from src.domains.knowledge_base.repository import KB_Repository
 
         repo = KB_Repository()
-        base_llm = repo.get_local_llm_by_id(db, payload.selectedModel)
+        base_llm = repo.get_usable_llm_by_id(db, payload.selectedModel)
 
         if not base_llm:
             raise KnowledgeBaseNotFoundException(payload.selectedModel)
@@ -178,10 +178,10 @@ def create_knowledge_base(
             # installed model (#317): two identical names are indistinguishable
             # in every picker. The update path above never reads the name, so
             # updating an assistant with its own (existing) name stays valid.
-            duplicate = repo.get_local_llm_by_name(db, payload.modelName)
+            duplicate = repo.get_offered_llm_by_name(db, payload.modelName)
             if duplicate:
                 raise StateConflictException(
-                    f"A local model named '{payload.modelName.strip()}' already "
+                    f"A model named '{payload.modelName.strip()}' already "
                     "exists. Choose a different assistant name.",
                     status_code=http_status.HTTP_409_CONFLICT,
                 )

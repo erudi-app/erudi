@@ -314,6 +314,8 @@ _hidden_common = [
     "langchain_core.messages",
     "langchain_core.tools",
     "langchain_openai",
+    # The Anthropic-compatible providers' client, imported at the first cloud turn.
+    "langchain_anthropic",
     # The MCP client, imported at FUNCTION scope only (src/mcp_client).
     "langchain_mcp_adapters.tools",
     "mcp.client.auth",

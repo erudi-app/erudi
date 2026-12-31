@@ -246,6 +246,14 @@ class Conversation(Base):
 
         return {"path": self.folder_path, **display(self.folder_path)}
 
+    @property
+    def provider(self) -> Optional[dict]:
+        """The cloud provider its messages go to (#901), or None."""
+        provider = self.llm.provider if self.llm is not None else None
+        if provider is None:
+            return None
+        return {"name": provider.name, "reach": provider.reach}
+
     @validates("permission_mode")
     def validate_permission_mode(self, key, value):
         if value is not None and value not in PERMISSION_MODES:

@@ -39,7 +39,7 @@ def pasted(tmp_path, monkeypatch):
     folder = tmp_path / "app" / "pasted-images"
     folder.mkdir(parents=True)
     monkeypatch.setattr(conversation_services, "pasted_images_dir", lambda: folder)
-    monkeypatch.setattr(conversation_services, "detect_supports_vision", lambda link: True)
+    monkeypatch.setattr(conversation_services, "sees_images", lambda llm: True)
     return folder
 
 

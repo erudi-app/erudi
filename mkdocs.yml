@@ -61,6 +61,7 @@ nav:
       - Skills: guides/skills.md
       - External tools (MCP): guides/mcp.md
       - Models: guides/llms.md
+      - Cloud providers: guides/providers.md
       - Knowledge base: guides/knowledge_base.md
       - Hardware detection: guides/hardware.md
   - Contributing:
@@ -81,6 +82,7 @@ nav:
       - Launcher: reference/launcher.md
       - Conversations: reference/conversations.md
       - Models: reference/llms.md
+      - Providers: reference/providers.md
       - Knowledge base: reference/knowledge_base.md
       - Hardware: reference/hardware.md
       - User settings: reference/user_settings.md

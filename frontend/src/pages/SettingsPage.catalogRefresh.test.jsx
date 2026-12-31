@@ -10,6 +10,8 @@ import { MemoryRouter } from "react-router-dom";
 
 const { getMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn() }));
 
+// The Providers card has its own tests (components/providers).
+vi.mock("../components/providers/ProvidersCard", () => ({ default: () => null }));
 vi.mock("../services/api/client", () => ({
   default: { get: getMock, put: putMock },
   apiClient: { get: getMock, put: putMock },

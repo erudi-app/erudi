@@ -8,7 +8,9 @@ count, and whatever else reads or writes a memory on a conversation's behalf:
 * with the general switch off (Settings) no conversation has any, notes
   included;
 * with a conversation's own switch off, it keeps its notes and neither reads
-  nor writes the global memory.
+  nor writes the global memory;
+* the same on a cloud model, unless "Use the global memory with cloud models"
+  is on in Settings (#901).
 
 Titles and summaries never ask: they read no memory.
 """
@@ -49,8 +51,9 @@ class MemoryAccess:
     make_shared: Callable[[], object]
 
 
-def memory_access(conversation, *, enabled: bool) -> Optional[MemoryAccess]:
-    """See the module docstring. ``enabled``: the general switch."""
+def memory_access(conversation, *, enabled: bool, shared: bool = True) -> Optional[MemoryAccess]:
+    """See the module docstring. ``enabled``: the general switch; ``shared``:
+    whether the conversation's model may use the global memory."""
     from functools import partial
 
     from src.domains.conversations.workdirs import ensure_workdir
@@ -60,7 +63,7 @@ def memory_access(conversation, *, enabled: bool) -> Optional[MemoryAccess]:
         return None
     return MemoryAccess(
         notes=notes_folder(conversation.workdir_id),
-        shared=global_folder() if conversation.global_memory_enabled else None,
+        shared=global_folder() if shared and conversation.global_memory_enabled else None,
         make_notes=partial(ensure_workdir, conversation.workdir_id, ephemeral=False),
         make_shared=ensure_home_dir,
     )

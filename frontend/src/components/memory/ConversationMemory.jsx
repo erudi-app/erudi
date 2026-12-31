@@ -11,12 +11,20 @@ import { memoriesPath } from "../../utils/memoryPaths";
  * agent uses the global memory here (`enabled`, saved like the window's other
  * values), and, in a conversation, how many notes it has, with "See", which
  * opens the memory window (`onSeeNotes`). The general switch of the Settings
- * wins: off, the section says so and its own switch waits. The new
+ * wins: off, the section says so and its own switch waits. So does the one for
+ * cloud models (#901) when the conversation is on one (`cloud`). The new
  * conversation's draft (`conversationId` null) has no notes yet.
  */
-export default function ConversationMemory({ conversationId, enabled, onChange, onSeeNotes }) {
+export default function ConversationMemory({
+  conversationId,
+  enabled,
+  onChange,
+  onSeeNotes,
+  cloud = false,
+}) {
   const { t } = useTranslation();
   const [generalOn, setGeneralOn] = useState(true);
+  const [cloudOn, setCloudOn] = useState(true);
   const [notes, setNotes] = useState(null);
 
   useEffect(() => {
@@ -25,7 +33,9 @@ export default function ConversationMemory({ conversationId, enabled, onChange, 
     // what it knows.
     apiClient.get("/user_settings/").then(
       (body) => {
-        if (live) setGeneralOn(body?.agent_memory_enabled !== false);
+        if (!live) return;
+        setGeneralOn(body?.agent_memory_enabled !== false);
+        setCloudOn(body?.cloud_memory_enabled === true);
       },
       () => {}
     );
@@ -42,6 +52,7 @@ export default function ConversationMemory({ conversationId, enabled, onChange, 
     };
   }, [conversationId]);
 
+  const heldFromCloud = cloud && !cloudOn;
   const label = t("memory:title");
   return (
     <section data-testid="conversation-memory" aria-label={label}>
@@ -61,17 +72,19 @@ export default function ConversationMemory({ conversationId, enabled, onChange, 
             {t(
               !generalOn
                 ? "memory:conversation.generalOff"
-                : enabled
-                  ? "memory:conversation.globalOn"
-                  : "memory:conversation.globalOff"
+                : heldFromCloud
+                  ? "memory:conversation.cloudOff"
+                  : enabled
+                    ? "memory:conversation.globalOn"
+                    : "memory:conversation.globalOff"
             )}
           </div>
         </div>
         <ToggleSwitch
-          checked={generalOn && enabled}
+          checked={generalOn && !heldFromCloud && enabled}
           onChange={onChange}
           label={t("memory:conversation.global")}
-          disabled={!generalOn}
+          disabled={!generalOn || heldFromCloud}
         />
       </div>
       {conversationId !== null && (
@@ -103,4 +116,5 @@ ConversationMemory.propTypes = {
   enabled: PropTypes.bool.isRequired,
   onChange: PropTypes.func.isRequired,
   onSeeNotes: PropTypes.func,
+  cloud: PropTypes.bool,
 };

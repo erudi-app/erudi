@@ -731,47 +731,33 @@ class TestOrder:
         thread = await _thread(checkpointer, conversation.id)
         assert [m.type for m in thread] == ["human", "ai", "human", "ai"]
 
-    async def test_a_query_waits_for_the_title_in_flight(
+    async def test_a_title_holds_up_no_later_work_but_a_delete(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        service = ConversationService(test_db_session, InMemorySaver())
-        conversation = service.create_conversation(llm_id=mock_llm.id)
-        title_started = asyncio.Event()
-        title_release = asyncio.Event()
-        order: list = []
-
-        async def slow_title(self, conversation_id, question, work):
-            title_started.set()
-            await title_release.wait()
-            order.append("title-end")
-            yield "Title"
-
-        monkeypatch.setattr(ConversationService, "_title_stream", slow_title)
+        """The title of a cloud conversation runs beside its answer."""
         _model(
             monkeypatch,
             lambda: ToolableFakeChatModel(messages=iter([AIMessage(content="Answer.")])),
         )
-        real_persist = service._persist_user_message
+        service = ConversationService(test_db_session, InMemorySaver())
+        conversation = service.create_conversation(llm_id=mock_llm.id)
+        title = conversation_turns.begin(conversation.id, kind="title")
+        started = time.perf_counter()
 
-        def persist(*args, **kwargs):
-            order.append("question-persisted")
-            return real_persist(*args, **kwargs)
+        turn_id = "3f2b1c0d-9e8f-4a5b-8c7d-4e3f2a1b0c11"
+        query, _ = _consume(
+            service, conversation.id, ConversationQuery(question="Q", client_turn_id=turn_id), []
+        )
+        await query
+        assert _rows(service, conversation.id) == [("user", "Q"), ("llm", "Answer.")]
+        assert (await service.retract_turn(conversation.id, turn_id))["removed"] is True
+        assert time.perf_counter() - started < 5
 
-        monkeypatch.setattr(service, "_persist_user_message", persist)
-
-        async def title():
-            async for _ in service.generate_title_stream(conversation.id, "Hi"):
-                pass
-
-        titling = asyncio.create_task(title())
-        await asyncio.wait_for(title_started.wait(), 5)
-        query, _ = _consume(service, conversation.id, ConversationQuery(question="Hi"), [])
+        delete = asyncio.create_task(service.delete_conversation(conversation.id))
         await asyncio.sleep(0.1)
-        assert order == []
-        title_release.set()
-        await asyncio.wait_for(asyncio.gather(titling, query), 10)
-
-        assert order == ["title-end", "question-persisted"]
+        assert not delete.done()
+        conversation_turns.end(conversation.id, title)
+        await asyncio.wait_for(delete, 5)
 
 
 # =====================================================================
@@ -1109,12 +1095,11 @@ class TestWaitForOpen:
         turns.end(7, stuck)
         turns.end(7, mine)
 
-    @pytest.mark.parametrize("kind", ["title", "compact"])
-    async def test_waiting_out_a_title_or_a_compaction_is_said_at_info(self, caplog, kind):
-        """A title or a manual compaction writes no message row: waiting it
-        out puts no row out of order, so the line is an INFO."""
+    async def test_waiting_out_a_compaction_is_said_at_info(self, caplog):
+        """A manual compaction writes no message row: waiting it out puts no
+        row out of order, so the line is an INFO."""
         turns = ConversationTurns()
-        other = turns.begin(7, kind=kind)
+        other = turns.begin(7, kind="compact")
         mine = turns.begin(7)
 
         with caplog.at_level(logging.INFO):

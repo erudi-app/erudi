@@ -102,7 +102,8 @@ class McpService:
     def _servers(self, location: str) -> McpServersResponse:
         rules = PermissionRepository(self.db).global_rules()
         rows = {row.id: row for row in self.repo.servers()}
-        views = self.repo.views()
+        # Read by a query of its own: one added in between comes with the next reading.
+        views = [view for view in self.repo.views() if view.id in rows]
         items = []
         for view in views:
             row, status = rows[view.id], hub.status(view.id)

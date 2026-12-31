@@ -30,7 +30,8 @@ import useModelUpdateQuestion from "../shared/hooks/useModelUpdateQuestion";
 import { isUpdateOver, updateRefusalMessage } from "../utils/modelUpdate";
 import { responseError } from "../utils/apiErrors";
 import { paramCountLabel } from "../utils/paramCount";
-import { isKbAssistant, hasMissingWeights, findBaseModelName } from "../utils/modelWeights";
+import { fetchCloudModels } from "../utils/cloudModels";
+import { isKbAssistant, findBaseModelName, offeredModels } from "../utils/modelWeights";
 import { fetchDeleteDependents, readDeleteConflict } from "../utils/deleteGuard";
 
 /** A list the page could not read, in its place, with the way to ask again. */
@@ -66,6 +67,8 @@ export default function LandingPage() {
   const [loading, setLoading] = useState(true);
   const [localModels, setLocalModels] = useState([]);
   const [remoteModels, setRemoteModels] = useState([]);
+  // The models of the cloud providers (#901): an assistant can be bound to one.
+  const [cloudModels, setCloudModels] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(true);
   // A list whose last read failed. It is said only while there is nothing older
   // to show, which would read as "no model".
@@ -176,6 +179,9 @@ export default function LandingPage() {
       kb_id: model.kb_id ?? null,
       is_attached_to_kb: model.is_attached_to_kb === true,
       weights_available: model.weights_available,
+      // An assistant on a cloud model (#901): where, and the provider's id for it.
+      provider: model.provider ?? null,
+      provider_model: model.provider_model ?? null,
       update: model.update,
       // Resolved sampling defaults (#388), read by the details modal.
       sampling_defaults: model.sampling_defaults,
@@ -207,6 +213,7 @@ export default function LandingPage() {
     const local = await read("/llms/local", "the installed models", (rows) =>
       setLocalModels(rows.map(transformLocal))
     );
+    fetchCloudModels().then(setCloudModels);
     const remote = await read("/llms/remote", "the model catalog", (rows) =>
       setRemoteModels(rows.map(transformRemote))
     );
@@ -326,9 +333,12 @@ export default function LandingPage() {
     range
   );
 
-  // Installed models an orphaned assistant can be re-bound to: local,
-  // non-assistant, weights still on disk (#225).
-  const rebindTargets = localModels.filter((m) => !isKbAssistant(m) && !hasMissingWeights(m));
+  // What an orphaned assistant can be re-bound to: the installed models that are
+  // no assistant and whose weights are still on disk (#225), then those of the
+  // cloud providers the picker shows.
+  const rebindTargets = offeredModels([...localModels, ...cloudModels]).filter(
+    (m) => !isKbAssistant(m)
+  );
 
   const machine = {
     chip: machineDetail?.mlx_chip_model

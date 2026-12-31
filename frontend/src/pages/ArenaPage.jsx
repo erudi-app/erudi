@@ -16,7 +16,6 @@ import KbEmbeddingBanner from "../components/KbEmbeddingBanner";
 import QuestionInput from "../components/QuestionInput";
 import QueueNotice from "../components/QueueNotice";
 import EngineFailureModal from "../components/modals/EngineFailureModal";
-import apiClient from "../services/api/client";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { finishCompacting, holdForCompacting } from "../shared/compactingConversations";
 import { ARENA_DRAFT_KEY } from "../shared/composerDrafts";
@@ -41,6 +40,8 @@ import {
 import { engineVersion, subscribe as subscribeTurns } from "../shared/turns/turnStore";
 import useArena from "../shared/turns/useArena";
 import useStopOnEscape from "../shared/turns/useStopOnEscape";
+import apiClient from "../services/api/client";
+import { withCloudModels } from "../utils/cloudModels";
 import { canAttachImages, maxImagesForModel } from "../utils/modelCapabilities";
 import {
   COMMAND_SCOPES,
@@ -135,13 +136,12 @@ export default function ArenaPage() {
   }, []);
 
   useEffect(() => {
-    apiClient
-      .get("/llms/local")
-      .then((localModels) => {
-        initArena(localModels);
+    withCloudModels(apiClient.get("/llms/local"))
+      .then((available) => {
+        initArena(available);
         setModelsLoaded(true);
       })
-      .catch((err) => log.error("Failed to fetch the local models", err));
+      .catch((err) => log.error("Failed to fetch the models", err));
     // Again when the installed models change under the page (a download, a step
     // of a model update).
   }, [backendReadyCount, completionCount]);

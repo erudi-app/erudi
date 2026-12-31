@@ -94,7 +94,7 @@ def tools_turn(monkeypatch):
         )
 
     monkeypatch.setattr(conversation_services, "plan_turn", plan)
-    monkeypatch.setattr(conversation_services, "detect_supports_vision", lambda link: False)
+    monkeypatch.setattr(conversation_services, "sees_images", lambda llm: False)
 
 
 class _Scripted(ToolableFakeChatModel):

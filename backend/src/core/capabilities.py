@@ -25,6 +25,7 @@ BASE = "base"
 APP_CAPABILITIES: frozenset[str] = frozenset(
     {
         "agent_memory",
+        "cloud_models",
         "agent_skills",
         "edit_message",
         "image_memory",

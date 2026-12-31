@@ -148,6 +148,8 @@ export default function ConfigPopup({
     : t("chat:config.webSearch.help");
 
   const setEffort = (level) => setField("reasoning_effort", level);
+  // A cloud model's (#901): what it takes of the values below depends on it.
+  const provider = model?.provider ?? null;
   const setTemperature = (value) => setField("temperature", value);
   const setTopP = (value) => setField("top_p", value);
   const setWebSearch = (next) => setField("web_search_enabled", next);
@@ -240,53 +242,66 @@ export default function ConfigPopup({
             />
           </Field>
 
-          <Field
-            label={creativityLabel}
-            help={t("chat:config.creativity.help")}
-            labelFor={ids.temperature}
-            aside={
-              <span
-                className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
-                  values.temperature > 1
-                    ? "text-amber-200/90 bg-amber-500/10 border-amber-400/30"
-                    : "text-emerald-200/90 bg-emerald-500/10 border-emerald-400/25"
-                }`}
+          {provider?.protocol === "anthropic" ? (
+            <p data-testid="sampling-by-provider" className="text-[12px] text-gray-400">
+              {t("chat:cloud.samplingFixed", { provider: provider.name })}
+            </p>
+          ) : (
+            <>
+              <Field
+                label={creativityLabel}
+                help={t("chat:config.creativity.help")}
+                labelFor={ids.temperature}
+                aside={
+                  <span
+                    className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                      values.temperature > 1
+                        ? "text-amber-200/90 bg-amber-500/10 border-amber-400/30"
+                        : "text-emerald-200/90 bg-emerald-500/10 border-emerald-400/25"
+                    }`}
+                  >
+                    {hasValue(values.temperature)
+                      ? formatNumber(values.temperature, TWO_DECIMALS)
+                      : NO_VALUE}
+                  </span>
+                }
               >
-                {hasValue(values.temperature)
-                  ? formatNumber(values.temperature, TWO_DECIMALS)
-                  : NO_VALUE}
-              </span>
-            }
-          >
-            <RangeSlider
-              id={ids.temperature}
-              label={creativityLabel}
-              value={values.temperature}
-              max={2}
-              step={0.01}
-              onChange={setTemperature}
-            />
-          </Field>
+                <RangeSlider
+                  id={ids.temperature}
+                  label={creativityLabel}
+                  value={values.temperature}
+                  max={2}
+                  step={0.01}
+                  onChange={setTemperature}
+                />
+              </Field>
 
-          <Field
-            label={diversityLabel}
-            help={t("chat:config.diversity.help")}
-            labelFor={ids.topP}
-            aside={
-              <span className="text-[11px] font-semibold text-emerald-200/90 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-400/25">
-                {hasValue(values.top_p) ? formatNumber(values.top_p, TWO_DECIMALS) : NO_VALUE}
-              </span>
-            }
-          >
-            <RangeSlider
-              id={ids.topP}
-              label={diversityLabel}
-              value={values.top_p}
-              max={1}
-              step={0.01}
-              onChange={setTopP}
-            />
-          </Field>
+              <Field
+                label={diversityLabel}
+                help={t("chat:config.diversity.help")}
+                labelFor={ids.topP}
+                aside={
+                  <span className="text-[11px] font-semibold text-emerald-200/90 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-400/25">
+                    {hasValue(values.top_p) ? formatNumber(values.top_p, TWO_DECIMALS) : NO_VALUE}
+                  </span>
+                }
+              >
+                <RangeSlider
+                  id={ids.topP}
+                  label={diversityLabel}
+                  value={values.top_p}
+                  max={1}
+                  step={0.01}
+                  onChange={setTopP}
+                />
+              </Field>
+            </>
+          )}
+          {provider && provider.protocol !== "anthropic" && (
+            <p className="-mt-3 text-[11px] leading-snug text-gray-400/80">
+              {t("chat:cloud.samplingUntouched", { provider: provider.name })}
+            </p>
+          )}
           {hasNoPublisherRecommendation(model) && (
             <p className="-mt-3 text-[11px] leading-snug text-gray-400/80">
               {t("chat:config.noPublisherRecommendation")}
@@ -414,6 +429,7 @@ export default function ConfigPopup({
                 conversationId={conversations?.[0].id ?? null}
                 enabled={values.global_memory_enabled !== false}
                 onChange={setGlobalMemory}
+                cloud={Boolean(provider)}
                 onSeeNotes={() => {
                   saveInstructions();
                   onSeeNotes();

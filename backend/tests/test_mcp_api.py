@@ -695,3 +695,17 @@ class TestClearAllData:
         response = client.delete("/erudi/secrets/")
         assert response.status_code == 409
         assert json.loads(response.text)["error"]["type"] == "SECRET_STORE_LOCKED"
+
+
+def test_a_server_added_while_the_list_is_read_waits_for_the_next_reading(client, monkeypatch):
+    online(client)
+    views = McpRepository.views
+
+    def one_more(self, *args):
+        self.add(name="Late", kind="local", command="late")
+        return views(self, *args)
+
+    monkeypatch.setattr(McpRepository, "views", one_more)
+    response = client.get("/erudi/mcp/servers")
+    assert response.status_code == 200
+    assert [server["name"] for server in response.json()["servers"]] == ["GitHub"]

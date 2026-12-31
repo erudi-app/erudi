@@ -2423,6 +2423,28 @@ async def test_all_reasoning_length_cut_yields_the_curated_length_turn(monkeypat
     assert not any(m.type == "ai" and not str(m.text).strip() for m in msgs)
 
 
+async def test_an_answer_with_no_room_left_says_so_and_the_model_knows(monkeypatch):
+    """finish_reason=length after some text: a line under the answer, translated
+    from its kind, and the answer marked as cut in the thread."""
+    fake = _raw_chunk_model([_raw_chunk(content="One, two, thr", finish_reason="length")])
+    _patch_model(monkeypatch, fake)
+    runner = AgentRunner(checkpointer=InMemorySaver())
+    events = await _events(
+        runner,
+        llm=_Llm(),
+        user_message="Count",
+        system_prompt="s",
+        params=_PARAMS,
+        thread_id="long",
+    )
+    line = events[-1]
+    assert line["curated_error"]["kind"] == "answer_too_long" and "curated" not in line
+    assert line["text"] == f"\n\n{line['curated_error']['text']}"
+    kept = await runner._committed_messages({"configurable": {"thread_id": "long"}})
+    assert (kept[-1].type, kept[-1].content) == ("ai", "One, two, thr")
+    assert kept[-1].additional_kwargs.get(runner_module.CUT_ANSWER_KWARG) is True
+
+
 async def test_stop_with_no_answer_yields_the_curated_stop_turn(monkeypatch):
     """The other wording: the model closed its turn (finish_reason=stop) with
     thinking but no answer -- a different failure, a different honest line."""

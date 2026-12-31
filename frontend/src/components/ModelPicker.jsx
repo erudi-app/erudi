@@ -4,12 +4,16 @@ import PropTypes from "prop-types";
 import { Check, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { offeredModels } from "../utils/modelWeights";
+import { checkProviders, modelSections, useUnreachableProviders } from "../utils/cloudModels";
+import ModelSectionHeading from "./ModelSectionHeading";
 
 /**
  * The model name of the conversation header as a picker (#704), on a
  * conversation and on the new-conversation page. A button showing the name
  * (red "Please select a model" when `attention`: the orphaned conversation)
- * that opens the installed models as a listbox. The list is the one the Model
+ * that opens the models as a listbox: the installed ones, then those of each
+ * cloud provider under its name (#901). Opening it asks the providers whether
+ * they answer; the models of one that does not are greyed and cannot be picked. The list is the one the Model
  * popup offers (`offeredModels`); picking a model other than `currentId` hands
  * it to `onPick`, which the page runs exactly as it runs the Model command's
  * pick. When no model can be offered the open menu says how to get one.
@@ -55,7 +59,14 @@ export default function ModelPicker({
   const [active, setActive] = useState(0);
   const [seenCurrentId, setSeenCurrentId] = useState(currentId);
 
-  const offered = offeredModels(models);
+  const unreachable = useUnreachableProviders();
+  const sections = modelSections(offeredModels(models));
+  // One place only, this computer: no heading to tell it from another.
+  const titled = sections.some(({ provider }) => provider);
+  // What the keys move over and pick.
+  const offered = sections
+    .filter(({ provider }) => !unreachable[provider?.id])
+    .flatMap((section) => section.models);
   // The highlighted option always exists, whatever the list became meanwhile.
   const activeIndex = Math.max(0, Math.min(active, offered.length - 1));
   // A picker that becomes disabled (an answer starts, a compaction runs) or
@@ -72,6 +83,7 @@ export default function ModelPicker({
     const current = offered.findIndex((model) => model.id === currentId);
     setActive(at ?? Math.max(current, 0));
     setOpen(true);
+    if (titled) checkProviders();
   };
   const closeMenu = (returnFocus) => {
     setOpen(false);
@@ -165,10 +177,10 @@ export default function ModelPicker({
         "absolute left-0 top-full z-30 mt-2 rounded-xl p-1.5",
         field ? "w-full" : "w-72 max-w-[80vw]",
         "border border-white/10 bg-[rgba(14,28,25,0.95)] backdrop-blur-[18px] shadow-lg",
-        "text-sm font-normal tracking-normal",
+        "text-sm font-normal normal-case tracking-normal",
       ].join(" ")}
     >
-      {offered.length === 0 ? (
+      {sections.length === 0 ? (
         <p ref={popupRef} tabIndex={-1} className="px-3 py-2 text-gray-300 focus:outline-none">
           {t("chat:modelPicker.empty")}
         </p>
@@ -179,34 +191,31 @@ export default function ModelPicker({
           role="listbox"
           tabIndex={-1}
           aria-label={t("chat:modelPicker.listLabel")}
-          aria-activedescendant={optionId(activeIndex)}
-          className="max-h-64 overflow-y-auto custom-scroll focus:outline-none"
+          aria-activedescendant={offered.length > 0 ? optionId(activeIndex) : undefined}
+          className={`${titled ? "max-h-96" : "max-h-64"} overflow-y-auto custom-scroll focus:outline-none`}
         >
-          {offered.map((model, index) => {
-            const current = model.id === currentId;
-            return (
-              <li
+          {sections.map(({ provider, models: listed }) => {
+            const away = Boolean(unreachable[provider?.id]);
+            const headingId = `${baseId}-section-${provider?.id ?? 0}`;
+            const options = listed.map((model) => (
+              <Option
                 key={model.id}
-                id={optionId(index)}
-                role="option"
-                aria-selected={current}
-                onMouseMove={() => setActive(index)}
-                onClick={() => pick(model)}
-                className={[
-                  "flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2",
-                  index === activeIndex ? "bg-white/10" : "",
-                  current ? "text-emerald-200" : "text-gray-100",
-                ].join(" ")}
-              >
-                <span className="truncate" title={model.name}>
-                  {model.name}
-                </span>
-                {current && (
-                  <span className="inline-flex shrink-0 items-center gap-1 text-xs text-emerald-300">
-                    <Check className="w-3.5 h-3.5" aria-hidden />
-                    {t("chat:modelPicker.current")}
-                  </span>
-                )}
+                id={away ? undefined : optionId(offered.indexOf(model))}
+                model={model}
+                current={model.id === currentId}
+                active={!away && offered.indexOf(model) === activeIndex}
+                disabled={away}
+                onHover={() => setActive(offered.indexOf(model))}
+                onPick={() => pick(model)}
+              />
+            ));
+            if (!titled) return options;
+            return (
+              <li key={provider?.id ?? 0} role="presentation">
+                <ModelSectionHeading id={headingId} provider={provider} unreachable={away} />
+                <ul role="group" aria-labelledby={headingId}>
+                  {options}
+                </ul>
               </li>
             );
           })}
@@ -256,15 +265,55 @@ export default function ModelPicker({
   );
 }
 
+function Option({ id, model, current, active, disabled, onHover, onPick }) {
+  const { t } = useTranslation();
+  return (
+    <li
+      id={id}
+      role="option"
+      aria-selected={current}
+      aria-disabled={disabled || undefined}
+      onMouseMove={disabled ? undefined : onHover}
+      onClick={disabled ? undefined : onPick}
+      className={[
+        "flex items-center justify-between gap-3 rounded-lg px-3 py-2",
+        disabled ? "cursor-default" : "cursor-pointer",
+        active ? "bg-white/10" : "",
+        disabled ? "text-gray-500" : current ? "text-emerald-200" : "text-gray-100",
+      ].join(" ")}
+    >
+      <span className="truncate" title={model.name}>
+        {model.name}
+      </span>
+      {current && (
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-emerald-300">
+          <Check className="w-3.5 h-3.5" aria-hidden />
+          {t("chat:modelPicker.current")}
+        </span>
+      )}
+    </li>
+  );
+}
+
+const MODEL = PropTypes.shape({
+  id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
+  name: PropTypes.string.isRequired,
+});
+
+Option.propTypes = {
+  id: PropTypes.string,
+  model: MODEL.isRequired,
+  current: PropTypes.bool.isRequired,
+  active: PropTypes.bool.isRequired,
+  disabled: PropTypes.bool.isRequired,
+  onHover: PropTypes.func.isRequired,
+  onPick: PropTypes.func.isRequired,
+};
+
 ModelPicker.propTypes = {
   modelName: PropTypes.string,
   attention: PropTypes.bool,
-  models: PropTypes.arrayOf(
-    PropTypes.shape({
-      id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]).isRequired,
-      name: PropTypes.string.isRequired,
-    })
-  ).isRequired,
+  models: PropTypes.arrayOf(MODEL).isRequired,
   currentId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   onPick: PropTypes.func.isRequired,
   disabled: PropTypes.bool,

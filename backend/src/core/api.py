@@ -129,6 +129,7 @@ from src.domains.user_settings.endpoints import router as user_settings_router
 from src.domains.mcp.endpoints import router as mcp_router
 from src.domains.mcp.store import hub as mcp_hub
 from src.domains.memory.endpoints import router as memory_router
+from src.domains.providers.endpoints import router as providers_router
 from src.domains.skills.endpoints import router as skills_router
 from src.domains.permissions.endpoints import router as permissions_router
 from src.domains.secrets.endpoints import router as secrets_router
@@ -288,6 +289,7 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(user_settings_router, prefix="/erudi")
     app.include_router(permissions_router, prefix="/erudi")
     app.include_router(memory_router, prefix="/erudi")
+    app.include_router(providers_router, prefix="/erudi")
     app.include_router(skills_router, prefix="/erudi")
     app.include_router(mcp_router, prefix="/erudi")
     app.include_router(secrets_router, prefix="/erudi")
