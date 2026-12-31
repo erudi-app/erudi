@@ -160,7 +160,7 @@ def test_log_file_name_is_stable_with_rotation(restore_logging):
 
 @pytest.mark.unit
 def test_noisy_third_party_loggers_are_silenced():
-    for name in ("httpx", "httpcore", "huggingface_hub", "uvicorn.access"):
+    for name in ("httpx", "httpcore", "httpx2", "httpcore2", "huggingface_hub", "uvicorn.access"):
         assert logging.getLogger(name).level >= logging.WARNING
 
 
@@ -360,11 +360,11 @@ def test_hf_hub_token_advice_is_written_at_info(log_file):
     header, and huggingface_hub logs it at WARNING under
     huggingface_hub.utils._http. That text says nothing wrong about the app,
     so the bridge writes it at INFO -- in the file, off the error list."""
-    import httpx
+    import httpx2
     from huggingface_hub.utils._http import _warn_on_warning_headers
 
     _warn_on_warning_headers(
-        httpx.Response(
+        httpx2.Response(
             200,
             headers={"X-HF-Warning": "erudi-test-token-advice; Please set a HF_TOKEN"},
         )
@@ -406,7 +406,7 @@ def test_hf_hub_token_advice_respects_target_level(log_file):
     """The demoted copy still goes through the target handler's own level: a
     file handler raised above INFO drops it, exactly as it would drop any
     other INFO record."""
-    import httpx
+    import httpx2
     from huggingface_hub.utils._http import _warn_on_warning_headers
 
     file_handler = next(
@@ -415,7 +415,7 @@ def test_hf_hub_token_advice_respects_target_level(log_file):
     file_handler.setLevel(logging.WARNING)
 
     _warn_on_warning_headers(
-        httpx.Response(
+        httpx2.Response(
             200,
             headers={"X-HF-Warning": "erudi-test-token-advice-level; Please set a HF_TOKEN"},
         )
@@ -429,7 +429,7 @@ def test_hf_hub_token_advice_respects_target_level(log_file):
 def test_hf_hub_token_advice_does_not_mutate_the_original_record(log_file):
     """Other handlers on root may still see the record: the bridge must build
     a copy for the demoted level, never mutate the record it was handed."""
-    import httpx
+    import httpx2
     from huggingface_hub.utils._http import _warn_on_warning_headers
 
     seen = []
@@ -438,7 +438,7 @@ def test_hf_hub_token_advice_does_not_mutate_the_original_record(log_file):
     logging.getLogger().addHandler(probe)
     try:
         _warn_on_warning_headers(
-            httpx.Response(
+            httpx2.Response(
                 200,
                 headers={"X-HF-Warning": "erudi-test-no-mutation; Please set a HF_TOKEN"},
             )

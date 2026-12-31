@@ -54,7 +54,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 # for a splitter that is only needed at KB ingestion time.
 
 # The intfloat/multilingual-e5-small tokenizer (snapshot 614241f6), frozen once
-# as transformers 5.14.1 builds it: ``AutoTokenizer.from_pretrained(...)
+# as transformers 5.25.1 builds it: ``AutoTokenizer.from_pretrained(...)
 # .backend_tokenizer.to_str()``, gzipped (7.9 MB of JSON, 3.5 MB on disk). That
 # build, not the snapshot's raw tokenizer.json, is the one chunking always used:
 # the raw file normalizes differently and splits 7 of 43 measured documents

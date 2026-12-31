@@ -808,11 +808,11 @@ class _FakeHub:
 
 
 def _gated():
-    import httpx
+    import httpx2
     from huggingface_hub.errors import GatedRepoError
 
-    request = httpx.Request("GET", "https://huggingface.co")
-    return GatedRepoError("gated", response=httpx.Response(401, request=request))
+    request = httpx2.Request("GET", "https://huggingface.co")
+    return GatedRepoError("gated", response=httpx2.Response(401, request=request))
 
 
 def test_the_hub_source_lists_a_publisher_in_full(tmp_path):

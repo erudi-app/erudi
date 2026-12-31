@@ -6,7 +6,7 @@ methods are stubbed."""
 
 from types import SimpleNamespace
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, LocalEntryNotFoundError
 
@@ -14,7 +14,9 @@ from src.core import config as cfg
 
 
 def _http_error(status: int) -> HfHubHTTPError:
-    resp = httpx.Response(status, request=httpx.Request("GET", "https://huggingface.co/api/models"))
+    resp = httpx2.Response(
+        status, request=httpx2.Request("GET", "https://huggingface.co/api/models")
+    )
     return HfHubHTTPError("boom", response=resp)
 
 
@@ -114,13 +116,13 @@ def _unlocated(cause: Exception) -> LocalEntryNotFoundError:
 
 
 TRANSIENT = {
-    "timeout": lambda: httpx.ReadTimeout("slow"),
-    "connection": lambda: httpx.ConnectError("unreachable"),
-    "cut off": lambda: httpx.RemoteProtocolError("server disconnected"),
+    "timeout": lambda: httpx2.ReadTimeout("slow"),
+    "connection": lambda: httpx2.ConnectError("unreachable"),
+    "cut off": lambda: httpx2.RemoteProtocolError("server disconnected"),
     "socket timeout": lambda: TimeoutError("timed out"),
     "500": lambda: _http_error(500),
     "503": lambda: _http_error(503),
-    "download unreachable": lambda: _unlocated(httpx.ConnectError("unreachable")),
+    "download unreachable": lambda: _unlocated(httpx2.ConnectError("unreachable")),
     "download 502": lambda: _unlocated(_http_error(502)),
     "download 429": lambda: _unlocated(_http_error(429)),
 }
@@ -177,6 +179,6 @@ def test_the_build_client_gives_up_after_its_retries(monkeypatch):
 def test_the_app_client_fails_at_once_without_a_network(monkeypatch, method):
     """Someone is waiting, offline or not: only the build sits out a failure."""
     calls = _failing(monkeypatch, method, TRANSIENT["connection"], times=9)
-    with pytest.raises(httpx.ConnectError):
+    with pytest.raises(httpx2.ConnectError):
         CALLS[method](cfg._RetryingHfApi(token=None))
     assert calls["n"] == 1

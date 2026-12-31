@@ -70,7 +70,7 @@ Warning:
     CACHE_DIR, etc.). Ensure paths are configured before first import.
 """
 
-import httpx
+import httpx2
 from dotenv import load_dotenv
 import os
 import time
@@ -179,7 +179,8 @@ def _is_transient(err: BaseException) -> bool:
         status = getattr(getattr(err, "response", None), "status_code", None)
         return status is not None and (status in (408, 429) or status >= 500)
     return isinstance(
-        err, (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, TimeoutError)
+        err,
+        (httpx2.TimeoutException, httpx2.NetworkError, httpx2.RemoteProtocolError, TimeoutError),
     )
 
 
