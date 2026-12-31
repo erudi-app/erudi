@@ -569,7 +569,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not named:
                     self._chunk(b"data: [DONE]\n\n")
             self._chunk(b"")
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:  # which one depends on the system
             self.server.left.set()
 
     def _until_the_client_leaves(self) -> None:
