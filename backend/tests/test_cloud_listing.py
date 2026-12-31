@@ -162,6 +162,7 @@ def test_the_shapes_services_use(entry, expected):
         (200, b'{"hello": 1}', None),
         (200, b'{"data": [{"id": "m", "created": 1e999}]}', ["m"]),
     ],
+    ids=["nothing", "a page", "too deep", "no list", "an odd date"],
 )
 async def test_an_odd_answer_is_a_sentence_never_a_crash(monkeypatch, status, body, expected):
     def odd(_library, *_args, **_kwargs):
