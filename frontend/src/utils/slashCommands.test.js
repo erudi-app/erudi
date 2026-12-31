@@ -4,6 +4,7 @@ import {
   SLASH_COMMANDS,
   commandsFor,
   commandsOutside,
+  waitsForAnswer,
   matchCommands,
   parseSlashCommand,
   plusMenuCommands,
@@ -73,6 +74,27 @@ describe("the registry", () => {
       "permissions",
     ]);
     expect(commandsOutside(COMMAND_SCOPES.CONVERSATION)).toEqual([]);
+  });
+
+  it("leaves the export and the defaults of a model out of the Arena", () => {
+    const offered = commandsFor(COMMAND_SCOPES.ARENA);
+    const outside = commandsOutside(COMMAND_SCOPES.ARENA);
+    expect(offered.map((c) => c.name)).toEqual([
+      "config",
+      "context",
+      "compact",
+      "effort",
+      "model",
+      "permissions",
+    ]);
+    expect(outside.map((c) => c.name)).toEqual(["config", "export"]);
+    expect(parseSlashCommand("/config", offered)).toEqual({ name: "config", arg: null });
+    expect(parseSlashCommand("/config global", offered)).toBeNull();
+    expect(parseSlashCommand("/config global", outside)).toEqual({ name: "config", arg: "global" });
+  });
+
+  it("names the commands that wait for the answer being written", () => {
+    expect(ALL.filter(waitsForAnswer).map((c) => c.name)).toEqual(["context", "compact", "model"]);
   });
 });
 

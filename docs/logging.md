@@ -240,11 +240,10 @@ badge), ending with `; Metal out of memory: <the line>`, and the turn is the cur
 large for this computer" one, its Details keeping the line. Only what the child wrote since the
 turn began counts.
 
-Each model call of a conversation or Arena turn writes one `INFO` line to `backend.log`:
+Each model call of a turn writes one `INFO` line to `backend.log`:
 `Model call: thread_id=<id> hop=<n> prompt_tokens=<n> completion_tokens=<n>`, from the usage the
 server reports with the call. `hop` is the call's ordinal in the turn (the tool round-trips of the
-agent loop); `<id>` is the conversation's thread, or `arena:<llm id>` for an Arena panel (one per
-model). A call that ends without usage (it failed, was cut or abandoned: the fatal hop of an
+agent loop); `<id>` is the conversation's thread. A call that ends without usage (it failed, was cut or abandoned: the fatal hop of an
 out-of-memory) writes, once, `Model call: thread_id=<id> hop=<n> failed est_prompt_tokens=<n>
 est_budget_tokens=<n>`, where the counts are the app's own estimates of the request, not a measure:
 `est_prompt_tokens` at about 4 characters per token, `est_budget_tokens` as the output budget
@@ -625,7 +624,7 @@ Embedded PostgreSQL stopped
   (`frontend/src/utils/backendStopping.js`). Diagnostics shows none of them. A
   status the backend answered keeps its level, and so does every failure while
   the app runs, a backend restart included. A streamed body cut by the stop
-  (an Arena panel, a title) is a request with no answer too. A backend that
+  (a title) is a request with no answer too. A backend that
   says it is ready ends this.
 - An unhandled rejection or an uncaught error stays an `ERROR` even when what
   was thrown is such a failure: nothing caught it, which is a defect of its own

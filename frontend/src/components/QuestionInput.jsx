@@ -89,13 +89,14 @@ function QuestionInputBody({
   plusMenuPlacement = "above",
   className = "",
   canAttachImages = true,
-  // The Arena composer serves several models: its notice says "none of them".
+  // The Arena composer serves several models: its notice says "none of them",
+  // and its commands run for every panel.
   severalModels = false,
   maxImages = DEFAULT_MAX_IMAGES,
   maxAttachments = DEFAULT_MAX_ATTACHMENTS,
   // Slash commands (#585): the registry entries this page offers, and what
-  // runs one. Without commands (the Arena) the composer has no drop-up and
-  // every message goes to the model. The "+" menu offers those of them it
+  // runs one. Without commands the composer has no drop-up and every message
+  // goes to the model. The "+" menu offers those of them it
   // lists (`plusMenuCommands`), after adding files.
   commands = [],
   onCommand,
@@ -610,7 +611,7 @@ function QuestionInputBody({
               >
                 <span className="font-mono text-sm text-emerald-300">{`/${command.name}`}</span>
                 <span className="text-xs text-gray-300/80 truncate">
-                  {t(`chat:commands.${command.name}.description`)}
+                  {t(`${severalModels ? "arena" : "chat"}:commands.${command.name}.description`)}
                 </span>
               </li>
             );

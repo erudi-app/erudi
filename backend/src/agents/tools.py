@@ -246,8 +246,8 @@ async def run_kb_search(query: str, ctx: TurnToolContext) -> Optional[List[KbExc
             retrieve_kb_excerpts, query, ctx.kb_id, ctx.kb_token_budget
         )
     except EmbeddingModelMissingException:
-        # A state the interface owns (#594: the gate, the conversation/Arena
-        # banner), not a failure of this turn: one INFO, and the tool answers
+        # A state the interface owns (#594: the gate, the conversation and
+        # Arena banner), not a failure of this turn: one INFO, and the tool answers
         # that the documents cannot be searched right now.
         logger.info(
             f"search_knowledge_base skipped: the embedding model is not downloaded (kb_id={ctx.kb_id})"

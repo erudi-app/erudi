@@ -217,7 +217,7 @@ so far is saved (the interrupted marker when there was none), and its stream sti
 once and the load goes on in the background, and a new conversation's title is what loads its
 model, so a load would otherwise outlast the turns and hold the drain below. It comes after the
 turns, so a turn still waiting for its load ends on the interrupted path, never on a stopped-load
-error. From then on no load starts: a title, a compaction or an arena turn that takes the
+error. From then on no load starts: a title, a compaction or a turn that takes the
 generation lock afterwards ends at once without loading (a title keeps its default name).
 uvicorn's wait for in-flight requests is bounded
 (`GRACEFUL_SHUTDOWN_TIMEOUT_SECONDS`, 5 s; a download is a request's background task), then

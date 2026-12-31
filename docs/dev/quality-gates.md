@@ -444,7 +444,7 @@ The initial gates (plan #739, 6.15), at most 8 per leg (`MAX_CAPACITY_GATES_PER_
 | `ubuntu-cpu`, `windows-cpu` | O1, O4, O3, O9, R7 (`qwen3-1.7b`); R6, R7 (`gemma3-1b`); B4 (`qwen3-1.7b`) |
 | `macos-mlx` | O1, O4, O3 (`qwen3-1.7b-mlx`); R6, R7 (`gemma3-1b-mlx`); R7 (`llama3.2-1b-mlx`) |
 
-B4 runs, and can be armed, once `edit_message` is `active` (PR-5). Not delivered by N1: A1 (an Arena turn, two `done`), which comes with the Arena's end-to-end specs, and L2 (the title's language, a capacity out of any gate), left to the quality reports the plan defers to 1.7/1.8.
+B4 runs, and can be armed, once `edit_message` is `active` (PR-5). Not delivered by N1: A1 (an Arena turn, two `done`), which the Arena's end-to-end spec plays, and L2 (the title's language, a capacity out of any gate), left to the quality reports the plan defers to 1.7/1.8.
 
 The full real-server contract suites (the wire contract held against the real `llama-server` and `mlx_vlm.server` on small trained models) are described in `docs/dev/contracts.md`, "The full real-server suites": they belong to the engine's wire contract, not to N1, and run beside it.
 

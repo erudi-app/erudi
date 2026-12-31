@@ -86,7 +86,7 @@ gains or loses a value, keeps its entry and goes through unseen.
 
 ## Stream and trace events
 
-Every event of the conversation and Arena NDJSON streams, and of the trace
+Every event of the conversations' NDJSON stream, and of the trace
 stored with an answer, carries its type under `"t"`. `EVENT_CAPABILITIES` in
 `backend/src/core/capabilities.py` maps each type to `"base"` or to its
 capability.

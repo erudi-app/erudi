@@ -342,8 +342,8 @@ async def _turn(monkeypatch, thread_id="t", tools=None, checkpointer=None):
             system_prompt="s",
             params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
             thread_id=thread_id,
-            summarize=False,
             tools=tools or [web_search],
+            compaction_threshold=80,
         )
     ]
 
@@ -630,6 +630,7 @@ async def test_a_stop_inside_a_command_runs_nothing_of_it(server, monkeypatch):
         system_prompt="s",
         params=GenParams(temperature=0.5, top_p=0.9, max_tokens=64),
         thread_id="t",
+        compaction_threshold=80,
         tools=[shell],
     )
     async for event in stream:

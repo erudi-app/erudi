@@ -1,6 +1,6 @@
 """Every event type the backend emits is registered in ``EVENT_CAPABILITIES``.
 
-The conversation and Arena streams (NDJSON) and the trace stored with each
+The conversation stream (NDJSON) and the trace stored with each
 answer are lists of events keyed by ``"t"``. This test reads ``backend/src``
 with ``ast`` and collects every place an event type is written: a dict literal
 with a ``"t"`` key, ``dict(t=...)``, ``.update(t=...)``, ``.setdefault("t", ...)``

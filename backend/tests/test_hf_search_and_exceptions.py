@@ -129,7 +129,6 @@ class TestExceptionContract:
         (exc.ModelLoadingException("load"), 500, "MODEL_LOADING_ERROR"),
         (exc.GenerationException("gen"), 500, "GENERATION_ERROR"),
         (exc.KnowledgeBaseNotFoundException(1), 404, "KB_NOT_FOUND"),
-        (exc.KnowledgeBaseCorruptedException(1, "bad index"), 500, "KB_CORRUPTED"),
         (exc.ConversationNotFoundException(1), 404, "CONVERSATION_NOT_FOUND"),
         (exc.MessageNotFoundException(1), 404, "MESSAGE_NOT_FOUND"),
         (exc.InsufficientMemoryException("load 7B"), 507, "INSUFFICIENT_MEMORY"),

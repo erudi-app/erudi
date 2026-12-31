@@ -514,6 +514,7 @@ async def _run_turn(monkeypatch, policy, question, tools, thread_id):
             thread_id=thread_id,
             tools=tools,
             context=TurnToolContext(kb_id=1, kb_token_budget=500, web_token_budget=1000),
+            compaction_threshold=80,
         )
     ]
     state = await checkpointer.aget({"configurable": {"thread_id": thread_id}})
@@ -629,7 +630,6 @@ async def test_a_compaction_between_the_guarded_result_and_the_answer(monkeypatc
                 system_prompt="sys",
                 params=_PARAMS,
                 thread_id="c",
-                summarize=True,
                 compaction_threshold=80,
                 tools=_BOTH_TOOLS,
                 context=TurnToolContext(kb_id=1, kb_token_budget=500, web_token_budget=8000),

@@ -16,7 +16,6 @@ Exception Hierarchy:
     ├── GenerationException (500, GENERATION_ERROR)
     ├── GenerationTimeoutException (504, GENERATION_TIMEOUT)
     ├── KnowledgeBaseNotFoundException (404, KB_NOT_FOUND)
-    ├── KnowledgeBaseCorruptedException (500, KB_CORRUPTED)
     ├── EmbeddingModelMissingException (409, EMBEDDING_MODEL_MISSING)
     ├── NothingIndexedException (422, NOTHING_INDEXED)
     ├── UnreadableDocumentException (422, DOCUMENT_UNREADABLE)
@@ -104,7 +103,6 @@ Exception Categories:
     - FileSystemException
     - ModelLoadingException
     - GenerationException
-    - KnowledgeBaseCorruptedException
     - TokenizationException
     - ConfigurationException
     - EngineException
@@ -557,35 +555,6 @@ class KnowledgeBaseNotFoundException(AppBaseException):
             message=f"Knowledge Base with ID {kb_id} not found",
             status_code=status.HTTP_404_NOT_FOUND,
             erudi_code="KB_NOT_FOUND",
-            trace=trace,
-        )
-
-
-class KnowledgeBaseCorruptedException(AppBaseException):
-    """Exception raised when Knowledge Base retrieval is in a broken state.
-
-    Raised when hybrid retrieval over the KB's chunks fails unexpectedly
-    (vector store unreachable, inconsistent chunk data, …).
-
-    Examples:
-        from src.core.exceptions import KnowledgeBaseCorruptedException
-        raise KnowledgeBaseCorruptedException(kb_id, "retrieval error", trace=str(e))
-
-    """
-
-    def __init__(self, kb_id: int, reason: str, trace: Optional[str] = None):
-        """Initialize exception for corrupted KB.
-
-        Args:
-            kb_id: ID of the corrupted KB.
-            reason: Description of the corruption issue.
-            trace: Optional stack trace or additional context.
-
-        """
-        super().__init__(
-            message=f"Knowledge Base {kb_id} is corrupted: {reason}",
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            erudi_code="KB_CORRUPTED",
             trace=trace,
         )
 

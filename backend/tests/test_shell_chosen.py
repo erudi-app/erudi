@@ -52,6 +52,7 @@ class Chosen:
             store=self.store,
             chosen=ChosenSpace(folders.mount_point(folder)),
         )
+        self.turn.begin_run({})
 
 
 @pytest.fixture

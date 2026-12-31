@@ -53,7 +53,6 @@ weights locally.
 - [Conversations](reference/conversations.md) — chat endpoints
 - [LLMs](reference/llms.md) — model management
 - [Knowledge Base](reference/knowledge_base.md) — ingestion and retrieval
-- [Arena](reference/arena.md) — model comparison
 - [Hardware](reference/hardware.md) — system monitoring
 - [User settings](reference/user_settings.md) — global preferences (web search, language, reasoning effort, compaction threshold)
 - [Startup](reference/startup.md) — first-boot payload for the frontend
@@ -69,7 +68,7 @@ weights locally.
                  │ HTTP on 127.0.0.1:27182, routes under /erudi
 ┌────────────────▼────────────────────────────────────────────┐
 │ Backend (FastAPI)                                           │
-│  ├─ Domains: conversations, llms, knowledge_base, arena,    │
+│  ├─ Domains: conversations, llms, knowledge_base,           │
 │  │            hardware, startup, user_settings              │
 │  ├─ Agents:  LangChain/LangGraph runner + checkpointer      │
 │  ├─ Engines: MLX_Engine / CUDA_Engine / CPU_Engine          │

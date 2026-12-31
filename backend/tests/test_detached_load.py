@@ -526,7 +526,7 @@ async def test_the_shutdown_wait_counts_from_the_stop_request(caplog):
 
 
 async def test_no_load_starts_once_the_shutdown_was_requested():
-    """A title, a compaction or an arena turn queued on the lock can start a
+    """A title, a compaction or a turn queued on the lock can start a
     load after the request: it is refused at once, so nothing loads into the
     drain or past the hard limit."""
     await asyncio.to_thread(request_load_stop)

@@ -51,20 +51,11 @@ class User_Settings_Repository:
     def get(self) -> Optional[UserSettings]:
         """The singleton row, or None when it does not exist yet.
 
-        Read-only: conversation creation and arena turns resolve their
+        Read-only: conversation creation resolves its
         defaults from it (``src.domains.llms.conversation_defaults``) and must
         not write; a missing row means every setting is at its default.
         """
         return self.db.query(UserSettings).first()
-
-    def get_web_search_enabled(self) -> bool:
-        """The global web-search default (False until the user opts in).
-
-        Read-only: callers on hot paths (conversation creation, arena turns)
-        must not write; a missing singleton row IS the default.
-        """
-        settings = self.db.query(UserSettings).first()
-        return bool(settings.web_search_enabled) if settings else False
 
     def set_web_search_enabled(self, settings: UserSettings, value: bool) -> UserSettings:
         """Update the global web-search default (flushed, not committed).
@@ -94,8 +85,7 @@ class User_Settings_Repository:
 
         Note:
             Existing conversations keep the level they started at -- this
-            only changes what the NEXT conversation starts at (and what arena
-            panels run at) on a model without a saved level.
+            only changes what the NEXT conversation starts at on a model without a saved level.
         """
         logger.info(f"Updating UserSettings.default_reasoning_effort = {value}")
         settings.default_reasoning_effort = value

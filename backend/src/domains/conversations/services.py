@@ -286,7 +286,7 @@ def build_stream_error_event(answer_event: dict) -> dict:
     dialog). Both are omitted for every other failure, so the untyped path
     keeps exactly the shape it had. A curated turn carries ``curated_error``
     (its kind and numbers, ``src.agents.curated_turns``), from which the
-    renderer translates it. Shared by the conversation and the Arena streams.
+    renderer translates it.
     """
     error_event: dict = {"t": "error", "text": answer_event["text"]}
     for key in ("code", "raw", "detail", "request_id", CURATED_ERROR_EVENT):
@@ -523,8 +523,8 @@ class ConversationService:
         Args:
             db: SQLAlchemy session for repository operations.
             checkpointer: LangGraph checkpointer (app-wide ``AsyncPostgresSaver``)
-                for stateful conversations. ``None`` runs the agent statelessly
-                (used by tests that don't exercise persistence).
+                that holds the threads. ``None`` answers no turn (tests that
+                run none).
         """
         logger.debug("Initializing ConversationService")
         self.conversation_repo = ConversationRepository(db)
@@ -1865,8 +1865,7 @@ class ConversationService:
     def _retrieve_kb_excerpts(self, llm: Llm, query: str) -> list[KbExcerpt]:
         """Adaptive KB excerpts for this question, or [] (no KB / disabled / error).
 
-        Same contract as the arena's retrieval, with one difference: a
-        retrieval failure degrades to no-context instead of erroring — a
+        A retrieval failure degrades to no-context instead of erroring — a
         broken vector store must not sink an ongoing conversation.
         """
         if not llm.is_attached_to_kb:
@@ -2688,7 +2687,6 @@ class ConversationService:
                     system_prompt=plan.system_prompt,
                     params=params,
                     thread_id=str(conversation_id),
-                    summarize=True,
                     kb_context_block=plan.kb_context_block,
                     kb_language_line=plan.kb_language_line,
                     tools=plan.tools,

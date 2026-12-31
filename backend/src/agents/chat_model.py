@@ -634,7 +634,7 @@ def erudi_chat_openai_class():
         # Called once per model call with the server-reported usage
         # ``(input_tokens, output_tokens, cached_tokens, has_images)``. The
         # factory binds it to the engine handle (``note_call_usage``) on the
-        # conversation and Arena clients only, so the MLX engine can record
+        # conversation clients only, so the MLX engine can record
         # what a turn really used next to its memory prediction; the summary
         # and title clients carry none (a title generated while a turn's
         # window is open never enters it). ``None``: nothing to tell.
@@ -642,13 +642,13 @@ def erudi_chat_openai_class():
 
         # Called once per model call, BEFORE it is sent, with the client's own
         # estimate of the request in real tokens. Bound like ``usage_hook``
-        # (conversation and Arena clients only): a turn whose stream is cut
+        # (conversation clients only): a turn whose stream is cut
         # before the usage chunk -- often the heaviest -- is still measured,
         # at that estimate.
         call_start_hook: Optional[Callable[[int], None]] = Field(default=None, exclude=True)
 
         # ``thread_id=<id>`` of the turn this client serves (the conversation
-        # and Arena clients only): each call then writes one INFO line with its
+        # clients only): each call then writes one INFO line with its
         # hop number and token counts, never any content. ``None``: no line.
         call_log_label: Optional[str] = Field(default=None, exclude=True)
         _calls: int = PrivateAttr(default=0)
