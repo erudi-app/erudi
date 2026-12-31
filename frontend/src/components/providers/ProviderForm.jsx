@@ -246,7 +246,7 @@ export default function ProviderForm({ provider = null, keyLocation, onSaved, on
           {tested?.good && <Check aria-hidden className="h-4 w-4 shrink-0" />}
           {tested && (tested.pending ? t("providers:form.testing") : tested.text)}
         </span>
-        <button type="button" onClick={onCancel} className={QUIET_BUTTON}>
+        <button type="button" onClick={onCancel} disabled={saving} className={QUIET_BUTTON}>
           {t("common:actions.cancel")}
         </button>
         <button

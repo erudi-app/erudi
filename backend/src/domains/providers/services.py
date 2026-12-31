@@ -1,14 +1,18 @@
 """The cloud providers of the user (#901): adding, changing, listing.
 
-The order of the writes keeps two promises. A key is in the credential store
-only while a provider names it: written before the row that names it, deleted
-before the row goes. And it is only ever sent to the origin it was given for:
-another scheme, host or port asks for it again.
+Two promises. A key is in the credential store only while a provider names it:
+written before the row that names it, deleted before the row that no longer
+does, the whole of it once begun. And it is only ever sent to the origin it was
+given for: another scheme, host or port asks for it again. What changes a
+provider reads it, waits (for its list, for the store), then writes: one at a
+time on each provider (``_alone_on``).
 """
 
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+import asyncio
+from typing import Coroutine, List, Optional, Tuple
+from weakref import WeakValueDictionary
 
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
@@ -43,6 +47,7 @@ from src.domains.providers.schemas import (
     ProviderTestResult,
     ProviderUpdate,
 )
+from src.engines.base_engine import wait_shielded
 from src.entities.Llm import Llm
 from src.entities.Provider import Provider, new_key_ref
 
@@ -55,6 +60,22 @@ MODEL_KNOWN = "model_known"
 
 OK = "ok"
 NO_LIST = "no_list"
+
+
+# The lock of each provider being changed, there while someone holds it.
+_locks: WeakValueDictionary = WeakValueDictionary()
+
+
+def _alone_on(provider_id: int) -> asyncio.Lock:
+    return _locks.setdefault(provider_id, asyncio.Lock())
+
+
+async def _to_its_end(work: Coroutine):
+    """``work`` whole, even for a request cancelled meanwhile (the app quits)."""
+    task = asyncio.create_task(work)
+    if await wait_shielded(task):
+        raise asyncio.CancelledError()
+    return task.result()
 
 
 def _checked_address(raw: str, protocol: str) -> str:
@@ -96,14 +117,18 @@ class Provider_Service:
         listed, reached = await self._list_now(base_url, payload.protocol, key)
 
         key_ref = new_key_ref() if key else None
-        draft = Provider(key_ref=key_ref)
-        if key:
-            await keys.save(draft.secret_name, key)
-        try:
-            provider = await run_in_threadpool(self._insert, payload, base_url, key_ref, listed)
-        except Exception:
-            await keys.forget(draft.secret_name)
-            raise
+        name = Provider(key_ref=key_ref).secret_name
+
+        async def write() -> Provider:
+            try:
+                if key:
+                    await keys.save(name, key)
+                return await run_in_threadpool(self._insert, payload, base_url, key_ref, listed)
+            except Exception:
+                await keys.forget(name)
+                raise
+
+        provider = await _to_its_end(write())
         reachability.note(provider.id, reached)
         logger.info(
             f"Provider added: id={provider.id}, protocol={provider.protocol}, "
@@ -130,7 +155,10 @@ class Provider_Service:
         return provider
 
     async def update(self, provider_id: int, payload: ProviderUpdate) -> ProviderResponse:
-        provider = await self._get(provider_id)
+        async with _alone_on(provider_id):
+            return await self._update(await self._get(provider_id), payload)
+
+    async def _update(self, provider: Provider, payload: ProviderUpdate) -> ProviderResponse:
         base_url = provider.base_url
         if payload.base_url is not None:
             base_url = _checked_address(payload.base_url, provider.protocol)
@@ -146,46 +174,53 @@ class Provider_Service:
             tried = key or (None if payload.remove_key else await keys.read(old_secret))
             listed, reached = await self._list_now(base_url, provider.protocol, tried)
 
-        key_ref = provider.key_ref
-        if key is not None:
-            # A new entry, never the old one overwritten: a failure on the way
-            # leaves the provider with the key and the address it had.
-            key_ref = new_key_ref()
-            await keys.save(Provider(key_ref=key_ref).secret_name, key)
-        elif payload.remove_key:
-            key_ref = None
+        # A new entry, never the old one overwritten: a failure on the way
+        # leaves the provider with the key and the address it had.
+        key_ref = new_key_ref() if key else None if payload.remove_key else provider.key_ref
+        new_secret = Provider(key_ref=key_ref).secret_name
 
-        def write() -> None:
+        def change() -> None:
             if payload.name is not None:
                 provider.name = payload.name.strip() or provider.name
             provider.base_url = base_url
             provider.key_ref = key_ref
             if listed:
                 self.repo.take_list(provider.id, listed)
-            self.db.commit()
-            self.db.refresh(provider)
+            self.db.flush()
 
-        try:
-            await run_in_threadpool(write)
-        except Exception:
-            if key is not None:
-                await keys.forget(Provider(key_ref=key_ref).secret_name)
-            raise
-        if old_secret is not None and old_secret != provider.secret_name:
-            await keys.forget(old_secret)
+        async def write() -> None:
+            try:
+                if key:
+                    await keys.save(new_secret, key)
+                await run_in_threadpool(change)
+                if old_secret != new_secret:
+                    await keys.forget(old_secret)
+                await run_in_threadpool(self.db.commit)
+            except Exception:
+                await run_in_threadpool(self.db.rollback)
+                if key:
+                    await keys.forget(new_secret)
+                raise
+
+        await _to_its_end(write())
+        await run_in_threadpool(self.db.refresh, provider)
         if changed:
-            reachability.note(provider_id, reached)
+            reachability.note(provider.id, reached)
         return await self._shown(provider)
 
     async def delete(self, provider_id: int) -> None:
-        provider = await self._get(provider_id)
-        await keys.forget(provider.secret_name)
+        async with _alone_on(provider_id):
+            provider = await self._get(provider_id)
 
-        def remove() -> None:
-            self.repo.delete(provider)
-            self.db.commit()
+            def remove() -> None:
+                self.repo.delete(provider)
+                self.db.commit()
 
-        await run_in_threadpool(remove)
+            async def write() -> None:
+                await keys.forget(provider.secret_name)
+                await run_in_threadpool(remove)
+
+            await _to_its_end(write())
         reachability.forget(provider_id)
         logger.info(f"Provider deleted: id={provider_id}")
 
@@ -211,21 +246,24 @@ class Provider_Service:
     async def refresh(self, provider_id: int) -> ProviderResponse:
         """Read its list again, and forget what refusals told of its models. A
         provider without a list keeps the models it has."""
-        provider = await self._get(provider_id)
+        async with _alone_on(provider_id):
+            return await self._refresh(await self._get(provider_id))
+
+    async def _refresh(self, provider: Provider) -> ProviderResponse:
         try:
             listed = await list_models(
                 provider.base_url, provider.protocol, await keys.read(provider.secret_name)
             )
         except CloudCallException as exc:
             if exc.kind == failures.UNREACHABLE:
-                reachability.note(provider_id, False)
+                reachability.note(provider.id, False)
             raise
-        reachability.note(provider_id, True)
+        reachability.note(provider.id, True)
 
         def write() -> None:
-            self.repo.forget_told(provider_id)
+            self.repo.forget_told(provider.id)
             if listed:
-                self.repo.take_list(provider_id, _chat(listed))
+                self.repo.take_list(provider.id, _chat(listed))
             self.db.commit()
 
         await run_in_threadpool(write)

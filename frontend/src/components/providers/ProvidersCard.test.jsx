@@ -115,6 +115,20 @@ describe("ProvidersCard", () => {
     expect(screen.getByTestId("provider-models")).toBeTruthy();
   });
 
+  it("cannot be left while it saves: the change is under way", async () => {
+    await openForm();
+    type("provider-name", "X");
+    type("provider-url", "https://api.example.com/v1");
+    let answer;
+    api.post.mockReturnValueOnce(new Promise((resolve, reject) => (answer = reject)));
+    const cancel = screen.getByText("Cancel");
+    expect(cancel.disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("provider-save"));
+    expect(cancel.disabled).toBe(true);
+    answer(refusal(422, "invalid_key"));
+    await waitFor(() => expect(cancel.disabled).toBe(false));
+  });
+
   it("says why a provider is refused and keeps what was typed", async () => {
     await openForm();
     type("provider-name", "X");

@@ -1,17 +1,20 @@
 """The routes of the cloud providers (#901), against the provider double."""
 
+import asyncio
 import json
 import logging
 import socket
 
 import pytest
 from sqlalchemy import event
+from sqlalchemy.orm import sessionmaker
 
 from src.cloud import failures, keys, reachability
 from src.cloud.listing import ListedModel
 from src.core.exceptions import CloudCallException
 from src.domains.providers import repository, services
 from src.domains.providers.repository import remember_facts
+from src.domains.providers.schemas import ProviderCreate, ProviderUpdate
 from src.entities.Conversation import Conversation
 from src.entities.Llm import CLOUD, Llm
 from src.entities.Provider import Provider
@@ -404,6 +407,151 @@ def test_a_long_list_is_read_in_a_few_queries(test_db_session):
         event.remove(connection, "before_cursor_execute", count)
     assert len(asked) < 20
     assert test_db_session.query(Llm).filter(Llm.provider_id == provider.id).count() == 10
+
+
+class TestTogether:
+    """Requests on one provider that overlap, each with its own session."""
+
+    OLD, NEW = "https://old.example/v1", "https://new.example/v1"
+
+    @pytest.fixture
+    def lists(self, monkeypatch):
+        """The lists of models asked for; one waits while its key is in ``held``."""
+        asked, held = [], {}
+
+        async def listed(url, _protocol, key):
+            asked.append((url, key))
+            if key in held:
+                await held[key].wait()
+            return []
+
+        monkeypatch.setattr(services, "list_models", listed)
+        return asked, held
+
+    @pytest.fixture
+    async def saved(self, test_db_engine, lists):
+        """A service per call, and the provider they work on."""
+        sessions = []
+
+        def service():
+            sessions.append(sessionmaker(bind=test_db_engine)())
+            return services.Provider_Service(sessions[-1])
+
+        made = await service().create(
+            ProviderCreate(name="x", protocol="openai", base_url=self.OLD, key="key-old-0")
+        )
+        yield service, made.id
+        for session in sessions:
+            session.close()
+        with sessionmaker(bind=test_db_engine)() as db:
+            db.query(Provider).delete()
+            db.commit()
+
+    @staticmethod
+    def rows(test_db_engine):
+        """The address and the key name of each provider."""
+        with sessionmaker(bind=test_db_engine)() as db:
+            return [(row.base_url, row.secret_name) for row in db.query(Provider)]
+
+    @staticmethod
+    def stored(memory_keyring):
+        return sorted(value.split(":", 2)[2] for value in memory_keyring.entries.values())
+
+    async def test_a_key_stays_with_the_address_it_was_given_for(
+        self, saved, lists, test_db_engine, memory_keyring
+    ):
+        service, provider_id = saved
+        _asked, held = lists
+        held["key-old-1"] = asyncio.Event()
+        first = asyncio.create_task(
+            service().update(provider_id, ProviderUpdate(base_url=self.OLD, key="key-old-1"))
+        )
+        await asyncio.sleep(0.1)
+        second = asyncio.create_task(
+            service().update(provider_id, ProviderUpdate(base_url=self.NEW, key="key-new"))
+        )
+        await asyncio.sleep(0.1)
+        held["key-old-1"].set()
+        await asyncio.gather(first, second)
+        ((base_url, name),) = self.rows(test_db_engine)
+        assert (base_url, await keys.read(name)) == (self.NEW, "key-new")
+        assert self.stored(memory_keyring) == ["key-new"]
+
+    async def test_a_delete_during_a_change_leaves_no_key(
+        self, saved, lists, test_db_engine, memory_keyring
+    ):
+        service, provider_id = saved
+        _asked, held = lists
+        held["key-old-1"] = asyncio.Event()
+        change = asyncio.create_task(service().update(provider_id, ProviderUpdate(key="key-old-1")))
+        await asyncio.sleep(0.1)
+        delete = asyncio.create_task(service().delete(provider_id))
+        await asyncio.sleep(0.1)
+        held["key-old-1"].set()
+        await asyncio.gather(change, delete)
+        assert self.rows(test_db_engine) == [] and memory_keyring.entries == {}
+
+    async def test_a_refresh_during_a_change_asks_the_new_address(self, saved, lists):
+        service, provider_id = saved
+        asked, held = lists
+        held["key-new"] = asyncio.Event()
+        change = asyncio.create_task(
+            service().update(provider_id, ProviderUpdate(base_url=self.NEW, key="key-new"))
+        )
+        await asyncio.sleep(0.1)
+        refresh = asyncio.create_task(service().refresh(provider_id))
+        await asyncio.sleep(0.1)
+        held["key-new"].set()
+        await asyncio.gather(change, refresh)
+        assert asked[-1] == (self.NEW, "key-new")
+
+    @pytest.mark.parametrize("new", [True, False])
+    async def test_a_request_cancelled_while_its_key_is_written(
+        self, saved, test_db_engine, memory_keyring, monkeypatch, new
+    ):
+        """The app quits: what was begun ends, or leaves nothing."""
+        service, provider_id = saved
+        writing = asyncio.Event()
+        save = keys.save
+
+        async def slowly(name, key):
+            writing.set()
+            await asyncio.sleep(0.1)
+            await save(name, key)
+
+        monkeypatch.setattr(keys, "save", slowly)
+        change = ProviderCreate(name="y", protocol="openai", base_url=self.NEW, key="key-new")
+        request = asyncio.create_task(
+            service().create(change)
+            if new
+            else service().update(provider_id, ProviderUpdate(key="key-new"))
+        )
+        await writing.wait()
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+        named = [await keys.read(name) for _url, name in self.rows(test_db_engine)]
+        assert self.stored(memory_keyring) == sorted(named)
+        assert "key-new" in named
+
+    async def test_an_old_key_that_cannot_be_deleted_changes_nothing(
+        self, saved, test_db_engine, memory_keyring
+    ):
+        service, provider_id = saved
+        before = self.rows(test_db_engine)
+        delete, refused = memory_keyring.delete_password, []
+
+        def once(*args):
+            if not refused:
+                refused.append(args)
+                raise RuntimeError("locked")
+            delete(*args)
+
+        memory_keyring.delete_password = once
+        with pytest.raises(Exception):
+            await service().update(provider_id, ProviderUpdate(key="key-new"))
+        assert self.rows(test_db_engine) == before
+        assert self.stored(memory_keyring) == ["key-old-0"]
 
 
 def test_no_route_logs_a_key(client, provider, caplog):
