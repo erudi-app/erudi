@@ -107,6 +107,9 @@ TOOLS = [
 ]
 
 
+_journal = threading.Lock()
+
+
 class Server:
     def __init__(self, options: argparse.Namespace):
         self.options = options
@@ -138,7 +141,8 @@ class Server:
 
     def journal(self, entry: dict) -> None:
         if self.options.calls:
-            with open(self.options.calls, "a", encoding="utf-8") as file:
+            # One thread at a time: two appends at once overwrite each other on Windows.
+            with _journal, open(self.options.calls, "a", encoding="utf-8") as file:
                 file.write(json.dumps(entry) + "\n")
 
     def call(self, name: str, arguments: dict) -> dict:
