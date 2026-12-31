@@ -28,8 +28,8 @@
   },
   "welcome": {
     "title": "Welcome!",
-    "intro": "<logo/> is a <accent>personal</accent> AI training platform.",
-    "tagline": "Get ready to chat and <accent>specialize</accent> your <accent>own</accent> AI models!",
+    "intro": "<logo/> is your <accent>personal</accent> AI app.",
+    "tagline": "Chat with your <accent>own</accent> AI models, and let them work on <accent>your files</accent>.",
     "notice": {
       "title": "Important Notice",
       "local": "The models you download run on this device: with them, no data leaves your computer. Performance depends on your hardware.",

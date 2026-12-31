@@ -28,8 +28,8 @@
   },
   "welcome": {
     "title": "¡Bienvenido!",
-    "intro": "<logo/> es una plataforma <accent>personal</accent> de entrenamiento de IA.",
-    "tagline": "¡Prepárese para chatear y <accent>especializar</accent> sus <accent>propios</accent> modelos de IA!",
+    "intro": "<logo/> es su aplicación <accent>personal</accent> de IA.",
+    "tagline": "Chatee con sus <accent>propios</accent> modelos de IA y póngalos a trabajar con <accent>sus archivos</accent>.",
     "notice": {
       "title": "Aviso importante",
       "local": "Los modelos que descargas se ejecutan en tu dispositivo: con ellos, ningún dato sale de tu ordenador. El rendimiento depende de tu hardware.",
