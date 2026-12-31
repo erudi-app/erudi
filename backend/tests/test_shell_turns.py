@@ -166,7 +166,7 @@ class Shell:
     def user_file(self, name, text="the user's"):
         folder = workdirs.ensure_workdir(self.workdir_id, ephemeral=False)
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(text)
+        (folder / name).write_bytes(text.encode())
         return folder / name
 
 
