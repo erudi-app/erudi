@@ -33,8 +33,9 @@ backend, a test) never read, replace or delete each other's.
 are), which ``delete_all`` reads. A name enters the file before its secret is written and
 leaves it once the secret is gone: whatever interrupts a write, nothing is left
 behind that ``delete_all`` does not know. Should the file be damaged from outside, the
-secrets stay readable by their names, and ``delete_all`` fails rather than say it
-deleted them all.
+secrets can still be read and deleted by their names. The list that replaces it remembers
+that names were lost, and ``delete_all`` then deletes those it knows and fails, rather than
+say it deleted them all.
 
 **Long secrets are split.** Windows refuses more than 2560 bytes (1280 UTF-16
 units) in one credential, and an OAuth token is often longer. A secret is one
@@ -59,7 +60,7 @@ import secrets
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional, Protocol
+from typing import NamedTuple, Optional, Protocol
 
 import keyring.errors
 
@@ -142,7 +143,7 @@ def _choose() -> tuple[str, _Backend]:
         mock = mock_keyring()
         if mock is not None:
             return SYSTEM, mock
-    recorded, _names = _read_names()
+    recorded = _read_names().place
     if recorded == FILE:
         return FILE, _file_backend()
     try:
@@ -198,6 +199,15 @@ def _call(operation, *args):
         raise SecretStoreException(trace=type(exc).__name__) from None
 
 
+class _Names(NamedTuple):
+    """Where the secrets are (``None`` while there is none) and the names of their entries.
+    ``lost``: the list was damaged once, and there may be others."""
+
+    place: Optional[str]
+    names: list[str]
+    lost: bool = False
+
+
 # ---------------------------------------------------------------- the entries
 
 
@@ -224,9 +234,9 @@ def _get(name: str) -> Optional[str]:
     head = _read_entry(store, name)
     if head is None:
         return None
-    count, generation, value = head.split(":", 2)
-    for index in range(1, int(count)):
-        part = _read_entry(store, _part(name, generation, index))
+    value = head.split(":", 2)[2]
+    for entry in _parts_after(name, head):
+        part = _read_entry(store, entry)
         if part is None:
             raise SecretStoreException(trace="a part of the secret is missing")
         value += part
@@ -238,36 +248,34 @@ def _set(name: str, value: str) -> None:
     chunks = [value[i : i + _PART_CHARS] for i in range(0, len(value), _PART_CHARS)] or [""]
     generation = secrets.token_hex(4)
     parts = {_part(name, generation, i): chunk for i, chunk in enumerate(chunks[1:], start=1)}
-    _place, known = _read_names()
-    stale = _parts_of(name, known)
-    names = list(dict.fromkeys([*known, name, *parts]))
-    _write_names(place, names)
+    known = _read_names()
+    stale = _entries_of(store, name, known)[1:]
+    known = known._replace(names=list(dict.fromkeys([*known.names, name, *parts])))
+    _write_names(place, known)
     for entry, chunk in parts.items():
         _call(store.set_password, _service(entry), _USER, chunk)
     head = f"{len(chunks)}:{generation}:{chunks[0]}"
     _call(store.set_password, _service(name), _USER, head)
-    _remove_entries(place, store, stale, names)
+    _remove_entries(place, store, stale, known)
 
 
 def _delete(name: str) -> None:
-    _place, names = _read_names()
-    entries = [name, *_parts_of(name, names)]
-    if not any(entry in names for entry in entries):
-        return
-    _remove_entries(*_choose(), entries, names)
+    known = _read_names()
+    if known.lost or name in known.names or _parts_of(name, known.names):
+        place, store = _choose()
+        _remove_entries(place, store, _entries_of(store, name, known), known)
 
 
 def _delete_all() -> None:
-    try:
-        _place, names = _load_names()
-    except _DamagedNames as exc:
-        raise SecretStoreException(trace="the names of the secrets are lost") from exc
-    if names:
-        _remove_entries(*_choose(), names, names)
+    known = _read_names()
+    if known.names:
+        _remove_entries(*_choose(), known.names, known)
+    if known.lost:
+        raise SecretStoreException(trace="the names of the secrets are lost")
 
 
-def _remove_entries(place: str, store: _Backend, entries: list[str], names: list[str]) -> None:
-    """Delete ``entries``, then record what is left of ``names``."""
+def _remove_entries(place: str, store: _Backend, entries: list[str], known: _Names) -> None:
+    """Delete ``entries``, then record what is left of the names."""
     gone = []
     failure: Optional[SecretStoreException] = None
     for entry in entries:
@@ -277,7 +285,8 @@ def _remove_entries(place: str, store: _Backend, entries: list[str], names: list
             failure = failure or exc
         else:
             gone.append(entry)
-    _write_names(place, [entry for entry in names if entry not in gone])
+    left = [entry for entry in known.names if entry not in gone]
+    _write_names(place, known._replace(names=left))
     if failure is not None:
         raise failure
 
@@ -290,6 +299,19 @@ def _parts_of(name: str, names: list[str]) -> list[str]:
     return [entry for entry in names if entry.startswith(f"{name}#")]
 
 
+def _parts_after(name: str, head: str) -> list[str]:
+    """The other entries of the secret whose first one holds ``head``."""
+    count, generation, _start = head.split(":", 2)
+    return [_part(name, generation, index) for index in range(1, int(count))]
+
+
+def _entries_of(store: _Backend, name: str, known: _Names) -> list[str]:
+    """The entries of a secret, its head first; the store is asked when names were lost."""
+    head = _read_entry(store, name) if known.lost else None
+    parts = _parts_after(name, head) if head is not None else []
+    return list(dict.fromkeys([name, *_parts_of(name, known.names), *parts]))
+
+
 # ------------------------------------------------------- the names, in a file
 
 
@@ -297,40 +319,31 @@ def _names_path() -> Path:
     return get_runtime_paths().data_dir / _NAMES_FILE
 
 
-class _DamagedNames(ValueError):
-    pass
-
-
-def _load_names() -> tuple[Optional[str], list[str]]:
-    """Where the secrets are and the names of their entries; ``None`` and no name
-    while there is no secret."""
+def _read_names() -> _Names:
     try:
         recorded = json.loads(_names_path().read_text(encoding="utf-8"))
-        return recorded["location"], list(recorded["names"])
+        return _Names(
+            recorded["location"], list(recorded["names"]), lost=recorded.get("lost", False)
+        )
     except FileNotFoundError:
-        return None, []
-    except (ValueError, KeyError, TypeError) as exc:
-        raise _DamagedNames() from exc
-
-
-def _read_names() -> tuple[Optional[str], list[str]]:
-    """The same; a damaged file starts anew, where the secrets are."""
-    try:
-        return _load_names()
-    except _DamagedNames:
+        return _Names(None, [])
+    except (ValueError, KeyError, TypeError):
         logger.warning("The list of the secrets' names is damaged: a new one is started")
         in_file = (get_runtime_paths().data_dir / _SECRETS_FILE).exists()
-        return FILE if in_file else None, []
+        return _Names(FILE if in_file else None, [], lost=True)
 
 
-def _write_names(place: str, names: list[str]) -> None:
+def _write_names(place: str, known: _Names) -> None:
     path = _names_path()
-    if not names:
+    if not known.names and not known.lost:
         path.unlink(missing_ok=True)
         return
+    recorded = {"location": place, "names": sorted(known.names)}
+    if known.lost:
+        recorded["lost"] = True
     draft = path.with_suffix(".tmp")
     with draft.open("w", encoding="utf-8") as file:
-        json.dump({"location": place, "names": sorted(names)}, file)
+        json.dump(recorded, file)
         file.flush()
         os.fsync(file.fileno())
     os.replace(draft, path)

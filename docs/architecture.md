@@ -713,7 +713,10 @@ secret reaches a log line or a command line.
   so an installed app and a dev backend on the same session never share a secret. A data folder
   moved to another path starts without its secrets.
 - `secret_names.json`, in the data folder, lists the names of the entries written (no store
-  can list them) and says where they are, which `delete_all` reads.
+  can list them) and says where they are, which `delete_all` reads. Damaged from outside, it
+  starts anew and remembers that names were lost: each secret is still read and deleted by its
+  name, and `delete_all` deletes those it knows, then fails, so Clear All Data says that keys may
+  remain.
 - A value longer than 600 characters is split over several entries: Windows refuses more than
   2560 bytes in one.
 - Linux without a Secret Service: the secrets go to `secrets.json` in the data folder
