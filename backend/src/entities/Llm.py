@@ -32,9 +32,10 @@ from sqlalchemy import (
     Column,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
-    UniqueConstraint,
+    text,
 )
 from src.database.core import Base
 from src.entities.Provider import Provider
@@ -88,7 +89,14 @@ class Llm(Base):
 
     __tablename__ = "llms"
     __table_args__ = (
-        UniqueConstraint("provider_id", "provider_model", name="uq_llms_provider_model"),
+        # Once per provider; the assistants made from it name it too.
+        Index(
+            "uq_llms_provider_model",
+            "provider_id",
+            "provider_model",
+            unique=True,
+            postgresql_where=text("NOT is_attached_to_kb"),
+        ),
         CheckConstraint(
             "(local = 3) = (provider_id IS NOT NULL AND provider_model IS NOT NULL "
             "AND in_picker IS NOT NULL)",
@@ -163,7 +171,8 @@ class Llm(Base):
     kb_id = Column(Integer, ForeignKey("knowledge_base.id", ondelete="SET NULL"), nullable=True)
 
     # A cloud model (#901): its provider, the id the provider knows it by, and
-    # whether the model picker shows it (the switch of the Providers card).
+    # whether the model picker shows it (the switch of the Providers card). A
+    # KB assistant made from one carries the same provider and id.
     provider_id = Column(Integer, ForeignKey("providers.id", ondelete="CASCADE"), nullable=True)
     provider_model = Column(String, nullable=True)
     in_picker = Column(Boolean, nullable=True)

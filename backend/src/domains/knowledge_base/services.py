@@ -316,12 +316,12 @@ class KB_Service:
             Tuple of (specialized_llm_id, kb_job_id) for background task.
 
         Raises:
-            ValueError: If base LLM not found or not local.
+            ValueError: If base LLM is neither installed nor a provider's.
         """
         # Validate base LLM
-        base_llm = self.repo.get_local_llm_by_id(db, base_llm_id)
+        base_llm = self.repo.get_usable_llm_by_id(db, base_llm_id)
         if not base_llm:
-            raise ValueError(f"Base LLM {base_llm_id} not found or not local")
+            raise ValueError(f"Base LLM {base_llm_id} not found or not usable")
 
         # Create Knowledge Base
         kb = self.repo.create_knowledge_base(db)
@@ -366,9 +366,9 @@ class KB_Service:
         Raises:
             ValueError: If LLM not found or KB not attached.
         """
-        base_llm = self.repo.get_local_llm_by_id(db, base_llm_id)
+        base_llm = self.repo.get_usable_llm_by_id(db, base_llm_id)
         if not base_llm:
-            raise ValueError(f"Base LLM {base_llm_id} not found or not local")
+            raise ValueError(f"Base LLM {base_llm_id} not found or not usable")
 
         if not base_llm.is_attached_to_kb or not base_llm.kb_id:
             raise ValueError(f"LLM {base_llm_id} is not attached to a KB")

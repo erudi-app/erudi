@@ -1,6 +1,6 @@
 """The providers and their models in the database (#901)."""
 
-from typing import Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session
@@ -18,6 +18,9 @@ CLOUD_TYPE = "cloud"
 # set, or that a refusal gave, holds against what the list says later.
 BY_HAND = "by_hand"
 CONTEXT_HELD = "context_held"
+
+# The provider's models themselves, without the KB assistants made from them.
+_OFFERED = Llm.is_attached_to_kb.is_(False)
 
 
 class Provider_Repository:
@@ -40,14 +43,42 @@ class Provider_Repository:
 
     def delete(self, provider: Provider) -> None:
         """With its models (server-side cascade); their conversations stay,
-        without a model."""
+        without a model, and the assistants made from them are orphaned."""
+        self._orphan_assistants(Llm.provider_id == provider.id)
         self.db.delete(provider)
 
-    def counts(self, provider_id: int) -> Tuple[int, int, int]:
-        """How many models it has, how many the picker shows, and how many
-        conversations are on one of them (ephemeral ones aside)."""
-        listed, shown = (
-            self.db.query(func.count(Llm.id), func.count(Llm.id).filter(Llm.in_picker))
+    def delete_model(self, llm: Llm) -> None:
+        self._orphan_assistants(
+            Llm.provider_id == llm.provider_id, Llm.provider_model == llm.provider_model
+        )
+        self.db.delete(llm)
+
+    def _orphan_assistants(self, *made_from) -> None:
+        """The KB assistants that lose their model are left as those of a
+        deleted local model are: here, without weights, with their documents
+        and their conversations, until the user binds them to another one."""
+        self.db.query(Llm).filter(*made_from, Llm.is_attached_to_kb.is_(True)).update(
+            {"local": 1, "provider_id": None, "provider_model": None, "in_picker": None}
+        )
+
+    def rows_of(self, llm: Llm) -> List[Llm]:
+        """The model of ``llm`` and every assistant made from it: what is
+        learnt of one holds for all."""
+        return (
+            self.db.query(Llm)
+            .filter(Llm.provider_id == llm.provider_id, Llm.provider_model == llm.provider_model)
+            .all()
+        )
+
+    def counts(self, provider_id: int) -> Dict[str, int]:
+        """Its models, those the picker shows, the assistants made from them,
+        and the conversations on any of these (ephemeral ones aside)."""
+        listed, shown, assistants = (
+            self.db.query(
+                func.count(Llm.id).filter(_OFFERED),
+                func.count(Llm.id).filter(_OFFERED, Llm.in_picker),
+                func.count(Llm.id).filter(~_OFFERED),
+            )
             .filter(Llm.provider_id == provider_id)
             .one()
         )
@@ -57,14 +88,19 @@ class Provider_Repository:
             .filter(Llm.provider_id == provider_id, Conversation.ephemeral.is_(False))
             .scalar()
         )
-        return listed, shown, conversations
+        return {
+            "models_listed": listed,
+            "models_shown": shown,
+            "assistants": assistants,
+            "conversations": conversations,
+        }
 
     def models_page(
         self, provider_id: int, search: str, page: int, size: int
     ) -> Tuple[List[Llm], int, int]:
         """One page of its models, the shown ones first then by name, how many
         the search keeps, and the page this is (the last one at most)."""
-        query = self.db.query(Llm).filter(Llm.provider_id == provider_id)
+        query = self.db.query(Llm).filter(Llm.provider_id == provider_id, _OFFERED)
         for word in search.split():
             query = query.filter(
                 Llm.name.icontains(word, autoescape=True)
@@ -85,14 +121,14 @@ class Provider_Repository:
     def model(self, provider_id: int, llm_id: int) -> Optional[Llm]:
         return (
             self.db.query(Llm)
-            .filter(Llm.id == llm_id, Llm.provider_id == provider_id)
+            .filter(Llm.id == llm_id, Llm.provider_id == provider_id, _OFFERED)
             .one_or_none()
         )
 
     def model_called(self, provider_id: int, model: str) -> Optional[Llm]:
         return (
             self.db.query(Llm)
-            .filter(Llm.provider_id == provider_id, Llm.provider_model == model)
+            .filter(Llm.provider_id == provider_id, Llm.provider_model == model, _OFFERED)
             .one_or_none()
         )
 
@@ -104,10 +140,9 @@ class Provider_Repository:
             provider_id=provider_id,
             provider_model=listed.id,
             in_picker=shown,
-            supports_tools=listed.tools is not False,
-            supports_tools_wire=listed.tools is not False,
             generation_hints={**listed.facts(), **facts},
         )
+        set_tools(llm, listed.tools)
         self.db.add(llm)
         self.db.flush()
         return llm
@@ -121,7 +156,7 @@ class Provider_Repository:
         shown = set(shown)
         rows = {
             row.provider_model: row
-            for row in self.db.query(Llm).filter(Llm.provider_id == provider_id)
+            for row in self.db.query(Llm).filter(Llm.provider_id == provider_id, _OFFERED)
         }
         for model in listed:
             row = rows.pop(model.id, None)
@@ -129,11 +164,12 @@ class Provider_Repository:
                 self.add_model(provider_id, model, shown=model.id in shown)
                 continue
             row.name = model.name
-            row.supports_tools = row.supports_tools_wire = model.tools is not False
-            row.generation_hints = _up_to_date(row.generation_hints or {}, model.facts())
+            for same in self.rows_of(row):
+                same.generation_hints = _up_to_date(same.generation_hints or {}, model)
+                set_tools(same, same.generation_hints.get("tools"))
         for row in rows.values():
             if not (row.generation_hints or {}).get(BY_HAND):
-                self.db.delete(row)
+                self.delete_model(row)
 
     def picker_models(self) -> List[Llm]:
         """The models the picker shows, and those it does not but a
@@ -141,20 +177,28 @@ class Provider_Repository:
         used = self.db.query(Conversation.llm_id).filter(Conversation.llm_id.isnot(None))
         rows = (
             self.db.query(Llm)
-            .filter(Llm.local == CLOUD, Llm.in_picker.is_(True) | Llm.id.in_(used))
+            .filter(Llm.local == CLOUD, _OFFERED, Llm.in_picker.is_(True) | Llm.id.in_(used))
             .order_by(Llm.name)
             .all()
         )
         return sorted(rows, key=lambda row: -(row.generation_hints or {}).get("released_at", 0))
 
 
-def _up_to_date(known: dict, listed: dict) -> dict:
+def set_tools(llm: Llm, verdict: Optional[bool]) -> None:
+    """Whether the model calls tools: unless its provider said it does not."""
+    llm.supports_tools = llm.supports_tools_wire = verdict is not False
+
+
+def _up_to_date(known: dict, model: ListedModel) -> dict:
+    """The facts of the list, over what it does not say and a refusal told."""
+    listed = model.facts()
     facts = dict(listed)
     if known.get(CONTEXT_HELD):
         facts[CONTEXT_HELD] = True
         facts["context_length"] = known["context_length"]
-    if "images" not in listed and "images" in known:
-        facts["images"] = known["images"]
+    for told in ("images", "tools"):
+        if told not in listed and told in known:
+            facts[told] = known[told]
     return facts
 
 
@@ -176,11 +220,14 @@ def remember_facts(llm_id: int, facts: dict) -> None:
         llm = db.get(Llm, llm_id)
         if llm is None or llm.local != CLOUD:
             return
-        window = facts.get("context_length")
-        if window is not None:
-            hold_context(llm, window)
-        if "images" in facts:
-            llm.generation_hints = {**(llm.generation_hints or {}), "images": facts["images"]}
+        for same in Provider_Repository(db).rows_of(llm):
+            said = dict(facts)
+            window = said.pop("context_length", None)
+            if window is not None:
+                hold_context(same, window)
+            same.generation_hints = {**(same.generation_hints or {}), **said}
+            if "tools" in said:
+                set_tools(same, said["tools"])
         db.commit()
     finally:
         db.close()

@@ -337,14 +337,13 @@
         "ck_llms_cloud": "CHECK (((local = 3) = ((provider_id IS NOT NULL) AND (provider_model IS NOT NULL) AND (in_picker IS NOT NULL))))",
         "llms_kb_id_fkey": "FOREIGN KEY (kb_id) REFERENCES public.knowledge_base(id) ON DELETE SET NULL",
         "llms_pkey": "PRIMARY KEY (id)",
-        "llms_provider_id_fkey": "FOREIGN KEY (provider_id) REFERENCES public.providers(id) ON DELETE CASCADE",
-        "uq_llms_provider_model": "UNIQUE (provider_id, provider_model)"
+        "llms_provider_id_fkey": "FOREIGN KEY (provider_id) REFERENCES public.providers(id) ON DELETE CASCADE"
       },
       "indexes": {
         "ix_llms_id": "CREATE INDEX ix_llms_id ON public.llms USING btree (id)",
         "ix_llms_name": "CREATE INDEX ix_llms_name ON public.llms USING btree (name)",
         "llms_pkey": "CREATE UNIQUE INDEX llms_pkey ON public.llms USING btree (id)",
-        "uq_llms_provider_model": "CREATE UNIQUE INDEX uq_llms_provider_model ON public.llms USING btree (provider_id, provider_model)"
+        "uq_llms_provider_model": "CREATE UNIQUE INDEX uq_llms_provider_model ON public.llms USING btree (provider_id, provider_model) WHERE (NOT is_attached_to_kb)"
       },
       "triggers": {}
     },

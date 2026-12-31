@@ -130,6 +130,7 @@ from src.domains.llms.schemas import (
 )
 from src.domains.llms.conversation_defaults import read_conversation_defaults
 from src.domains.llms.deletion import delete_model, unload_if_resident
+from src.domains.llms.update_steps import is_installed
 from src.domains.llms.model_update import (
     confirmed_target,
     preview_update,
@@ -161,7 +162,7 @@ from src.domains.llms.repository import (
     Model_Defaults_Repository,
     read_capabilities,
 )
-from src.domains.knowledge_base.repository import COPIED_FIELDS
+from src.domains.knowledge_base.repository import fields_from_base
 from src.utils.hf_model_metadata import (
     BYTES_PER_GB,
     humanize_model_name,
@@ -980,7 +981,7 @@ async def get_llm_by_id(llm_id: int, llm_repo: Llm_Repository = Depends(get_llm_
     """
     # Read-only operation, no commit needed
     llm = llm_repo.get_by_id(llm_id)
-    if not llm or is_cloud(llm):
+    if not llm or (is_cloud(llm) and not llm.is_attached_to_kb):
         raise ModelNotFoundException(f"LLM {llm_id}")
     return llm
 
@@ -1149,7 +1150,7 @@ async def delete_llm(
     """
     try:
         llm = llm_repo.get_by_id(llm_id)
-        if not llm or is_cloud(llm):
+        if not llm or (is_cloud(llm) and not llm.is_attached_to_kb):
             raise ModelNotFoundException(f"LLM {llm_id}")
 
         if llm.local == 2:
@@ -1216,11 +1217,11 @@ async def rebind_assistant(
 ):
     """Re-point an orphaned KB assistant at a new base model.
 
-    Re-copies the base's weights ``link`` plus every descriptive COPIED_FIELDS
-    entry (#209) onto the assistant, keeping its own name/description and KB
+    Takes again from the base everything an assistant does
+    (``fields_from_base``, #209), keeping its own name/description and KB
     wiring (kb_id, is_attached_to_kb). Used to recover an assistant whose base
-    was deleted (weights_available False). The target must be a local,
-    non-assistant model whose weights exist on disk.
+    was deleted (weights_available False). The target must be a non-assistant
+    model: a local one whose weights exist on disk, or a cloud provider's.
 
     Args:
         assistant_id: ID of the KB assistant to rebind.
@@ -1259,24 +1260,20 @@ async def rebind_assistant(
             )
         # An update may be about to delete it.
         refuse_while_updating(db, new_base)
-        if new_base.local != 1:
+        if new_base.local != 1 and not is_cloud(new_base):
             raise StateConflictException(
                 f"Target model '{new_base.name}' is not downloaded; its weights "
                 "must exist to rebind onto it.",
                 status_code=http_status.HTTP_409_CONFLICT,
             )
-        if not new_base.link or not os.path.exists(new_base.link):
+        if new_base.local == 1 and not is_installed(new_base):
             raise StateConflictException(
                 f"Target model '{new_base.name}' weights are missing on disk; "
                 "cannot rebind onto it.",
                 status_code=http_status.HTTP_409_CONFLICT,
             )
 
-        # Re-copy link + descriptive columns; name/description/KB wiring untouched.
-        updated = llm_repo.update(
-            assistant,
-            **{field: getattr(new_base, field) for field in COPIED_FIELDS},
-        )
+        updated = llm_repo.update(assistant, **fields_from_base(new_base))
         db.commit()
         db.refresh(updated)
         logger.info(f"Rebound assistant {assistant_id} onto base {new_base.id}")

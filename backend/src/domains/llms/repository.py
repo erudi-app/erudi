@@ -83,6 +83,10 @@ def remove_tree_reporting(path, attempts: int = 5, delay: float = 0.4) -> int:
     return dir_size_bytes(path)
 
 
+# Every model but a provider's; an assistant made from one of those is the user's.
+_KEPT_HERE = or_(Llm.local != CLOUD, Llm.is_attached_to_kb.is_(True))
+
+
 class Llm_Repository:
     """Repository for LLM entity database operations.
 
@@ -115,16 +119,20 @@ class Llm_Repository:
             List[Llm]: All LLM records ordered by ID.
         """
         logger.debug("Retrieving all LLMs")
-        return self.db.query(Llm).filter(Llm.local != CLOUD).order_by(Llm.id).all()
+        return self.db.query(Llm).filter(_KEPT_HERE).order_by(Llm.id).all()
 
     def get_all_local(self) -> List[Llm]:
-        """Retrieve only local (downloaded) LLMs ready for inference.
+        """Retrieve only what is installed: the downloaded LLMs and the KB
+        assistants, whose documents are on this computer wherever their model
+        runs.
 
         Returns:
-            List[Llm]: LLMs with local=1, ordered by ID.
+            List[Llm]: those LLMs, ordered by ID.
         """
         logger.debug("Retrieving local LLMs")
-        return self.db.query(Llm).filter(Llm.local == 1).order_by(Llm.id).all()
+        return (
+            self.db.query(Llm).filter(_KEPT_HERE, Llm.local.in_((1, CLOUD))).order_by(Llm.id).all()
+        )
 
     def get_all_remote(self) -> List[Llm]:
         """Retrieve only remote (HuggingFace) LLMs available for download.
@@ -159,7 +167,7 @@ class Llm_Repository:
         logger.debug(f"Searching LLMs by name: {name}")
         return (
             self.db.query(Llm)
-            .filter(Llm.name.ilike(f"%{name}%"), Llm.local != CLOUD)
+            .filter(Llm.name.ilike(f"%{name}%"), _KEPT_HERE)
             .order_by(Llm.id)
             .all()
         )

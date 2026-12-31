@@ -271,7 +271,8 @@ class Provider_Service:
             if payload.in_picker is not None:
                 row.in_picker = payload.in_picker
             if payload.context_window is not None:
-                hold_context(row, payload.context_window)
+                for same in self.repo.rows_of(row):
+                    hold_context(same, payload.context_window)
             self.db.commit()
 
         await run_in_threadpool(write)
@@ -284,7 +285,7 @@ class Provider_Service:
             raise ProviderRefusedException(INVALID_MODEL)
 
         def write() -> None:
-            self.db.delete(row)
+            self.repo.delete_model(row)
             self.db.commit()
 
         await run_in_threadpool(write)
@@ -301,7 +302,7 @@ class Provider_Service:
                     id=provider.id,
                     name=provider.name,
                     protocol=provider.protocol,
-                    reach=address.reach(provider.base_url),
+                    reach=provider.reach,
                     reachable=reachability.known(provider.id),
                     models=[_picked(row) for row in rows if row.provider_id == provider.id],
                 )
@@ -347,7 +348,7 @@ class Provider_Service:
             raise
 
     async def _shown(self, provider: Provider) -> ProviderResponse:
-        listed, shown, conversations = await run_in_threadpool(self.repo.counts, provider.id)
+        counts = await run_in_threadpool(self.repo.counts, provider.id)
         hint = None
         if provider.secret_name is not None:
             try:
@@ -361,13 +362,11 @@ class Provider_Service:
             name=provider.name,
             protocol=provider.protocol,
             base_url=provider.base_url,
-            reach=address.reach(provider.base_url),
+            reach=provider.reach,
             has_key=provider.key_ref is not None,
             key_hint=hint,
             reachable=reachability.known(provider.id),
-            models_listed=listed,
-            models_shown=shown,
-            conversations=conversations,
+            **counts,
         )
 
 

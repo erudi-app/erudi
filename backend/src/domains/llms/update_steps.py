@@ -17,7 +17,7 @@ from src.core import config
 from src.core.exceptions import EngineException
 from src.core.logging import logger
 from src.database.generation_hints import resolve_sampling_defaults
-from src.domains.knowledge_base.repository import COPIED_FIELDS
+from src.domains.knowledge_base.repository import fields_from_base
 from src.domains.llms.deletion import delete_model
 from src.domains.llms.repository import (
     Llm_Repository,
@@ -113,8 +113,8 @@ def _move_dependents(db: Session, old: Llm, new: Llm, *, keep_old: bool) -> List
         )
     )
     for assistant in assistants:
-        for field in COPIED_FIELDS:
-            setattr(assistant, field, getattr(new, field))
+        for field, value in fields_from_base(new).items():
+            setattr(assistant, field, value)
     db.flush()
     if moved or assistants:
         logger.info(

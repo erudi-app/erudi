@@ -2,7 +2,8 @@
 
 The providers of cloud models (#901) and their models: a cloud model is a row
 of ``llms`` in the new state ``local = 3``, bound to its provider, with the id
-the provider knows it by and whether the model picker shows it. The global
+the provider knows it by and whether the model picker shows it; an assistant
+made from it names the same provider and id. The global
 memory's switch for cloud models is off for every install.
 
 Revision ID: a6d2f8c4e1b7
@@ -39,7 +40,13 @@ def upgrade() -> None:
     op.create_foreign_key(
         "llms_provider_id_fkey", "llms", "providers", ["provider_id"], ["id"], ondelete="CASCADE"
     )
-    op.create_unique_constraint("uq_llms_provider_model", "llms", ["provider_id", "provider_model"])
+    op.create_index(
+        "uq_llms_provider_model",
+        "llms",
+        ["provider_id", "provider_model"],
+        unique=True,
+        postgresql_where=sa.text("NOT is_attached_to_kb"),
+    )
     op.create_check_constraint(
         "ck_llms_cloud",
         "llms",
@@ -54,9 +61,14 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_column("user_settings", "cloud_memory_enabled")
+    # The assistants made from a cloud model stay, to be bound to another model.
+    op.execute(
+        "UPDATE llms SET local = 1, provider_id = NULL, provider_model = NULL, in_picker = NULL "
+        "WHERE local = 3 AND is_attached_to_kb"
+    )
     op.execute("DELETE FROM llms WHERE local = 3")
     op.drop_constraint("ck_llms_cloud", "llms", type_="check")
-    op.drop_constraint("uq_llms_provider_model", "llms", type_="unique")
+    op.drop_index("uq_llms_provider_model", table_name="llms")
     op.drop_constraint("llms_provider_id_fkey", "llms", type_="foreignkey")
     op.drop_column("llms", "in_picker")
     op.drop_column("llms", "provider_model")

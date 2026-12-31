@@ -78,7 +78,7 @@
       "release": "1.6.0",
       "status": "active",
       "activated_by": ["PR-18"],
-      "scenarios": ["CH-V1", "CH-V2", "CH-V3", "CH-V4", "CH-V5", "CH-V6"]
+      "scenarios": ["CH-V1", "CH-V2", "CH-V3", "CH-V4", "CH-V5", "CH-V6", "CH-V7"]
     },
     "model_update": {
       "description": "An installed model updates to its newer release in one step: the new one is downloaded and checked, the conversations and the assistants move to it, and the old one is deleted unless the user keeps it.",

@@ -50,3 +50,10 @@ class Provider(Base):
     def secret_name(self) -> str | None:
         """The name of its key in ``src.core.secret_store``."""
         return f"providers/{self.key_ref}" if self.key_ref else None
+
+    @property
+    def reach(self) -> str:
+        """What its address reaches: ``computer``, ``network`` or ``internet``."""
+        from src.cloud.address import reach
+
+        return reach(self.base_url)

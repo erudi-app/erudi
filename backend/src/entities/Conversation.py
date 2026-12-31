@@ -252,9 +252,7 @@ class Conversation(Base):
         provider = self.llm.provider if self.llm is not None else None
         if provider is None:
             return None
-        from src.cloud.address import reach
-
-        return {"name": provider.name, "reach": reach(provider.base_url)}
+        return {"name": provider.name, "reach": provider.reach}
 
     @validates("permission_mode")
     def validate_permission_mode(self, key, value):

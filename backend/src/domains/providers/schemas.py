@@ -59,7 +59,8 @@ class ProviderResponse(BaseModel):
     reachable: Optional[bool] = Field(None, description="None: not asked yet")
     models_listed: int
     models_shown: int = Field(..., description="Those the model picker shows")
-    conversations: int = Field(..., description="Those on one of its models")
+    assistants: int = Field(..., description="Those made from one of its models")
+    conversations: int = Field(..., description="Those on one of its models or assistants")
 
 
 class ProvidersResponse(BaseModel):

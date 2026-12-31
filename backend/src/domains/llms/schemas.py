@@ -12,6 +12,7 @@ Model State Encoding (local field):
 - 0: Remote only (browsable but not downloaded).
 - 1: Local (downloaded and ready for inference).
 - 2: Downloading (temporary placeholder during download).
+- 3: Cloud (a provider's model, #901; here, the assistants made from one).
 
 Quantization Status (quantized field):
 - False: Not quantized (full precision or unknown).
@@ -68,6 +69,19 @@ class SamplingDefaultsResponse(BaseModel):
     evidence: Optional[str] = None
 
 
+class ModelProvider(BaseModel):
+    """The cloud provider an assistant's model runs at (#901)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    protocol: Literal["openai", "anthropic"]
+    reach: Literal["computer", "network", "internet"] = Field(
+        ..., description="What its address reaches"
+    )
+
+
 class LLMBase(BaseModel):
     """Base schema for LLM metadata with minimal required fields.
 
@@ -114,6 +128,10 @@ class LLMResponse(LLMBase):
     """
 
     id: int
+    local: int = Field(..., ge=0, le=3, description="LLMBase's states, or 3 (cloud)")
+    link: Optional[str] = Field(
+        default=None, description="None for a cloud model, and an assistant that lost its own"
+    )
     type: Optional[str] = None
     description: Optional[str] = None
     model_metadata: Optional[str] = None
@@ -143,6 +161,14 @@ class LLMResponse(LLMBase):
     )
     kb_id: Optional[int] = Field(
         default=None, description="The assistant's KnowledgeBase id (None for regular models)"
+    )
+    # Only an assistant made from a cloud model has one: the models of the
+    # providers themselves are listed by ``/erudi/providers``.
+    provider: Optional[ModelProvider] = Field(
+        default=None, description="Where the assistant's model runs; None on this computer"
+    )
+    provider_model: Optional[str] = Field(
+        default=None, description="The provider's id for the assistant's model"
     )
     # Captured sampling facts (#388): raw column pass-through, mostly for
     # debugging; the UI reads the resolved ``sampling_defaults`` below.
@@ -202,9 +228,10 @@ class LLMResponse(LLMBase):
         survives restarts and machines, unlike ``allocated_context_window``
         below. First-class here so the UI does not dig through the hints blob.
         """
+        from src.cloud.model import DEFAULT_WINDOW
         from src.database.generation_hints import trained_context_window
 
-        return trained_context_window(self)
+        return trained_context_window(self) or (DEFAULT_WINDOW if self.provider else None)
 
     @computed_field
     @property
@@ -281,6 +308,8 @@ class LLMResponse(LLMBase):
         would make the engine raise a 500-class exception whose constructor
         logs an ERROR on every listing poll, for a request that returns 200.
         """
+        if self.provider:
+            return (self.generation_hints or {}).get("images") is not False
         if self.local != 1 or not self.link:
             return None
         if self.weights_available is False:
