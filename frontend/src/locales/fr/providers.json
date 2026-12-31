@@ -1,7 +1,7 @@
 {
   "title": "Fournisseurs cloud",
   "description": "Ajoutez un service d'inférence en ligne compatible OpenAI ou Anthropic. Ses modèles apparaissent dans le sélecteur de modèle, à côté de vos modèles locaux.",
-  "leaves": "Ce que vous envoyez à un modèle cloud quitte votre ordinateur et part chez ce fournisseur, souvenirs utilisés compris. Vos modèles locaux, eux, ne changent pas.",
+  "leaves": "Ce que vous envoyez à un modèle cloud quitte votre ordinateur et part chez ce fournisseur, souvenirs utilisés et extraits d'une base de connaissances compris. Vos modèles locaux, eux, ne changent pas.",
   "add": "Ajouter un fournisseur",
   "loadFailed": "Les fournisseurs n'ont pas pu être lus.",
   "protocol": {
@@ -73,7 +73,9 @@
     "title": "Supprimer {{name}} ?",
     "body": "Sa clé est effacée de cet ordinateur et ses modèles quittent le sélecteur.",
     "bodyUsed_one": "Sa clé est effacée de cet ordinateur et ses modèles quittent le sélecteur. {{count}} conversation utilise ce fournisseur : elle reste, et demandera un autre modèle.",
-    "bodyUsed_other": "Sa clé est effacée de cet ordinateur et ses modèles quittent le sélecteur. {{count}} conversations utilisent ce fournisseur : elles restent, et demanderont un autre modèle."
+    "bodyUsed_other": "Sa clé est effacée de cet ordinateur et ses modèles quittent le sélecteur. {{count}} conversations utilisent ce fournisseur : elles restent, et demanderont un autre modèle.",
+    "assistants_one": "{{count}} assistant à base de connaissances utilise un de ses modèles : il garde ses documents, et peut être réassocié à un autre modèle dans la page Modèles.",
+    "assistants_other": "{{count}} assistants à base de connaissances utilisent un de ses modèles : ils gardent leurs documents, et peuvent être réassociés à un autre modèle dans la page Modèles."
   },
   "reasons": {
     "invalid_address": "Cette adresse n'est pas valide. Elle ressemble à https://api.exemple.com/v1.",

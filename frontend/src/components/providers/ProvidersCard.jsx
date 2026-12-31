@@ -138,11 +138,14 @@ export default function ProvidersCard() {
         isOpen={deleting !== null}
         danger
         title={t("providers:delete.title", { name: deleting?.name ?? "" })}
-        message={
+        message={[
           deleting?.conversations
             ? t("providers:delete.bodyUsed", { count: deleting.conversations })
-            : t("providers:delete.body")
-        }
+            : t("providers:delete.body"),
+          deleting?.assistants && t("providers:delete.assistants", { count: deleting.assistants }),
+        ]
+          .filter(Boolean)
+          .join(" ")}
         confirmLabel={t("providers:row.delete")}
         onConfirm={remove}
         onClose={() => setDeleting(null)}

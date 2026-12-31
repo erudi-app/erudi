@@ -1,7 +1,7 @@
 {
   "title": "Proveedores en la nube",
   "description": "Añade un servicio de inferencia en línea compatible con OpenAI o Anthropic. Sus modelos aparecen en el selector, junto a tus modelos locales.",
-  "leaves": "Lo que envías a un modelo en la nube sale de tu ordenador y va a ese proveedor, incluidos los recuerdos que usa. Tus modelos locales no cambian.",
+  "leaves": "Lo que envías a un modelo en la nube sale de tu ordenador y va a ese proveedor, incluidos los recuerdos que usa y los fragmentos de una base de conocimientos. Tus modelos locales no cambian.",
   "add": "Añadir un proveedor",
   "loadFailed": "No se han podido leer los proveedores.",
   "protocol": {
@@ -73,7 +73,9 @@
     "title": "¿Eliminar {{name}}?",
     "body": "Su clave se borra de este ordenador y sus modelos salen del selector.",
     "bodyUsed_one": "Su clave se borra de este ordenador y sus modelos salen del selector. {{count}} conversación usa este proveedor: se conserva y pedirá otro modelo.",
-    "bodyUsed_other": "Su clave se borra de este ordenador y sus modelos salen del selector. {{count}} conversaciones usan este proveedor: se conservan y pedirán otro modelo."
+    "bodyUsed_other": "Su clave se borra de este ordenador y sus modelos salen del selector. {{count}} conversaciones usan este proveedor: se conservan y pedirán otro modelo.",
+    "assistants_one": "{{count}} asistente con base de conocimientos usa uno de sus modelos: conserva sus documentos y puede vincularse a otro modelo en la página Modelos.",
+    "assistants_other": "{{count}} asistentes con base de conocimientos usan uno de sus modelos: conservan sus documentos y pueden vincularse a otro modelo en la página Modelos."
   },
   "reasons": {
     "invalid_address": "Esta dirección no es válida. Tiene la forma https://api.ejemplo.com/v1.",

@@ -1,6 +1,8 @@
 // The models a conversation can run on: those installed on this computer, then
 // those of the cloud providers (#901), as one list. A cloud model is a row like
-// an installed one, with its `provider`: `{ id, name, protocol, reach }`.
+// an installed one, with its `provider`: `{ id, name, protocol, reach }`. So is a
+// knowledge-base assistant made from one, which `/llms/local` lists: its
+// documents are here.
 // `reach` says what its address reaches: "computer" (Ollama or LM Studio here),
 // "network" or "internet".
 
@@ -17,7 +19,8 @@ const rowOf = ({ id, name, protocol, reach }, model) => ({
   provider: { id, name, protocol, reach },
 });
 
-async function fetchCloudModels() {
+/** The providers' own models; none when they cannot be read. */
+export async function fetchCloudModels() {
   try {
     const providers = await apiClient.get("/providers/picker");
     if (!Array.isArray(providers)) return [];
@@ -33,12 +36,16 @@ async function fetchCloudModels() {
 }
 
 /**
- * Every model, the installed ones first. `installed` is the read of
- * `/llms/local` under way; the result fails when it does.
+ * Every model, those that run here first (a page that picks one by itself takes
+ * the first), then the assistants on a cloud model and the providers' models.
+ * `installed` is the read of `/llms/local` under way; the result fails when it
+ * does.
  */
 export async function withCloudModels(installed) {
   const [here, cloud] = await Promise.all([installed, fetchCloudModels()]);
-  return Array.isArray(here) ? [...here, ...cloud] : here;
+  if (!Array.isArray(here)) return here;
+  const away = here.filter((model) => model.provider);
+  return [...here.filter((model) => !model.provider), ...away, ...cloud];
 }
 
 /** Whether what is sent to `provider` leaves this computer. */

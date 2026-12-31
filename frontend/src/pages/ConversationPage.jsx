@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { FolderX } from "lucide-react";
 import QuestionInput from "../components/QuestionInput";
+import { isKbAssistant } from "../utils/modelWeights";
 import ConversationHeader from "../components/ConversationHeader";
 import { exportConversation } from "../utils/conversationExport";
 import ConversationNotices from "../components/ConversationNotices";
@@ -224,7 +225,7 @@ export default function ConversationPage() {
                 error (#594): the assistant's document search cannot embed
                 until the model is back on disk, so say it here, with the
                 download at hand. */}
-            <KbEmbeddingBanner active={Boolean(model?.is_attached_to_kb)} />
+            <KbEmbeddingBanner active={isKbAssistant(model)} />
             <ConversationNotices
               id={id}
               thread={thread}

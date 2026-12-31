@@ -17,7 +17,7 @@
   "messages": {
     "successTitle": "Success",
     "modelDeleted": "Model {{name}} has been successfully deleted.",
-    "assistantRebound": "{{assistant}} now uses the weights of {{target}}.",
+    "assistantRebound": "{{assistant}} now uses {{target}}.",
     "fetchLocalModelsFailed": "Failed to fetch local models. Please try again and contact the Erudi team for support.",
     "deleteModelFailed": "Failed to delete the model. Please try again and contact the Erudi team for support.",
     "rebindFailed": "Failed to re-bind the assistant. Please try again and contact the Erudi team for support.",

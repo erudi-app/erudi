@@ -9,7 +9,10 @@
  * (`[MOCK:tool=search_knowledge_base]`), the excerpt comes back as the tool's
  * result, shows in the reasoning strip and reaches the model's next request,
  * whose answer (`[MOCK:echo-history]`) quotes it. The calculator, offered on
- * agentic turns only, answers a tool round the same way. The Settings then show
+ * agentic turns only, answers a tool round the same way. A second assistant is
+ * made on a cloud provider's model (a double the spec starts): its document is
+ * searched here, the excerpt alone reaches the provider, and without the
+ * provider it waits to be bound to another model (QA-SCENARIOS.md, CH-V7). The Settings then show
  * the embedding model: deleted and downloaded again where it was downloaded
  * (macOS), part of the app elsewhere.
  */
@@ -25,6 +28,7 @@ import {
 import { localeText, windowLanguage } from "./helpers/locales";
 import { readJournal } from "./helpers/mockControl";
 import { pollUntil } from "./helpers/poll";
+import { PROVIDER_KEY, startProviderMock } from "./helpers/providerMock";
 import { provisionModel } from "./helpers/provision";
 import { expect, test } from "./fixtures";
 
@@ -49,11 +53,48 @@ const answers = (page) => page.locator('[data-testid="message"][data-sender="ass
 const bubbleOf = (message) => message.getByTestId("message-bubble");
 const toolNames = (body) => (body.tools || []).map((t) => t.function?.name).sort();
 
+/**
+ * Makes an assistant on the Knowledge Base page, as a user does: the model, a
+ * name, a document, Create, the confirmation. Answers its row once ingested.
+ */
+async function makeAssistant(page, api, { modelId, name, document }) {
+  const row = page.locator(`[data-testid="kb-model"][data-model-id="${modelId}"]`);
+  await row.click();
+  await expect(row).toHaveAttribute("data-selected", "true");
+  await page.getByTestId("kb-assistant-name").fill(name);
+  await page.getByTestId("kb-file-input").setInputFiles(document);
+  // The file is listed by its absolute path (resolved by Electron), nothing refused.
+  const listed = page.getByTestId("kb-file");
+  await expect(listed).toHaveCount(1);
+  expect(path.basename(await listed.getAttribute("data-path"))).toBe(path.basename(document));
+  await expect(page.getByTestId("kb-file-notice")).toHaveCount(0);
+
+  await page.getByTestId("kb-create").click();
+  // The success message stays 3 s before the form resets: watched from before
+  // the confirmation, polled on a timer.
+  const success = page.waitForFunction(
+    () => document.querySelector('[data-testid="kb-result"]')?.dataset.state || null,
+    null,
+    { timeout: INGESTION_MS, polling: 100 }
+  );
+  await page.getByTestId("kb-confirm").click();
+  expect(await (await success).jsonValue()).toBe("success");
+
+  const made = await pollUntil(
+    async () => (await api.get("/llms/local")).find((m) => m.name === name) || null,
+    { timeoutMs: 15_000, what: `the assistant ${name}` }
+  );
+  expect(await api.get(`/knowledge_base/${made.id}/status`)).toMatchObject({
+    status: "completed",
+  });
+  return made;
+}
+
 /** The stored rows once the last one is the answer to `question`. */
-async function rowsAnswering(api, question) {
+async function rowsAnswering(api, question, id = conversationId) {
   return pollUntil(
     async () => {
-      const all = (await api.get(`/conversations/${conversationId}`)).messages;
+      const all = (await api.get(`/conversations/${id}`)).messages;
       const at = all.findIndex((r) => r.sender === "user" && r.content === question);
       return at >= 0 && all[at + 1]?.sender === "llm" && at + 2 === all.length ? all : null;
     },
@@ -128,35 +169,7 @@ test("an assistant is made from the model and a document, which is ingested", as
   fs.mkdirSync(path.dirname(document), { recursive: true });
   fs.writeFileSync(document, DOCUMENT);
 
-  const row = appPage.locator(`[data-testid="kb-model"][data-model-id="${model.id}"]`);
-  await row.click();
-  await expect(row).toHaveAttribute("data-selected", "true");
-  await appPage.getByTestId("kb-assistant-name").fill(ASSISTANT);
-  await appPage.getByTestId("kb-file-input").setInputFiles(document);
-  // The file is listed by its absolute path (resolved by Electron), nothing refused.
-  const listed = appPage.getByTestId("kb-file");
-  await expect(listed).toHaveCount(1);
-  expect(path.basename(await listed.getAttribute("data-path"))).toBe("harbour-notes.txt");
-  await expect(appPage.getByTestId("kb-file-notice")).toHaveCount(0);
-
-  await appPage.getByTestId("kb-create").click();
-  // The success message stays 3 s before the form resets: watched from before
-  // the confirmation, polled on a timer.
-  const success = appPage.waitForFunction(
-    () => document.querySelector('[data-testid="kb-result"]')?.dataset.state || null,
-    null,
-    { timeout: INGESTION_MS, polling: 100 }
-  );
-  await appPage.getByTestId("kb-confirm").click();
-  expect(await (await success).jsonValue()).toBe("success");
-
-  assistant = await pollUntil(
-    async () => (await api.get("/llms/local")).find((m) => m.name === ASSISTANT) || null,
-    { timeoutMs: 15_000, what: `the assistant ${ASSISTANT}` }
-  );
-  expect(await api.get(`/knowledge_base/${assistant.id}/status`)).toMatchObject({
-    status: "completed",
-  });
+  assistant = await makeAssistant(appPage, api, { modelId: model.id, name: ASSISTANT, document });
   // Its own row over the base model's weights, with the base model's tool calls.
   expect(assistant).toMatchObject({
     is_attached_to_kb: true,
@@ -246,6 +259,72 @@ test("the calculator answers a tool round on the same agentic conversation", asy
     name: "calculator",
     text: "42",
   });
+});
+
+test("an assistant on a cloud model sends it what the search found, and outlives it (CH-V7)", async ({
+  appPage,
+  api,
+  e2e,
+}) => {
+  test.setTimeout(INGESTION_MS + 90_000);
+  const provider = await startProviderMock(path.join(e2e.dataRoot, "e2e-kb-provider"));
+  try {
+    const added = await api.post("/providers/", {
+      name: "Mock provider",
+      protocol: "openai",
+      base_url: provider.openaiUrl,
+      key: PROVIDER_KEY,
+    });
+    const [{ models }] = await api.get("/providers/picker");
+    const cloud = models.find((m) => m.name === "mock-large");
+    // The page reads its models as it opens.
+    await appPage.evaluate(() => {
+      window.location.hash = "#/erudi/settings";
+    });
+    await expect(appPage.getByTestId("settings-providers")).toBeVisible();
+    await appPage.evaluate(() => {
+      window.location.hash = "#/erudi/attach_knowledge_base";
+    });
+    const made = await makeAssistant(appPage, api, {
+      modelId: cloud.id,
+      name: "Far Assistant",
+      document: path.join(e2e.dataRoot, "e2e-documents", "harbour-notes.txt"),
+    });
+    expect(made).toMatchObject({ provider: { id: added.id }, provider_model: "mock-large" });
+
+    const question =
+      'When is the tide? [CLOUD:tool=search_knowledge_base][CLOUD:args={"query": "tide peak"}]';
+    const id = await startConversation(appPage, made.id, question);
+    const stored = await rowsAnswering(api, question, id);
+    expect(stored.at(-1).trace.find((e) => e.t === "tool_result").text).toContain(FACT);
+    await expect(appPage.getByTestId("conversation-provider")).toHaveText("Mock provider");
+    const sent = provider
+      .requests()
+      .map(({ body }) => JSON.stringify(body?.messages ?? []))
+      .filter((messages) => messages.includes("When is the tide?"));
+    expect(sent.some((messages) => messages.includes(FACT))).toBe(true);
+    // Searched on this computer once the model asked: not in the question's request.
+    expect(sent[0]).not.toContain(FACT);
+
+    await api.delete(`/providers/${added.id}`);
+    await appPage.evaluate(() => {
+      window.location.hash = "#/erudi/models";
+    });
+    const orphan = appPage.locator(
+      `[data-testid="installed-model-row"][data-model-id="${made.id}"]`
+    );
+    const language = await windowLanguage(appPage);
+    await expect(orphan).toContainText(localeText(language, "models:card.modelGone"));
+    await orphan.getByTitle(localeText(language, "models:card.rebindTitle")).click();
+    await orphan.getByRole("button", { name: model.name, exact: true }).click();
+    await expect(orphan).toContainText(
+      localeText(language, "models:card.usesWeightsOf", { name: model.name })
+    );
+    expect((await api.get(`/conversations/${id}`)).llm_id).toBe(made.id);
+    await api.delete(`/llms/${made.id}`);
+  } finally {
+    await provider.stop();
+  }
 });
 
 test("the Settings show the embedding model, and delete it where it was downloaded", async ({

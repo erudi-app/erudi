@@ -395,6 +395,7 @@
     "cloud_unreachable": "无法连接 {{provider}}。请检查网络连接以及“设置”中该服务商的地址，或换用这台电脑上的模型。",
     "cloud_model_gone": "{{provider}} 不再向您的账户提供此模型。请另选一个。",
     "cloud_images_refused": "{{provider}} 的此模型无法读取图片。您之后的消息将不带图片发送：请重新提问，或换用其他模型。",
+    "cloud_tools_refused": "{{provider}} 的此模型不使用工具。您之后的消息将不带工具发送：请重新提问，或换用其他模型。",
     "cloud_declined": "服务商的安全系统拒绝回答。请换一种说法提问，或换用其他模型。"
   },
   "notices": {
@@ -463,7 +464,7 @@
     }
   },
   "cloud": {
-    "leaves": "此对话会发送到 {{provider}}：您的消息、附件，以及智能体读取的文件和记忆都会离开这台电脑。",
+    "leaves": "整个对话都会发送到 {{provider}}：您的消息、附件、文档摘录，以及智能体读取过的文件和记忆都会离开这台电脑。",
     "composer": "发消息给 {{model}}（{{provider}}）…",
     "unreachable": "无法连接",
     "row": "发送到 {{provider}}",

@@ -2,9 +2,12 @@ import React from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
 import { RefreshCcw } from "lucide-react";
+import { leavesComputer, modelSections } from "../utils/cloudModels";
+import ModelSectionHeading from "./ModelSectionHeading";
 
 /**
- * Model Library component for selecting and managing local models
+ * The models an assistant can be made from, and the assistants documents can be
+ * added to: those of this computer, then those of each cloud provider (#901).
  *
  * @param {Object} props
  * @param {Array} props.models - Array of available models
@@ -38,6 +41,7 @@ export default function ModelLibrary({
   onRefresh,
 }) {
   const { t } = useTranslation();
+  const sections = modelSections(models);
 
   return (
     <div className="flex-1 min-w-[300px] bg-[#2B2B2B] rounded-2xl p-6 text-white shadow-lg flex flex-col gap-4 border border-white/20 border-[0.5px]">
@@ -60,14 +64,19 @@ export default function ModelLibrary({
           <div className="text-white/60 text-sm">{t("models:library.empty")}</div>
         ) : (
           <div className="space-y-1.5">
-            {models.map((model) => (
-              <div
-                key={model.id}
-                data-testid="kb-model"
-                data-model-id={model.id}
-                data-selected={selectedModel === model.id}
-                onClick={() => onModelSelect(model.id)}
-                className={`
+            {sections.map(({ provider, models: rows }) => (
+              <div key={provider?.id ?? "here"} className="space-y-1.5">
+                {sections.length > 1 || provider ? (
+                  <ModelSectionHeading provider={provider} />
+                ) : null}
+                {rows.map((model) => (
+                  <div
+                    key={model.id}
+                    data-testid="kb-model"
+                    data-model-id={model.id}
+                    data-selected={selectedModel === model.id}
+                    onClick={() => onModelSelect(model.id)}
+                    className={`
                   relative px-3 py-2 rounded-lg border transition-all duration-200 cursor-pointer
                   ${
                     selectedModel === model.id
@@ -75,30 +84,34 @@ export default function ModelLibrary({
                       : "bg-[#3A3A3A] border-gray-600/50 text-gray-300 hover:bg-[#404040] hover:border-gray-500/70"
                   }
                 `}
-              >
-                {/* Selection indicator */}
-                {selectedModel === model.id && (
-                  <div className="absolute left-1 top-1/2 transform -translate-y-1/2 w-1 h-6 bg-emerald-400 rounded-full" />
-                )}
-
-                <div className="flex items-center justify-between">
-                  <div className="flex-1 min-w-0 ml-2">
-                    <h5 className="font-medium text-sm truncate">{model.name}</h5>
-                    {/* Show model type if available */}
-                    {model.type && (
-                      <span className="text-xs text-gray-400 mt-0.5 block">{model.type}</span>
+                  >
+                    {/* Selection indicator */}
+                    {selectedModel === model.id && (
+                      <div className="absolute left-1 top-1/2 transform -translate-y-1/2 w-1 h-6 bg-emerald-400 rounded-full" />
                     )}
+
+                    <div className="flex items-center justify-between">
+                      <div className="flex-1 min-w-0 ml-2">
+                        <h5 className="font-medium text-sm truncate">{model.name}</h5>
+                        {/* Show model type if available */}
+                        {model.type && !provider && (
+                          <span className="text-xs text-gray-400 mt-0.5 block">{model.type}</span>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                ))}
               </div>
             ))}
           </div>
         )}
       </div>
 
-      <p data-testid="kb-local-only" className="pt-3 text-xs text-white/60">
-        {t("models:library.localOnly")}
-      </p>
+      {sections.some(({ provider }) => leavesComputer(provider)) && (
+        <p data-testid="kb-what-leaves" className="pt-3 text-xs text-white/60">
+          {t("models:library.whatLeaves")}
+        </p>
+      )}
 
       {/* Model Name Input - moved below the list */}
       <div className="border-t border-gray-600/30 pt-4">

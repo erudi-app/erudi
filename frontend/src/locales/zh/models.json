@@ -35,7 +35,9 @@
     "testedBadge": "已由 Erudi 团队测试——聊天和知识库均已验证",
     "deleteModel": "删除模型",
     "weightsMissing": "模型权重缺失",
+    "modelGone": "模型已不可用",
     "usesWeightsOf": "使用 {{name}} 的权重",
+    "runsAt": "使用 {{provider}} 的 {{model}}",
     "itsBaseModel": "其基础模型",
     "size": "大小：{{size}}",
     "parameters": "参数量：{{parameters}}",
@@ -43,9 +45,10 @@
     "published": "发布于 {{date}}",
     "info": "详情",
     "chatBlocked": "模型权重缺失 - 重新绑定后即可聊天",
-    "rebindTitle": "重新绑定到另一个已安装的模型",
+    "chatBlockedModelGone": "模型已不可用 - 重新绑定后即可聊天",
+    "rebindTitle": "重新绑定到另一个模型",
     "rebind": "重新绑定",
-    "noRebindTarget": "没有可用的已安装基础模型",
+    "noRebindTarget": "没有可用的基础模型",
     "actionOn": "{{action}}：{{name}}"
   },
   "explore": {
@@ -67,7 +70,7 @@
     "newNameHint": "为您的模型选择一个名称",
     "namePlaceholder": "输入模型名称...",
     "selectFirst": "请先选择一个模型",
-    "localOnly": "助手使用这台电脑上的模型：您的文档绝不会发送给云服务商。"
+    "whatLeaves": "您的文档在这台电脑上建立索引和检索。使用云服务商的模型时，为问题找到的摘录会随问题一起发送给该服务商。"
   },
   "machine": {
     "readingHardware": "正在读取硬件…",

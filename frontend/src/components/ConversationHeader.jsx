@@ -23,7 +23,7 @@ import ProviderIcon, { PROVIDER_SHAPE } from "./ProviderIcon";
  *
  * `provider` (#901) is the cloud provider of the model: named beside it, and,
  * unless it runs on this very computer, a line says that the conversation
- * leaves the computer.
+ * leaves the computer: the whole of it, what was said on a local model included.
  *
  * `attention` is the orphaned-conversation state (#225): the model is gone,
  * the line is replaced by a red "Please select a model" that is the picker's

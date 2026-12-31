@@ -395,6 +395,7 @@
     "cloud_unreachable": "No se ha podido contactar con {{provider}}. Comprueba tu conexión y la dirección del proveedor en Ajustes, o cambia a un modelo de este ordenador.",
     "cloud_model_gone": "{{provider}} ya no ofrece este modelo a tu cuenta. Elige otro.",
     "cloud_images_refused": "Este modelo de {{provider}} no lee imágenes. Tus próximos mensajes se enviarán sin ellas: vuelve a hacer tu pregunta o cambia de modelo.",
+    "cloud_tools_refused": "Este modelo de {{provider}} no usa herramientas. Tus próximos mensajes se enviarán sin ellas: vuelve a hacer tu pregunta o cambia de modelo.",
     "cloud_declined": "El sistema de seguridad del proveedor se ha negado a responder. Reformula tu pregunta o cambia de modelo."
   },
   "notices": {
@@ -463,7 +464,7 @@
     }
   },
   "cloud": {
-    "leaves": "Esta conversación va a {{provider}}: tus mensajes, tus archivos adjuntos y los archivos y recuerdos que lee el agente salen de este ordenador.",
+    "leaves": "Toda esta conversación va a {{provider}}: tus mensajes, tus archivos adjuntos, los fragmentos de tus documentos y los archivos y recuerdos que ha leído el agente salen de este ordenador.",
     "composer": "Mensaje para {{model}} ({{provider}})…",
     "unreachable": "inaccesible",
     "row": "Va a {{provider}}",

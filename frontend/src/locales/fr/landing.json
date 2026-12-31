@@ -17,7 +17,7 @@
   "messages": {
     "successTitle": "Succès",
     "modelDeleted": "Le modèle {{name}} a bien été supprimé.",
-    "assistantRebound": "{{assistant}} utilise désormais les poids de {{target}}.",
+    "assistantRebound": "{{assistant}} utilise désormais {{target}}.",
     "fetchLocalModelsFailed": "Impossible de récupérer les modèles locaux. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
     "deleteModelFailed": "Impossible de supprimer le modèle. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",
     "rebindFailed": "Impossible de réassocier l'assistant. Veuillez réessayer et contacter l'équipe Erudi pour obtenir de l'aide.",

@@ -32,6 +32,7 @@ const OFFICE = {
   models_listed: 9,
   models_shown: 5,
   conversations: 2,
+  assistants: 1,
 };
 const model = (id, more = {}) => ({
   id,
@@ -173,7 +174,8 @@ describe("ProvidersCard", () => {
     render(<ProvidersCard />);
     fireEvent.click(await screen.findByTestId("provider-menu"));
     fireEvent.click(screen.getByTestId("provider-delete"));
-    expect(await screen.findByText(/2 conversations use this provider/)).toBeTruthy();
+    const dialog = await screen.findByText(/2 conversations use this provider/);
+    expect(dialog.textContent).toContain("1 knowledge-base assistant uses one of its models");
     fireEvent.click(screen.getByTestId("provider-delete-dialog-confirm"));
     await waitFor(() => expect(screen.queryByTestId("provider-row")).toBeNull());
     expect(api.delete).toHaveBeenCalledWith("/providers/1");

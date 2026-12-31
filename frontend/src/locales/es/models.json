@@ -35,7 +35,9 @@
     "testedBadge": "Probado por el equipo de Erudi: verificado para chat y base de conocimiento",
     "deleteModel": "Eliminar modelo",
     "weightsMissing": "Faltan los pesos del modelo",
+    "modelGone": "Modelo ya no disponible",
     "usesWeightsOf": "Usa los pesos de {{name}}",
+    "runsAt": "Usa {{model}} en {{provider}}",
     "itsBaseModel": "su modelo base",
     "size": "Tamaño: {{size}}",
     "parameters": "Parámetros: {{parameters}}",
@@ -43,9 +45,10 @@
     "published": "Publicado en {{date}}",
     "info": "Información",
     "chatBlocked": "Faltan los pesos del modelo - vuelve a vincularlo para chatear",
-    "rebindTitle": "Vincular a otro modelo instalado",
+    "chatBlockedModelGone": "Modelo ya no disponible - vuelve a vincularlo para chatear",
+    "rebindTitle": "Vincular a otro modelo",
     "rebind": "Vincular",
-    "noRebindTarget": "No hay ningún modelo base instalado disponible",
+    "noRebindTarget": "No hay ningún modelo base disponible",
     "actionOn": "{{action}}: {{name}}"
   },
   "explore": {
@@ -67,7 +70,7 @@
     "newNameHint": "Elige un nombre para tu modelo",
     "namePlaceholder": "Escribe el nombre del modelo...",
     "selectFirst": "Selecciona primero un modelo",
-    "localOnly": "Los asistentes usan los modelos de este ordenador: tus documentos nunca van a un proveedor en la nube."
+    "whatLeaves": "Tus documentos se indexan y se buscan en este ordenador. Con el modelo de un proveedor en la nube, los fragmentos encontrados para una pregunta van con ella a ese proveedor."
   },
   "machine": {
     "readingHardware": "leyendo el hardware…",

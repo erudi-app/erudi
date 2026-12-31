@@ -1,7 +1,7 @@
 {
   "title": "Cloud providers",
   "description": "Add an online inference service compatible with OpenAI or Anthropic. Its models appear in the model picker, beside your local ones.",
-  "leaves": "What you send to a cloud model leaves your computer and goes to its provider, the memories it uses included. Your local models do not change.",
+  "leaves": "What you send to a cloud model leaves your computer and goes to its provider, the memories it uses and the excerpts of a knowledge base included. Your local models do not change.",
   "add": "Add a provider",
   "loadFailed": "The providers could not be read.",
   "protocol": {
@@ -73,7 +73,9 @@
     "title": "Delete {{name}}?",
     "body": "Its key is deleted from this computer and its models leave the picker.",
     "bodyUsed_one": "Its key is deleted from this computer and its models leave the picker. {{count}} conversation uses this provider: it stays, and will ask for another model.",
-    "bodyUsed_other": "Its key is deleted from this computer and its models leave the picker. {{count}} conversations use this provider: they stay, and will ask for another model."
+    "bodyUsed_other": "Its key is deleted from this computer and its models leave the picker. {{count}} conversations use this provider: they stay, and will ask for another model.",
+    "assistants_one": "{{count}} knowledge-base assistant uses one of its models: it keeps its documents, and can be bound to another model on the Models page.",
+    "assistants_other": "{{count}} knowledge-base assistants use one of its models: they keep their documents, and can be bound to another model on the Models page."
   },
   "reasons": {
     "invalid_address": "This address is not valid. It looks like https://api.example.com/v1.",

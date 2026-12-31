@@ -395,6 +395,7 @@
     "cloud_unreachable": "{{provider}} est injoignable. Vérifiez votre connexion et l'adresse du fournisseur dans les Paramètres, ou passez à un modèle de cet ordinateur.",
     "cloud_model_gone": "{{provider}} ne propose plus ce modèle à votre compte. Choisissez-en un autre.",
     "cloud_images_refused": "Ce modèle de {{provider}} ne lit pas les images. Vos prochains messages partiront sans elles : reposez votre question, ou passez à un autre modèle.",
+    "cloud_tools_refused": "Ce modèle de {{provider}} n'utilise pas d'outils. Vos prochains messages partiront sans eux : reposez votre question, ou passez à un autre modèle.",
     "cloud_declined": "Le système de sécurité du fournisseur a refusé de répondre. Reformulez votre question, ou passez à un autre modèle."
   },
   "notices": {
@@ -463,7 +464,7 @@
     }
   },
   "cloud": {
-    "leaves": "Cette conversation part chez {{provider}} : vos messages, vos pièces jointes, ainsi que les fichiers et les souvenirs que l'agent lit quittent cet ordinateur.",
+    "leaves": "Toute cette conversation part chez {{provider}} : vos messages, vos pièces jointes, les extraits de vos documents, ainsi que les fichiers et les souvenirs que l'agent a lus quittent cet ordinateur.",
     "composer": "Message à {{model}} ({{provider}})…",
     "unreachable": "injoignable",
     "row": "Part chez {{provider}}",

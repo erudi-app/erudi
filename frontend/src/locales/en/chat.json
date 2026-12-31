@@ -395,6 +395,7 @@
     "cloud_unreachable": "{{provider}} could not be reached. Check your connection and the address of the provider in Settings, or switch to a model of this computer.",
     "cloud_model_gone": "{{provider}} no longer offers this model to your account. Pick another one.",
     "cloud_images_refused": "This model of {{provider}} does not read images. Your next messages will be sent without them: ask your question again, or switch to another model.",
+    "cloud_tools_refused": "This model of {{provider}} does not use tools. Your next messages will be sent without them: ask your question again, or switch to another model.",
     "cloud_declined": "The provider's safety system declined to answer. Rephrase your question, or switch to another model."
   },
   "notices": {
@@ -463,7 +464,7 @@
     }
   },
   "cloud": {
-    "leaves": "This conversation goes to {{provider}}: your messages, your attachments, and the files and memories the agent reads leave this computer.",
+    "leaves": "This whole conversation goes to {{provider}}: your messages, your attachments, the excerpts of your documents, and the files and memories the agent has read leave this computer.",
     "composer": "Message {{model}} ({{provider}})…",
     "unreachable": "unreachable",
     "row": "Goes to {{provider}}",

@@ -513,7 +513,7 @@ describe("LandingPage assistant re-bind (#225)", () => {
   const openPickerAndChoose = async ({ beforeChoosing = () => {} } = {}) => {
     render(<LandingPage />);
     await screen.findByText("kb-helper");
-    fireEvent.click(screen.getByTitle("Re-bind to another installed model"));
+    fireEvent.click(screen.getByTitle("Re-bind to another model"));
     // The picker entry is a plain div; the base model's card title is an h3.
     const target = screen.getAllByText("base-model").find((el) => el.tagName !== "H3");
     beforeChoosing();
@@ -524,9 +524,7 @@ describe("LandingPage assistant re-bind (#225)", () => {
     await openPickerAndChoose({ beforeChoosing: freezeTimers });
 
     await vi.waitFor(() =>
-      expect(
-        screen.getByText("Success: kb-helper now uses the weights of base-model.")
-      ).toBeTruthy()
+      expect(screen.getByText("Success: kb-helper now uses base-model.")).toBeTruthy()
     );
     const rebindCall = tracedFetchMock.mock.calls.find(([u]) =>
       String(u).endsWith("/llms/9/rebind")

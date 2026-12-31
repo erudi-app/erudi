@@ -74,6 +74,15 @@ const openPicker = async (props = {}) => {
 };
 
 describe("the models a conversation can run on", () => {
+  it("list an assistant on a cloud model with its provider's, after those that run here", async () => {
+    const provider = { id: 7, name: "Anthropic", protocol: "anthropic", reach: "internet" };
+    const assistant = { id: 0, name: "Docs", is_attached_to_kb: true, provider };
+    api.get.mockImplementation(async (path) =>
+      path === "/llms/local" ? [assistant, ...INSTALLED] : PICKER
+    );
+    expect((await available()).map((m) => m.id)).toEqual([1, 0, 11, 12, 21]);
+  });
+
   it("are the installed ones, then each provider's; one switched off is not offered", async () => {
     const models = await available();
     expect(models.map((m) => m.id)).toEqual([1, 11, 12, 21]);
@@ -158,12 +167,13 @@ describe("what leaves the computer", () => {
       />
     );
 
-  it("is said at the top of the conversation, memories included", () => {
+  it("is said at the top of the conversation, excerpts and memories included", () => {
     header("internet");
     expect(screen.getByTestId("conversation-provider").textContent).toBe("Anthropic");
     const line = screen.getByTestId("conversation-leaves").textContent;
-    expect(line).toContain("This conversation goes to Anthropic");
+    expect(line).toContain("This whole conversation goes to Anthropic");
     expect(line).toContain("memories");
+    expect(line).toContain("excerpts");
   });
 
   it("is not said of a model of this computer, nor of a server on it", () => {
