@@ -316,7 +316,8 @@ test("an assistant on a cloud model sends it what the search found, and outlives
     const language = await windowLanguage(appPage);
     await expect(orphan).toContainText(localeText(language, "models:card.modelGone"));
     await orphan.getByTitle(localeText(language, "models:card.rebindTitle")).click();
-    await orphan.getByRole("button", { name: model.name, exact: true }).click();
+    // The group installed the model twice: either will do.
+    await orphan.getByRole("button", { name: model.name, exact: true }).first().click();
     await expect(orphan).toContainText(
       localeText(language, "models:card.usesWeightsOf", { name: model.name })
     );
