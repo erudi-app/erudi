@@ -35,6 +35,7 @@
     "protocol": "The server and Erudi did not understand each other. Erudi tries again by itself.",
     "not_started": "The program could not be started. Check the command.",
     "bad_command": "This command cannot be started: a quote is never closed, or there is no program.",
+    "read_by_cmd": "Windows runs this program with cmd.exe, which gives a meaning of its own to & | < > ^ % ! and changes the command. Write it without them, or start node with the path of the server's script.",
     "stopped": "The program stopped by itself. Its last words:",
     "not_saved": "The list of its tools could not be saved. Erudi tries again by itself.",
     "secrets": "Its keys could not be read from the credential store of this computer. Unlock it, then try again.",

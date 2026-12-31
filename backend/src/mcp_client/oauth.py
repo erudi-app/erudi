@@ -259,12 +259,10 @@ class ServerSignIn(OAuthClientProvider):
                     break
                 if context.current_tokens is not used:
                     continue  # Another request got a new one meanwhile.
-                if self._interactive:
-                    pass  # The library signs in, from this answer.
-                elif context.can_refresh_token():
+                if not self._interactive:  # Else the library signs in, from this answer.
+                    if not context.can_refresh_token():
+                        break
                     context.token_expiry_time = time.time() - 1
-                else:
-                    break
             flow = super().async_auth_flow(request)
             try:
                 outgoing = await flow.__anext__()

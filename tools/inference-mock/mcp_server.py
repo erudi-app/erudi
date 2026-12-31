@@ -31,6 +31,7 @@ Options:
     --banner              writes a line that is no message on its output first
     --ignore-eof          stays when its input closes and ignores SIGTERM
     --child               starts a process of its own, whose pid goes to --calls first
+    --detach              that process leads a session of its own
     --refuse TEXT         writes TEXT on its standard error and exits 1
     --key KEY             HTTP: 401 without "Authorization: Bearer KEY"
     --oauth               HTTP: 401 without a token it gave; it is also the authorization
@@ -192,7 +193,9 @@ def serve_stdio(server: Server) -> None:
     if options.ignore_eof and hasattr(signal, "SIGTERM"):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if options.child:
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=options.detach
+        )
         server.journal({"child": child.pid})
     if options.banner:
         print("Welcome to the server", flush=True)
@@ -390,6 +393,7 @@ def main(argv: list[str] | None = None) -> None:
         "announce-changes",
         "ignore-eof",
         "child",
+        "detach",
         "oauth",
         "forget-sessions",
         "silent-delete",

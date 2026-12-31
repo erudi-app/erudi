@@ -357,6 +357,10 @@ class Connection:
         if found is None:
             label = command.program_label(program)
             raise _Failed(Status(STATE_MISSING_PROGRAM, "missing_program", label))
+        try:
+            command.check_batch_file([found, *arguments])
+        except command.ReadByCmd as exc:
+            raise _Failed(Status(STATE_FAILED, "read_by_cmd")) from exc
         env = command.child_environment(self.config.env, path)
         server = LocalServer([found, *arguments], env)
         async with messages_of(server) as (read, write, ended):

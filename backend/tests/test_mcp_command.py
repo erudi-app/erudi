@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import signal
 import stat
 import sys
+import time
 
 import pytest
 
@@ -38,10 +40,27 @@ class TestWords:
             r"C:\new\table",
         ]
 
+    def test_an_apostrophe_is_a_letter_of_a_windows_path(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "win32")
+        line = r"C:\Users\O'Brien\s.exe --who O'Neil"
+        assert command.split_command(line) == [r"C:\Users\O'Brien\s.exe", "--who", "O'Neil"]
+
     @pytest.mark.parametrize("line", ["", "   ", '""', 'server "open'])
     def test_a_line_that_starts_nothing_is_refused(self, line):
         with pytest.raises(command.InvalidCommand):
             command.split_command(line)
+
+
+@pytest.mark.parametrize("word", ["https://h/mcp?a=1&b=2", "%PATH%", "a|b", "x^y", "a!b!", 'q"'])
+def test_a_line_that_cmd_would_change_is_refused_for_a_batch_file_only(monkeypatch, word):
+    npx = r"C:\Program Files (x86)\nodejs\npx.CMD"
+    monkeypatch.setattr(sys, "platform", "win32")
+    command.check_batch_file([npx, "-y", "mcp-remote", "https://h/mcp?a=1", "a b"])
+    command.check_batch_file([r"C:\uvx.exe", word])
+    with pytest.raises(command.ReadByCmd):
+        command.check_batch_file([npx, "-y", word])
+    monkeypatch.setattr(sys, "platform", "darwin")
+    command.check_batch_file(["/bin/x.cmd", word])
 
 
 @pytest.mark.parametrize(
@@ -109,6 +128,23 @@ class TestSearchPath:
             assert "/usr/bin" in command.search_path(refresh=True).split(":")
         monkeypatch.setenv("SHELL", "/no/such/shell")
         assert "/usr/bin" in command.search_path(refresh=True).split(":")
+
+    @pytest.mark.parametrize("apart", [True, False])
+    def test_a_program_left_in_the_background_holds_nothing(self, shell, tmp_path, apart):
+        # It keeps the output open, in the shell's group or in a session of its own.
+        left = tmp_path / "left"
+        code = f"import os,time; {'os.setsid();' if apart else ''} open({str(left)!r}, 'w').write(str(os.getpid())); time.sleep(20)"
+        shell(
+            f'{sys.executable} -c "{code}" & PATH="/mine:$PATH"; export PATH; exec /bin/sh -c "$2"'
+        )
+        started = time.monotonic()
+        assert command.search_path().split(":")[0] == "/mine"
+        assert time.monotonic() - started < 2
+        deadline = time.monotonic() + 5
+        while not (left.exists() and left.read_text()):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        os.kill(int(left.read_text()), signal.SIGKILL)  # It was left alone.
 
     def test_a_program_is_found_on_it(self, tmp_path):
         program = tmp_path / "uvx"

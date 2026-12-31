@@ -170,6 +170,14 @@ class TestLocal:
         hub, _store = await started(ServerConfig(id=1, name="x", kind="local", command=line))
         await reach(hub, "failed", reason=reason)
 
+    async def test_a_line_that_cmd_would_change_says_so(self, started, monkeypatch):
+        def refuse(_argv):
+            raise connections.command.ReadByCmd()
+
+        monkeypatch.setattr(connections.command, "check_batch_file", refuse)
+        hub, _store = await started(local())
+        await reach(hub, "failed", reason="read_by_cmd")
+
     async def test_the_stop_leaves_no_process_and_is_bounded(self, started, tmp_path):
         calls = [tmp_path / f"calls{i}" for i in range(3)]
         hub, _store = await started(

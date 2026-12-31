@@ -8,7 +8,9 @@ pipes, the same way on the three systems, and every wait of the stop has a bound
 
 **The stop takes the whole tree** (``npx`` and ``uvx`` start the server as a child of their
 own): the input is closed, which asks a server to leave, then the process group is ended
-(macOS, Linux) or the job (Windows, ``src.core.child_stop``).
+(macOS, Linux) or the job (Windows, ``src.core.child_stop``). On macOS and Linux, the children
+that left the group for a session of their own are ended one by one; one whose parent is gone
+too has nothing left that ties it to the server, and stays.
 
 **A backend killed outright** cannot stop anything. On Windows its own job ends its children.
 Elsewhere a server sees its input close, and most leave; ``mcp_children.json``, in the data
@@ -128,15 +130,26 @@ class LocalServer:
         proc = self._proc
         if proc is None:
             return
+        started = _descendants(proc.pid) if _POSIX else []
         self._outgoing.put(None)
         with contextlib.suppress(subprocess.TimeoutExpired):
             proc.wait(timeout=LEAVE_TIMEOUT_S)
         if _POSIX:
             _end_group(proc)
+            for child in started:
+                # psutil checks that the pid is still the same process.
+                with contextlib.suppress(psutil.Error):
+                    child.kill()
         else:
             with contextlib.suppress(Exception):
                 stop_child_tree(proc)
         _forget(proc.pid)
+
+
+def _descendants(pid: int) -> list[psutil.Process]:
+    with contextlib.suppress(psutil.Error):
+        return psutil.Process(pid).children(recursive=True)
+    return []
 
 
 def _signal_group(group: int, number: int) -> bool:

@@ -35,6 +35,7 @@
     "protocol": "Le serveur et Erudi ne se sont pas compris. Erudi réessaie de lui-même.",
     "not_started": "Le programme n'a pas pu démarrer. Vérifiez la commande.",
     "bad_command": "Cette commande ne peut pas démarrer : un guillemet n'est jamais fermé, ou il n'y a pas de programme.",
+    "read_by_cmd": "Windows lance ce programme avec cmd.exe, qui donne un sens particulier à & | < > ^ % ! et modifie la commande. Écrivez-la sans ces caractères, ou lancez node avec le chemin du script du serveur.",
     "stopped": "Le programme s'est arrêté de lui-même. Ses derniers mots :",
     "not_saved": "La liste de ses outils n'a pas pu être enregistrée. Erudi réessaie de lui-même.",
     "secrets": "Ses clés n'ont pas pu être lues dans le coffre de cet ordinateur. Déverrouillez-le, puis réessayez.",

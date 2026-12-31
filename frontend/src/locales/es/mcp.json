@@ -35,6 +35,7 @@
     "protocol": "El servidor y Erudi no se entendieron. Erudi vuelve a intentarlo solo.",
     "not_started": "No se pudo iniciar el programa. Comprueba el comando.",
     "bad_command": "Este comando no se puede iniciar: una comilla no se cierra o no hay programa.",
+    "read_by_cmd": "Windows ejecuta este programa con cmd.exe, que da un significado propio a & | < > ^ % ! y cambia el comando. Escríbelo sin esos caracteres, o inicia node con la ruta del script del servidor.",
     "stopped": "El programa se detuvo solo. Sus últimas palabras:",
     "not_saved": "No se pudo guardar la lista de sus herramientas. Erudi vuelve a intentarlo solo.",
     "secrets": "No se pudieron leer sus claves en el almacén de credenciales de este ordenador. Desbloquéalo y vuelve a intentarlo.",
