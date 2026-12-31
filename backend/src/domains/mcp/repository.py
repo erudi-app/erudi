@@ -161,10 +161,10 @@ class McpRepository:
             server.enabled = True
 
     def choose(
-        self, conversation_id: int, server_id: int, tool_id: Optional[int], enabled: Optional[bool]
+        self, conversation_id: int, server_id: int, tool_id: Optional[int], enabled: bool
     ) -> None:
-        """A conversation's own switch; ``None`` puts it back on the general one.
-        A tool turned on turns its server on, there too."""
+        """A conversation's own switch. Back where the general one is, it
+        follows it again. A tool turned on turns its server on, there too."""
         self._choose(conversation_id, server_id, tool_id, enabled)
         if tool_id is not None and enabled:
             view = next(v for v in self.views(conversation_id) if v.id == server_id)
@@ -193,7 +193,8 @@ class McpRepository:
             .with_for_update()
             .first()
         )
-        if enabled is None:
+        general = self.server(server_id) if tool_id is None else self.tool(server_id, tool_id)
+        if enabled == general.enabled:
             if row is not None:
                 self.db.delete(row)
         elif row is None:

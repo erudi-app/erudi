@@ -133,6 +133,8 @@ class TestAdding:
             ("https://mcp.example:99999/", "invalid"),
             ("http://mcp.example/mcp", "insecure"),
             ("http://93.184.216.34/mcp", "insecure"),
+            ("http://134744072/mcp", "insecure"),
+            ("http://0x08080808/mcp", "insecure"),
             ("https://me:pw@mcp.example/mcp", "credentials"),
         ],
     )
@@ -151,6 +153,7 @@ class TestAdding:
             "http://192.168.1.20:8123/mcp",
             "http://homeassistant.local:8123/mcp",
             "http://nas/mcp",
+            "http://2130706433:8000/mcp",
         ],
     )
     def test_the_local_network_may_do_without_https(self, client, url):
@@ -480,9 +483,11 @@ class TestSwitches:
         assert of(two) == (False, False, [True, False])
         assert repo.wanted() == {server_id}
         assert hub.applied[-1] == (server_id, "applied")
-        # Back to the general switch.
-        client.patch(path, json={"server_id": server_id, "enabled": None})
+        # Where the general switch is, it follows it again.
+        client.patch(path, json={"server_id": server_id, "enabled": False})
         assert of(one)[0] is False
+        client.patch(f"{SERVERS}/{server_id}", json={"enabled": True})
+        assert of(one)[0] is True
         client.delete(f"/erudi/conversations/{one}")
         assert hub.applied[-1] == "sync"
 
