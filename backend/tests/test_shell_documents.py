@@ -454,3 +454,16 @@ async def test_it_holds_in_the_folder_the_user_chose(shell, tmp_path):
     s = shell(chosen=chosen)
     for command in ("cat report.pdf", "cat report.pdf; echo x > made.txt"):
         assert (await s.run(command)).stdout.startswith("[/workspace/report.pdf is a PDF.")
+
+
+async def test_a_bare_name_is_found_among_the_attachments(shell, monkeypatch):
+    s = shell(vision=True)
+    _pdf(monkeypatch, s.attachments / "report.pdf", ["the page"])
+    _png(s.attachments / "photo.png")
+    assert "the page" in (await s.run("doc report.pdf 1")).stdout
+    assert len((await s.run("look photo.png")).images) == 1
+    elsewhere = await s.run("doc /workspace/report.pdf")
+    assert elsewhere.exit_code == 1
+    assert "the one attached is /erudi/attachments/report.pdf" in elsewhere.stderr
+    # A file of the folder comes first.
+    assert "mine" in (await s.run("echo mine > report.pdf.txt; doc report.pdf.txt")).stdout

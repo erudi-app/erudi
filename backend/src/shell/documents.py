@@ -10,6 +10,9 @@ or a redirection, the whole range.
 through an output: its copy (``src.utils.model_images``) is handed to the tool,
 which puts it in its result (``src.shell.tool``).
 
+Given a bare name that is not where the shell stands, both look among the
+attachments.
+
 **Bytes never reach the model.** The output of any command (``cat``, ``head`` on
 a PDF) that holds bytes that are no text is replaced by a line that says what the
 file is and which command reads it (``Documents.readable``), told from the
@@ -55,7 +58,7 @@ from src.ingestion.reader import IMAGE_EXTENSIONS, DocumentReader
 from src.shell.places import absolute, on_disk
 from src.shell.reads import DOC, DOC_RANGE, LOOK, _unquoted
 from src.shell.readonly import Shown
-from src.utils.attachment_utils import counted, document_parts
+from src.utils.attachment_utils import ATTACHMENTS_MOUNT, counted, document_parts
 from src.utils.image_files import IMAGE_EXTENSIONS as LOOK_EXTENSIONS
 from src.utils.image_files import read_image_data_url, sniff_image_type
 from src.utils.model_images import model_image_url
@@ -337,7 +340,14 @@ def _found(context, name: str, places: list) -> Iterator[Path]:
         except Exception:  # bashkit's own errors: absent, a folder, too large
             pass
     if data is None:
-        raise _Failed(f"{name}: no such file")
+        attached = f"{ATTACHMENTS_MOUNT}/{name.rpartition('/')[2]}"
+        _mounted, real = on_disk(attached, "/", places)
+        if real is None or not real.is_file():
+            raise _Failed(f"{name}: no such file")
+        if "/" in name:
+            raise _Failed(f"{name}: no such file; the one attached is {shlex.quote(attached)}")
+        yield real
+        return
     with tempfile.TemporaryDirectory(prefix="erudi-doc-") as folder:
         copy = Path(folder, "file" + os.path.splitext(path)[1])
         copy.write_bytes(data)
@@ -410,6 +420,16 @@ def _nature(path: Path, shown: str, vision: bool) -> Optional[tuple]:
     if packed:
         return "a compressed file", f" To read it: gunzip -c {shown}"
     return "no text", " No command here reads it."
+
+
+def reading_command(name: str, vision: bool) -> Optional[str]:
+    """The command that reads the attachment ``name``; None when none does."""
+    suffix = os.path.splitext(name)[1].lower()
+    if suffix in LOOK_EXTENSIONS:
+        command = LOOK if vision else None
+    else:
+        command = DOC if suffix in DocumentReader().supported_extensions else None
+    return command and f"{command} {shlex.quote(f'{ATTACHMENTS_MOUNT}/{name}')}"
 
 
 def _command(name: str, shown: str, named_so: bool, suffix: str) -> str:

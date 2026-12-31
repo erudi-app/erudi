@@ -29,7 +29,7 @@ from src.core.error_detail import error_detail
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 from src.agents.curated_turns import CURATED_ERROR_EVENT, curated_trace_event
-from src.agents.kb_mode import plan_turn
+from src.agents.kb_mode import calls_tools, plan_turn
 from src.agents.language import (
     LANGUAGE_NAMES,
     TITLE_LANGUAGE_LINES,
@@ -916,12 +916,18 @@ class ConversationService:
                 exc_info=True,
             )
 
-    def _attachments_listing(self, conversation_id: int, workdir_id: str) -> str:
+    def _attachments_listing(
+        self, conversation_id: int, workdir_id: str, *, with_shell: bool, vision: bool
+    ) -> str:
         """What a summary says of the attachments: the copies the messages
-        name, never one only a message taken back did."""
+        name, never one only a message taken back did, with the command that
+        reads each again when the model has the shell."""
+        from src.shell.documents import reading_command
+
+        reads = functools.partial(reading_command, vision=vision) if with_shell else None
         try:
             paths = self.message_repo.attached_paths(conversation_id)
-            return attachments_listing(names_of(workdir_id, paths))
+            return attachments_listing(names_of(workdir_id, paths), reads)
         except OSError as exc:
             logger.warning(f"Attachments not listed for a summary: {type(exc).__name__}")
             return ""
@@ -2688,11 +2694,6 @@ class ConversationService:
                         and payload.queue_id is None,
                     )
                 )
-            # What a summary written during this turn names.
-            attached = await run_in_threadpool(
-                self._attachments_listing, conversation_id, workdir_id
-            )
-
             starred = await run_in_threadpool(
                 self.message_repo.get_starred_messages, conversation_id
             )
@@ -2792,6 +2793,16 @@ class ConversationService:
                 yield _ndjson(_done_event(user_message_id, assistant_message_id))
                 return
             with_shell = getattr(plan.context, "shell", None) is not None
+            # What a summary written during this turn names.
+            attached = await run_in_threadpool(
+                functools.partial(
+                    self._attachments_listing,
+                    conversation_id,
+                    workdir_id,
+                    with_shell=with_shell,
+                    vision=supports_vision is True,
+                )
+            )
             # Every image goes to the model as its reduced copy, made from the
             # original here (``src.utils.model_images``). Blocking -> threadpool.
             user_message = (
@@ -3656,8 +3667,18 @@ class ConversationService:
         conversation, llm = await run_in_threadpool(
             self._load_conversation_and_llm_read_only, conversation_id
         )
+        with_shell = calls_tools(llm) and not await run_in_threadpool(
+            self._shell_refused, conversation_id
+        )
+        vision = await run_in_threadpool(sees_images, llm)
         attached = await run_in_threadpool(
-            self._attachments_listing, conversation_id, conversation.workdir_id
+            functools.partial(
+                self._attachments_listing,
+                conversation_id,
+                conversation.workdir_id,
+                with_shell=with_shell,
+                vision=vision is True,
+            )
         )
         event = await self.runner.acompact(
             llm=llm,

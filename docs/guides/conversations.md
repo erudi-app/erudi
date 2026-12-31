@@ -321,9 +321,10 @@ after a restart, without an answer, names the originals until it is regenerated.
 
 When a summary absorbs the messages that carried them, the names of the conversation's attachments (20 at most,
 then their count) are written after it, in the thread's summary message: only those a message still
-names, never those of one taken back. The line says no more, since a model without the shell may
-read it; where the files are and how to read them is in the shell's own description, on the turns
-that have it. They are not part of the summary the interface shows, and the next
+names, never those of one taken back. For a turn whose model has the shell, each stands as the exact
+command that reads it again (`doc /erudi/attachments/report.pdf`, `look` for an image when the model
+sees them; `documents.reading_command`), since nothing else of the thread says where it is; without
+the shell, by its name alone. They are not part of the summary the interface shows, and the next
 summary does not read them: it gets the ones of its own time.
 
 A file that cannot be read never fails the turn: its block says so in the model's view, and the

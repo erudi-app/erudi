@@ -366,6 +366,9 @@ run in place on a folder of yours, and reach nothing `cat` does not.
   The image counts in `/context` and stays until a summary absorbs it, like one you attach. With a
   model that sees no image the command says so, and the tool's description does not name it.
 
+Given a bare name that is not where the shell stands, both look among the attachments
+(`doc report.pdf`); given another path that does not exist, they name the attached file of that name.
+
 **Bytes never reach the model.** The output of a command that prints a file that is no text (`cat`,
 `head` or `sed` on a PDF, a Word file, an image, an archive) is replaced by one line that says what
 the file is and which command reads it, or that none does: `[/erudi/attachments/r.pdf is a PDF. Its

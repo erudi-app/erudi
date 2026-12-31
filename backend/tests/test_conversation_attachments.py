@@ -306,4 +306,9 @@ async def test_a_summary_names_only_what_the_messages_carry(
 
     monkeypatch.setattr(service.runner, "acompact", compact)
     await service._compact(cid)
-    assert "kept.txt" in seen["attachments"] and "taken.txt" not in seen["attachments"]
+    assert "\n- doc /erudi/attachments/kept.txt]" in seen["attachments"]
+    assert "taken.txt" not in seen["attachments"]
+    # A model without the shell is given no command.
+    llm.supports_tools_wire = False
+    await service._compact(cid)
+    assert '\n- "kept.txt"]' in seen["attachments"]

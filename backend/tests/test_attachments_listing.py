@@ -5,6 +5,7 @@ after it, once, so the model knows they are still there.
 """
 
 import json
+from functools import partial
 
 import pytest
 from langchain.agents.middleware import SummarizationMiddleware
@@ -12,7 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from src.agents.prompts import ATTACHMENTS_SHOWN, attachments_listing
 from src.agents.runner import AgentRunner
-from src.shell.tool import bash
+from src.shell.documents import reading_command
 from tests.test_compaction_keep import (
     _PREVIOUS,
     SUMMARY,
@@ -66,12 +67,23 @@ async def test_a_conversation_without_files_says_nothing():
     assert (await _compact(mw, _alternating(12, 400)))[0].content.endswith(SUMMARY)
 
 
-def test_the_line_promises_no_tool_the_model_may_not_have():
-    """It stays in the thread whatever model reads it later: how to read the
-    files is said by the shell's own description, on the turns that have it."""
+def test_a_model_with_the_shell_reads_the_command_of_each_file():
+    names = ["report.pdf", "my table.xlsx", "photo.png", "all.zip"]
+    at = "/erudi/attachments"
+    seen = attachments_listing(names, partial(reading_command, vision=True)).splitlines()[-4:]
+    assert seen == [
+        f"- doc {at}/report.pdf",
+        f"- doc '{at}/my table.xlsx'",
+        f"- look {at}/photo.png",
+        '- "all.zip"]',
+    ]
+    blind = attachments_listing(names, partial(reading_command, vision=False))
+    assert '- "photo.png"' in blind and "look" not in blind
+
+
+def test_a_model_without_the_shell_is_promised_no_command():
     line = attachments_listing(["report.pdf"])
     assert "bash" not in line and "/erudi" not in line
-    assert "/erudi/attachments" in bash.description and "doc <file>" in bash.description
 
 
 def test_a_name_is_quoted_on_its_line_and_the_list_is_bounded():
