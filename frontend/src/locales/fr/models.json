@@ -39,7 +39,6 @@
     "itsBaseModel": "son modèle de base",
     "size": "Taille : {{size}}",
     "parameters": "Paramètres : {{parameters}}",
-    "lastUpdate": "Dernière mise à jour : {{date}}",
     "published": "Publié en {{date}}",
     "info": "Infos",
     "chatBlocked": "Poids du modèle manquants - réassociez-le pour discuter",
@@ -71,14 +70,7 @@
   "machine": {
     "readingHardware": "lecture du matériel…",
     "yourMachine": "Votre ordinateur",
-    "runtime": "Moteur {{backend}}",
-    "catchphrase": {
-      "excellent": "Une vraie bête de course. Lâchez-vous.",
-      "good": "Configuration solide, la plupart des modèles voleront.",
-      "fair": "Fait le travail, attention aux gros modèles.",
-      "poor": "Les petits modèles sont vos meilleurs alliés ici.",
-      "weak": "Poids plume. Restez sur les tout petits modèles."
-    },
+    "runtime": "moteur {{backend}}",
     "tier": {
       "excellent": "Excellent",
       "good": "Bon",
@@ -126,10 +118,10 @@
     }
   },
   "update": {
-    "available": "Une version plus récente existe : <model>{{name}}</model>",
-    "availableDate": "Une version plus récente existe : <model>{{name}}</model> ({{date}})",
-    "availableSize": "Une version plus récente existe : <model>{{name}}</model> ({{size}})",
-    "availableDateSize": "Une version plus récente existe : <model>{{name}}</model> ({{date}}, {{size}})",
+    "available": "Une version plus récente existe : <model>{{name}}</model>",
+    "availableDate": "Une version plus récente existe : <model>{{name}}</model> ({{date}})",
+    "availableSize": "Une version plus récente existe : <model>{{name}}</model> ({{size}})",
+    "availableDateSize": "Une version plus récente existe : <model>{{name}}</model> ({{date}}, {{size}})",
     "upToDate": "À jour",
     "noFit": "Pas de version plus récente qui tienne sur cet ordinateur",
     "action": "Mettre à jour",

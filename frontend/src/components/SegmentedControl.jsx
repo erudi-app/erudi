@@ -52,7 +52,7 @@ export default function SegmentedControl({
             onClick={() => {
               if (!pressed) onChange(option.value);
             }}
-            className={`rounded-lg ${pad} whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${colours}`}
+            className={`rounded-lg ${pad} whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 disabled:cursor-not-allowed disabled:opacity-50 ${colours}`}
           >
             {option.label}
           </button>

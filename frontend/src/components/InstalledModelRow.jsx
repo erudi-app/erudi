@@ -305,9 +305,6 @@ export default function InstalledModelRow({
             {isKnown(model.parameters) && (
               <p>{t("models:card.parameters", { parameters: model.parameters })}</p>
             )}
-            {isKnown(model.lastUpdate) && (
-              <p>{t("models:card.lastUpdate", { date: model.lastUpdate })}</p>
-            )}
           </div>
           {/* Very small models (#381): said on the row, so a silent
               no-tool-call later does not read as a broken feature. */}
@@ -386,7 +383,6 @@ InstalledModelRow.propTypes = {
     description: PropTypes.string,
     publishedAt: PropTypes.string,
     parameters: PropTypes.string,
-    lastUpdate: PropTypes.string,
     update: PropTypes.shape({
       state: PropTypes.oneOf(["available", "up_to_date", "no_fit", "none"]).isRequired,
       target: PropTypes.object,

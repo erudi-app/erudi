@@ -15,7 +15,6 @@ const local = {
   name: "Local Model",
   size: "1 GB",
   parameters: "8B",
-  lastUpdate: "2026-01-01",
   publishedAt: "2026-03-04T10:00:00+00:00",
   weights_available: true,
 };
@@ -49,7 +48,6 @@ describe("InstalledModelRow facts and actions", () => {
     expect(screen.getByText("Size: 1 GB")).toBeTruthy();
     expect(screen.getByText("Published March 2026")).toBeTruthy();
     expect(screen.getByText("Parameters: 8B")).toBeTruthy();
-    expect(screen.getByText("Last update: 2026-01-01")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete model: Local Model" }));
     expect(handlers.onDelete).toHaveBeenCalledWith(local);
@@ -72,7 +70,7 @@ describe("InstalledModelRow facts and actions", () => {
   });
 
   it("shows no line for a detail nobody knows", () => {
-    setup({ ...local, lastUpdate: "Unknown", parameters: "Unknown", publishedAt: null });
+    setup({ ...local, parameters: "Unknown", publishedAt: null });
     expect(screen.queryByText(/^Last update:/)).toBeNull();
     expect(screen.queryByText(/^Parameters:/)).toBeNull();
     expect(screen.queryByText(/^Published/)).toBeNull();

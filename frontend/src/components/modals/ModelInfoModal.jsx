@@ -5,7 +5,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { X, Download, Users, Heart, Calendar, Tag, ChevronDown, BadgeCheck } from "lucide-react";
 import { hasNoPublisherRecommendation } from "../../utils/samplingDefaults";
 import { displayModelSize } from "../../utils/modelSize";
-import { formatNumber } from "../../i18n/format";
+import { formatDate, formatNumber } from "../../i18n/format";
 
 /**
  * Props:
@@ -251,7 +251,9 @@ export default function ModelInfoModal({
                             <span className="text-emerald-400 font-medium">
                               {t("models:info.lastUpdate")}
                             </span>
-                            <span className="text-gray-200">{modelInfo.lastUpdate}</span>
+                            <span className="text-gray-200">
+                              {formatDate(modelInfo.lastUpdate) || modelInfo.lastUpdate}
+                            </span>
                           </div>
                         )}
                         {isKnown(modelInfo.pipeline) && (
