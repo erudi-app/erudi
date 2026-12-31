@@ -25,6 +25,7 @@ import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from src.core import config
@@ -1193,6 +1194,38 @@ def test_existing_conversations_stay_free_of_a_folder_and_the_columns_go_back_do
     finally:
         engine.dispose()
     assert not columns & {"folder_path", "folder_volume"}
+
+
+@pytest.mark.integration
+def test_the_skills_state_lands_empty_on_a_populated_database_and_goes_back_down(fresh_cluster):
+    # No row: every skill is on (#542). The conversations are left alone.
+    url = fresh_cluster.sqlalchemy_url
+    cfg = _alembic_config(url)
+    command.upgrade(cfg, "c8e1f5b3a9d2")
+    engine = create_engine(url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO conversations (name, web_search_enabled, workdir_id) "
+                    "VALUES ('One', false, 'w1')"
+                )
+            )
+        run_migrations(fresh_cluster)
+        assert _alembic_version(url) == _head_revision(cfg)
+        command.check(cfg)
+        with engine.begin() as conn:
+            assert conn.execute(text("SELECT count(*) FROM skills_state")).scalar() == 0
+            conn.execute(text("INSERT INTO skills_state VALUES ('report', false, 'imported')"))
+        with pytest.raises(IntegrityError):  # one row a name
+            with engine.begin() as conn:
+                conn.execute(text("INSERT INTO skills_state VALUES ('report', true, 'added')"))
+        command.downgrade(cfg, "c8e1f5b3a9d2")
+        with engine.connect() as conn:
+            assert "skills_state" not in inspect(conn).get_table_names()
+            assert conn.execute(text("SELECT count(*) FROM conversations")).scalar() == 1
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.integration

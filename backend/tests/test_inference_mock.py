@@ -878,6 +878,17 @@ class TestImages:
         # Every other model reads them all.
         assert mock.plan_request(two, mock.ImageModel()).kind == "text"
 
+    def test_an_image_outside_a_user_message_is_refused(self, mock):
+        messages = [
+            {"role": "user", "content": "look"},
+            {"role": "tool", "tool_call_id": "c", "content": [_image_part(_URL_A)]},
+        ]
+        plan = mock.plan_request(_chat(messages), mock.ImageModel())
+        assert (plan.kind, plan.status) == ("error", 400)
+        shown = [*messages[:1], {**messages[1], "content": "shown"}]
+        shown.append({"role": "user", "content": [_image_part(_URL_A)]})
+        assert mock.plan_request(_chat(shown), mock.ImageModel()).kind == "text"
+
     def test_the_one_image_fixture_reads_as_a_one_image_vision_model(self, mock, tmp_path):
         from src.engines.mlx_engine import MLX_Engine
 

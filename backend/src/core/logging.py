@@ -204,6 +204,9 @@ LOGGED_PATH_MAX_CHARS = 512
 _LINE_BREAKING = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 
 
+_MEMORY_PATH = re.compile(r"^(/erudi/memory/)(?!folder$).+$", re.DOTALL)
+
+
 def loggable_path(path: str, limit: int = LOGGED_PATH_MAX_CHARS) -> str:
     """A request path as a record may write it: on one line, and bounded.
 
@@ -213,7 +216,11 @@ def loggable_path(path: str, limit: int = LOGGED_PATH_MAX_CHARS) -> str:
     Diagnostics page and the end-to-end suite read). Each line-breaking
     character is written percent-encoded (UTF-8), as it came over the wire,
     and a path longer than ``limit`` is cut, its length said.
+
+    A memory's id is left out (``_MEMORY_PATH``): the user may have named its
+    file, and a memory's words reach no log (docs/logging.md).
     """
+    path = _MEMORY_PATH.sub(r"\1<id>", path)
     text = _LINE_BREAKING.sub(lambda m: urllib.parse.quote(m.group(), safe=""), path)
     if len(text) > limit:
         text = f"{text[:limit]}...({len(path)} chars)"

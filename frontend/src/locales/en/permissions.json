@@ -21,7 +21,6 @@
   "groups": {
     "files": "Files (shell)",
     "search": "Search and memory",
-    "memory": "Memory",
     "mcp": "MCP",
     "other": "Other tools"
   },
@@ -33,6 +32,22 @@
     "knowledge_base": {
       "label": "Knowledge Base",
       "hint": "search an assistant's documents"
+    },
+    "memory": {
+      "conversation": {
+        "label": "Conversation notes",
+        "hint": "what the agent notes or forgets for this conversation only"
+      },
+      "global": {
+        "label": "Global memory",
+        "hint": "what it remembers or forgets for every conversation; reading it is a switch of the Memory card"
+      }
+    },
+    "skill": {
+      "install": {
+        "label": "Install a skill",
+        "hint": "a method the agent then follows in every conversation: always asked, or refused"
+      }
     },
     "calculator": {
       "label": "Calculator",
@@ -117,12 +132,28 @@
       "read": "Reads files {{where}} without changing them.",
       "unknown": "Runs a command whose effects Erudi cannot foresee: it could modify or delete files {{where}}, which would not go to the Trash.",
       "may_download": "Some files {{where}} may be only online: the command could download them.",
+      "forgets_global": "Forgets “{{title}}”, for every conversation; it will go to the Trash.",
+      "forgets_global_many_one": "Forgets {{count}} memory, for every conversation; it will go to the Trash.",
+      "forgets_global_many_other": "Forgets {{count}} memories, for every conversation; they will go to the Trash.",
+      "forgets_note": "Forgets the note “{{title}}” of this conversation; it will go to the Trash.",
+      "forgets_note_many_one": "Forgets {{count}} note of this conversation; it will go to the Trash.",
+      "forgets_note_many_other": "Forgets {{count}} notes of this conversation; they will go to the Trash.",
+      "remembers": "Remembers “{{title}}”: the agent will read it in every conversation, until you forget it.",
+      "remembers_many_one": "Remembers {{count}} thing: the agent will read it in every conversation, until you forget it.",
+      "remembers_many_other": "Remembers {{count}} things: the agent will read them in every conversation, until you forget them.",
+      "notes": "Notes “{{title}}”, for this conversation only.",
+      "notes_many_one": "Notes {{count}} thing, for this conversation only.",
+      "notes_many_other": "Notes {{count}} things, for this conversation only.",
+      "installs_skill": "Installs the skill “{{name}}”: the agent will follow it in every conversation, until you switch it off or delete it.",
+      "replaces_skill": "Replaces the installed skill “{{name}}”, whose current version will go to the Trash: the agent will follow the new one in every conversation.",
+      "overrides_skill": "Installs the skill “{{name}}”, which the agent will follow instead of the one built into Erudi.",
       "changes": "Changes files {{where}}."
     }
   },
   "card": {
     "titleTool": "Allow this tool?",
     "titleCommand": "Allow this command?",
+    "titleSkill": "Install this skill?",
     "refuseWithReason": "Refuse and say why…",
     "reasonLabel": "Why you refuse",
     "reasonPlaceholder": "The model reads your reason.",
@@ -131,7 +162,10 @@
     "allowAlways": "Always allow",
     "allowConversation": "In this conversation",
     "allowOnce": "Allow once",
-    "failed": "Your answer could not be sent. Try again."
+    "failed": "Your answer could not be sent. Try again.",
+    "wholeText_one": "Show the whole text ({{count}} character)",
+    "wholeText_other": "Show the whole text ({{count}} characters)",
+    "foldText": "Fold"
   },
   "line": {
     "allowedByYou": "Allowed by you",

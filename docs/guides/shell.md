@@ -16,11 +16,11 @@ and what your permissions ask about waits for your answer on a card
   folder>/home` in a run from source and under `ERUDI_DATA_ROOT`, the folder
   `ERUDI_HOME_DIR` names when it is set (`runtime_paths.home_dir`). The `<id>` is a random
   identifier (`Conversation.workdir_id`), never the conversation's title.
-- It is **created at the first file** a command writes there, in the fallback mode too,
+- It is **created at the first file** a command writes there, in the fallback mode too, or the first one attached to the conversation,
   and marked with the instance that created it (`.erudi-workdir.json`): it is built with
   its marker under a `.creating-` name and renamed into place, so it never exists without
   its marker (a crash leaves a `.creating-` folder the next start removes); a conversation
-  that never writes a file has none. **Open the folder**, in the steps of an answer that ran a command, opens it in the
+  that never writes a file and carries none has none. **Open the folder**, in the steps of an answer that ran a command, opens it in the
   Finder or the Explorer (`GET /erudi/conversations/{id}/workdir`; the Electron side opens
   only a work folder of the home).
 - Each panel of the [Arena](conversations.md#the-arena) is a conversation, with a work folder of its
@@ -35,7 +35,11 @@ and what your permissions ask about waits for your answer on a card
   are refused by bashkit's file system (cap-std); paths outside `/workspace` (`/tmp`,
   `/home`) are a scratch space in memory that is gone at the end of the answer. There is
   no network (`curl` and `wget` answer that network access is not configured). `python3`
-  runs, without packages and without network (bashkit's embedded Monty).
+  runs, without packages and without network (bashkit's embedded Monty). `/erudi/memory` and
+  `/erudi/notes` hold what the agent remembers, read-only, `/erudi/skills` the [skills](skills.md)
+  switched on, one folder each, and `/erudi/attachments` what you
+  attached ([Documents and images](#documents-and-images)); `notes` and `attachments` in a free
+  conversation's work folder are hidden from it ([The agent's memory](memory.md)).
 - **Deleting a conversation** sends its work folder to the Trash; **leaving an ephemeral
   conversation** deletes it for good. A folder a delete could not dispose of is disposed of
   the same way at the next start. **Clear All Data** deletes the whole home when Erudi created it (it then carries
@@ -45,8 +49,9 @@ and what your permissions ask about waits for your answer on a card
 The shell is offered on the same gate as the web search: a model whose tool calls are
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on
 the systematic knowledge-base path. It is not offered either when every
-[file rule](permissions.md) in effect is Refuse. It adds only the tool and its
-description to the request: the system prompt is the same as without it.
+[file rule](permissions.md) in effect is Refuse. It adds the tool and its description to the
+request, the list of the [skills](skills.md) to the system prompt and, where the conversation has a
+[memory](memory.md), the memory's section.
 
 ## A folder of yours
 
@@ -323,13 +328,49 @@ variable assignment, no command substitution, and a `cd` only to a literal relat
 `files.create`, `files.move`, `files.overwrite` and `files.delete` together, so a **Refuse** on any
 of them refuses it, and the card says Erudi cannot foresee its effects. Once a command outside the proof ran in the answer (it may have defined a function
 or an alias, or set `CDPATH`), and while an alias or `CDPATH` is set, no command is proven
-any more: every one follows the rules until the answer ends or pauses on a card. Where the
+any more: every one follows the rules until the answer ends or pauses on a card. A single command that only asks
+for a change (`remember`, `note`, `forget`, `install-skill`) is the exception, unless a function,
+an alias or a trap comes with it: its own rule decides. Where the
 shell stands is bashkit's own state (`shell_state().cwd`), never what a `pwd` prints. A command that names a
 `.erudi-` name at the folder's top is refused, like on a mirror; one that computed such a
 name and made it there gets it sent to the Trash at once, and is told so. There is no
 Trash for what a command deletes or overwrites itself, and Stop cannot hold back what it
 already did: the card is the only protection. A read of a folder not created yet reads an
 empty folder and creates nothing.
+
+## Documents and images
+
+What you attach to a conversation is **copied into its work folder** when the message is sent
+(`attachments/`, `backend/src/domains/conversations/attachments.py`), whatever folder the
+conversation works in; the folder you chose never receives it. The agent sees those copies at
+`/erudi/attachments`, read-only (`src/shell/readonly.py`, the mount the
+[memory](memory.md) uses), and `attachments` at the top of a work folder is hidden from it like
+`notes`: no command can change them. How they are made, named, bounded and deleted:
+[Conversations, "The copy a conversation keeps"](conversations.md#the-copy-a-conversation-keeps).
+
+Two commands of the shell read what is no plain text (`src/shell/documents.py`), there, in the
+work folder, in a folder of yours and in the scratch space alike. Both are reads: they fall under `files.read`,
+run in place on a folder of yours, and reach nothing `cat` does not.
+
+- **`doc <file> [range]`** prints the text of a PDF, Word, Excel, CSV, text or Markdown file, through the
+  knowledge base's extractors. The range is in **pages** for a PDF, in **lines** for the others:
+  `5`, `5-9`, `5-`. Only the pages asked for are read. Alone in its command it prints one part of
+  at most 7 400 characters, then where it stopped and the command that goes on
+  (`[pages 3-4 of 41. Go on with: doc "r.pdf" 5-]`); in a pipe or a redirection it prints the
+  whole range, and says on the error output where it stopped if it did.
+- **`look <image>`** shows an image again to a model that sees images, reduced like any image
+  ([what the model reads of an image](conversations.md#what-the-model-reads-of-an-image)); four
+  at most per command, one with a model that reads one image per request, which is told so. Its result keeps the image, and the request that follows carries it in a
+  user message right after the results of the step (`middleware.show_images`): `mlx_vlm.server` reads the images of
+  user messages alone, and `llama-server` leaves a tool result's to each model's template.
+  The image counts in `/context` and stays until a summary absorbs it, like one you attach. With a
+  model that sees no image the command says so, and the tool's description does not name it.
+
+A hostile or huge file is bounded: 100 MB for a document, 20 MB for an image, 20 seconds, and
+[what its reading may take of the memory](knowledge_base.md#supported-formats). A PDF stops between two pages at that time and says
+where; any other reader is interrupted 4 seconds later. Each one works in a thread of its own, two at
+most in the app, interrupted by a Stop too. A scanned PDF has no text to print, and the command
+says so.
 
 ## What the model reads
 
@@ -358,6 +399,10 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/applies.py` | the record of the applies under way in it |
 | `backend/src/shell/cow.py` | the mirror, the identity diff, the journaled apply, `recover` |
 | `backend/src/shell/attributes.py` | the access list and the tags a rewritten file keeps |
+| `backend/src/shell/documents.py` | `doc` and `look`, their bounds, the threads they read in |
+| `backend/src/shell/readonly.py` | the read-only `/erudi`: the memory's folders, the skills and the attachments |
+| `backend/src/shell/recorder.py` | the commands that ask for a change beside the files: the memory's, `install-skill` |
+| `backend/src/shell/places.py` | where a path of the shell is on the disk, for `doc`, `look` and `install-skill` |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
 | `backend/src/shell/effects.py` | effects to rule keys, the card's sentences, Auto mode's paths |
 | `backend/src/shell/tool.py` | the `bash` tool and its permission step |

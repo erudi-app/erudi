@@ -68,6 +68,7 @@ const {
 } = require("./utils/dataLocations");
 const { createClearAllDataFlow, PENDING_CLEAR_FILE } = require("./utils/clearAllData");
 const { createWorkdirOpener } = require("./utils/openWorkdir");
+const { createMemoryFolderOpener, createSkillsFolderOpener } = require("./utils/openHomeFolder");
 const { claimFolder, isOwnedFolder } = require("./utils/folderOwnership");
 const {
   isClearAllDataAvailable,
@@ -1101,6 +1102,44 @@ const openWorkdir = createWorkdirOpener({
 });
 ipcMain.handle("workdir:open", (_event, conversationId) => openWorkdir(conversationId));
 
+// "Open the folder" of the memories (#578): the global one, or a conversation's.
+const openMemoryFolder = createMemoryFolderOpener({
+  makeFolder: async (query) => {
+    const answer = await fetch(`http://127.0.0.1:${resolvedPort}/erudi/memory/folder${query}`, {
+      method: "POST",
+      headers: backendRequestHeaders,
+    });
+    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+    return answer.json();
+  },
+  dataLocations,
+  stat: fs.statSync,
+  shell,
+  logWarn,
+});
+ipcMain.handle("memory:openFolder", (_event, conversationId) => openMemoryFolder(conversationId));
+
+// "Open the folder" of the skills (#542), and the zip one is imported from: the
+// window sends the path it gets here to the backend, which reads the file.
+const openSkillsFolder = createSkillsFolderOpener({
+  ask: async () => {
+    const answer = await fetch(`http://127.0.0.1:${resolvedPort}/erudi/skills/folder`, {
+      method: "POST",
+      headers: backendRequestHeaders,
+    });
+    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+    return answer.json();
+  },
+  dataLocations,
+  stat: fs.statSync,
+  shell,
+  logWarn,
+});
+ipcMain.handle("skills:openFolder", () => openSkillsFolder());
+ipcMain.handle("skills:pickZip", () =>
+  pickPath({ properties: ["openFile"], filters: [{ name: "zip", extensions: ["zip", "skill"] }] })
+);
+
 // Renderer log bridge: the renderer forwards its logger calls here (fire-and-
 // forget ipcRenderer.send, see preload.js logAPI) so they persist in the same
 // file QA already reads. Entries are validated defensively — a malformed
@@ -1166,14 +1205,17 @@ ipcMain.on("language:set", (_event, code) => {
   }
 });
 
-ipcMain.handle("dialog:openDirectory", async () => {
-  const options = { properties: ["openDirectory", "createDirectory"] };
+// What the user picks in the system's dialog, or undefined.
+async function pickPath(options) {
   // Attached to the window: it cannot be lost behind it.
   const result = mainWindow
     ? await dialog.showOpenDialog(mainWindow, options)
     : await dialog.showOpenDialog(options);
   return result.filePaths[0];
-});
+}
+ipcMain.handle("dialog:openDirectory", () =>
+  pickPath({ properties: ["openDirectory", "createDirectory"] })
+);
 
 // Read an image attachment back for the conversation thread. The path comes
 // from a stored message, so utils/imageReader.js checks it first: an image

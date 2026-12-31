@@ -1,0 +1,71 @@
+{
+  "title": "记忆",
+  "card": {
+    "description": "Erudi 在不同对话之间记住的内容。点击一条记忆即可修改或忘记它。每个对话还有自己的笔记，保存在它的文件夹中，可在该对话的设置里查看。",
+    "switch": "在对话之间记住内容",
+    "switchHint": "临时对话中从不使用。关闭后，Erudi 不再读取或写入任何记忆，包括对话笔记；已有的记忆仍保留在这里。",
+    "openFolder": "打开文件夹",
+    "folderFailed": "无法打开该文件夹。",
+    "forgetAll": "全部忘记",
+    "forgetAllTitle": "全部忘记？",
+    "forgetAllBody_one": "唯一的一条记忆（无论列表显示什么）会移到这台电脑的废纸篓，您仍可从中恢复。对话笔记不受影响。",
+    "forgetAllBody_other": "全部 {{count}} 条记忆都会移到这台电脑的废纸篓，而不仅是列表中显示的。您仍可从中恢复。对话笔记不受影响。",
+    "left_one": "有 {{count}} 条记忆无法移到废纸篓，仍保留在这里。",
+    "left_other": "有 {{count}} 条记忆无法移到废纸篓，仍保留在这里。"
+  },
+  "list": {
+    "search": "搜索记忆…",
+    "edit": "修改",
+    "empty": "还没有任何记忆。可以让 Erudi 记住某件事：保存之前它会先征求您的同意。",
+    "emptyNotes": "此对话中没有笔记。",
+    "notFound": "没有符合搜索条件的记忆。",
+    "failed": "无法读取记忆。",
+    "total_one": "{{count}} 条记忆",
+    "total_other": "{{count}} 条记忆",
+    "totalNotes_one": "{{count}} 条笔记",
+    "totalNotes_other": "{{count}} 条笔记",
+    "page": "{{page}} / {{pages}}",
+    "previous": "上一页",
+    "next": "下一页"
+  },
+  "editor": {
+    "title": "标题",
+    "detail": "内容",
+    "changedOn": "修改于 {{date}}",
+    "forget": "忘记",
+    "forgetHint": "移到废纸篓",
+    "save": "保存",
+    "saveFirst": "请先保存或取消此修改。",
+    "changed": "您编辑期间，这条记忆在别处被修改了。没有保存任何内容。以下是文件中现在的版本：",
+    "takeTheirs": "采用此版本",
+    "keepMine": "改为保存我的版本",
+    "restored": "此修改尚未保存。",
+    "readOnly": "无法在此修改该文件：应用无法将其原样写回（由于编码、换行符或大小）。请用创建它的程序打开。",
+    "titleTooLong": "标题最多 {{count}} 个字符。",
+    "detailTooLong": "内容最多 {{size}} KB。"
+  },
+  "window": {
+    "here": "此对话",
+    "everywhere": "全局",
+    "ephemeral": "临时对话没有记忆：它不保存任何内容，也不读取 Erudi 记住的内容。"
+  },
+  "conversation": {
+    "help": "Erudi 从所有对话中记住的内容，以及只为此对话保留的笔记。",
+    "global": "全局记忆",
+    "globalOn": "在此读取并补充",
+    "globalOff": "在此既不读取也不补充",
+    "generalOff": "记忆已在设置中关闭。",
+    "notes": "对话笔记",
+    "noNotes": "还没有笔记",
+    "notesCount_one": "{{count}} 条笔记",
+    "notesCount_other": "{{count}} 条笔记",
+    "see": "查看"
+  },
+  "errors": {
+    "gone": "这条记忆已不存在：它已被忘记、重命名或删除。",
+    "not_editable": "无法在此修改该文件：它太大，或者不是文本。请从其文件夹中打开。",
+    "no_trash": "此磁盘的废纸篓已停用：没有删除任何内容。您可以自行从其文件夹中删除该文件。",
+    "in_use": "无法修改该文件：它可能正在其他程序中打开，或为只读。",
+    "failed": "无法完成您的更改。请重试。"
+  }
+}

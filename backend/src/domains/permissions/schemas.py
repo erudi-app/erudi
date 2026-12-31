@@ -65,11 +65,16 @@ class ApprovalExplanation(BaseModel):
     """The card's sentence: the template key and its parameters. A shell
     command's card (``key`` ``shell``) carries one sentence per kind of
     effect instead (``sentences``: ``{key, params}`` each, under
-    ``permissions:explain.shell``)."""
+    ``permissions:explain.shell``), the rule keys it asks under when there are
+    several, and the memories and the skills it would keep
+    (``src.agents.permissions.explanation``)."""
 
     key: str
     params: dict
     sentences: Optional[List[dict]] = None
+    tool_keys: Optional[List[str]] = None
+    memories: Optional[List[dict]] = None
+    skills: Optional[List[dict]] = None
 
 
 class ApprovalCallItem(BaseModel):

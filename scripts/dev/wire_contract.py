@@ -857,6 +857,29 @@ def summary_pool(images: bool) -> List[Any]:
     return [HumanMessage(question, id="h1"), AIMessage("42, Ada.", id="a1")]
 
 
+def shown_image_messages() -> List[Any]:
+    """A step that showed an image (``look``), as the next request of its turn
+    carries it: the tool's result without it, then a user message that holds
+    it (``middleware.show_images``)."""
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from src.agents.middleware import show_images
+
+    name = CALCULATOR_TOOL["function"]["name"]
+    call = {"name": name, "args": {"expression": "6*7"}, "id": "call00001"}
+    result = [
+        {"type": "text", "text": "photo.png: shown to you after this result"},
+        {"type": "image_url", "image_url": {"url": SUMMARY_IMAGE_URL}},
+    ]
+    return show_images(
+        [
+            HumanMessage("what colour is it?"),
+            AIMessage("", tool_calls=[call]),
+            ToolMessage(result, tool_call_id=call["id"], name=name),
+        ]
+    )
+
+
 def _normalized_body(value: Any, norm: "_Normalizer", key: str = "") -> Any:
     """A recorded body with its machine and random values as placeholders:
     a string that is a known machine value, in any of its forms, and the
@@ -889,7 +912,7 @@ def _one(action, norm: Optional["_Normalizer"] = None) -> Dict[str, Any]:
 
 
 def _chat_requests(engine_cls, model_field: str) -> Dict[str, Dict[str, Any]]:
-    def turn(title: bool):
+    def turn(title: bool, messages: Optional[List[Any]] = None):
         def action(base: str) -> None:
             handle = {
                 "base_url": base,
@@ -901,7 +924,7 @@ def _chat_requests(engine_cls, model_field: str) -> Dict[str, Dict[str, Any]]:
 
             async def _run() -> None:
                 async for _chunk in runnable.astream(
-                    [("system", "be brief"), ("user", "what is 6*7?")]
+                    messages or [("system", "be brief"), ("user", "what is 6*7?")]
                 ):
                     pass
 
@@ -929,6 +952,7 @@ def _chat_requests(engine_cls, model_field: str) -> Dict[str, Dict[str, Any]]:
 
     return {
         "chat-turn": _one(turn(False)),
+        "shown-image": _one(turn(False, shown_image_messages())),
         "title": _one(turn(True)),
         "summary": _one(summary(False)),
         "summary-images": _one(summary(True)),

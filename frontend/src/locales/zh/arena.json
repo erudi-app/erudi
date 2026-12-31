@@ -30,6 +30,9 @@
     "effort": {
       "description": "设置所有面板的推理强度"
     },
+    "memory": {
+      "unavailable": "竞技场没有记忆：对比不会被保存，其中的模型也不会读取 Erudi 记住的任何内容。"
+    },
     "model": {
       "description": "让所有面板使用同一个模型"
     },

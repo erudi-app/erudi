@@ -16,6 +16,7 @@ from src.core.logging import logger
 from src.ingestion.cleaning import clean_extracted_text
 from src.ingestion.markdown import rows_to_markdown_table
 from src.core.exceptions import UnreadableDocumentException
+from src.ingestion.bounds import CELL_CHARS, TextBudget, check_package
 from src.ingestion.types import ExtractedDocument
 
 _HEADING_STYLE_RE = re.compile(r"^Heading (\d)$")
@@ -33,6 +34,17 @@ def _heading_prefix(style_name: str | None) -> str:
     return "#" * level + " "
 
 
+def _cells(row, budget: TextBudget) -> list[str]:
+    """The texts of a table's row; a merged cell counts once per column it
+    spans, measured first (python-docx lists it that many times)."""
+    budget.take(CELL_CHARS * sum(cell.grid_span for cell in row._tr.tc_lst))
+    texts = []
+    for cell in row.cells:
+        texts.append(cell.text)
+        budget.take(len(texts[-1]))
+    return texts
+
+
 class DocxExtractor:
     def extract(self, path: Path) -> ExtractedDocument:
         # Function scope: python-docx (and lxml) stay out of the boot heap until
@@ -41,6 +53,7 @@ class DocxExtractor:
         from docx.opc.exceptions import PackageNotFoundError
         from docx.table import Table
 
+        check_package(path)
         try:
             document = docx.Document(str(path))
         except (PackageNotFoundError, zipfile.BadZipFile, KeyError) as e:
@@ -62,16 +75,17 @@ class DocxExtractor:
                 f"not a Word document, another Office file ({type(e).__name__})"
             ) from e
         parts: list[str] = []
+        budget = TextBudget()
 
         for item in document.iter_inner_content():
             if isinstance(item, Table):
-                rows = [[cell.text for cell in row.cells] for row in item.rows]
-                table = rows_to_markdown_table(rows)
+                table = rows_to_markdown_table([_cells(row, budget) for row in item.rows])
                 if table:
                     parts.append(table)
                 continue
 
             text = item.text.strip()
+            budget.take(len(text))
             if not text:
                 continue
             parts.append(_heading_prefix(item.style.name) + text)

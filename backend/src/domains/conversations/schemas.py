@@ -294,6 +294,10 @@ class ConversationCreate(ConversationBase):
     # The permission mode the draft's settings window set (#902); None: the
     # conversation follows the global mode.
     permission_mode: Optional[PermissionMode] = None
+    global_memory_enabled: bool = Field(
+        default=True,
+        description="Whether the agent reads and writes the global memory here (#578).",
+    )
     # The folder of the computer the conversation works in (#541), set here
     # only. The backend resolves and checks it (``src.shell.folders``).
     folder_path: Optional[str] = Field(
@@ -358,6 +362,7 @@ class ConversationUpdate(ConversationBase):
     web_search_enabled: Optional[bool] = None
     reasoning_effort: Optional[ReasoningEffort] = None
     compaction_threshold: Optional[CompactionThreshold] = None
+    global_memory_enabled: Optional[bool] = None
 
 
 class ConversationResponse(ConversationBase):
@@ -375,6 +380,7 @@ class ConversationResponse(ConversationBase):
         ephemeral: Whether the conversation is deleted when the user leaves it.
         permission_mode: The conversation's own permission mode, or None when
             it follows the global one (#902).
+        global_memory_enabled: Whether the agent uses the global memory in it.
         approval_pending: Whether an approval card waits in it (the history's
             indicator).
         folder: The folder it works in, or None for a free conversation.
@@ -397,6 +403,7 @@ class ConversationResponse(ConversationBase):
     compaction_threshold: CompactionThreshold
     ephemeral: bool
     permission_mode: Optional[PermissionMode] = None
+    global_memory_enabled: bool = True
     approval_pending: bool = False
     folder: Optional[FolderInfo] = None
 

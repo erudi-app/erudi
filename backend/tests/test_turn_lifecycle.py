@@ -454,10 +454,10 @@ class TestStop:
         release = threading.Event()
         real = conversation_services.resolve_attachments
 
-        def slow_resolve(paths):
+        def slow_resolve(paths, **kwargs):
             reading.set()
             release.wait(5)
-            return real(paths)
+            return real(paths, **kwargs)
 
         monkeypatch.setattr(conversation_services, "resolve_attachments", slow_resolve)
         service = ConversationService(test_db_session, InMemorySaver())

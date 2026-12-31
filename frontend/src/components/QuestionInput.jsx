@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { ArrowRight, FileText, Plus, Square, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import PlusMenu from "./PlusMenu";
+import useUsableSkills from "../shared/hooks/useUsableSkills";
 import { matchCommands, parseSlashCommand, plusMenuCommands } from "../utils/slashCommands";
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, SUPPORTED_IMAGE_TYPES } from "../utils/imageLimits";
 import { SIGNATURE_BYTES, sniffImageType } from "../utils/imageSignature";
@@ -64,6 +65,9 @@ const readAsDataUrl = (blob) =>
     reader.onload = () => resolve(reader.result);
     reader.readAsDataURL(blob);
   });
+
+// The highlighted entry of a drop-up that scrolls stays in sight.
+const showHighlighted = (option) => option?.scrollIntoView?.({ block: "nearest" });
 
 function QuestionInputBody({
   placeholder,
@@ -164,13 +168,16 @@ function QuestionInputBody({
   }
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
-  // The drop-up: the commands matching what is typed, the highlighted one,
+  // The drop-up: the commands and skills matching what is typed, the highlighted one,
   // and the text it was closed on with Escape (it stays closed until the
   // text changes).
   const listId = useId();
   const [highlight, setHighlight] = useState(0);
   const [dismissedFor, setDismissedFor] = useState(null);
-  const matches = disabled ? [] : matchCommands(value, commands);
+  // The skills follow the page's commands: read when a slash is typed, so the
+  // list is the one of now.
+  const skills = useUsableSkills(!disabled && /^\/\S*$/.test(value));
+  const matches = disabled ? [] : matchCommands(value, [...commands, ...skills]);
   const menuOpen = matches.length > 0 && value !== dismissedFor;
   const highlighted = menuOpen ? matches[Math.min(highlight, matches.length - 1)] : null;
   const optionId = (name) => `${listId}-${name}`;
@@ -409,6 +416,16 @@ function QuestionInputBody({
     setDismissedFor(null);
   };
 
+  // A skill is part of the message: its name is written, and the user goes on.
+  const pick = (entry) => {
+    if (entry.skill) {
+      updateValue(`/${entry.name} `);
+      textareaRef.current?.focus();
+    } else {
+      runCommand({ name: entry.name, arg: null });
+    }
+  };
+
   const handleSend = () => {
     const trimmed = value.trim();
     if (!trimmed && images.length === 0 && attachments.length === 0) {
@@ -470,7 +487,7 @@ function QuestionInputBody({
       }
       if (e.key === "Tab") {
         e.preventDefault();
-        updateValue(`/${highlighted.name}`);
+        updateValue(`/${highlighted.name}${highlighted.skill ? " " : ""}`);
         return;
       }
       if (e.key === "Escape") {
@@ -480,8 +497,10 @@ function QuestionInputBody({
       }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
-        // A complete command runs as typed; a partial name runs the highlight.
-        runCommand(parseSlashCommand(value, commands) ?? { name: highlighted.name, arg: null });
+        // A complete command runs as typed, and a skill's whole name is a
+        // message; a partial name picks the highlight.
+        if (parseSlashCommand(value, commands) || value === `/${highlighted.name}`) handleSend();
+        else pick(highlighted);
         return;
       }
     }
@@ -585,35 +604,51 @@ function QuestionInputBody({
           role="listbox"
           aria-label={t("chat:commands.listLabel")}
           className={[
-            "absolute bottom-full left-0 right-0 mb-2 z-40 py-1.5 overflow-hidden",
+            "absolute bottom-full left-0 right-0 mb-2 z-40 max-h-96 overflow-y-auto py-1.5 custom-scroll",
             "rounded-[18px] border border-white/10",
             "bg-[rgba(18,34,30,0.92)] backdrop-blur-[18px] saturate-[1.4]",
             "shadow-[0_10px_30px_-6px_rgba(0,0,0,0.5)]",
           ].join(" ")}
         >
-          {matches.map((command) => {
+          {matches.map((command, at) => {
             const active = command === highlighted;
             return (
-              <li
-                key={command.name}
-                id={optionId(command.name)}
-                role="option"
-                aria-selected={active}
-                data-command={command.name}
-                // Keep the focus in the textarea while clicking.
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => runCommand({ name: command.name, arg: null })}
-                onMouseEnter={() => setHighlight(matches.indexOf(command))}
-                className={[
-                  "flex items-baseline gap-3 px-4 py-2 cursor-pointer",
-                  active ? "bg-emerald-500/15" : "hover:bg-white/5",
-                ].join(" ")}
-              >
-                <span className="font-mono text-sm text-emerald-300">{`/${command.name}`}</span>
-                <span className="text-xs text-gray-300/80 truncate">
-                  {t(`${severalModels ? "arena" : "chat"}:commands.${command.name}.description`)}
-                </span>
-              </li>
+              <React.Fragment key={command.name}>
+                {command.skill && !matches[at - 1]?.skill && (
+                  <li
+                    role="presentation"
+                    className="px-4 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-gray-400"
+                  >
+                    {t("skills:menu")}
+                  </li>
+                )}
+                <li
+                  id={optionId(command.name)}
+                  role="option"
+                  aria-selected={active}
+                  data-command={command.name}
+                  // What a skill says of itself reaches no log.
+                  data-private={command.skill ? "" : undefined}
+                  // Keep the focus in the textarea while clicking.
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(command)}
+                  onMouseEnter={() => setHighlight(at)}
+                  ref={active ? showHighlighted : undefined}
+                  className={[
+                    "flex items-baseline gap-3 px-4 py-2 cursor-pointer",
+                    active ? "bg-emerald-500/15" : "hover:bg-white/5",
+                  ].join(" ")}
+                >
+                  <span className="font-mono text-sm text-emerald-300">{`/${command.name}`}</span>
+                  <span className="text-xs text-gray-300/80 truncate">
+                    {command.skill
+                      ? command.description
+                      : t(
+                          `${severalModels ? "arena" : "chat"}:commands.${command.name}.description`
+                        )}
+                  </span>
+                </li>
+              </React.Fragment>
             );
           })}
         </ul>

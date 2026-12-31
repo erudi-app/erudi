@@ -14,6 +14,8 @@ Contract:
     compaction counter's tokens), and an overflowing file keeps its longest
     head within what is left, with an explicit marker, rather than silently
     blowing the context;
+  * a turn whose model has the shell also reads where the rest of a shortened
+    file is, and the command that reads on (``ResolvedAttachments.shell_block``);
   * a file that cannot be read never fails the turn: it is reported back to the
     caller and its block says, in the model's own view, that it was unreadable.
 
@@ -26,12 +28,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable, Optional, Sequence
+from typing import Callable, Iterable, List, Optional, Sequence
 
 from src.agents.token_accounting import counter_head, counter_text_tokens
-from src.core.exceptions import InvalidInputException, UnreadableDocumentException
+from src.core.exceptions import (
+    DocumentTooLargeException,
+    InvalidInputException,
+    UnreadableDocumentException,
+)
 from src.core.logging import logger
 from src.ingestion.reader import IMAGE_EXTENSIONS, DocumentReader
+from src.ingestion.types import ExtractedDocument
 
 # One question's attachment text is capped so a single large document cannot
 # crowd the model's context out of the answer. The cap is in TOKENS as the
@@ -67,6 +74,20 @@ ATTACHMENT_DIR_MAX_DEPTH = 2
 
 TRUNCATION_MARKER = "[truncated: file too large to include fully]"
 
+# Where the shell shows the conversation's copies, read-only
+# (``src.shell.readonly``), and what a turn that carries it is told of a file
+# shortened, or of a type the reader does not know.
+ATTACHMENTS_MOUNT = "/erudi/attachments"
+_READ_ON = '[{total} in all. Read on with bash: doc "{path}" {start}-]'
+_ITSELF = '[The file itself: "{path}"]'
+# Said of the first files only: a dropped folder may hold fifty.
+MAX_POINTERS = 5
+OTHERS_WHOLE = f"[Every file above is whole in {ATTACHMENTS_MOUNT}: doc reads it, or cat]"
+
+# What stands around the skill a question names with ``/name``.
+SKILL_HEADER = "[Skill the user chose: {name}]"
+SKILL_FOOTER = "[End of the skill]"
+
 _BLOCK_HEADER = "[Attached file: {name}]"
 _BLOCK_FOOTER = "[End of attached file]"
 
@@ -89,6 +110,14 @@ REASON_TEXT = {
     "failed": "the app could not extract its text",
     "empty_folder": "no supported document in this folder",
     "too_many": "only the first {limit} files were attached",
+    # Too much for the reader, or for the conversation to keep.
+    "too_large": "too large",
+    # Why the conversation keeps no copy
+    # (``src.domains.conversations.attachments``).
+    "conversation_full": "this conversation already keeps as many files as it can",
+    "disk_full": "the disk is nearly full",
+    "no_access": "it could not be read",
+    "not_saved": "its copy could not be saved",
 }
 
 
@@ -119,12 +148,18 @@ class ResolvedAttachments:
             records as attached.
         issues: One entry per file that could not be read, for the UI.
         truncated_names: Files whose text was cut to fit the budget.
+        shell_block: ``block``, with where the rest of each file is, for a turn
+            that carries the shell.
+        not_kept: ``(name, reason)`` of the files the conversation could not
+            keep a copy of.
     """
 
     block: str = ""
+    shell_block: str = ""
     paths: list[str] = field(default_factory=list)
     issues: list[AttachmentIssue] = field(default_factory=list)
     truncated_names: list[str] = field(default_factory=list)
+    not_kept: list[tuple] = field(default_factory=list)
 
 
 def _supported_extensions() -> set[str]:
@@ -221,39 +256,74 @@ def attachment_files(paths: Optional[Iterable[str]]) -> list[str]:
     return [str(p) for p in files]
 
 
-def _read_one(reader: DocumentReader, path: Path) -> tuple[str, Optional[str]]:
-    """Extract one file. Returns ``(text, reason)``; ``reason`` is None on
+def document_parts(document: ExtractedDocument) -> tuple[str, list[str]]:
+    """What a document is read by, and those parts: the ``pages`` of a PDF, the
+    ``lines`` of anything else."""
+    if document.pages is not None:
+        return "pages", [page.text for page in document.pages]
+    return "lines", document.markdown.strip().split("\n")
+
+
+def counted(count: int, unit: str) -> str:
+    """``count`` of ``document_parts``'s unit, in words."""
+    return f"{count} {unit[:-1] if count == 1 else unit}"
+
+
+def _reached(unit: str, parts: list[str], shown: int) -> int:
+    """The number of the part the first ``shown`` characters end in."""
+    # Between two pages with text the reader leaves a blank line.
+    joint = 2 if unit == "pages" else 1
+    end = 0
+    for number, part in enumerate(parts, start=1):
+        if unit == "pages" and not part:
+            continue
+        end += len(part) + joint
+        if shown < end:
+            return number
+    return len(parts)
+
+
+def _read_one(
+    reader: DocumentReader, path: Path
+) -> tuple[Optional[ExtractedDocument], Optional[str]]:
+    """Extract one file. Returns ``(document, reason)``; ``reason`` is None on
     success and a key of ``REASON_TEXT`` otherwise. Never raises."""
     if not path.exists() or not path.is_file():
-        return "", "missing"
+        return None, "missing"
     try:
         document = reader.read(path)
     except InvalidInputException:
         # Expected outcome of dropping, say, a .zip: the app degraded on its
         # own and tells the user, so a WARNING with no traceback is the record.
         logger.warning(f"Attachment {path.name}: unsupported document type, skipped")
-        return "", "unsupported"
+        return None, "unsupported"
+    except DocumentTooLargeException as e:
+        logger.warning(f"Attachment {path.name}: skipped: {e.reason}")
+        return None, "too_large"
     except UnreadableDocumentException as e:
         # The user's file is not what its extension says (a text renamed
         # .docx, a PDF locked by a password): the same WARNING, no traceback.
         logger.warning(f"Attachment {path.name}: skipped: {e.reason}")
-        return "", "unreadable"
+        return None, "unreadable"
     except Exception:
         # Anything else is the extractor's own failure: a defect.
         logger.exception(f"Attachment {path.name}: extraction failed")
-        return "", "failed"
+        return None, "failed"
 
     if document.status == "pending_vision":
         logger.info(f"Attachment {path.name}: no text layer (pending_vision), skipped")
-        return "", "pending_vision"
-    text = document.markdown.strip()
-    if not text:
+        return None, "pending_vision"
+    if not document.markdown.strip():
         logger.warning(f"Attachment {path.name}: extraction returned no text")
-        return "", "empty"
-    return text, None
+        return None, "empty"
+    return document, None
 
 
-def resolve_attachments(paths: Optional[Iterable[str]]) -> ResolvedAttachments:
+def resolve_attachments(
+    paths: Optional[Iterable[str]],
+    keep: Optional[Callable[[Sequence[Path]], List[Path]]] = None,
+    readable_in: Optional[Path] = None,
+) -> ResolvedAttachments:
     """Read every attached path into one delimited, budgeted text block.
 
     Blocking (real file I/O and parsing): call it through
@@ -261,6 +331,9 @@ def resolve_attachments(paths: Optional[Iterable[str]]) -> ResolvedAttachments:
 
     Args:
         paths: Local filesystem paths of the attached files and folders.
+        keep: Copies the files, folders expanded, and gives the paths to read
+            and record in their place (``AttachmentKeeper.files``).
+        readable_in: The folder the shell shows at ``ATTACHMENTS_MOUNT``.
 
     Returns:
         A ``ResolvedAttachments``; never raises on a per-file problem.
@@ -271,16 +344,26 @@ def resolve_attachments(paths: Optional[Iterable[str]]) -> ResolvedAttachments:
     files, issues = _expand(list(paths))
     if not files:
         return ResolvedAttachments(issues=issues)
+    if keep is not None:
+        files = keep(files)
 
     reader = DocumentReader()
     blocks: list[str] = []
+    shell_blocks: list[str] = []
     truncated: list[str] = []
     remaining = ATTACHMENT_TOKEN_BUDGET
     kept_chars = 0
     kept_tokens = 0
+    pointed = 0
 
     for path in files:
-        text, reason = _read_one(reader, path)
+        document, reason = _read_one(reader, path)
+        shown_at = (
+            f"{ATTACHMENTS_MOUNT}/{path.name}"
+            if readable_in is not None and path.parent == readable_in
+            else None
+        )
+        pointer = None
         if reason is not None:
             issues.append(
                 AttachmentIssue(
@@ -290,7 +373,10 @@ def resolve_attachments(paths: Optional[Iterable[str]]) -> ResolvedAttachments:
                 )
             )
             body = _UNREADABLE_BODY.format(reason=reason_text(reason))
+            if reason == "unsupported":
+                pointer = _ITSELF.format(path=shown_at)
         else:
+            text = document.markdown.strip()
             cost = counter_text_tokens(text)
             if cost > remaining:
                 # The longest head of the file the budget left holds.
@@ -299,12 +385,25 @@ def resolve_attachments(paths: Optional[Iterable[str]]) -> ResolvedAttachments:
                 truncated.append(path.name)
                 body = f"{text}\n{TRUNCATION_MARKER}" if text else TRUNCATION_MARKER
                 remaining = 0
+                unit, parts = document_parts(document)
+                pointer = _READ_ON.format(
+                    total=counted(len(parts), unit),
+                    path=shown_at,
+                    start=_reached(unit, parts, len(text)),
+                )
             else:
                 remaining -= cost
                 body = text
             kept_chars += len(text)
             kept_tokens += cost
-        blocks.append(f"{_BLOCK_HEADER.format(name=path.name)}\n{body}\n{_BLOCK_FOOTER}")
+        header = _BLOCK_HEADER.format(name=path.name)
+        blocks.append(f"{header}\n{body}\n{_BLOCK_FOOTER}")
+        pointed += bool(pointer and shown_at)
+        more = f"\n{pointer}" if pointer and shown_at and pointed <= MAX_POINTERS else ""
+        shell_blocks.append(f"{header}\n{body}{more}\n{_BLOCK_FOOTER}")
+
+    if pointed > MAX_POINTERS:
+        shell_blocks.append(OTHERS_WHOLE)
 
     logger.info(
         f"Attachments resolved: files={len(files)}, chars={kept_chars}, "
@@ -313,6 +412,7 @@ def resolve_attachments(paths: Optional[Iterable[str]]) -> ResolvedAttachments:
     )
     return ResolvedAttachments(
         block="\n\n".join(blocks),
+        shell_block="\n\n".join(shell_blocks),
         paths=[str(p) for p in files],
         issues=issues,
         truncated_names=truncated,
@@ -327,14 +427,28 @@ def prepend_attachment_block(block: str, question: str) -> str:
     return f"{block}\n\n{question}" if question else block
 
 
+def _behind_skill(sent: str, question: str) -> str:
+    """``sent`` without the skill ``question`` names (``src.skills.forced``)."""
+    first = question.split(maxsplit=1)[0] if question else ""
+    if not first.startswith("/"):
+        return sent
+    header, _, rest = sent.partition("\n")
+    if header.casefold() != SKILL_HEADER.format(name=first[1:]).casefold():
+        return sent
+    # The question and its files follow the last footer the skill can hold.
+    return rest.rpartition(f"\n{SKILL_FOOTER}\n\n")[2]
+
+
 def is_sent_question(sent: str, question: str, attachment_paths: Sequence[str]) -> bool:
     """Whether ``sent`` -- a question's text as the model received it -- is
     what ``prepend_attachment_block`` made of ``question`` and the files
     ``attachment_paths``, whatever their text was then: the question alone
     without files; with files, the first file's block header first and the
-    question (or, without words, the last block's footer) last. Surrounding
-    whitespace is not compared."""
-    sent, question = sent.strip(), question.strip()
+    question (or, without words, the last block's footer) last. A skill the
+    question names comes before all of it. Surrounding whitespace is not
+    compared."""
+    question = question.strip()
+    sent = _behind_skill(sent.strip(), question)
     if not attachment_paths:
         return sent == question
     if not sent.startswith(_BLOCK_HEADER.format(name=Path(attachment_paths[0]).name)):

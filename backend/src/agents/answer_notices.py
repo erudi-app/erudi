@@ -32,7 +32,9 @@ Params:
 * ``attachments_unreadable``: ``files``, one ``{name, reason}`` per file, the
   reason a key of ``attachment_utils.REASON_TEXT`` (``too_many`` has no name
   and carries ``limit``, the file cap);
-* ``attachments_truncated``: ``files``, the names of the shortened files.
+* ``attachments_truncated``: ``files``, the names of the shortened files;
+* ``attachments_not_kept``: ``files``, one ``{name, reason}`` per file or image
+  the conversation keeps no copy of (``src.domains.conversations.attachments``).
 
 ``files`` holds at most ``NOTICE_FILES_SHOWN`` entries, then ``more`` counts
 the others ("and 3 more"), so a dropped folder of long names cannot fill the
@@ -60,6 +62,11 @@ NOTICE_KINDS: dict[str, str] = {
     "attachments_unreadable": "Some attachments could not be read: {files}.",
     # Text cut to fit the per-question budget (``ATTACHMENT_TOKEN_BUDGET``).
     "attachments_truncated": "Attached content was shortened to fit this model's context: {files}.",
+    # Past a bound of the conversation's folder, or the disk refused (#890).
+    "attachments_not_kept": (
+        "Not kept with this conversation: {files}. "
+        "Moving or deleting the original takes it away from this conversation."
+    ),
 }
 
 
@@ -81,7 +88,7 @@ def notice_text(kind: str, params: dict) -> str:
     template = NOTICE_KINDS[kind]
     if "files" not in params:
         return template
-    if kind == "attachments_unreadable":
+    if kind in ("attachments_unreadable", "attachments_not_kept"):
         items = [_unreadable_item(file) for file in params["files"]]
     else:
         items = list(params["files"])
@@ -114,7 +121,8 @@ def _files_params(files: list) -> dict:
 
 def attachment_notice_answers(resolved: ResolvedAttachments) -> list[dict]:
     """The notices of attachments not used in full, in order: the unreadable
-    files, then the shortened ones. Empty when every file was read whole."""
+    files, the shortened ones, then the ones not copied. Empty when every file
+    was read whole and copied."""
     answers: list[dict] = []
     if resolved.issues:
         files = []
@@ -128,6 +136,9 @@ def attachment_notice_answers(resolved: ResolvedAttachments) -> list[dict]:
         answers.append(
             notice_answer("attachments_truncated", _files_params(list(resolved.truncated_names)))
         )
+    if resolved.not_kept:
+        files = [{"name": name, "reason": reason} for name, reason in resolved.not_kept]
+        answers.append(notice_answer("attachments_not_kept", _files_params(files)))
     return answers
 
 

@@ -2,7 +2,15 @@ import React, { useId, useState } from "react";
 import PropTypes from "prop-types";
 import { ShieldQuestion } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { APPROVAL_ANSWERS, callText, explanationText, toolLabel } from "../../utils/permissions";
+import { formatFileSize } from "../../i18n/format";
+import {
+  ALWAYS_ASKED,
+  APPROVAL_ANSWERS,
+  askedKeys,
+  callText,
+  explanationText,
+  toolLabel,
+} from "../../utils/permissions";
 
 const secondaryButton =
   "rounded-lg border border-[var(--line-strong)] px-3.5 py-1.5 text-[13px] text-[var(--ink)] hover:bg-white/5 transition-colors disabled:cursor-not-allowed disabled:opacity-50";
@@ -13,10 +21,94 @@ const secondaryButton =
 // close the field nor lose its words. Forgotten with the answer.
 const refusalDrafts = new Map();
 
-/** One call as it will run: its whole text in a mono block, then what it does. */
+// Past these a text is folded: about the lines the fold shows.
+const FOLD_LINES = 4;
+const FOLD_CHARS = 280;
+
+/**
+ * A memory a command would keep or forget: its title and the very text that
+ * will be written, which the command may only name ("$(cat page.txt)"). A long
+ * text is folded, says how long it is, and opens in a part that scrolls.
+ */
+function MemoryText({ title, detail = "" }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const long = detail.length > FOLD_CHARS || detail.split("\n").length > FOLD_LINES;
+  return (
+    <li
+      data-testid="approval-card-memory"
+      className="border-l-2 border-amber-400/40 pl-3 text-[12.5px] leading-relaxed"
+    >
+      <div className="break-words font-medium text-[var(--ink)]">{title}</div>
+      {detail && (
+        <div
+          data-testid="approval-card-memory-detail"
+          className={`whitespace-pre-wrap break-words text-[var(--ink-dim)] ${
+            !long ? "" : open ? "custom-scroll max-h-60 overflow-y-auto" : "line-clamp-4"
+          }`}
+        >
+          {detail}
+        </div>
+      )}
+      {long && (
+        <button
+          type="button"
+          data-testid="approval-card-memory-toggle"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="text-[12px] text-[var(--ink)] underline underline-offset-2"
+        >
+          {open
+            ? t("permissions:card.foldText")
+            : t("permissions:card.wholeText", { count: detail.length })}
+        </button>
+      )}
+    </li>
+  );
+}
+
+MemoryText.propTypes = { title: PropTypes.string.isRequired, detail: PropTypes.string };
+
+/** A skill a command would install: what it says it does, and all its files. */
+function SkillFiles({ skill }) {
+  const { t } = useTranslation();
+  return (
+    <li
+      data-testid="approval-card-skill"
+      className="border-l-2 border-amber-400/40 pl-3 text-[12.5px] leading-relaxed"
+    >
+      <div className="break-words font-medium text-[var(--ink)]">{skill.name}</div>
+      <div className="break-words text-[var(--ink-dim)]">{skill.description}</div>
+      <div className="mt-1.5 text-[var(--ink-dim)]">{t("skills:card.files")}</div>
+      <ul className="custom-scroll max-h-40 overflow-y-auto font-mono text-[12px] text-[var(--ink)]">
+        {(skill.files ?? []).map((file) => (
+          <li key={file.path} className="flex justify-between gap-4">
+            <span className="break-all">{file.path}</span>
+            <span className="shrink-0 text-[var(--ink-faint)]">{formatFileSize(file.size)}</span>
+          </li>
+        ))}
+        {skill.more > 0 && <li>{t("skills:card.more", { count: skill.more })}</li>}
+      </ul>
+    </li>
+  );
+}
+
+SkillFiles.propTypes = {
+  skill: PropTypes.shape({
+    name: PropTypes.string.isRequired,
+    description: PropTypes.string,
+    files: PropTypes.arrayOf(PropTypes.object),
+    more: PropTypes.number,
+  }).isRequired,
+};
+
+/**
+ * One call as it will run: its whole text in a mono block, what it does, then
+ * the memories it would keep or forget and the skills it would install. Its words reach no log (`data-private`).
+ */
 export function ApprovalCalls({ calls }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2" data-private="">
       {calls.map((call, i) => (
         <div key={call.tool_call_id ?? i} className="flex flex-col gap-1.5">
           <pre
@@ -31,6 +123,20 @@ export function ApprovalCalls({ calls }) {
           >
             {explanationText(call)}
           </p>
+          {call.explanation?.memories?.length > 0 && (
+            <ul className="flex flex-col gap-2">
+              {call.explanation.memories.map((memory, at) => (
+                <MemoryText key={at} title={memory.title} detail={memory.detail} />
+              ))}
+            </ul>
+          )}
+          {call.explanation?.skills?.length > 0 && (
+            <ul className="flex flex-col gap-2">
+              {call.explanation.skills.map((skill) => (
+                <SkillFiles key={skill.name} skill={skill} />
+              ))}
+            </ul>
+          )}
         </div>
       ))}
     </div>
@@ -43,7 +149,8 @@ ApprovalCalls.propTypes = {
 
 /**
  * The card an answer paused on: "Allow this tool?" ("Allow this command?"
- * when any call is a command, `kind` "command"), every call of the batch
+ * when any call is a command, `kind` "command"; "Install this skill?", which
+ * offers neither of the two rules), every call of the batch
  * shown whole with its explanation, then the four answers — Refuse, Always
  * allow (a rule for every conversation), In this conversation (a rule for
  * this one), Allow once — and "Refuse and say why…", whose reason goes to the
@@ -62,7 +169,11 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
     setReason(text);
   };
   const calls = Array.isArray(request.calls) ? request.calls : [];
-  const tools = [...new Set(calls.map((call) => toolLabel(call.tool_key ?? call.tool)))];
+  // Every rule the card asks under: "Always allow" answers for all of them.
+  const keys = calls.flatMap(askedKeys);
+  const tools = [...new Set(keys.map(toolLabel))];
+  // Such a card is allowed once: no rule could answer the next one.
+  const onceOnly = keys.some((key) => ALWAYS_ASKED.includes(key));
   const decide = (answer, withReason = null) => {
     if (disabled) return;
     refusalDrafts.delete(request.approval_id);
@@ -71,9 +182,11 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
   const trimmedReason = (reason ?? "").trim();
   // A call without a kind is a tool.
   const title = t(
-    calls.some((call) => call.kind === "command")
-      ? "permissions:card.titleCommand"
-      : "permissions:card.titleTool"
+    keys.includes("skill.install")
+      ? "permissions:card.titleSkill"
+      : calls.some((call) => call.kind === "command")
+        ? "permissions:card.titleCommand"
+        : "permissions:card.titleTool"
   );
 
   return (
@@ -139,24 +252,28 @@ export default function ApprovalCard({ request, onDecide, disabled = false, fail
         >
           {t("permissions:card.refuse")}
         </button>
-        <button
-          type="button"
-          data-testid="approval-allow-always"
-          disabled={disabled}
-          onClick={() => decide(APPROVAL_ANSWERS.ALLOW_ALWAYS)}
-          className={secondaryButton}
-        >
-          {t("permissions:card.allowAlways")}
-        </button>
-        <button
-          type="button"
-          data-testid="approval-allow-conversation"
-          disabled={disabled}
-          onClick={() => decide(APPROVAL_ANSWERS.ALLOW_CONVERSATION)}
-          className={secondaryButton}
-        >
-          {t("permissions:card.allowConversation")}
-        </button>
+        {!onceOnly && (
+          <>
+            <button
+              type="button"
+              data-testid="approval-allow-always"
+              disabled={disabled}
+              onClick={() => decide(APPROVAL_ANSWERS.ALLOW_ALWAYS)}
+              className={secondaryButton}
+            >
+              {t("permissions:card.allowAlways")}
+            </button>
+            <button
+              type="button"
+              data-testid="approval-allow-conversation"
+              disabled={disabled}
+              onClick={() => decide(APPROVAL_ANSWERS.ALLOW_CONVERSATION)}
+              className={secondaryButton}
+            >
+              {t("permissions:card.allowConversation")}
+            </button>
+          </>
+        )}
         <button
           type="button"
           data-testid="approval-allow-once"

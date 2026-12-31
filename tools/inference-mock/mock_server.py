@@ -589,6 +589,10 @@ def plan_request(body: Dict[str, Any], images: Optional[ImageModel] = None) -> P
     messages = [m for m in (body.get("messages") or []) if isinstance(m, dict)]
     if body.get("max_tokens") == PING_MAX_TOKENS and messages == PING_MESSAGES:
         return Plan("ping", content=["ok"])
+    if any(m.get("role") != "user" and image_urls({"messages": [m]}) for m in messages):
+        # mlx-vlm reads the images of user messages alone and drops any other
+        # without a word: refused here, so no test takes it for seen.
+        return Plan("error", status=400, message="mock: an image outside a user message")
     if images is not None and images.single_image and len(image_urls(body)) > 1:
         # mlx-vlm's MessageFormatter, word for word.
         return Plan(

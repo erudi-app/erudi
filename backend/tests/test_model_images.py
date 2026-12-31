@@ -21,7 +21,6 @@ import base64
 import hashlib
 import io
 import logging
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -336,6 +335,17 @@ def _sent_images(captured: dict) -> list[str]:
 
 
 @pytest.mark.integration
+def _kept_image(service, conversation_id) -> Path:
+    """The one image the conversation's last question names, on the disk."""
+    [question] = [
+        row
+        for row in service.message_repo.get_messages_by_conversation(conversation_id)
+        if row.sender == "user"
+    ]
+    [path] = question.attachments["image_paths"]
+    return Path(path)
+
+
 class TestEveryEntryPoint:
     async def test_a_send_reduces_the_image_and_never_touches_the_stored_file(
         self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir
@@ -362,7 +372,8 @@ class TestEveryEntryPoint:
         mime, data = _decoded(sent)
         assert mime == "image/jpeg"
         assert _open(data).size == (200, 150)
-        assert image.read_bytes() == original
+        # What is kept, and shown, is the image as it was sent.
+        assert _kept_image(service, conversation.id).read_bytes() == original
 
     async def test_a_regenerate_sends_the_bytes_the_first_send_sent(
         self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir
@@ -374,8 +385,6 @@ class TestEveryEntryPoint:
         image = pasted_dir / "paste-1.png"
         original = _half_transparent_png()
         image.write_bytes(original)
-        # An mtime the filesystem cannot have set by itself during the test.
-        os.utime(image, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
 
         payload = ConversationQuery(
             question="What is it?",
@@ -394,8 +403,7 @@ class TestEveryEntryPoint:
 
         assert _sha(_decoded(again)[1]) == _sha(_decoded(first)[1])
         assert _open(_decoded(again)[1]).size == (32, 32)
-        assert image.read_bytes() == original
-        assert image.stat().st_mtime_ns == 1_000_000_000_000_000_000
+        assert _kept_image(service, conversation.id).read_bytes() == original
 
     async def test_a_later_turn_forwards_the_kept_copy_without_reducing_it_again(
         self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir

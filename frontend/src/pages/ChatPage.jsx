@@ -399,6 +399,7 @@ export default function ChatPage() {
         // The settings window's Unload button reads the loaded model again
         // when the draft's model changes.
         unloadRefreshKey={llm?.id}
+        ephemeral={ephemeral}
       />
     </main>
   );

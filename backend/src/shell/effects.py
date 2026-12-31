@@ -37,6 +37,8 @@ import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 
+from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL
+from src.skills.shelf import SKILL_INSTALL
 from src.shell.cow import Effects, _descendants
 
 FILES_READ = "files.read"
@@ -44,8 +46,19 @@ FILES_CREATE = "files.create"
 FILES_MOVE = "files.move"
 FILES_OVERWRITE = "files.overwrite"
 FILES_DELETE = "files.delete"
-# Strictest last: the key a card is filed under when several ask.
-FILE_KEYS = (FILES_READ, FILES_CREATE, FILES_MOVE, FILES_OVERWRITE, FILES_DELETE)
+# Strictest last: the key a card is filed under when several ask, among the
+# file keys and the ones of what a command asks for beside its files
+# (``src.shell.recorder``).
+SEVERITY = (
+    FILES_READ,
+    FILES_CREATE,
+    MEMORY_CONVERSATION,
+    FILES_MOVE,
+    MEMORY_GLOBAL,
+    FILES_OVERWRITE,
+    FILES_DELETE,
+    SKILL_INSTALL,
+)
 
 # Where a command runs, as the card names it: the conversation's own work
 # folder, or the folder the user chose, named.
@@ -120,7 +133,7 @@ def keys_of(effects: ShellEffects) -> dict:
 
 def strictest(keys: Iterable[str]) -> str:
     """The key a card is filed under: the most severe of ``keys``."""
-    ranked = [k for k in FILE_KEYS if k in set(keys)]
+    ranked = [k for k in SEVERITY if k in set(keys)]
     return ranked[-1] if ranked else FILES_READ
 
 
@@ -268,8 +281,9 @@ def apply_created_changes(current: dict, add: dict, remove, moves) -> dict:
 # that looks like a file name (a dot and an extension) or a path (a slash).
 _QUOTED = re.compile(r"[`\"“”«»]([^`\"“”«»\n]{1,200})[`\"“”«»]")
 _WORD = re.compile(r"[^\s`\"“”«»'(),;:!?\[\]{}<>]+")
-# The image markers the stored questions carry (``[image_path:...]``).
-_IMAGE_MARKER = re.compile(r"\[image_path:[^\]]*\]")
+# The markers the stored questions carry for what is attached
+# (``[image_path:...]``, ``[file_path:...]``): no words of the user's.
+_MARKER = re.compile(r"\[(?:image|file)_path:[^\]]*\]")
 _FILE_LIKE = re.compile(r"(?:/|\.[A-Za-z0-9]{1,10}$)")
 
 
@@ -290,7 +304,7 @@ def named_paths(texts: Iterable[str]) -> frozenset:
     for text in texts:
         if not isinstance(text, str):
             continue
-        text = _IMAGE_MARKER.sub(" ", text)
+        text = _MARKER.sub(" ", text)
         for span in _QUOTED.findall(text):
             if span.strip():
                 found.add(_normalized(span))
@@ -461,11 +475,19 @@ def _with_files(path: str, nodes: dict) -> str:
     return f"{name} ({count} file{'' if count == 1 else 's'})"
 
 
+def _folders_of(path: str) -> list:
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts))]
+
+
 def changed_line(effects: Effects, R0: dict, M1: dict) -> str:
     """What an applied command changed, for the model: the paths of the work
     folder (``/workspace``), whole, ``CHANGED_NAMES`` of each kind and
     ``CHANGED_CHARS`` in all at most, then their number; or ``none``. ``R0`` and ``M1``: the folder before and after."""
     e = effects
+    moved = {source for source, _target in e.moved}
+    # What left a folder before it was deleted was not deleted with it.
+    gone = {p: node for p, node in R0.items() if not moved & {p, *_folders_of(p)}}
     kinds = (
         ("created", [*e.created, *(q for _c, q in e.linked)], lambda p: _with_files(p, M1)),
         (
@@ -473,7 +495,7 @@ def changed_line(effects: Effects, R0: dict, M1: dict) -> str:
             [*e.modified, *(p for p, _by in e.overwritten), *e.inplace_writes],
             lambda p: _path_name(p, M1),
         ),
-        ("deleted", [*e.deleted, *e.unlinked], lambda p: _with_files(p, R0)),
+        ("deleted", [*e.deleted, *e.unlinked], lambda p: _with_files(p, gone)),
         ("moved", e.moved, lambda m: f"{_path_name(m[0], R0)} -> {_path_name(m[1], M1)}"),
         ("date or rights changed", e.metadata_only, lambda p: _path_name(p, M1)),
     )

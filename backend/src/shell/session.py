@@ -86,7 +86,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.core.logging import logger
-from src.shell import applies, compose, cow, folders, mirrors
+from src.shell import applies, compose, cow, folders, mirrors, readonly
+from src.shell.documents import Documents
 from src.shell.effects import (
     FILES_READ,
     ShellEffects,
@@ -95,7 +96,15 @@ from src.shell.effects import (
     moved_folders,
 )
 from src.shell.fallback import RESERVED, classify
-from src.shell.reads import hides_errors, reads_only, reads_widely, refused_a_write
+from src.shell.hidden import ignores_case, names_one
+from src.shell.reads import (
+    RECORDING_COMMANDS,
+    hides_errors,
+    reads_only,
+    reads_widely,
+    refused_a_write,
+)
+from src.shell.recorder import Recorder
 from src.utils import trash
 
 # Bound of one command, in seconds (bashkit's own timeout: exit code 124).
@@ -174,6 +183,12 @@ PROTECTED_ERROR = (
     "Not applied: {name} is, holds or leads to the app's own data, so it can be neither "
     "created, moved, replaced nor deleted. Nothing was changed."
 )
+KEPT_ERROR = (
+    'Not applied: "notes" and "attachments" at the top of this folder are where the app keeps '
+    'this conversation\'s notes (read them in /erudi/notes; add one with: note "title" '
+    '"detail") and what the user attached to it (read it in /erudi/attachments). Nothing was '
+    "changed. Use another folder name."
+)
 TOO_MANY_ERROR = (
     "Not run: the folder holds too many folders for this computer to open at once. Nothing was "
     "changed. Tell the user: a conversation in a folder inside it works."
@@ -248,6 +263,11 @@ class Measured:
     applied: bool = False
     # The command may give a file a new date (``cow._saved_since``).
     touches: bool = False
+    # What its commands ask for beside the files (the memories, the skills:
+    # ``src.shell.recorder``), none of it written yet.
+    changes: tuple = ()
+    # The images it shows the model (``src.shell.documents``).
+    images: tuple = ()
     # What the output alone would hide from the model.
     notes: list = field(default_factory=list)
 
@@ -268,7 +288,12 @@ class Measured:
 class ShellSession:
     """See the module docstring. ``ensure_workdir`` creates the work folder
     (marked) and returns it; ``allowed_root`` is the folder bashkit may
-    mount from (the agent's home)."""
+    mount from (the agent's home). ``recorders``: the commands that ask for
+    a change beside the files, with the folders they show (its memory, the
+    skills). ``documents``: its ``doc`` and
+    ``look``, and the conversation's attachments. ``hidden``: the names of the
+    work folder's top that are Erudi's, never the agent's (its notes, its
+    attachments)."""
 
     def __init__(
         self,
@@ -277,8 +302,15 @@ class ShellSession:
         ensure_workdir: Callable[[], Path],
         allowed_root: Path,
         chosen: Optional[ChosenSpace] = None,
+        recorders: tuple = (),
+        documents: Optional[Documents] = None,
+        hidden: frozenset = frozenset(),
     ):
         self.chosen = chosen
+        self.recorders: tuple[Recorder, ...] = recorders
+        self.documents = documents or Documents()
+        self.hidden = hidden
+        self._shown: Optional[tuple] = None  # what ``_bash`` shows at ``/erudi``
         # What is Erudi's in it, read with its presence at each command.
         self._parts = folders.ErudiParts()
         self._no_mirror = False
@@ -338,6 +370,7 @@ class ShellSession:
         )
         mounted = self.workdir if self._on_folder else self.mirror
         self._bash = await asyncio.to_thread(self._make_bash, mounted)
+        self._shown = None
         logger.info(f"Shell started: mode={self.mode}, folder={self.workdir.name}")
 
     def _survey(self) -> None:
@@ -386,13 +419,17 @@ class ShellSession:
             for rel, path in inside or ()
         ]
         roots = [self._allowed_root] + ([self.workdir] if self.chosen is not None else [])
+        builtins = {} if LINKS_WORK else {"ln": _no_links}
+        for recorder in self.recorders:
+            builtins.update(recorder.builtins())
+        builtins.update(self.documents.builtins())
         bash = Bash(
             cwd=WORKSPACE,
             timeout_seconds=SHELL_TIMEOUT_S,
             python=True,
             mounts=mounts,
             allowed_mount_paths=[str(root) for root in roots],
-            custom_builtins=None if LINKS_WORK else {"ln": _no_links},
+            custom_builtins=builtins,
         )
         # A mount bashkit refuses only warns and leaves /workspace missing.
         if bash.execute_sync(f"test -d {WORKSPACE}").exit_code != 0:
@@ -404,6 +441,9 @@ class ShellSession:
                 bash.mount(path, self._scratch[path])
             if not bash.exists("/home/sandbox"):
                 bash.mkdir("/home/sandbox", recursive=True)
+        elif mounted == self.workdir:  # the fallback mode: no copy leaves them out
+            for name in self.hidden:
+                bash.mount(f"{WORKSPACE}/{name}", FileSystem(), read_only=True)
         return bash
 
     def _open_folder(self, base: Path, writable: bool):
@@ -439,7 +479,13 @@ class ShellSession:
         try:
             self._hand_over(self._bash, bash)
             await self._go_to_pwd(bash)
-            result = await self._execute(command, bash)
+            if not writable:
+                self._open_recorders()
+            places = [(WORKSPACE, self.workdir)]
+            if composed is not None:
+                places = [(WORKSPACE, base)]
+                places += [(f"{WORKSPACE}/{rel}", path) for rel, path in composed.mounts]
+            result = await self._execute(command, bash, places)
             if writable or not refused_a_write(result.stderr):
                 self._hand_over(bash, self._bash)
                 self._restore = None
@@ -540,8 +586,31 @@ class ShellSession:
             exit_code=result.exit_code,
             stdout=result.stdout or "",
             stderr=result.stderr or "",
+            changes=self._recorded(),
+            images=self.documents.taken(),
             notes=_left_out_notes(result, composed),
         )
+
+    def _open_recorders(self) -> None:
+        """The next command runs to be measured: what it asks for goes to the
+        lists its call is decided on."""
+        for recorder in self.recorders:
+            recorder.open()
+
+    def _recorded(self) -> tuple:
+        return tuple(change for recorder in self.recorders for change in recorder.taken())
+
+    def apply_changes(self, changes: tuple) -> list:
+        """Write what an applied command asked for beside its files; a line for
+        the model on each. Blocking."""
+        if self._bash is not None:
+            readonly.hide(self._bash)
+            self._shown = None
+        return [
+            line
+            for recorder in self.recorders
+            for line in recorder.apply([c for c in changes if c.key in recorder.keys])
+        ]
 
     def _too_many(self, command: str, exc: Exception) -> Measured:
         logger.warning(f"Shell folder {self.workdir.name} not opened: {exc}")
@@ -568,17 +637,42 @@ class ShellSession:
         verdict = classify(command, analysis, pwd=self.pwd)
         if verdict == RESERVED:
             return self._refused(command, RESERVED_ERROR.format(detail=""))
+        if self.hidden and await asyncio.to_thread(self._names_hidden, command, analysis):
+            return self._refused(command, KEPT_ERROR)
+        recording = RECORDING_COMMANDS & set(analysis.command_names)
+        # One such command alone stays proven whatever ran before: bashkit's
+        # analysis tells when a function, an alias or a trap comes with it.
+        alone = bool(recording) and len(analysis.commands) == 1
         # In the user's folder a read ran above, read-only: what comes here
         # is left to the rules.
-        if self.chosen is not None or not self._proven_reads_hold():
+        if self.chosen is not None or not (alone or self._proven_reads_hold()):
             verdict = None
+        if verdict == FILES_READ and recording:
+            # What it asks for is known only once it ran, and it writes
+            # nothing else.
+            self._open_recorders()
+            result = await self._execute(command, self._bash)
+            await self._read_pwd()
+            return Measured(
+                command,
+                ShellEffects(safe=verdict),
+                exit_code=result.exit_code,
+                stdout=result.stdout or "",
+                stderr=result.stderr or "",
+                changes=self._recorded(),
+                images=self.documents.taken(),
+            )
         return Measured(command, ShellEffects(unknown=verdict is None, safe=verdict), ran=False)
+
+    def _names_hidden(self, command: str, analysis) -> bool:
+        any_case = ignores_case(self.workdir.parent)
+        return names_one(command, analysis, self.pwd, self.hidden, any_case)
 
     async def _measure_on_mirror(self, command: str, analysis) -> Optional[Measured]:
         """Run the command on a mirror; None when the chosen folder turns out
         not to allow one (the fallback mode from now on)."""
         clone = self.mode == MODE_CLONE
-        options = {}
+        options = {"exclude": self.hidden}
         if self.chosen is not None:
             options = {"exclude": self._parts.own, "limit": mirror_limit(self.mode)}
         try:
@@ -614,6 +708,7 @@ class ShellSession:
         self._R0 = R0
         self._online = bool(R0.online)
         await self._go_to_pwd(self._bash)
+        self._open_recorders()
         result = await self._execute(command, self._bash)
         try:
             await self._read_pwd()
@@ -625,6 +720,8 @@ class ShellSession:
                 stderr=result.stderr or "",
                 R0=R0,
                 touches=_touches(analysis),
+                changes=self._recorded(),
+                images=self.documents.taken(),
             )
             try:
                 await asyncio.to_thread(self._measure_effects, measured, M0, clone)
@@ -664,7 +761,9 @@ class ShellSession:
             measured.error = NO_TRASH_ERROR
             return
         if plan.protected:
-            measured.error = PROTECTED_ERROR.format(name=plan.protected[0])
+            measured.error = (
+                PROTECTED_ERROR.format(name=plan.protected[0]) if self.chosen else KEPT_ERROR
+            )
             return
         # Before the rules and their card: nothing asks for what cannot be done.
         held = cow.held_paths(self.workdir, plan, measured.R0)
@@ -677,7 +776,25 @@ class ShellSession:
             moved_folders=moved_folders(plan.effects, measured.R0),
         )
 
-    async def _execute(self, command: str, bash):
+    async def _execute(self, command: str, bash, places: Optional[list] = None):
+        """``places``: the folders ``bash`` has mounted, when it is not the
+        run's own instance."""
+        shown = [
+            *(one for recorder in self.recorders for one in recorder.folders()),
+            *self.documents.folders(),
+        ]
+        mounted = self._shown if bash is self._bash else None
+        mounted = await asyncio.to_thread(
+            readonly.refresh, bash, shown, self._allowed_root, mounted
+        )
+        if bash is self._bash:
+            self._shown = mounted
+        if places is None:
+            places = [(WORKSPACE, self.workdir if self._on_folder else self.mirror)]
+        places = places + [(f"{readonly.MOUNT}/{one.name}", one.folder) for one in shown]
+        self.documents.begin(command, places)
+        for recorder in self.recorders:
+            recorder.places = places
         self._running = bash
         future = asyncio.ensure_future(bash.execute(command))
         try:
@@ -787,7 +904,8 @@ class ShellSession:
         """The fallback mode: run the classified command on the folder. A
         command that is not a read mounts the work folder first (creating
         it); the user's folder is mounted for it alone (``_in_place``)."""
-        before = await asyncio.to_thread(_reserved_names, self.workdir)
+        self._recorded()  # it is not measured: no list is open for it
+        before = await asyncio.to_thread(_reserved_names, self.workdir, self.hidden)
         composed = None
         try:
             if self.chosen is not None:
@@ -813,13 +931,14 @@ class ShellSession:
         measured.stdout = result.stdout or ""
         measured.stderr = result.stderr or ""
         measured.ran = True
+        measured.images = self.documents.taken()
         measured.notes = _left_out_notes(result, composed)
         if composed is not None and (
             measured.exit_code or measured.stderr or hides_errors(measured.command)
         ):
             levels = ", ".join(f"{WORKSPACE}/{p}" if p else WORKSPACE for p in composed.levels)
             measured.notes.append(LEVELS_NOTE.format(levels=levels))
-        planted = (await asyncio.to_thread(_reserved_names, self.workdir)) - before
+        planted = (await asyncio.to_thread(_reserved_names, self.workdir, self.hidden)) - before
         if planted:
             for name in sorted(planted):
                 await asyncio.to_thread(trash, str(self.workdir / name))
@@ -831,6 +950,7 @@ class ShellSession:
     async def _mount_folder(self) -> None:
         """From the mirror to the work folder itself, standing at the same place."""
         self._bash = await asyncio.to_thread(self._make_bash, self.workdir)
+        self._shown = None
         self._on_folder = True
         self._restore = self.pwd
         await self._go_to_pwd(self._bash)
@@ -949,8 +1069,10 @@ def _more(names: list) -> str:
     return f" and {len(names) - 1} more" if len(names) > 1 else ""
 
 
-def _reserved_names(folder: Path) -> set:
-    """The names at the folder's top that Erudi reserves, the marker aside. None are seen in a folder that cannot be listed."""
+def _reserved_names(folder: Path, hidden: frozenset = frozenset()) -> set:
+    """The names at the folder's top that Erudi reserves, the marker aside,
+    and the ``hidden`` ones that are there, whatever the spelling the disk
+    takes for them. None are seen in a folder that cannot be listed."""
     if not folder.is_dir():
         return set()
     try:
@@ -961,7 +1083,7 @@ def _reserved_names(folder: Path) -> set:
         name
         for name in names
         if name.startswith(cow.RESERVED_PREFIX) and name != ".erudi-workdir.json"
-    }
+    } | {name for name in hidden if os.path.lexists(folder / name)}
 
 
 def _restore_metadata(folder: Path, R0: dict, ended_ns: int, skip=frozenset()) -> None:

@@ -7,7 +7,7 @@ import SegmentedControl from "../SegmentedControl";
 import apiClient from "../../services/api/client";
 import {
   PERMISSION_MODES,
-  RULE_DECISIONS,
+  decisionsFor,
   groupLabel,
   groupRules,
   toolHint,
@@ -77,12 +77,13 @@ ModeCards.propTypes = {
 /** The global rules, grouped, in a list of bounded height that scrolls. */
 function RuleList({ rules, onDecide, disabled }) {
   const { t } = useTranslation();
-  const decisionOptions = RULE_DECISIONS.map((decision) => ({
-    value: decision,
-    label: t(`permissions:decisions.${decision}`),
-    testId: `permission-rule-${decision}`,
-    tone: DECISION_TONES[decision],
-  }));
+  const decisionOptions = (toolKey) =>
+    decisionsFor(toolKey).map((decision) => ({
+      value: decision,
+      label: t(`permissions:decisions.${decision}`),
+      testId: `permission-rule-${decision}`,
+      tone: DECISION_TONES[decision],
+    }));
   return (
     <div
       aria-label={t("permissions:settings.rulesLabel")}
@@ -111,7 +112,7 @@ function RuleList({ rules, onDecide, disabled }) {
                 <SegmentedControl
                   size="sm"
                   label={label}
-                  options={decisionOptions}
+                  options={decisionOptions(rule.tool_key)}
                   value={rule.decision}
                   onChange={(decision) => onDecide(rule.tool_key, decision)}
                   disabled={disabled}

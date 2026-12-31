@@ -118,8 +118,6 @@ STRUCTURAL = {
     ("middleware.py", "_fold"),
     # Two user messages in a row need a separator on a strict template.
     ("middleware.py", "_separate"),
-    # Image costs live on user messages.
-    ("middleware.py", "aafter_model"),
     # The user messages an interrupted-answer line closes, in past turns:
     # the question and the messages that slipped into its turn alike, which
     # a turn's bounds would tell apart.

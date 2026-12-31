@@ -106,7 +106,12 @@
     "unsupported": "不支持的文件类型",
     "failed": "应用无法提取其文本",
     "empty_folder": "此文件夹中没有受支持的文档",
-    "too_many": "仅附加了前 {{limit}} 个文件"
+    "too_many": "仅附加了前 {{limit}} 个文件",
+    "too_large": "文件过大",
+    "conversation_full": "此对话保存的文件已达上限",
+    "disk_full": "磁盘空间几乎已满",
+    "no_access": "无法读取该文件",
+    "not_saved": "无法保存其副本"
   },
   "relative": {
     "yesterday": "昨天",

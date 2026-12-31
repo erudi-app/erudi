@@ -7,6 +7,7 @@ import io
 from pathlib import Path
 
 from src.core.logging import logger
+from src.ingestion.bounds import CELL_CHARS, TextBudget
 from src.ingestion.cleaning import clean_extracted_text
 from src.ingestion.markdown import rows_to_markdown_table
 from src.ingestion.types import ExtractedDocument
@@ -38,7 +39,12 @@ class CsvExtractor:
             )
             dialect = csv.excel  # default comma
 
-        rows = [row for row in csv.reader(io.StringIO(text), dialect) if any(row)]
+        budget = TextBudget()
+        rows = []
+        for row in csv.reader(io.StringIO(text), dialect):
+            if any(row):
+                budget.take(CELL_CHARS * len(row) + sum(map(len, row)))
+                rows.append(row)
         logger.debug(f"CSV extracted: {path.name} ({len(rows)} non-empty rows)")
         markdown = clean_extracted_text(rows_to_markdown_table(rows))
         return ExtractedDocument(

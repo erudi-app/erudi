@@ -13,12 +13,34 @@ from pathlib import Path
 from src.core.logging import logger
 from src.ingestion.cleaning import clean_extracted_text
 from src.ingestion.markdown import rows_to_markdown_table
-from src.core.exceptions import UnreadableDocumentException
+from src.core.exceptions import DocumentTooLargeException, UnreadableDocumentException
+from src.ingestion.bounds import CELL_CHARS, TextBudget, check_package
 from src.ingestion.types import ExtractedDocument
 
 # openpyxl 3.1's OSError for a zip package without a workbook part
 # (openpyxl/reader/excel.py, ``_find_workbook_part``).
 _NO_WORKBOOK_PART = "File contains no valid workbook part"
+
+
+# The last row a sheet can have.
+_MAX_ROWS = 1_048_576
+
+
+def _rows(sheet, budget: TextBudget) -> list[list[str]]:
+    """The rows that hold something, each up to its last filled cell. What the
+    sheet declares of its size is ignored: every row would be that wide."""
+    sheet.reset_dimensions()
+    rows = []
+    for number, values in enumerate(sheet.iter_rows(values_only=True), start=1):
+        if number > _MAX_ROWS:
+            raise DocumentTooLargeException(f"a row past {_MAX_ROWS}")
+        row = ["" if value is None else str(value) for value in values]
+        while row and not row[-1].strip():
+            row.pop()
+        if row:
+            budget.take(CELL_CHARS * len(row) + sum(map(len, row)))
+            rows.append(row)
+    return rows
 
 
 class XlsxExtractor:
@@ -27,6 +49,7 @@ class XlsxExtractor:
         import openpyxl
         from openpyxl.utils.exceptions import InvalidFileException
 
+        check_package(path)
         try:
             workbook = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
         except (InvalidFileException, zipfile.BadZipFile, KeyError) as e:
@@ -49,15 +72,14 @@ class XlsxExtractor:
             ) from e
         try:
             sections: list[str] = []
+            budget, written = TextBudget(), TextBudget()
             for sheet in workbook.worksheets:
-                rows = [
-                    ["" if cell is None else str(cell) for cell in row]
-                    for row in sheet.iter_rows(values_only=True)
-                ]
-                rows = [row for row in rows if any(cell.strip() for cell in row)]
+                rows = _rows(sheet, budget)
                 if not rows:
                     continue
-                sections.append(f"## {sheet.title}\n\n{rows_to_markdown_table(rows)}")
+                table = rows_to_markdown_table(rows)
+                written.take(len(table))
+                sections.append(f"## {sheet.title}\n\n{table}")
         finally:
             workbook.close()
 

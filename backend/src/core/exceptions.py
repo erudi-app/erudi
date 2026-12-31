@@ -22,6 +22,8 @@ Exception Hierarchy:
     ├── ConversationNotFoundException (404, CONVERSATION_NOT_FOUND)
     ├── FolderRefusedException (422, FOLDER_REFUSED)
     ├── MessageNotFoundException (404, MESSAGE_NOT_FOUND)
+    ├── SkillNotFoundException (404, SKILL_NOT_FOUND)
+    ├── SkillRefusedException (422, SKILL_REFUSED)
     ├── InsufficientMemoryException (507, INSUFFICIENT_MEMORY)
     ├── UnsupportedPlatformException (501, UNSUPPORTED_PLATFORM)
     ├── DownloadJobNotFoundException (404, DOWNLOAD_JOB_NOT_FOUND)
@@ -741,6 +743,11 @@ class UnreadableDocumentException(AppBaseException):
         )
 
 
+class DocumentTooLargeException(UnreadableDocumentException):
+    """A document whose reading would take too much memory
+    (``src.ingestion.bounds``); ``reason`` says which bound it passes."""
+
+
 class ConversationNotFoundException(AppBaseException):
     """Exception raised when a conversation cannot be found.
 
@@ -768,6 +775,47 @@ class ConversationNotFoundException(AppBaseException):
             status_code=status.HTTP_404_NOT_FOUND,
             erudi_code="CONVERSATION_NOT_FOUND",
             trace=trace,
+        )
+
+
+class MemoryNotFoundException(AppBaseException):
+    """No memory of that id in the folder (``/erudi/memory``): it was
+    forgotten, renamed or deleted, or never existed. The message, which is
+    logged, leaves the id out: it may be the name the user gave a file."""
+
+    def __init__(self, trace: Optional[str] = None):
+        super().__init__(
+            message="Memory not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="MEMORY_NOT_FOUND",
+            trace=trace,
+        )
+
+
+class SkillNotFoundException(AppBaseException):
+    """No skill of that name in the skills folder (``/erudi/skills``)."""
+
+    def __init__(self, trace: Optional[str] = None):
+        super().__init__(
+            message="Skill not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="SKILL_NOT_FOUND",
+            trace=trace,
+        )
+
+
+class SkillRefusedException(AppBaseException):
+    """What the user asked to import is no skill Erudi installs.
+    ``detail.reason``: a code (``src.skills.package.InvalidPackage``); the
+    message, which is logged, leaves the path out."""
+
+    def __init__(self, reason: str, trace: Optional[str] = None):
+        super().__init__(
+            message=f"Skill refused: {reason}",
+            status_code=422,
+            erudi_code="SKILL_REFUSED",
+            trace=trace,
+            detail={"reason": reason},
         )
 
 

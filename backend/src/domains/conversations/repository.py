@@ -342,6 +342,7 @@ class ConversationRepository:
         web_search_enabled: Optional[bool] = None,
         reasoning_effort: Optional[str] = None,
         compaction_threshold: Optional[int] = None,
+        global_memory_enabled: Optional[bool] = None,
     ) -> Conversation:
         """
         Update an existing conversation.
@@ -358,6 +359,7 @@ class ConversationRepository:
             reasoning_effort: New per-conversation reasoning effort (1.1.2)
             compaction_threshold: New per-conversation compaction threshold
                 in percent (#607)
+            global_memory_enabled: New use of the global memory here (#578)
 
         Returns:
             Updated Conversation object
@@ -411,6 +413,13 @@ class ConversationRepository:
                 and compaction_threshold != conversation.compaction_threshold
             ):
                 conversation.compaction_threshold = compaction_threshold
+                updated = True
+
+            if (
+                global_memory_enabled is not None
+                and global_memory_enabled != conversation.global_memory_enabled
+            ):
+                conversation.global_memory_enabled = global_memory_enabled
                 updated = True
 
             if updated:
@@ -540,6 +549,26 @@ class MessageRepository:
             )
         except SQLAlchemyError as e:
             raise DatabaseException("Could not retrieve messages", trace=str(e))
+
+    def attached_paths(self, conversation_id: int) -> List[str]:
+        """Every path the conversation's messages carry (``question_record``)."""
+        try:
+            records = (
+                self.db.query(Message.attachments)
+                .filter(
+                    Message.conversation_id == conversation_id,
+                    Message.attachments.isnot(None),
+                )
+                .all()
+            )
+        except SQLAlchemyError as e:
+            raise DatabaseException("Could not retrieve messages", trace=str(e))
+        return [
+            path
+            for (record,) in records
+            for key in ("image_paths", "attachments")
+            for path in (record or {}).get(key) or []
+        ]
 
     def has_client_turn_id(self, conversation_id: int, client_turn_id: str) -> bool:
         """Whether a turn of the conversation already carries this client

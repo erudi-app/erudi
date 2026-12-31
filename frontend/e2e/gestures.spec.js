@@ -231,10 +231,13 @@ test.describe("Delete on a finished exchange", () => {
       client_turn_id: randomUUID(),
     });
     const before = await storedRows(api, id, 4);
+    // The message names the conversation's own copies.
+    const { path: workdir } = await api.get(`/conversations/${id}/workdir`);
+    const copies = path.join(workdir, "attachments");
     expect(before[2].attachments).toMatchObject({
       question: WITH_FILES,
-      image_paths: [image],
-      attachments: [document],
+      image_paths: [path.join(copies, "picked.png")],
+      attachments: [path.join(copies, "notes.txt")],
     });
     await appPage.reload();
     await expect(appPage.getByTestId("loading-screen")).toHaveCount(0, { timeout: 60_000 });
@@ -252,8 +255,8 @@ test.describe("Delete on a finished exchange", () => {
     const after = await storedRows(api, id, 2);
     expect(after.map((r) => r.id)).toEqual([before[0].id, before[1].id]);
     await expectWindowRows(appPage, after);
-    // A picked image is the user's own file: never deleted.
-    expect(fs.existsSync(image)).toBe(true);
+    // A picked file is the user's own: never deleted.
+    expect(fs.existsSync(image) && fs.existsSync(document)).toBe(true);
   });
 
   test("pressed again, it unpicks the conversation from the end (CH-T2)", async ({

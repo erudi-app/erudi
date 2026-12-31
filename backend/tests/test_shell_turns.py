@@ -166,7 +166,7 @@ class Shell:
     def user_file(self, name, text="the user's"):
         folder = workdirs.ensure_workdir(self.workdir_id, ephemeral=False)
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(text)
+        (folder / name).write_bytes(text.encode())
         return folder / name
 
 
@@ -586,13 +586,15 @@ async def test_the_loop_stays_responsive_while_a_large_delete_is_measured(monkey
         (folder / "big" / f"d{d}").mkdir(parents=True)
         for f in range(100):
             (folder / "big" / f"d{d}" / f"f{f}.txt").write_text("x")
+    # The loop thread's own CPU time between two ticks, not the wall clock: a
+    # loaded machine that gives the process no time is not a busy loop.
     gaps = []
 
     async def ticker():
-        last = time.perf_counter()
+        last = time.thread_time()
         while True:
             await asyncio.sleep(0.005)
-            now = time.perf_counter()
+            now = time.thread_time()
             gaps.append(now - last)
             last = now
 

@@ -591,6 +591,13 @@ def detect_supports_vision(local_path: Optional[str]) -> Optional[bool]:
         return None
 
 
+def detect_reads_one_image(local_path: Optional[str]) -> bool:
+    """Whether the active engine sends this model one image per request
+    (``BaseEngine.model_reads_one_image``)."""
+    probe = getattr(config.LLM_Engine, "model_reads_one_image", None)
+    return callable(probe) and bool(local_path) and probe(local_path) is True
+
+
 # How long the capabilities of an installed model may take to read. A tokenizer
 # loads in seconds; past this the read is stuck (#291, #313), and what waits
 # for it goes on without.

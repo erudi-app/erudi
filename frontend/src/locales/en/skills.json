@@ -1,0 +1,74 @@
+{
+  "title": "Skills",
+  "description": "Reusable methods the agent follows when a task calls for one, in every conversation. Start a message with /name to use one yourself.",
+  "import": "Import a skill",
+  "importFolder": "From a folder…",
+  "importZip": "From a zip file…",
+  "importing": "Importing…",
+  "openFolder": "Open the folder",
+  "switchLabel": "Use {{name}}",
+  "deleteLabel": "Delete {{name}}",
+  "origin": {
+    "built_in": "Built into Erudi",
+    "imported": "Imported",
+    "conversation": "Created in a conversation",
+    "added": "Added to the folder"
+  },
+  "files_one": "{{count}} file",
+  "files_other": "{{count}} files",
+  "scripts_one": "{{count}} script",
+  "scripts_other": "{{count}} scripts",
+  "problems": {
+    "no_skill_md": "Not used: this folder has no SKILL.md file.",
+    "no_description": "Not used: its SKILL.md does not say what the skill does.",
+    "name": "Not used: the folder's name must be letters, digits, hyphens, dots or underscores, without spaces.",
+    "reserved_name": "Not used: this name is a command of the message box. Rename the folder.",
+    "link": "Not used: this is a link. Copy the folder itself, or import it.",
+    "too_large": "Not used: its SKILL.md is larger than 256 KB.",
+    "unreadable": "Not used: its files cannot be read.",
+    "unknown": "Not used: this folder is not a skill."
+  },
+  "refused": {
+    "no_skill_md": "This is not a skill: it has no SKILL.md file.",
+    "several": "It holds several skills. Import them one by one.",
+    "no_description": "Its SKILL.md does not say what the skill does.",
+    "name": "The name of this skill cannot be used. Correct it in its SKILL.md.",
+    "reserved_name": "This skill has the name of a command of the message box. Change its name in its SKILL.md.",
+    "path": "One of its files has a name or a path that cannot be used on every computer.",
+    "duplicate": "Two of its files have the same name.",
+    "link": "It holds a link to another place, which Erudi does not follow.",
+    "too_many_files": "It holds more than 500 files.",
+    "too_large": "It is larger than 20 MB, or its SKILL.md is larger than 256 KB.",
+    "compressed": "It unpacks to far more than its size, as files made to fill a disk do. If you trust it, unzip it and import the folder.",
+    "file_there": "The skills folder holds a file with the name of this skill. Move it, then try again.",
+    "too_many_skills": "There are already 200 folders in the skills folder. Remove some first.",
+    "encrypted": "This zip file is protected by a password.",
+    "damaged": "This file is not a zip that can be read.",
+    "unreadable": "It cannot be read.",
+    "no_trash": "The Trash of this disk is turned off: nothing was changed. You can delete the skill's folder yourself.",
+    "in_use": "The skills folder could not be changed: a file may be open in another program, or the disk full or read-only.",
+    "failed": "The skill could not be imported."
+  },
+  "replace": {
+    "title": "Replace this skill?",
+    "body": "A skill named {{name}} is already installed. It goes to the Trash of this computer, and the new one takes its place.",
+    "confirm": "Replace"
+  },
+  "delete": {
+    "title": "Delete this skill?",
+    "body": "{{name}} goes to the Trash of this computer, where you can still take it back.",
+    "confirm": "Delete"
+  },
+  "errors": {
+    "load": "The skills could not be read.",
+    "switch": "Your change could not be saved.",
+    "delete": "The skill could not be deleted.",
+    "folder": "The folder could not be opened."
+  },
+  "menu": "Skills",
+  "card": {
+    "files": "Files",
+    "more_one": "and {{count}} more",
+    "more_other": "and {{count}} more"
+  }
+}

@@ -85,6 +85,19 @@ contextBridge.exposeInMainWorld("workdirAPI", {
   open: (conversationId) => ipcRenderer.invoke("workdir:open", conversationId),
 });
 
+// The memories' folder (#578) in the OS file manager, the global one or a
+// conversation's notes; whether it opened.
+contextBridge.exposeInMainWorld("memoryAPI", {
+  openFolder: (conversationId) => ipcRenderer.invoke("memory:openFolder", conversationId),
+});
+
+// The skills (#542): their folder in the OS file manager (whether it opened),
+// and the zip file one is imported from (its path, or undefined).
+contextBridge.exposeInMainWorld("skillsAPI", {
+  openFolder: () => ipcRenderer.invoke("skills:openFolder"),
+  pickZip: () => ipcRenderer.invoke("skills:pickZip"),
+});
+
 // Renderer log bridge: fire-and-forget forwarding of renderer logger entries
 // ({ts, level, ns, msg, data}) to the main process, which persists them in the
 // same log file QA already reads (see main.js "renderer-log" handler).

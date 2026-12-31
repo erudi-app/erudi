@@ -34,16 +34,20 @@ from pathlib import PurePosixPath
 from typing import Optional
 
 from src.shell.effects import FILES_READ
+from src.shell.places import absolute
+from src.shell.reads import DOCUMENT_COMMANDS, RECORDING_COMMANDS
 
 # Commands that only read, whatever their options (bashkit's own builtins: no
-# external program). ``printf`` only without an option (``-v`` assigns).
+# external program). ``printf`` only without an option (``-v`` assigns). The
+# commands that record a change write no file (``src.shell.recorder``), nor do
+# ``doc`` and ``look`` (``src.shell.documents``).
 READ_ONLY_COMMANDS = frozenset(
     {
         "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "grep", "head",
         "ls", "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
         "stat", "tail", "test", "tr", "true", "wc",
     }
-)  # fmt: skip
+) | RECORDING_COMMANDS | DOCUMENT_COMMANDS  # fmt: skip
 # Characters bash expands into other words (brace expansion, globs) after the
 # check: refused outside quotes.
 _EXPANDING = set("{}*?[]")
@@ -63,19 +67,6 @@ _RESERVED_PREFIX = ".erudi-"
 _WORKSPACE = "/workspace"
 
 
-def _absolute(path: str, pwd: str) -> PurePosixPath:
-    """``path`` against ``pwd``, ``.`` and ``..`` folded (the VFS root stops ``..``)."""
-    p = PurePosixPath(path if path.startswith("/") else f"{pwd}/{path}")
-    parts: list = []
-    for part in p.parts[1:]:
-        if part == "..":
-            if parts:
-                parts.pop()
-        elif part not in (".", ""):
-            parts.append(part)
-    return PurePosixPath("/", *parts)
-
-
 def _relative(path: PurePosixPath) -> Optional[str]:
     """A VFS path as a path of the work folder, or None outside it."""
     parts = path.parts[1:]
@@ -87,7 +78,7 @@ def _relative(path: PurePosixPath) -> Optional[str]:
 def _names_reserved(word: str, pwds) -> bool:
     if _RESERVED_PREFIX in word:
         for pwd in pwds:
-            rel = _relative(_absolute(word, pwd))
+            rel = _relative(absolute(word, pwd))
             if rel is None or rel.split("/")[0].startswith(_RESERVED_PREFIX):
                 return True
     return False
@@ -144,7 +135,7 @@ def classify(command: str, analysis, pwd: str = _WORKSPACE) -> Optional[str]:
         if simple.name == "cd":
             targets = [a for a in simple.args if a is None or not a.startswith("-")]
             if len(targets) == 1 and targets[0] is not None:
-                pwds = pwds + [str(_absolute(targets[0], p)) for p in pwds]
+                pwds = pwds + [str(absolute(targets[0], p)) for p in pwds]
     if any(_names_reserved(word, pwds) for word in words):
         return RESERVED
     if (

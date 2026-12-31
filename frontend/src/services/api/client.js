@@ -6,9 +6,10 @@ import {
   sessionHeaders,
 } from "../../config/api";
 import { truncateValue } from "../../utils/interactionLogger";
+import { isMemoryPath, loggedMemoryPath } from "../../utils/memoryPaths";
 import { reportNetworkFailure, reportNetworkSuccess } from "../../utils/networkStatus";
 import i18n from "../../i18n";
-import { apiErrorDetail, apiErrorMessage } from "../../utils/apiErrors";
+import { apiErrorDetail, apiErrorMessage, apiErrorReason } from "../../utils/apiErrors";
 import { markIfBackendStopping } from "../../utils/backendStopping";
 
 const log = createLogger("APIClient");
@@ -304,14 +305,18 @@ class APIClient {
     const rid = nextRequestId();
     const method = options.method || "GET";
     const startedAt = Date.now();
+    // A memory's words reach no log (docs/logging.md): not the text saved, not
+    // a search, not the name of a file of the user's.
+    const memory = isMemoryPath(endpoint);
+    const path = memory ? loggedMemoryPath(endpoint) : endpoint;
 
     log.info("api.request", {
       rid,
       method,
-      path: endpoint,
+      path,
       attempt,
       body:
-        typeof options.body === "string"
+        typeof options.body === "string" && !memory
           ? truncateValue(options.body, BODY_PREVIEW_MAX_CHARS)
           : undefined,
     });
@@ -369,7 +374,7 @@ class APIClient {
         (silentFailure || stopped ? log.info : log.error)("api.failure", {
           rid,
           method,
-          path: endpoint,
+          path,
           error: "Request timeout",
           duration_ms: durationMs,
         });
@@ -399,7 +404,7 @@ class APIClient {
       log[level]("api.failure", {
         rid,
         method,
-        path: endpoint,
+        path,
         error: error.message,
         ...(error.detail ? { detail: error.detail } : {}),
         status: error.status,
@@ -431,6 +436,7 @@ class APIClient {
     error.status = response.status;
     error.code = `HTTP_${response.status}`;
     error.data = errorData;
+    error.reason = apiErrorReason(errorData);
     error.detail = apiErrorDetail(errorData);
 
     return error;

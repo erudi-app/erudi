@@ -139,6 +139,7 @@
         "ephemeral": "boolean not null default false",
         "folder_path": "text",
         "folder_volume": "text",
+        "global_memory_enabled": "boolean not null default true",
         "id": "integer not null default nextval('public.conversations_id_seq'::regclass)",
         "llm_id": "integer",
         "max_tokens": "integer",
@@ -404,6 +405,21 @@
       },
       "triggers": {}
     },
+    "public.skills_state": {
+      "kind": "table",
+      "columns": {
+        "enabled": "boolean not null",
+        "name": "character varying(64) not null",
+        "origin": "character varying(16) not null"
+      },
+      "constraints": {
+        "skills_state_pkey": "PRIMARY KEY (name)"
+      },
+      "indexes": {
+        "skills_state_pkey": "CREATE UNIQUE INDEX skills_state_pkey ON public.skills_state USING btree (name)"
+      },
+      "triggers": {}
+    },
     "public.startup_variables": {
       "kind": "table",
       "columns": {
@@ -463,6 +479,7 @@
     "public.user_settings": {
       "kind": "table",
       "columns": {
+        "agent_memory_enabled": "boolean not null default true",
         "auto_download_updates": "boolean not null default false",
         "auto_install_updates": "boolean not null default false",
         "auto_update_enabled": "boolean not null default true",

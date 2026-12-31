@@ -539,8 +539,8 @@ class _ImageCostMiddleware(AgentMiddleware):
     prompt tokens that is not text -- the text at the conversation's last
     measured ratio (the history's own script weight when nothing is measured
     yet), less the images already measured -- is theirs, bounded to [0.5x,
-    2x] their formula (``image_costs.image_corrections``). Each user message
-    concerned is written back under its own id with its corrected
+    2x] their formula (``image_costs.image_corrections``). Each message
+    concerned (the user's, or the result of a command that showed images) is written back under its own id with its corrected
     ``erudi_image_costs`` (``add_messages`` replaces it in place, content
     untouched), so the next call of the turn, and every later turn, reads
     the measured cost. A call with no new image changes nothing.
@@ -641,13 +641,74 @@ class _ImageCostMiddleware(AgentMiddleware):
         updated = []
         for message in history:
             measured = by_message.get(getattr(message, "id", None))
-            if not measured or getattr(message, "type", None) != "human":
+            if not measured or getattr(message, "type", None) not in ("human", "tool"):
                 continue
             # An image without a stored entry has its header read: off the loop.
             entries = await asyncio.to_thread(corrected_entries, message, measured, self.rule)
             kwargs = {**(message.additional_kwargs or {}), IMAGE_COSTS_KWARG: entries}
             updated.append(message.model_copy(update={"additional_kwargs": kwargs}))
         return {"messages": updated} if updated else None
+
+
+# On the user message a request carries for the images of a tool result: it is
+# no message of the user's, and bounds no turn (``mid_turn.bounds_a_turn``).
+SHOWN_IMAGES_KWARG = "erudi_shown_images"
+# What the model reads before them. ASCII, addressed to it.
+SHOWN_LINE = "[What the commands above show, in their order. Go on with my question.]"
+
+
+def show_images(messages) -> list:
+    """``messages`` with the images of each tool result in a user message of
+    their own, after the last result of its step. That message carries the
+    result's id and stored costs, so a usage corrects them there. Pure."""
+    from src.agents.image_costs import IMAGE_COSTS_KWARG, IMAGE_PART_INDEXES_KWARG
+
+    sent, shown = [], []
+    for message in messages:
+        if message.type != "tool":
+            sent, shown = [*sent, *shown], []
+        elif _has_images(message):
+            text = "\n\n".join(p["text"] for p in message.content if p.get("type") == "text")
+            images = [message.content[i] for i in image_indexes(message)]
+            kwargs = {
+                key: value
+                for key, value in (message.additional_kwargs or {}).items()
+                if key in (IMAGE_COSTS_KWARG, IMAGE_PART_INDEXES_KWARG)
+            }
+            shown.append(
+                HumanMessage(
+                    content=[{"type": "text", "text": SHOWN_LINE}, *images],
+                    id=message.id,
+                    additional_kwargs={**kwargs, SHOWN_IMAGES_KWARG: True},
+                )
+            )
+            message = message.model_copy(update={"content": text})
+        sent.append(message)
+    return [*sent, *shown]
+
+
+class _ShownImagesMiddleware(AgentMiddleware):
+    """Send the images a command showed (``look``, #890) where the model reads
+    them. The thread keeps them in the tool's result; mlx-vlm reads the images
+    of user messages alone and drops one in a tool message without a word, and
+    llama-server leaves it to each template's tool branch. A user message is
+    what both read an image from, and one after a tool result is what a message
+    slipped into an answer already is. In the request only, after the
+    middlewares that decide which images it carries, before the one that keeps
+    a strict template's alternation.
+    """
+
+    def _show(self, request):
+        messages = list(request.messages)
+        if not any(m.type == "tool" and _has_images(m) for m in messages):
+            return request
+        return request.override(messages=show_images(messages))
+
+    def wrap_model_call(self, request, handler):
+        return handler(self._show(request))
+
+    async def awrap_model_call(self, request, handler):
+        return await handler(self._show(request))
 
 
 class _FoldSystemIntoUserMiddleware(AgentMiddleware):
@@ -886,7 +947,7 @@ def past_result_copy(message):
     """``message`` as a later turn sends it: a Knowledge Base or web search
     result, or a shell command's output, becomes its light copy (``src.agents.tools.past_result_text``: the
     content and its sources, without the instruction lines), a copy keeping
-    its id, name and call id; any other message, and a result with nothing
+    its id, name and call id, and the images it shows; any other message, and a result with nothing
     to cut, is returned as is (the same object)."""
     if getattr(message, "type", None) != "tool":
         return message

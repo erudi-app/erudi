@@ -469,6 +469,7 @@ export default function useConversationCommands(
       unloadRefreshKey: `${turnsEnded}:${liveHere}:${llmId}:${cardsFreed}`,
       onCompact: compactConversation,
       onPermissionsSettled: permissionsSettled,
+      ephemeral,
     },
   };
 }

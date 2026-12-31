@@ -30,6 +30,9 @@
     "effort": {
       "description": "Set the reasoning effort of every panel"
     },
+    "memory": {
+      "unavailable": "The Arena has no memory: a comparison is not kept, and its models read nothing Erudi remembers."
+    },
     "model": {
       "description": "Give every panel the same model"
     },

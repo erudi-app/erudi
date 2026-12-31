@@ -10,7 +10,7 @@ switches (check, download, install), the inference backend the app runs models
 on, the other defaults new conversations start from (reasoning effort,
 compaction threshold), how long an unused model stays loaded, and whether an
 answer that ends out of sight is announced by a system notification, whether
-the model catalog is refreshed, and the permission mode of the agent's tools.
+the model catalog is refreshed, whether the agent has a memory, and the permission mode of the agent's tools.
 
 Example:
     from src.entities.UserSettings import UserSettings
@@ -107,6 +107,10 @@ class UserSettings(Base):
             the start, then once a day, ``src.database.catalog_refresh``).
             True by default, the value every row that predates the column
             holds; off, the app keeps the catalog it has and asks nothing.
+        agent_memory_enabled: Boolean - the agent's memory (#578,
+            ``src.memory``): off, no conversation reads or writes a memory,
+            its own notes included. True by default, the value every row that
+            predates the column holds.
         permission_mode: One of PERMISSION_MODES (``src.agents.permissions``):
             the GLOBAL permission mode of the agent's tools (#902), which a
             conversation follows unless it set its own. "ask" by default, the
@@ -115,8 +119,8 @@ class UserSettings(Base):
     Constraints:
         - web_search_enabled must be a Boolean (enforced by validator).
         - auto_update_enabled, auto_download_updates, auto_install_updates,
-          system_notifications_enabled and catalog_refresh_enabled must be Booleans (enforced by
-          validator).
+          system_notifications_enabled, catalog_refresh_enabled and agent_memory_enabled must be
+          Booleans (enforced by validator).
         - language must be one of SUPPORTED_LANGUAGES (enforced by validator).
         - inference_backend must be one of INFERENCE_BACKENDS (validator).
         - default_reasoning_effort must be one of REASONING_EFFORT_LEVELS.
@@ -141,6 +145,7 @@ class UserSettings(Base):
     idle_unload_minutes = Column(SmallInteger, default=DEFAULT_IDLE_UNLOAD_MINUTES, nullable=False)
     system_notifications_enabled = Column(Boolean, default=True, nullable=False)
     catalog_refresh_enabled = Column(Boolean, default=True, nullable=False)
+    agent_memory_enabled = Column(Boolean, default=True, nullable=False)
     permission_mode = Column(String(12), default=DEFAULT_PERMISSION_MODE, nullable=False)
 
     @validates("permission_mode")
@@ -218,6 +223,7 @@ class UserSettings(Base):
         "auto_install_updates",
         "system_notifications_enabled",
         "catalog_refresh_enabled",
+        "agent_memory_enabled",
     )
     def validate_boolean_flags(self, key, value):
         """Ensure boolean flags are actually Boolean type.

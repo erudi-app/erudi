@@ -70,6 +70,9 @@
     "context": {
       "description": "Voir quelle part du contexte du modèle cette conversation occupe"
     },
+    "memory": {
+      "description": "Voir et corriger ce qu'Erudi retient"
+    },
     "permissions": {
       "description": "Régler les autorisations de cette conversation"
     },
@@ -387,7 +390,8 @@
   "notices": {
     "images_ignored": "Ce modèle ne prend pas en charge les images : votre image a été ignorée.",
     "attachments_unreadable": "Certaines pièces jointes n'ont pas pu être lues : {{files}}.",
-    "attachments_truncated": "Le contenu joint a été raccourci pour tenir dans le contexte de ce modèle : {{files}}."
+    "attachments_truncated": "Le contenu joint a été raccourci pour tenir dans le contexte de ce modèle : {{files}}.",
+    "attachments_not_kept": "Non conservé avec cette conversation : {{files}}. Si vous déplacez ou supprimez l'original, cette conversation le perd."
   },
   "noticeUnknown": "Une partie de ce message n'a pas pu être transmise au modèle.",
   "noticeFile": "{{name}} ({{reason}})",

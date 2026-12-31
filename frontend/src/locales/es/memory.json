@@ -1,0 +1,71 @@
+{
+  "title": "Memoria",
+  "card": {
+    "description": "Lo que Erudi recuerda de una conversación a otra. Haga clic en un recuerdo para corregirlo u olvidarlo. Cada conversación tiene también sus propias notas, en su carpeta: las encuentra en sus ajustes.",
+    "switch": "Recordar cosas entre las conversaciones",
+    "switchHint": "Nunca en una conversación efímera. Desactivado, Erudi no lee ni escribe ningún recuerdo, incluidas las notas de las conversaciones; los que ya tiene se quedan aquí.",
+    "openFolder": "Abrir la carpeta",
+    "folderFailed": "No se pudo abrir la carpeta.",
+    "forgetAll": "Olvidarlo todo",
+    "forgetAllTitle": "¿Olvidarlo todo?",
+    "forgetAllBody_one": "El único recuerdo, muestre lo que muestre la lista, irá a la Papelera de este ordenador, donde aún podrá recuperarlo. Las notas de las conversaciones no se tocan.",
+    "forgetAllBody_other": "Los {{count}} recuerdos irán a la Papelera de este ordenador, no solo los que muestra la lista. Aún podrá recuperarlos de ahí. Las notas de las conversaciones no se tocan.",
+    "left_one": "{{count}} recuerdo no pudo ir a la Papelera y sigue aquí.",
+    "left_other": "{{count}} recuerdos no pudieron ir a la Papelera y siguen aquí."
+  },
+  "list": {
+    "search": "Buscar en los recuerdos…",
+    "edit": "Modificar",
+    "empty": "Ningún recuerdo por ahora. Pida a Erudi que recuerde algo: le pedirá permiso antes de guardarlo.",
+    "emptyNotes": "Ninguna nota en esta conversación.",
+    "notFound": "Ningún recuerdo coincide con su búsqueda.",
+    "failed": "No se pudieron leer los recuerdos.",
+    "total_one": "{{count}} recuerdo",
+    "total_other": "{{count}} recuerdos",
+    "totalNotes_one": "{{count}} nota",
+    "totalNotes_other": "{{count}} notas",
+    "page": "{{page}} / {{pages}}",
+    "previous": "Página anterior",
+    "next": "Página siguiente"
+  },
+  "editor": {
+    "title": "Título",
+    "detail": "Contenido",
+    "changedOn": "Modificado el {{date}}",
+    "forget": "Olvidar",
+    "forgetHint": "Va a la Papelera",
+    "save": "Guardar",
+    "saveFirst": "Guarde o cancele primero este cambio.",
+    "changed": "Este recuerdo se modificó en otro lugar mientras lo editaba. No se ha guardado nada. Esta es la versión que hay ahora en el archivo:",
+    "takeTheirs": "Tomar esta versión",
+    "keepMine": "Guardar la mía en su lugar",
+    "restored": "Este cambio aún no se ha guardado.",
+    "readOnly": "Este archivo no se puede modificar aquí: la aplicación no podría volver a escribirlo exactamente como está (su codificación, sus finales de línea o su tamaño). Ábralo con el programa del que procede.",
+    "titleTooLong": "El título está limitado a {{count}} caracteres.",
+    "detailTooLong": "El contenido está limitado a {{size}} KB."
+  },
+  "window": {
+    "here": "Esta conversación",
+    "everywhere": "Global",
+    "ephemeral": "Una conversación efímera no tiene memoria: no guarda nada y no lee lo que Erudi recuerda."
+  },
+  "conversation": {
+    "help": "Lo que Erudi recuerda de todas las conversaciones y las notas que guarda solo para esta.",
+    "global": "Memoria global",
+    "globalOn": "se lee y se amplía aquí",
+    "globalOff": "ni se lee ni se amplía aquí",
+    "generalOff": "La memoria está desactivada en los Ajustes.",
+    "notes": "Notas de la conversación",
+    "noNotes": "ninguna nota por ahora",
+    "notesCount_one": "{{count}} nota",
+    "notesCount_other": "{{count}} notas",
+    "see": "Ver"
+  },
+  "errors": {
+    "gone": "Este recuerdo ya no está: se olvidó, se renombró o se eliminó.",
+    "not_editable": "Este archivo no se puede modificar aquí: es demasiado grande o no es texto. Ábralo desde su carpeta.",
+    "no_trash": "La Papelera de este disco está desactivada: no se ha eliminado nada. Puede eliminar el archivo usted mismo desde su carpeta.",
+    "in_use": "No se pudo modificar el archivo: puede que esté abierto en otro programa o sea de solo lectura.",
+    "failed": "No se pudo hacer el cambio. Inténtelo de nuevo."
+  }
+}

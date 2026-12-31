@@ -122,8 +122,8 @@ def test_the_shell_is_offered_only_while_the_folder_is_there(test_db_session, mo
 def test_counting_the_context_asks_the_disk_nothing(
     client, test_db_session, mock_llm, folder, monkeypatch
 ):
-    """``/context`` builds the shell on the event loop: a network folder whose
-    server is gone would hold every stream and request."""
+    """``/context`` is asked at every glance: a network folder whose server is
+    gone would hold it."""
     import os
 
     service = ConversationService(test_db_session, None)

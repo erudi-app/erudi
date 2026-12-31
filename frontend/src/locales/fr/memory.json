@@ -1,0 +1,71 @@
+{
+  "title": "Mémoire",
+  "card": {
+    "description": "Ce qu'Erudi retient d'une conversation à l'autre. Cliquez un souvenir pour le modifier ou l'oublier. Chaque conversation a aussi ses propres notes, dans son dossier, que vous retrouvez dans ses réglages.",
+    "switch": "Retenir des choses entre les conversations",
+    "switchHint": "Jamais dans une conversation éphémère. Désactivé, Erudi ne lit et n'écrit aucun souvenir, notes des conversations comprises ; ceux que vous avez restent ici.",
+    "openFolder": "Ouvrir le dossier",
+    "folderFailed": "Le dossier n'a pas pu être ouvert.",
+    "forgetAll": "Tout oublier",
+    "forgetAllTitle": "Tout oublier ?",
+    "forgetAllBody_one": "Le seul souvenir, quoi que montre la liste, ira dans la Corbeille de cet ordinateur, où vous pourrez encore le reprendre. Les notes des conversations ne sont pas touchées.",
+    "forgetAllBody_other": "Les {{count}} souvenirs iront dans la Corbeille de cet ordinateur, pas seulement ceux que montre la liste. Vous pourrez encore les y reprendre. Les notes des conversations ne sont pas touchées.",
+    "left_one": "{{count}} souvenir n'a pas pu aller dans la Corbeille et reste ici.",
+    "left_other": "{{count}} souvenirs n'ont pas pu aller dans la Corbeille et restent ici."
+  },
+  "list": {
+    "search": "Rechercher dans les souvenirs…",
+    "edit": "Modifier",
+    "empty": "Aucun souvenir pour l'instant. Demandez à Erudi de retenir quelque chose : il vous demande votre accord avant de le garder.",
+    "emptyNotes": "Aucune note dans cette conversation.",
+    "notFound": "Aucun souvenir ne correspond à votre recherche.",
+    "failed": "Les souvenirs n'ont pas pu être lus.",
+    "total_one": "{{count}} souvenir",
+    "total_other": "{{count}} souvenirs",
+    "totalNotes_one": "{{count}} note",
+    "totalNotes_other": "{{count}} notes",
+    "page": "{{page}} / {{pages}}",
+    "previous": "Page précédente",
+    "next": "Page suivante"
+  },
+  "editor": {
+    "title": "Titre",
+    "detail": "Contenu",
+    "changedOn": "Modifié le {{date}}",
+    "forget": "Oublier",
+    "forgetHint": "Va dans la Corbeille",
+    "save": "Enregistrer",
+    "saveFirst": "Enregistrez ou annulez d'abord cette modification.",
+    "changed": "Ce souvenir a été modifié ailleurs pendant que vous l'éditiez. Rien n'a été enregistré. Voici la version qui est maintenant dans le fichier :",
+    "takeTheirs": "Prendre cette version",
+    "keepMine": "Enregistrer la mienne à la place",
+    "restored": "Cette modification n'est pas encore enregistrée.",
+    "readOnly": "Ce fichier ne peut pas être modifié ici : l'application ne saurait pas le réécrire exactement tel qu'il est (son encodage, ses fins de ligne ou sa taille). Ouvrez-le avec le programme d'où il vient.",
+    "titleTooLong": "Le titre est limité à {{count}} caractères.",
+    "detailTooLong": "Le contenu est limité à {{size}} Ko."
+  },
+  "window": {
+    "here": "Cette conversation",
+    "everywhere": "Globale",
+    "ephemeral": "Une conversation éphémère n'a pas de mémoire : elle ne garde rien et ne lit pas ce qu'Erudi retient."
+  },
+  "conversation": {
+    "help": "Ce qu'Erudi retient de toutes les conversations, et les notes qu'il garde pour celle-ci seulement.",
+    "global": "Mémoire globale",
+    "globalOn": "lue et enrichie ici",
+    "globalOff": "ni lue ni enrichie ici",
+    "generalOff": "La mémoire est désactivée dans les Paramètres.",
+    "notes": "Notes de la conversation",
+    "noNotes": "aucune note pour l'instant",
+    "notesCount_one": "{{count}} note",
+    "notesCount_other": "{{count}} notes",
+    "see": "Voir"
+  },
+  "errors": {
+    "gone": "Ce souvenir n'est plus là : il a été oublié, renommé ou supprimé.",
+    "not_editable": "Ce fichier ne peut pas être modifié ici : il est trop gros, ou ce n'est pas du texte. Ouvrez-le depuis son dossier.",
+    "no_trash": "La Corbeille de ce disque est désactivée : rien n'a été supprimé. Vous pouvez supprimer le fichier vous-même depuis son dossier.",
+    "in_use": "Le fichier n'a pas pu être modifié : il est peut-être ouvert dans un autre programme, ou en lecture seule.",
+    "failed": "Votre changement n'a pas pu être fait. Réessayez."
+  }
+}

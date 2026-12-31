@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import arena from "../locales/en/arena.json";
 import { describe, it, expect } from "vitest";
 import {
   COMMAND_SCOPES,
@@ -16,13 +19,20 @@ import {
 const ALL = commandsFor(COMMAND_SCOPES.CONVERSATION);
 
 describe("the registry", () => {
-  it("offers the seven commands in a conversation, and three on the new-conversation page", () => {
+  it("has a reason to give for every command the Arena leaves out", () => {
+    for (const { name } of commandsOutside(COMMAND_SCOPES.ARENA)) {
+      expect(typeof arena.commands[name]?.unavailable, name).toBe("string");
+    }
+  });
+
+  it("offers the eight commands in a conversation, and three on the new-conversation page", () => {
     expect(SLASH_COMMANDS.map((c) => c.name)).toEqual([
       "config",
       "context",
       "compact",
       "effort",
       "export",
+      "memory",
       "model",
       "permissions",
     ]);
@@ -32,6 +42,7 @@ describe("the registry", () => {
       "compact",
       "effort",
       "export",
+      "memory",
       "model",
       "permissions",
     ]);
@@ -49,6 +60,7 @@ describe("the registry", () => {
       "compact",
       "effort",
       "export",
+      "memory",
       "model",
       "permissions",
     ]);
@@ -66,17 +78,18 @@ describe("the registry", () => {
     expect(parseSlashCommand("/export now", ALL)).toBeNull();
   });
 
-  it("names the commands a page does not offer: /compact, /context, /export and /permissions before a conversation exists", () => {
+  it("names the commands a page does not offer: /compact, /context, /export, /memory and /permissions before a conversation exists", () => {
     expect(commandsOutside(COMMAND_SCOPES.DRAFT).map((c) => c.name)).toEqual([
       "context",
       "compact",
       "export",
+      "memory",
       "permissions",
     ]);
     expect(commandsOutside(COMMAND_SCOPES.CONVERSATION)).toEqual([]);
   });
 
-  it("leaves the export and the defaults of a model out of the Arena", () => {
+  it("leaves the export, the memory and the defaults of a model out of the Arena", () => {
     const offered = commandsFor(COMMAND_SCOPES.ARENA);
     const outside = commandsOutside(COMMAND_SCOPES.ARENA);
     expect(offered.map((c) => c.name)).toEqual([
@@ -87,7 +100,7 @@ describe("the registry", () => {
       "model",
       "permissions",
     ]);
-    expect(outside.map((c) => c.name)).toEqual(["config", "export"]);
+    expect(outside.map((c) => c.name)).toEqual(["config", "export", "memory"]);
     expect(parseSlashCommand("/config", offered)).toEqual({ name: "config", arg: null });
     expect(parseSlashCommand("/config global", offered)).toBeNull();
     expect(parseSlashCommand("/config global", outside)).toEqual({ name: "config", arg: "global" });
@@ -130,7 +143,7 @@ describe("matchCommands: the drop-up list", () => {
   it("narrows by prefix", () => {
     expect(matchCommands("/con", ALL).map((c) => c.name)).toEqual(["config", "context"]);
     expect(matchCommands("/com", ALL).map((c) => c.name)).toEqual(["compact"]);
-    expect(matchCommands("/m", ALL).map((c) => c.name)).toEqual(["model"]);
+    expect(matchCommands("/m", ALL).map((c) => c.name)).toEqual(["memory", "model"]);
     expect(matchCommands("/p", ALL).map((c) => c.name)).toEqual(["permissions"]);
     expect(matchCommands("/e", ALL).map((c) => c.name)).toEqual(["effort", "export"]);
   });
@@ -146,5 +159,19 @@ describe("matchCommands: the drop-up list", () => {
     expect(matchCommands("hello /config", ALL)).toEqual([]);
     expect(matchCommands("/zzz", ALL)).toEqual([]);
     expect(matchCommands(" /config", ALL)).toEqual([]);
+  });
+});
+
+describe("the commands and the skills", () => {
+  it("shares the names no skill may take with the backend", () => {
+    const table = JSON.parse(
+      fs.readFileSync(
+        fileURLToPath(
+          new URL("../../../backend/tests/fixtures/slash_commands.json", import.meta.url)
+        ),
+        "utf8"
+      )
+    );
+    expect([...SLASH_COMMANDS.map((c) => c.name)].sort()).toEqual(table.built_in);
   });
 });

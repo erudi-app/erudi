@@ -70,6 +70,26 @@ describe("APIClient request tracing", () => {
     expect(start.body).toMatch(/… \[\+\d+\]$/);
   });
 
+  it("logs no word of a memory: neither its id, its text nor a search", async () => {
+    await apiClient.put("/memory/Private%20name?conversation_id=7", { title: "Private title" });
+    await apiClient.get("/memory/?search=Private");
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 409,
+      statusText: "no",
+      json: async () => ({ error: { detail: { reason: "in_use" } } }),
+    });
+    await expect(apiClient.delete("/memory/Private%20name")).rejects.toThrow();
+
+    const logged = JSON.stringify(sendSpy.mock.calls);
+    expect(logged).toContain("/memory/<id>");
+    expect(logged).toContain("409");
+    expect(logged).not.toContain("Private");
+    // The request itself is whole.
+    expect(fetchMock.mock.calls[0][0]).toContain("/memory/Private%20name?conversation_id=7");
+    expect(fetchMock.mock.calls[0][1].body).toContain("Private title");
+  });
+
   it("logs a failure entry with rid, error, and duration on HTTP errors", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,
@@ -147,6 +167,19 @@ describe("APIClient error text in the interface language (#780)", () => {
     expect(error.data.error.type).toBe("DATABASE_BUSY");
     // The English sentence is in the renderer log, for Diagnostics.
     expect(entryData("api.failure").detail).toBe(english);
+  });
+
+  it("carries the reason a refusal gives beside its sentence", async () => {
+    const refused = appError(409, "STATE_CONFLICT", "The memory changed since it was read.");
+    const body = await refused.json();
+    body.error.detail = { reason: "changed" };
+    fetchMock.mockResolvedValueOnce({ ...refused, json: async () => body });
+    const error = await apiClient.put("/memory/a", {}).catch((e) => e);
+    expect(error.reason).toBe("changed");
+    expect(error.detail).toBe("The memory changed since it was read.");
+
+    fetchMock.mockResolvedValueOnce(appError(409, "STATE_CONFLICT", "no reason"));
+    expect((await apiClient.get("/llms/local").catch((e) => e)).reason).toBeNull();
   });
 
   it("falls back to the HTTP status for a code it has no sentence for", async () => {

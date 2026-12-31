@@ -39,6 +39,7 @@ class TestUserSettingsEntity:
             "auto_install_updates",
             "system_notifications_enabled",
             "catalog_refresh_enabled",
+            "agent_memory_enabled",
         ):
             settings = UserSettings()
             with pytest.raises(ValueError):
@@ -106,6 +107,8 @@ DEFAULTS = {
     "system_notifications_enabled": True,
     # The catalog follows the weekly publication unless the user says no (#403).
     "catalog_refresh_enabled": True,
+    # The agent has a memory unless the user says no (#578).
+    "agent_memory_enabled": True,
 }
 
 # (earlier PUTs, the PUT under test, what differs from DEFAULTS afterwards):
@@ -156,6 +159,11 @@ PARTIAL_UPDATES = {
         [{"auto_update_enabled": False}],
         {"catalog_refresh_enabled": False},
         {"auto_update_enabled": False, "catalog_refresh_enabled": False},
+    ),
+    "agent_memory": (
+        [{"language": "fr"}],
+        {"agent_memory_enabled": False},
+        {"language": "fr", "agent_memory_enabled": False},
     ),
 }
 

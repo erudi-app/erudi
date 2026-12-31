@@ -13,6 +13,22 @@ export const PERMISSION_MODES = Object.freeze(["ask", "auto", "never_ask"]);
 /** The decisions a rule takes, in the order every control offers them. */
 export const RULE_DECISIONS = Object.freeze(["allow", "ask", "refuse"]);
 
+/**
+ * The keys no rule can allow and no mode answers for: each call asks, and its
+ * card is allowed once (`always_asks`, backend/src/agents/permissions.py).
+ */
+export const ALWAYS_ASKED = Object.freeze(["skill.install"]);
+
+/** The decisions the rule of `toolKey` may take. */
+export function decisionsFor(toolKey) {
+  return ALWAYS_ASKED.includes(toolKey)
+    ? RULE_DECISIONS.filter((decision) => decision !== "allow")
+    : RULE_DECISIONS;
+}
+
+/** The rule keys a call asks under. */
+export const askedKeys = (call) => call?.explanation?.tool_keys ?? [call?.tool_key ?? call?.tool];
+
 /** The answers a card takes (`POST .../approvals/{approval_id}`). */
 export const APPROVAL_ANSWERS = Object.freeze({
   ALLOW_ONCE: "allow_once",

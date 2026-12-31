@@ -35,6 +35,8 @@ from src.shell.effects import (
     strictest,
     written_by_the_system,
 )
+from src.memory import shelf
+from src.skills import shelf as skill_shelf
 from src.shell.fallback import RESERVED, classify
 from src.shell.session import cap_output
 
@@ -386,6 +388,16 @@ def test_the_model_reads_what_changed(effects, line):
     assert changed_line(effects, R0, M1) == line
 
 
+def test_a_file_moved_out_of_a_deleted_folder_is_not_deleted_with_it():
+    f, d = _node("f"), _node("d")
+    effects = Effects(deleted=["old"], moved=[("old/x", "x"), ("old/sub", "sub")])
+    R0 = {"old": d, "old/x": f, "old/y": f, "old/sub": d, "old/sub/z": f}
+    line = changed_line(effects, R0, {"x": f, "sub": d, "sub/z": f})
+    assert (
+        line == "[changed in /workspace: deleted old/ (1 file); moved old/x -> x, old/sub/ -> sub/]"
+    )
+
+
 def test_what_changed_stays_short_however_deep_the_paths():
     deep = [f"{i}/" + "folder/" * 40 + "x.txt" for i in range(8)]
     effects = Effects(created=deep, deleted=[f"old-{p}" for p in deep], modified=["notes.md"])
@@ -429,6 +441,7 @@ def test_auto_has_nothing_to_judge_a_read_or_an_unknown_command_by():
         ("clean /workspace/build/ and ./out/x.log.", {"build", "out/x.log"}),
         ('move "Mes documents" aside', {"Mes documents"}),
         ("open [image_path:/Users/me/pasted/p.png] and a.txt", {"a.txt"}),
+        ("sum up [file_path:/Users/me/Annual report.txt]", set()),
         ("tidy the archives folder", set()),
         ("never ../escape.txt", set()),
     ],
@@ -592,8 +605,8 @@ def test_the_sentence_keys_are_the_ones_the_interface_carries():
     table = json.loads(
         (Path(__file__).parent / "fixtures" / "shell_sentences.json").read_text(encoding="utf-8")
     )
-    assert list(SENTENCE_KEYS) == table["keys"]
-    assert COUNTED_KEYS == set(table["counted"])
+    assert [*SENTENCE_KEYS, *shelf.SENTENCE_KEYS, *skill_shelf.SENTENCE_KEYS] == table["keys"]
+    assert COUNTED_KEYS | shelf.COUNTED_KEYS == set(table["counted"])
     assert table["where"] == [WHERE_CONVERSATION, WHERE_FOLDER]
 
 
@@ -681,9 +694,10 @@ _EXPANDED = [
 ]
 _ALLOWED = sorted(
     {
-        "basename", "cat", "cd", "cut", "dirname", "du", "echo", "false", "grep", "head", "ls",
+        "basename", "cat", "cd", "cut", "dirname", "doc", "du", "echo", "false", "grep", "head", "look", "ls",
         "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
         "stat", "tail", "test", "tr", "true", "wc",
+        "remember", "note", "forget", "install-skill",
     }
 )  # fmt: skip
 

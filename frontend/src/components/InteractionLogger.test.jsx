@@ -58,6 +58,23 @@ describe("InteractionLogger", () => {
     expect(entriesOf("ui.change")).toHaveLength(0);
   });
 
+  it("logs that a private part was used, never its words", () => {
+    renderWithTracer(
+      <div data-private="">
+        <button data-testid="memory-row">Private title</button>
+        <textarea data-testid="memory-detail" defaultValue="Private detail" />
+        <pre>Private command</pre>
+      </div>
+    );
+    fireEvent.click(screen.getByRole("button"));
+    fireEvent.click(screen.getByText("Private command"));
+    fireEvent.focusOut(screen.getByRole("textbox"));
+
+    expect(dataOf(entriesOf("ui.click")[0]).target).toMatchObject({ label: "memory-row" });
+    expect(dataOf(entriesOf("ui.focusout")[0]).target).toMatchObject({ label: "memory-detail" });
+    expect(JSON.stringify(uiEntries())).not.toContain("Private");
+  });
+
   it("does not log plain letter keydowns, only Enter/Escape", () => {
     renderWithTracer(<textarea aria-label="Prompt" defaultValue="" />);
     const textarea = screen.getByRole("textbox");

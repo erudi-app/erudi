@@ -13,6 +13,7 @@ import ConversationPermissions, {
   CONVERSATIONS_SHAPE,
   DraftPermissionMode,
 } from "../permissions/ConversationPermissions";
+import ConversationMemory from "../memory/ConversationMemory";
 import { formatNumber } from "../../i18n/format";
 import { COMPACTION_THRESHOLDS, formatCompactionThreshold } from "../../utils/compactionThreshold";
 import { webSearchUnavailabilityReason } from "../../utils/modelCapabilities";
@@ -87,7 +88,9 @@ SaveFailedNotice.propTypes = { shown: PropTypes.bool };
  * own rules (`ConversationPermissions`, with `onModePicked`;
  * `onPermissionsSettled` when a mode change refused a waiting card); on the
  * draft, the new conversation's mode alone (`DraftPermissionMode`, carried by
- * the creation). At the bottom, "Save as defaults for <model>" (#704) hands
+ * the creation). With `hasMemory` (not in the Arena nor in an ephemeral
+ * conversation), its Memory section (`ConversationMemory`; `onSeeNotes` opens
+ * the memory window in place of this one). At the bottom, "Save as defaults for <model>" (#704) hands
  * over to `onSaveAsDefaults`, which opens the same popup as /config global: the
  * same save and the same confirmation. The instructions being edited are saved
  * first, so the defaults carry what is on screen.
@@ -107,6 +110,8 @@ export default function ConfigPopup({
   conversations = null,
   onPermissionsSettled,
   onModePicked,
+  hasMemory = false,
+  onSeeNotes,
 }) {
   const { t } = useTranslation();
   const { values, setField, saveFailed, isDraft, everyPanel } = settings;
@@ -143,6 +148,7 @@ export default function ConfigPopup({
   const setTemperature = (value) => setField("temperature", value);
   const setTopP = (value) => setField("top_p", value);
   const setWebSearch = (next) => setField("web_search_enabled", next);
+  const setGlobalMemory = (next) => setField("global_memory_enabled", next);
   const setThreshold = (e) => setField("compaction_threshold", Number(e.target.value));
   // The instructions are saved on Save, when the editor loses the focus, and
   // when the popup closes with an edit in it: never lost on close. Whether
@@ -401,6 +407,19 @@ export default function ConfigPopup({
           />
         </div>
       )}
+      {hasMemory && isOpen && (
+        <div className="mt-6 border-t border-white/10 pt-5">
+          <ConversationMemory
+            conversationId={conversations?.[0].id ?? null}
+            enabled={values.global_memory_enabled !== false}
+            onChange={setGlobalMemory}
+            onSeeNotes={() => {
+              saveInstructions();
+              onSeeNotes();
+            }}
+          />
+        </div>
+      )}
       <SaveFailedNotice shown={saveFailed} />
       {onSaveAsDefaults && (
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
@@ -445,4 +464,6 @@ ConfigPopup.propTypes = {
   conversations: CONVERSATIONS_SHAPE,
   onPermissionsSettled: PropTypes.func,
   onModePicked: PropTypes.func,
+  hasMemory: PropTypes.bool,
+  onSeeNotes: PropTypes.func,
 };

@@ -51,6 +51,11 @@ export function apiErrorDetail(body) {
   return typeof message === "string" ? message : JSON.stringify(message);
 }
 
+/** Why the backend refused, when its error's detail gives a `reason`, or null. */
+export function apiErrorReason(body) {
+  return body?.error?.detail?.reason ?? null;
+}
+
 /**
  * The sentence the user reads for a failed request, in the interface
  * language: the code's own when the interface has one, else the status's.
@@ -90,7 +95,7 @@ export async function responseError(response) {
   error.code = apiErrorCode(body);
   error.payload = body?.error?.detail ?? null;
   // Why a chosen folder is refused (utils/folders.js).
-  error.reason = error.payload?.reason ?? null;
+  error.reason = apiErrorReason(body);
   error.detail = body !== null ? (apiErrorDetail(body) ?? text) : text.trim() || null;
   return error;
 }

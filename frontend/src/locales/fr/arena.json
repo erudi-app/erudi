@@ -30,6 +30,9 @@
     "effort": {
       "description": "Régler l'effort de raisonnement de tous les panneaux"
     },
+    "memory": {
+      "unavailable": "L'Arène n'a pas de mémoire : une comparaison n'est pas gardée, et ses modèles ne lisent rien de ce qu'Erudi retient."
+    },
     "model": {
       "description": "Donner le même modèle à tous les panneaux"
     },

@@ -285,6 +285,22 @@ describe("on the new-conversation page (draft)", () => {
     expect(Object.keys(putMock.mock.calls[0][1])).not.toContain("permission_mode");
   });
 
+  it("starts without the global memory only when the user says so", async () => {
+    getMock.mockResolvedValue(resolved());
+    const { result } = renderDraft();
+    await act(async () => result.current.selectModel(MODEL_A));
+    act(() => result.current.setField("global_memory_enabled", false));
+    await act(async () => result.current.selectModel(MODEL_B));
+    // The conversation's, never a model's: another model leaves it as it is.
+    expect(result.current.createPayload()).toMatchObject({
+      llm_id: 2,
+      global_memory_enabled: false,
+    });
+    putMock.mockResolvedValue({});
+    await act(async () => result.current.saveAsDefaults());
+    expect(Object.keys(putMock.mock.calls[0][1])).not.toContain("global_memory_enabled");
+  });
+
   it("keeps a value set before the defaults arrive", async () => {
     const pending = deferred();
     getMock.mockReturnValueOnce(pending.promise);

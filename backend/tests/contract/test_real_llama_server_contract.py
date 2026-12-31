@@ -94,8 +94,9 @@ def test_the_vision_argv_starts_the_real_server_and_reads_an_image(
     given, contract, tmp_path_factory
 ):
     """`cpu-vision` (`--mmproj`) on the pinned vision GGUF and its projector:
-    the server starts, and a turn with an image (the data URL the app sends)
-    is answered."""
+    the server starts, and answers a turn with an image (the data URL the app
+    sends), then the turn whose command showed one (`shown-image`: a user
+    message after the tool's result)."""
     from tests.quality.engine.actions import IMAGE_COLORS, png_data_url
 
     spawn = contract["spawn"]["llama-chat"]
@@ -137,9 +138,12 @@ def test_the_vision_argv_starts_the_real_server_and_reads_an_image(
                 timeout=180,
             )
             chunks = events(answer)
+            recorded = contract["requests"]["llama-chat"]["shown-image"]
+            shown = events(send(base, recorded, ALIAS, stream=True, timeout=180))
     except real.RealServerSetupError as exc:
         pytest.fail(str(exc), pytrace=False)
     assert chunks and chunks[-1].get("usage", {}).get("prompt_tokens", 0) > 0
+    assert shown and shown[-1].get("usage", {}).get("prompt_tokens", 0) > 0
 
 
 @pytest.fixture(scope="module")

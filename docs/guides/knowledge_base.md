@@ -43,6 +43,14 @@ other exception (the extractor's own code, a missing optional package such as py
 `DependencyError`, the tokenizer, the embedder) stays a `failed` file logged at `ERROR` with its
 traceback.
 
+**A file that would take too much memory is not read** (`src/ingestion/bounds.py`), here, for a
+question's attachments and for the shell's `doc`. A Word or Excel file is measured before its parser
+opens it: 300 MB unzipped, and two million XML tags held at once (a whole Word document, a workbook's
+strings, one row of a sheet). Then the text is counted as it comes out, 20 million characters at
+most, the columns of a table included. What a sheet declares of its size is ignored. Such a file is
+`unreadable` in a knowledge base (`DocumentTooLargeException`, a subclass of
+`UnreadableDocumentException`); the log line says which bound it passes.
+
 **Images are not read.** Erudi bundles no OCR or vision tier today, so images and scanned PDFs are
 registered in the KB with the status `pending_vision` and contribute zero searchable chunks. A batch
 made only of such files fails the job rather than reporting a misleading success.

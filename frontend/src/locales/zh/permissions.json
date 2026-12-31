@@ -21,7 +21,6 @@
   "groups": {
     "files": "文件（shell）",
     "search": "搜索与记忆",
-    "memory": "记忆",
     "mcp": "MCP",
     "other": "其他工具"
   },
@@ -33,6 +32,22 @@
     "knowledge_base": {
       "label": "知识库",
       "hint": "在助手的文档中搜索"
+    },
+    "memory": {
+      "conversation": {
+        "label": "对话笔记",
+        "hint": "智能体只为此对话记下或忘记的内容"
+      },
+      "global": {
+        "label": "全局记忆",
+        "hint": "它为所有对话记住或忘记的内容；是否读取在“记忆”卡片中设置"
+      }
+    },
+    "skill": {
+      "install": {
+        "label": "安装 skill",
+        "hint": "代理之后会在所有对话中遵循的方法：始终询问，或拒绝"
+      }
     },
     "calculator": {
       "label": "计算器",
@@ -117,12 +132,28 @@
       "read": "读取{{where}}的文件，不做修改。",
       "unknown": "运行一个 Erudi 无法预知其效果的命令：它可能会修改或删除{{where}}的文件，这些文件不会移到废纸篓。",
       "may_download": "{{where}}的部分文件可能仅在线保存：该命令可能会下载它们。",
+      "forgets_global": "在所有对话中忘记“{{title}}”；它会移到废纸篓。",
+      "forgets_global_many_one": "在所有对话中忘记 {{count}} 条记忆；它会移到废纸篓。",
+      "forgets_global_many_other": "在所有对话中忘记 {{count}} 条记忆；它们会移到废纸篓。",
+      "forgets_note": "忘记此对话的笔记“{{title}}”；它会移到废纸篓。",
+      "forgets_note_many_one": "忘记此对话的 {{count}} 条笔记；它会移到废纸篓。",
+      "forgets_note_many_other": "忘记此对话的 {{count}} 条笔记；它们会移到废纸篓。",
+      "remembers": "记住“{{title}}”：在你忘记它之前，智能体会在所有对话中读取它。",
+      "remembers_many_one": "记住 {{count}} 项内容：在你忘记它之前，智能体会在所有对话中读取它。",
+      "remembers_many_other": "记住 {{count}} 项内容：在你忘记它们之前，智能体会在所有对话中读取它们。",
+      "notes": "记下“{{title}}”，仅用于此对话。",
+      "notes_many_one": "记下 {{count}} 项内容，仅用于此对话。",
+      "notes_many_other": "记下 {{count}} 项内容，仅用于此对话。",
+      "installs_skill": "安装 skill“{{name}}”：代理将在所有对话中遵循它，直到您将其关闭或删除。",
+      "replaces_skill": "替换已安装的 skill“{{name}}”，其当前版本将移到废纸篓：代理将在所有对话中遵循新版本。",
+      "overrides_skill": "安装 skill“{{name}}”，代理将遵循它，而不是 Erudi 内置的版本。",
       "changes": "更改{{where}}的文件。"
     }
   },
   "card": {
     "titleTool": "允许使用此工具？",
     "titleCommand": "允许执行此命令？",
+    "titleSkill": "安装此 skill？",
     "refuseWithReason": "拒绝并说明原因…",
     "reasonLabel": "你拒绝的原因",
     "reasonPlaceholder": "模型会读取你的原因。",
@@ -131,7 +162,10 @@
     "allowAlways": "始终允许",
     "allowConversation": "在此对话中",
     "allowOnce": "允许一次",
-    "failed": "无法发送你的答复，请重试。"
+    "failed": "无法发送你的答复，请重试。",
+    "wholeText_one": "显示全文（{{count}} 个字符）",
+    "wholeText_other": "显示全文（{{count}} 个字符）",
+    "foldText": "收起"
   },
   "line": {
     "allowedByYou": "已由你允许",

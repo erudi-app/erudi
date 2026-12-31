@@ -161,6 +161,7 @@ export default function TraceStrip({ events, live, onOpenFolder }) {
   return (
     <div
       data-testid="trace-strip"
+      data-private=""
       data-expanded={expanded}
       data-steps={steps}
       className="mb-2 mr-auto w-fit max-w-[75%] rounded-xl border border-[var(--line-strong)] bg-white/[0.03] text-[var(--ink-dim)]"

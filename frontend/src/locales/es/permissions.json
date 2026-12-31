@@ -21,7 +21,6 @@
   "groups": {
     "files": "Archivos (shell)",
     "search": "Búsqueda y memoria",
-    "memory": "Memoria",
     "mcp": "MCP",
     "other": "Otras herramientas"
   },
@@ -33,6 +32,22 @@
     "knowledge_base": {
       "label": "Base de conocimiento",
       "hint": "buscar en los documentos de un asistente"
+    },
+    "memory": {
+      "conversation": {
+        "label": "Notas de la conversación",
+        "hint": "lo que el agente anota u olvida solo para esta conversación"
+      },
+      "global": {
+        "label": "Memoria global",
+        "hint": "lo que recuerda u olvida para todas las conversaciones; su lectura se ajusta en la tarjeta Memoria"
+      }
+    },
+    "skill": {
+      "install": {
+        "label": "Instalar un skill",
+        "hint": "un método que el agente sigue después en todas las conversaciones: siempre se pregunta, o se rechaza"
+      }
     },
     "calculator": {
       "label": "Calculadora",
@@ -117,12 +132,28 @@
       "read": "Lee archivos {{where}} sin modificarlos.",
       "unknown": "Ejecuta un comando cuyos efectos Erudi no puede prever: podría modificar o eliminar archivos {{where}}, que no irían a la Papelera.",
       "may_download": "Puede que algunos archivos {{where}} estén solo en línea: el comando podría descargarlos.",
+      "forgets_global": "Olvida «{{title}}», para todas las conversaciones; irá a la Papelera.",
+      "forgets_global_many_one": "Olvida {{count}} recuerdo, para todas las conversaciones; irá a la Papelera.",
+      "forgets_global_many_other": "Olvida {{count}} recuerdos, para todas las conversaciones; irán a la Papelera.",
+      "forgets_note": "Olvida la nota «{{title}}» de esta conversación; irá a la Papelera.",
+      "forgets_note_many_one": "Olvida {{count}} nota de esta conversación; irá a la Papelera.",
+      "forgets_note_many_other": "Olvida {{count}} notas de esta conversación; irán a la Papelera.",
+      "remembers": "Recuerda «{{title}}»: el agente lo leerá en todas las conversaciones, hasta que usted lo olvide.",
+      "remembers_many_one": "Recuerda {{count}} cosa: el agente la leerá en todas las conversaciones, hasta que usted la olvide.",
+      "remembers_many_other": "Recuerda {{count}} cosas: el agente las leerá en todas las conversaciones, hasta que usted las olvide.",
+      "notes": "Anota «{{title}}», solo para esta conversación.",
+      "notes_many_one": "Anota {{count}} cosa, solo para esta conversación.",
+      "notes_many_other": "Anota {{count}} cosas, solo para esta conversación.",
+      "installs_skill": "Instala el skill «{{name}}»: el agente lo seguirá en todas las conversaciones, hasta que lo desactives o lo elimines.",
+      "replaces_skill": "Reemplaza el skill instalado «{{name}}», cuya versión actual irá a la Papelera: el agente seguirá la nueva en todas las conversaciones.",
+      "overrides_skill": "Instala el skill «{{name}}», que el agente seguirá en lugar del integrado en Erudi.",
       "changes": "Modifica archivos {{where}}."
     }
   },
   "card": {
     "titleTool": "¿Permitir esta herramienta?",
     "titleCommand": "¿Permitir este comando?",
+    "titleSkill": "¿Instalar este skill?",
     "refuseWithReason": "Rechazar y decir por qué…",
     "reasonLabel": "Por qué rechazas",
     "reasonPlaceholder": "El modelo lee tu motivo.",
@@ -131,7 +162,10 @@
     "allowAlways": "Permitir siempre",
     "allowConversation": "En esta conversación",
     "allowOnce": "Permitir una vez",
-    "failed": "No se pudo enviar tu respuesta. Inténtalo de nuevo."
+    "failed": "No se pudo enviar tu respuesta. Inténtalo de nuevo.",
+    "wholeText_one": "Mostrar todo el texto ({{count}} carácter)",
+    "wholeText_other": "Mostrar todo el texto ({{count}} caracteres)",
+    "foldText": "Plegar"
   },
   "line": {
     "allowedByYou": "Permitida por ti",

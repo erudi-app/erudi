@@ -253,7 +253,8 @@ Two values still matter at the edges:
 files, so nothing is uploaded. Each path is read through the same `DocumentReader` the Knowledge
 Base uses (`.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt`, `.md`), and a path that names a directory is
 walked - the folder itself and one level below it, hidden entries skipped - for those extensions.
-Up to 50 files are read per question.
+Up to 50 files are read per question. Each file is first copied into the conversation's own
+folder, and read there.
 
 The extracted text is injected into the user turn ahead of the question, one delimited block per
 file:
@@ -280,6 +281,51 @@ message can still not fit; the turn is then refused with the "this message alone
 [When the prompt no longer fits](#when-the-prompt-no-longer-fits-the-context-window)), never
 "this conversation".
 
+On a turn that carries the [shell](shell.md), a block cut short also says how long the file is and
+the command that reads on, from the page (a PDF) or the line where it stopped, and the block of a
+type the reader does not know says where the file is, for `cat` (the first five files, then one
+line for the others):
+
+```
+[truncated: file too large to include fully]
+[41 pages in all. Read on with bash: doc "/erudi/attachments/report.pdf" 12-]
+[End of attached file]
+```
+
+#### The copy a conversation keeps
+
+Every document and image a message carries is copied into
+`<home>/conversations/<workdir_id>/attachments` (`src/domains/conversations/attachments.py`) when
+the message is sent, slipped into an answer, edited, or regenerated if it had no copy yet. The
+message names its copy: the markers and the record below hold the copy's path, so a file you move,
+change or delete afterwards takes nothing away from the conversation, on the screen, for a
+regenerate or for the agent. A queued message is copied when it is sent; one put back in the conversation
+after a restart, without an answer, names the originals until it is regenerated.
+
+- **How.** A clone on APFS, else a copy; never a hard link, which would follow your later edits. It
+  is read-only. A clone whose size, beginning or end is not the original's is thrown away and the
+  bytes are copied. An image is written from the bytes the model is sent.
+- **Pasted images** are one file: once the message is written, the one in `pasted-images/` goes,
+  unless another message or a queued one still names it, and only when the copy is on the disk for good (`fsync`).
+- **Bounds.** 200 MB a file, 1 GB a conversation, and 1 GB must stay free on the disk. Past one of them,
+  or when the disk refuses, the question goes on from the original, whose path the message then
+  keeps, and the notice `attachments_not_kept` says why.
+- **Names.** The original's, composed (NFC), without control characters nor the ones Windows or a
+  quoted word of the shell mind (replaced by `_`) nor square brackets (by round ones), 100 characters at most. The same file sent again is the
+  copy already there; another content under the same name gets a number (`report-2.pdf`).
+- **When it goes.** With the conversation. And when you **send a message from the message box**: a copy no
+  message or queued message names any more (its message was taken back, or edited without it) is
+  deleted before the agent runs. No other turn deletes any, neither a regenerate, an edit, a queued
+  message that leaves by itself nor an answer resumed after a card: the message box may hold the
+  message taken back, and the copy may be all that is left of the file.
+
+When a summary absorbs the messages that carried them, the names of the conversation's attachments (20 at most,
+then their count) are written after it, in the thread's summary message: only those a message still
+names, never those of one taken back. The line says no more, since a model without the shell may
+read it; where the files are and how to read them is in the shell's own description, on the turns
+that have it. They are not part of the summary the interface shows, and the next
+summary does not read them: it gets the ones of its own time.
+
 A file that cannot be read never fails the turn: its block says so in the model's view, and the
 answer opens with an italic notice naming the file and why - unsupported type, missing file, no
 extractable text (Erudi bundles no OCR tier, so images and scanned PDFs land here), or an extractor
@@ -292,8 +338,9 @@ Each notice (`src/agents/answer_notices.py`) is one `answer` event carrying
 | Kind | `params` | Notice |
 |------|----------|--------|
 | `images_ignored` | — | The turn carries images and the model is not positively vision-capable |
-| `attachments_unreadable` | `files`: `[{"name", "reason"}]`, `reason` a key of `attachment_utils.REASON_TEXT`: `missing`, `unsupported`, `pending_vision`, `empty`, `unreadable`, `failed`, `empty_folder`, `too_many` (no `name`, with `limit`, the file cap); optional `more` | Files the reader could not turn into text |
+| `attachments_unreadable` | `files`: `[{"name", "reason"}]`, `reason` a key of `attachment_utils.REASON_TEXT`: `missing`, `unsupported`, `pending_vision`, `empty`, `unreadable`, `failed`, `empty_folder`, `too_large` (see [the reader's bounds](knowledge_base.md#supported-formats)), `too_many` (no `name`, with `limit`, the file cap); optional `more` | Files the reader could not turn into text |
 | `attachments_truncated` | `files`: the names; optional `more` | Files shortened to fit the budget |
+| `attachments_not_kept` | `files`: `[{"name", "reason"}]`, `reason` one of `too_large`, `conversation_full`, `disk_full`, `no_access`, `not_saved`; optional `more` | Files and images the conversation keeps no copy of |
 
 `files` names at most the first 20 files (`NOTICE_FILES_SHOWN`); `more` counts the others, said
 "and 3 more". The model never sees a notice: it is added to the answer the database stores, not to
@@ -341,8 +388,8 @@ GIF, BMP), the file is opened once (without following a symlink, where the syste
 that handle must be a regular file of at most 20 MB, the composer's own limit
 (`frontend/src/utils/imageLimits.js`), whose first bytes are one of those formats' signatures; the
 MIME type is taken from those bytes. Pasting writes only those five formats. A refused file shows "Image not shown" with the reason where the
-image was; a file that is gone shows the plain image placeholder. Pasted images are written to
-`pasted-images/` in the data folder, and deleted with their conversation (see [Delete](#delete));
+image was; a file that is gone shows the plain image placeholder. A pasted image is written to
+`pasted-images/` in the data folder until its message is sent, then kept with the conversation;
 an image pasted before pasted images moved into the data folder stays where it is.
 
 #### What the model reads of an image
@@ -363,8 +410,8 @@ The model never reads the image the thread shows. Every image a turn sends goes 
   phones write) sends its first picture as a JPEG.
 
 The copy is made from the original every time the image is sent, and never written anywhere: the
-thread, a reload and the composer show the original file, a pasted image's file (written by
-Electron) and a picked one stay byte for byte as they were, and an image is never reduced twice. The
+thread, a reload and the composer show the image as it was sent ([the copy the conversation
+keeps](#the-copy-a-conversation-keeps)), a picked file stays byte for byte as it was, and an image is never reduced twice. The
 copy is deterministic (one resampling filter, Lanczos, and fixed encoder settings): the same original
 gives the same bytes each time, so a regenerate or a message taken back and sent again sends what the
 first send sent, and llama.cpp's image cache, keyed on those bytes, still holds. To make the copy the
@@ -1482,10 +1529,11 @@ that it is read against the conversation as it is left.
 - **Title.** When the message was the first of the conversation, the backend puts the default name
   back (`title_reset`); the next first message is titled again, and the sidebar shows the default
   name after the refresh the take-back triggers.
-- **Pasted images.** The backend deletes the files of the images pasted into the taken-back message
-  (never the ones picked from disk). When it removed the exchange, those images come back with no
-  path and the composer saves them again from their bytes, so sending them again shows them in the
-  thread and after a reload. Images of the queued messages were not touched and keep their paths.
+- **Images and documents.** They come back into the composer with the message, and can be sent
+  again even when the originals are gone: [the conversation's copies](#the-copy-a-conversation-keeps)
+  stay until its next turn starts. The file of an image pasted into the taken-back message is gone
+  once its copy is made, so when the exchange is removed the image comes back with no path and the
+  composer saves it again from its bytes. Images of the queued messages were not touched and keep their paths.
 - **Failure.** A refusal (409) or a lost connection never loses the text: the content still goes
   back into the composer and a notice says that the take-back could not be confirmed (the earlier
   copy may remain in the thread).
@@ -1657,14 +1705,16 @@ the interface (the Settings page and the header explain defaults in their own wo
 are fixed English identifiers in every interface language
 (`frontend/src/utils/slashCommands.js`); their descriptions and popups are translated. A message
 runs a command only when it is exactly one of `/config`, `/config global`, `/context`, `/compact`,
-`/effort`, `/export` or `/model` (surrounding spaces aside); anything else is an
-ordinary message sent to the model — an unknown name (`/foo`), an argument a command does not take
+`/effort`, `/export`, `/memory`, `/model` or `/permissions` (surrounding spaces aside); anything else is an
+ordinary message sent to the model — the name of a [skill](skills.md#name-use-a-skill-yourself), which then goes
+with the message, an unknown name (`/foo`), an argument a command does not take
 (`/effort high`, `/compact now`), or text before the command. A command never reaches the model, clears the composer and keeps the files
 attached to it for the next message.
 
 The composer is a combobox whose popup is that drop-up. Typing `/` at the start of the composer
-opens a drop-up listing the commands with a one-line
-description, narrowed as the name is typed. Arrow Up/Down move the highlight, Enter runs it (the
+opens a drop-up listing the commands, then the [skills](skills.md) in use, with a one-line
+description, narrowed as the name is typed. Picking a skill writes its name and a space: the message is
+then yours to finish. The skills are read when the slash is typed (`useUsableSkills.js`). Arrow Up/Down move the highlight, Enter runs it (the
 first entry until the highlight moves), Tab completes the name, Escape closes the list and leaves
 the text alone, and a space after a complete name closes it. When the composer already holds a
 complete command, Enter runs exactly that text, so `/config global` never turns into the
@@ -1716,6 +1766,9 @@ closes the help alone. An engine failure that opens its dialog closes any comman
 - **`/export`** exports the conversation as Markdown (see [Export as Markdown](#export-as-markdown)).
   On an ephemeral conversation it exports nothing and a notice says it is deleted when it is left;
   while a compaction runs it says to wait for it.
+- **`/memory`** opens the memory window: this conversation's notes and the global memory, in two
+  tabs ([The agent's memory](memory.md)). It is not offered in the Arena; on an ephemeral
+  conversation its first tab says there are no notes.
 - **`/model`** lists the installed models, leaving out a knowledge-base assistant whose weights are
   missing. Picking one sends `PATCH {"llm_id": <id>}` alone, after the pending saves; the backend
   applies the new model's saved values and recommended sampling (see
@@ -1802,7 +1855,7 @@ preselects that model; a reference the page does not know reads the installed mo
 model installed while the page was open).
 
 The home page carries the same settings window and commands as a conversation, editing the draft
-the conversation is created from. `/compact`, `/context` and `/export` are neither in its drop-up
+the conversation is created from. `/compact`, `/context`, `/export`, `/memory` and `/permissions` are neither in its drop-up
 nor in its "+" menu, which holds **Add photos and files** alone and opens below the message box;
 typed exactly, they send nothing
 and a notice says they work once the conversation exists. Picking a model reads its resolved values with `GET
@@ -1850,6 +1903,7 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   Picking another model drops the creativity and diversity set before it (`forgetSamplingFor`), and
   the values the new model has its own for (`rememberModel`); a change that could not be saved is
   not kept either. The rules set "In this conversation" end with it.
+- **The skills** are listed and forced as in a conversation: every panel gets the skill the prompt names.
 - **The composer's commands** run for every panel (`COMMAND_SCOPES.ARENA`). `/config`, `/effort`,
   `/model` and `/permissions` open the same windows once: only a control that is really moved
   saves, in every panel (web search only in those whose model can use tools, which the window
@@ -1858,8 +1912,8 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   all and lists each panel's own rules under its number and model. `/compact` asks once and
   summarizes one panel after the other, the engine doing one at a time: every panel is locked until
   the last one is done, and one found answering is skipped and says so. `/context` draws each
-  panel's usage in its own thread. Two are not there and say why when typed: `/export`, because a
-  comparison is not kept, and `/config global`, because the panels may hold different values for
+  panel's usage in its own thread. Three are not there and say why when typed: `/export`, because a
+  comparison is not kept, `/memory`, because its conversations are ephemeral, and `/config global`, because the panels may hold different values for
   the same model (each panel's window has its Save as defaults).
 - **The layout.** The panels stand side by side, four on two rows, and none is narrower than
   20 rem: where the window has no room for that, the next panel goes below, and the page scrolls to
@@ -2367,8 +2421,10 @@ Then, by the turn's identity, never by position:
   never reached the table — takes the default name back (`New Conversation`, translated by the
   interface), and `title_reset` is true; the next first message titles it again. A title still
   being generated for the emptied conversation is not saved when it ends.
-- **Pasted images** referenced by the removed question are deleted, under the rule of
-  [Delete](#delete): a picked file, or an image another message still shows, never.
+- **Its attachments**: [the conversation's copies](#the-copy-a-conversation-keeps) of what the
+  removed question carried stay until the next turn starts, for the composer to send again. A
+  pasted image it names in `pasted-images/` (a message put back from the queue) is deleted under
+  the rule of [Delete](#delete).
 - **The prefix cache** (Apple Silicon), when it holds this conversation, is marked stale
   (`forget_prefix`): the next claim resets it under the generation lock. llama.cpp reuses the
   longest common prefix of its slot by itself and needs nothing.
@@ -2660,7 +2716,7 @@ curl -X DELETE -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182
 
 Permanent. The app's row under Recents aborts the answer the conversation is streaming before it sends
 the DELETE, and sends no second DELETE of a conversation while the first is on its way. It removes, in order, the conversation's row, its messages and its queued messages (they cascade), its
-checkpointer thread, its pasted images (those of its queued messages included), and last its work folder in the agent's home when the agent wrote one: to the Trash, or deleted for good for an ephemeral conversation; one that cannot be disposed of is left to the next start's sweep, with one WARNING ([The agent's shell](shell.md)). It first waits for a turn, a title or a manual
+checkpointer thread, its pasted images (those of its queued messages included), and last its work folder in the agent's home when there is one, the copies of its attachments included: to the Trash, or deleted for good for an ephemeral conversation; one that cannot be disposed of is left to the next start's sweep, with one WARNING ([The agent's shell](shell.md)). It first waits for a turn, a title or a manual
 compaction still writing to the conversation (see [Ephemeral
 conversations](#ephemeral-conversations)), so a delete sent during an answer returns once that
 answer has ended.

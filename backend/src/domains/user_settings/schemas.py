@@ -4,8 +4,8 @@ One singleton resource: the app-wide user settings. It carries the global
 web-search default (#310), the interface language (#385), the three update
 switches (check, download, install, #563), the inference backend, the default
 reasoning effort, the default compaction threshold (#607), the idle unload
-delay (#619), the system notifications switch and the catalog refresh switch
-(#403); new settings slot in as additional fields.
+delay (#619), the system notifications switch, the catalog refresh switch
+(#403) and the agent memory switch (#578); new settings slot in as additional fields.
 """
 
 from typing import Annotated, Literal, Optional
@@ -88,6 +88,8 @@ class UserSettingsResponse(BaseModel):
         catalog_refresh_enabled: "Refresh the model catalog": whether the
             backend looks for a newer model catalog after the start, then
             once a day. Off, it keeps the one it has and asks nothing.
+        agent_memory_enabled: Whether the agent has a memory (#578). Off, no
+            conversation reads or writes one, notes included; the files stay.
     """
 
     web_search_enabled: bool = Field(
@@ -133,6 +135,10 @@ class UserSettingsResponse(BaseModel):
     catalog_refresh_enabled: bool = Field(
         ...,
         description="Whether the app looks for a newer model catalog on its own, once a day",
+    )
+    agent_memory_enabled: bool = Field(
+        ...,
+        description="Whether the agent reads and writes memories, in every conversation",
     )
 
     class Config:
@@ -190,6 +196,10 @@ class UserSettingsUpdate(BaseModel):
         None,
         description="Allow or refuse the daily look for a newer model catalog",
     )
+    agent_memory_enabled: Optional[bool] = Field(
+        None,
+        description="Turn the agent's memory on or off, in every conversation",
+    )
 
     @model_validator(mode="after")
     def require_at_least_one_field(self):
@@ -205,6 +215,7 @@ class UserSettingsUpdate(BaseModel):
             and self.idle_unload_minutes is None
             and self.system_notifications_enabled is None
             and self.catalog_refresh_enabled is None
+            and self.agent_memory_enabled is None
         ):
             raise ValueError("At least one setting must be provided")
         return self

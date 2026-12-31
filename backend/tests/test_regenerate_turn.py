@@ -39,6 +39,7 @@ against the real throwaway cluster; pk values are never asserted.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import time
 from typing import Any
 
@@ -57,6 +58,7 @@ from src.agents.runner import (
 )
 from src.core import config
 from src.core.exceptions import StateConflictException
+from src.domains.conversations.attachments import attachments_folder
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
 from src.domains.conversations.truncation import in_summarized_zone
@@ -182,16 +184,23 @@ async def _regenerate(service, conversation_id, turn_id, question_id=None) -> li
 
 
 def _spy_reads(monkeypatch) -> list:
-    """Record every path list the turn reads attachments from."""
+    """Record the names of the files of every list the turn reads
+    attachments from (their copies in the conversation's folder, #890)."""
     reads: list = []
     original = conversation_services.resolve_attachments
 
-    def spy(paths):
-        reads.append(list(paths or []))
-        return original(paths)
+    def spy(paths, **kwargs):
+        reads.append([Path(path).name for path in paths or []])
+        return original(paths, **kwargs)
 
     monkeypatch.setattr(conversation_services, "resolve_attachments", spy)
     return reads
+
+
+def _copy(service, conversation_id, name) -> Path:
+    """The copy of an attachment in its conversation's folder."""
+    conversation = service.conversation_repo.get_conversation_by_id(conversation_id)
+    return attachments_folder(conversation.workdir_id) / name
 
 
 def _seed_question(
@@ -813,10 +822,13 @@ class TestRegenerateAnyAnswer:
 
         await _regenerate(service, conversation.id, TURN_3, question_id=q1)
 
-        assert kept.exists()
+        # Its image is copied in the conversation's folder: one copy, not two.
+        copy = _copy(service, conversation.id, "pasted-image.png")
+        assert copy.read_bytes() == PNG_BYTES
+        assert not kept.exists()
         assert not dropped.exists()
         rows = _rows(service, conversation.id)
-        assert rows[0] == ("user", f"Look {_marker(kept)}")
+        assert rows[0] == ("user", f"Look {_marker(copy)}")
         # The answer follows the notice of a model that reads no image.
         assert len(rows) == 2 and rows[1][1].endswith("A1 again")
 
@@ -1545,7 +1557,7 @@ class TestTheQuestionRebuilt:
         assert question.attachments == {
             "question": "  look [file_path:/etc/hosts]  ",
             "image_paths": ["/p/one.png", ""],
-            "attachments": [str(doc)],
+            "attachments": [str(_copy(service, conversation.id, "a.txt"))],
         }
 
     async def test_a_settled_last_question_reads_its_document_this_time(
@@ -1575,14 +1587,16 @@ class TestTheQuestionRebuilt:
         assert "Revenue grew by twelve percent." in user_message
         assert user_message.endswith("What does it say?")
         assert captured["turn_id"] == TURN_2
+        # Its document is copied now that it is read, and the message names it.
+        copy = _copy(service, conversation.id, "report.txt")
         rows = service.message_repo.get_messages_by_conversation(conversation.id)
         assert [(m.sender, m.content) for m in rows] == [
             ("user", "q0"),
             ("llm", "A0"),
-            ("user", f"What does it say? [file_path:{doc}]"),
+            ("user", f"What does it say? [file_path:{copy}]"),
             ("llm", "Revenue grew."),
         ]
-        assert rows[2].attachments["attachments"] == [str(doc)]
+        assert rows[2].attachments["attachments"] == [str(copy)]
         thread = await _thread(checkpointer, conversation.id)
         assert [m.id for m in thread] == [TURN_1, thread[1].id, TURN_2, thread[3].id]
         assert _shape(thread)[2:] == [("human", user_message), ("ai", "Revenue grew.")]
@@ -1642,9 +1656,10 @@ class TestTheQuestionRebuilt:
         user_message = captured["user_message"]
         assert user_message[0] == {"type": "text", "text": "What is it?"}
         assert user_message[1]["image_url"]["url"].startswith("data:image/png;base64,")
-        assert image.exists()
+        copy = _copy(service, conversation.id, "pasted-image.png")
+        assert copy.read_bytes() == PNG_BYTES and not image.exists()
         rows = _rows(service, conversation.id)
-        assert rows[0] == ("user", f"What is it? {_marker(image)}")
+        assert rows[0] == ("user", f"What is it? {_marker(copy)}")
         assert rows[1][1].endswith("A cat.")
 
     async def test_an_image_that_is_gone_is_named_in_a_notice(
@@ -1762,7 +1777,7 @@ class TestTheQuestionRebuilt:
 
         await _regenerate(service, conversation.id, TURN_2)
 
-        assert reads == [[str(doc)]]
+        assert reads == [[doc.name]]
 
     async def test_an_old_row_regenerated_twice_sends_the_same_question(
         self, test_db_session, mock_llm, monkeypatch, engine, tmp_path
@@ -1815,7 +1830,7 @@ class TestTheQuestionRebuilt:
         await _regenerate(service, conversation.id, TURN_1)
         await _regenerate(service, conversation.id, TURN_2)
 
-        assert reads == [[str(doc)], [str(doc)]]
+        assert reads == [[doc.name], [doc.name]]
 
     async def test_an_older_row_whose_thread_copy_shows_typed_markers_reads_nothing(
         self, test_db_session, mock_llm, monkeypatch, engine
