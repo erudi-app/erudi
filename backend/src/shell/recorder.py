@@ -53,6 +53,9 @@ class Recorder:
 
     # The rule keys of its changes.
     keys: frozenset = frozenset()
+    # ``(folder it shows read-only, how to change what is there)``: what a write
+    # refused there answers (``refusal_of``).
+    instead: tuple = ()
 
     def __init__(self):
         self._changes: Optional[list] = None
@@ -62,6 +65,11 @@ class Recorder:
     def folders(self) -> tuple:
         """What the shell shows of it (``src.shell.readonly``)."""
         return ()
+
+    def refusal_of(self, attempt: str) -> str:
+        """How to do what a write in one of its read-only folders meant;
+        ``attempt``: the command, where it ran and its errors."""
+        return "".join(f"{how}\n" for folder, how in self.instead if folder in attempt)
 
     def builtins(self) -> dict:
         raise NotImplementedError

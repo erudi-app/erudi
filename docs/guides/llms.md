@@ -472,17 +472,17 @@ as it is.
 1. The downloaded directory is validated by the active engine (`validate_local_artifact`). On
    failure, the artefacts are removed and the job is marked `failed` — a model never reaches
    `local = 1` without passing this gate.
-2. The row flips to `local = 1`, and the real on-disk size is measured into `artifact_size_bytes`.
-3. The job is marked `completed`. Only *then* are capabilities probed, best-effort:
-   `supports_tools`, `supports_tools_wire` (does the engine's server actually parse this model's tool
-   calls — this is what gates agentic Knowledge Base turns), `supports_vision`, and the sampling
-   defaults captured from the base repo's `generation_config` or model card, alongside the model's
-   context window. On llama.cpp engines that window comes from the GGUF metadata Hugging Face
-   exposes for the downloaded repo — the value the `.gguf` file itself declares, which is the one
-   the inference server reads; elsewhere it comes from `config.json`.
-
-The probes have 120 seconds: a read that is stuck is left behind. A probe failure leaves the model usable with unset capabilities (`null` = unknown, which every
-consumer treats conservatively).
+2. The capabilities are read: `supports_tools`, `supports_tools_wire` (does the engine's server
+   actually parse this model's tool calls — this is what gates agentic Knowledge Base turns) and
+   `supports_vision`. The read has 120 seconds; one that fails or is stuck leaves them unset
+   (`null` = unknown, which every consumer treats conservatively) and the download completes all the
+   same. The interface shows "finalizing" meanwhile.
+3. The row flips to `local = 1`, the real on-disk size is measured into `artifact_size_bytes`, and
+   the job is marked `completed`: the interface reads the row at that moment, once.
+4. Then, best effort, the sampling defaults are captured from the base repo's `generation_config` or
+   model card, alongside the model's context window. On llama.cpp engines that window comes from the
+   GGUF metadata Hugging Face exposes for the downloaded repo — the value the `.gguf` file itself
+   declares, which is the one the inference server reads; elsewhere it comes from `config.json`.
 
 ### Polling and cancelling
 

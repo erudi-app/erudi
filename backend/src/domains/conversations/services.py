@@ -29,7 +29,8 @@ from src.core.error_detail import error_detail
 from src.core.logging import logger
 from src.core.logutils import truncate_for_log
 from src.agents.curated_turns import CURATED_ERROR_EVENT, curated_trace_event
-from src.agents.kb_mode import plan_turn
+from src.agents.image_costs import ImagePricer
+from src.agents.kb_mode import calls_tools, plan_turn
 from src.agents.language import (
     LANGUAGE_NAMES,
     TITLE_LANGUAGE_LINES,
@@ -45,12 +46,14 @@ from src.agents.answer_notices import (
     notice_trace_event,
 )
 from src.agents.reasoning_effort import plan_reasoning_effort
+from src.agents.result_room import PART_TOKENS, answer_reserve, attachments_room
 from src.agents.runner import (
     ANSWER_RETRACTED_EVENT,
     AgentRunner,
     COMPACTION_EVENT,
     COMPACTION_REMOVED_FROM,
     ERROR_DETAIL_EVENT,
+    FittedTurn,
     GenParams,
     ERROR_MESSAGE,
     ERROR_SENTINEL,
@@ -58,7 +61,15 @@ from src.agents.runner import (
     PENDING_CLEAR_SETTLED_TIMEOUT_S,
     TurnPermissions,
     not_last_turn_conflict,
+    summary_cap,
     without_retracted,
+)
+from src.agents.token_accounting import (
+    COUNTER_DENSE_TOKENS,
+    COUNTER_WEIGHT_FLOOR,
+    counter_text_tokens,
+    overhead_tokens,
+    request_overhead,
 )
 from src.core import config
 from src.database.generation_hints import (
@@ -149,7 +160,9 @@ from src.core.exceptions import (
 from src.core.request_context import get_request_id
 from src.launcher.runtime_paths import pasted_images_dir
 from src.utils.attachment_utils import (
+    ATTACHMENT_TOKEN_BUDGET,
     AttachmentIssue,
+    ResolvedAttachments,
     prepend_attachment_block,
     resolve_attachments,
 )
@@ -916,12 +929,36 @@ class ConversationService:
                 exc_info=True,
             )
 
-    def _attachments_listing(self, conversation_id: int, workdir_id: str) -> str:
+    def _history_kept(self, conversation_id: int, question_id: int, window: int) -> int:
+        """The tokens of the conversation before ``question_id`` that a request
+        still carries once compacted: a summary and the last answer, or the whole
+        when it is shorter."""
+        before = [
+            message
+            for message in self.message_repo.get_messages_by_conversation(conversation_id)
+            if message.id < question_id
+        ]
+        last = next((m.content for m in reversed(before) if m.sender == "llm"), "")
+        most = summary_cap(window) + counter_text_tokens(last or "")
+        total = 0
+        for message in before:
+            total += counter_text_tokens(message.content or "")
+            if total >= most:
+                return most
+        return total
+
+    def _attachments_listing(
+        self, conversation_id: int, workdir_id: str, *, with_shell: bool, vision: bool
+    ) -> str:
         """What a summary says of the attachments: the copies the messages
-        name, never one only a message taken back did."""
+        name, never one only a message taken back did, with the command that
+        reads each again when the model has the shell."""
+        from src.shell.documents import reading_command
+
+        reads = functools.partial(reading_command, vision=vision) if with_shell else None
         try:
             paths = self.message_repo.attached_paths(conversation_id)
-            return attachments_listing(names_of(workdir_id, paths))
+            return attachments_listing(names_of(workdir_id, paths), reads)
         except OSError as exc:
             logger.warning(f"Attachments not listed for a summary: {type(exc).__name__}")
             return ""
@@ -2688,11 +2725,6 @@ class ConversationService:
                         and payload.queue_id is None,
                     )
                 )
-            # What a summary written during this turn names.
-            attached = await run_in_threadpool(
-                self._attachments_listing, conversation_id, workdir_id
-            )
-
             starred = await run_in_threadpool(
                 self.message_repo.get_starred_messages, conversation_id
             )
@@ -2743,7 +2775,7 @@ class ConversationService:
                     vision=supports_vision is True,
                 )
             )
-            plan = await run_in_threadpool(
+            make_plan = functools.partial(
                 plan_turn,
                 llm,
                 question=question,
@@ -2764,8 +2796,9 @@ class ConversationService:
                 memory_section=self._memory_section_of(conversation_id, shell_turn),
                 # #543: the tools of the MCP servers it has on.
                 mcp=mcp_offer,
-                window=_known_window_of(llm),
             )
+            planned_window = _known_window_of(llm)
+            plan = await run_in_threadpool(make_plan, window=planned_window)
             if mcp_offer is not None and mcp_offer.unavailable and resume is None:
                 # Said in the answer's trace: the turn goes on without them.
                 event = {
@@ -2792,6 +2825,16 @@ class ConversationService:
                 yield _ndjson(_done_event(user_message_id, assistant_message_id))
                 return
             with_shell = getattr(plan.context, "shell", None) is not None
+            # What a summary written during this turn names.
+            attached = await run_in_threadpool(
+                functools.partial(
+                    self._attachments_listing,
+                    conversation_id,
+                    workdir_id,
+                    with_shell=with_shell,
+                    vision=supports_vision is True,
+                )
+            )
             # Every image goes to the model as its reduced copy, made from the
             # original here (``src.utils.model_images``). Blocking -> threadpool.
             user_message = (
@@ -2801,6 +2844,30 @@ class ConversationService:
                     _model_message, self.db, question, attachments, images, with_shell
                 )
             )
+
+            def fit(window: int, pricer: ImagePricer) -> FittedTurn:
+                """The request in the window of the loaded model: planned again
+                when it is not the one of the plan (one without tools, that left
+                none out, holds nothing sized on it), its files shortened if they
+                do not fit."""
+                fitted = plan
+                if (plan.tools or plan.mcp_left_out) and window != planned_window:
+                    fitted = make_plan(window=window)
+                carried = attachments is not None and attachments.block
+                kept = (
+                    self._history_kept(conversation_id, user_message_id, window) if carried else 0
+                )
+                message, notices = _fitted_message(
+                    self.db,
+                    question,
+                    attachments,
+                    user_message,
+                    with_shell,
+                    window,
+                    _tokens_beside(fitted, user_message, pricer) + kept,
+                )
+                return FittedTurn(fitted.system_prompt, fitted.tools, message, notices)
+
             params = GenParams(
                 temperature=payload.temperature
                 if payload.temperature is not None
@@ -2888,6 +2955,9 @@ class ConversationService:
                     permissions=TurnPermissions(conversation_id, DbPermissionStore()),
                     resume={"approval_id": resume.approval_id} if resume is not None else None,
                     attachments=attached,
+                    # The question of a resumed turn is in the thread, and its
+                    # paused step names a tool a new plan could leave out.
+                    fit=fit if resume is None else None,
                 )
             ) as events:
                 while True:
@@ -2911,6 +2981,10 @@ class ConversationService:
                             if event.get(CURATED_ERROR_EVENT):
                                 trace.append(curated_trace_event(event[CURATED_ERROR_EVENT]))
                             yield _ndjson(build_stream_error_event(event))
+                        elif event.get(NOTICE_EVENT):
+                            assistant_response += text
+                            trace.append(notice_trace_event(event[NOTICE_EVENT]))
+                            yield _ndjson(event)
                         else:
                             assistant_response += text
                             model_answer += text
@@ -3656,8 +3730,18 @@ class ConversationService:
         conversation, llm = await run_in_threadpool(
             self._load_conversation_and_llm_read_only, conversation_id
         )
+        with_shell = calls_tools(llm) and not await run_in_threadpool(
+            self._shell_refused, conversation_id
+        )
+        vision = await run_in_threadpool(sees_images, llm)
         attached = await run_in_threadpool(
-            self._attachments_listing, conversation_id, conversation.workdir_id
+            functools.partial(
+                self._attachments_listing,
+                conversation_id,
+                conversation.workdir_id,
+                with_shell=with_shell,
+                vision=vision is True,
+            )
         )
         event = await self.runner.acompact(
             llm=llm,
@@ -3881,14 +3965,61 @@ def _known_window_of(llm) -> Optional[int]:
 
 
 def _model_message(db, question: str, attachments, images, with_shell: bool):
-    """What the model reads of a question: the skill it names (``/name``), its
-    documents, its words as typed, and its images. Blocking."""
+    """What the model reads of a question: its text (``_question_text``) and its
+    images. Blocking."""
+    return build_user_message(_question_text(db, question, attachments, with_shell), images)
+
+
+def _tokens_beside(plan, message, pricer: ImagePricer) -> int:
+    """What a request takes beside the text of its question, counted high (the
+    compaction counter's settings): the plan's prompt, tools and excerpts, and
+    the images of ``message``."""
+    overhead = request_overhead(
+        plan.system_prompt, plan.kb_context_block, plan.kb_language_line, plan.tools
+    )
+    from langchain_core.messages import HumanMessage
+
+    fixed = overhead_tokens(
+        overhead, None, dense=COUNTER_DENSE_TOKENS, weight_floor=COUNTER_WEIGHT_FLOOR
+    )
+    return fixed + pricer.tokens(HumanMessage(message))
+
+
+def _fitted_message(db, question, attachments, message, with_shell, window, beside) -> tuple:
+    """``(message, notices)``: ``message`` as it is when the request leaves the
+    answer its room in ``window``, and one part to read on for a file already
+    shortened; else with the text of its files shortened to what is left. The
+    notice names the files that were whole until then. ``beside``: the tokens of
+    the rest of the request. Blocking."""
+    if attachments is None or not attachments.block:
+        return message, ()
+    text = message if isinstance(message, str) else message[0]["text"]
+    kept_free = answer_reserve(window)
+    if with_shell and attachments.truncated_names:
+        kept_free += PART_TOKENS
+    if beside + counter_text_tokens(text) + kept_free <= window:
+        return message, ()
+    bare = _question_text(db, question, attachments.within(0), with_shell)
+    room = attachments_room(window, beside + counter_text_tokens(bare), reads_on=with_shell)
+    fitted = attachments.within(min(room, ATTACHMENT_TOKEN_BUDGET))
+    logger.info(f"Attachments shortened to the window: window={window}, room_tokens={room}")
+    text = _question_text(db, question, fitted, with_shell)
+    newly = [n for n in fitted.truncated_names if n not in attachments.truncated_names]
+    notices = tuple(attachment_notice_answers(ResolvedAttachments(truncated_names=newly)))
+    if isinstance(message, str):
+        return text, notices
+    return [{"type": "text", "text": text}, *message[1:]], notices
+
+
+def _question_text(db, question: str, attachments, with_shell: bool) -> str:
+    """The skill a question names (``/name``), its documents, then its words as
+    typed. Blocking."""
     text = prepend_attachment_block(
         attachments.shell_block if with_shell else attachments.block, question
     )
     if question.lstrip().startswith("/"):
         text = with_skill(question, text, all_skills(db), with_shell=with_shell)
-    return build_user_message(text, images)
+    return text
 
 
 def _keep_attachments(keeper: AttachmentKeeper, payload: ConversationQuery):

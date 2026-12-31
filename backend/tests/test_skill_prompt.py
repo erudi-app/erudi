@@ -42,6 +42,7 @@ def test_names_and_descriptions_only_and_the_same_bytes_every_time(folder):
     assert "- skill-creator: " in text
     assert "SECRET BODY" not in text
     assert "`cat /erudi/skills/<name>/SKILL.md`" in text
+    assert "`install-skill <folder>`" in text
     _put(folder, "report", "Write the monthly report.", body="another body")
     assert index.skills_section(_all(folder), "medium") == text
 

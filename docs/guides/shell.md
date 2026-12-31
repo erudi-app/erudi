@@ -366,6 +366,23 @@ run in place on a folder of yours, and reach nothing `cat` does not.
   The image counts in `/context` and stays until a summary absorbs it, like one you attach. With a
   model that sees no image the command says so, and the tool's description does not name it.
 
+Given a bare name that is not where the shell stands, both look among the attachments
+(`doc report.pdf`); given another path that does not exist, they name the attached file of that name.
+
+**Bytes never reach the model.** An output that shows the bytes of a file that is no text (`cat`,
+`head` or `sed` on a PDF, a Word file, an image, an archive) is replaced by one line that says what
+the file is and which command reads it, or that none does: `[/erudi/attachments/r.pdf is a PDF. Its
+bytes are not shown, nor is the rest of this output. To read it: doc /erudi/attachments/r.pdf, or
+some of its pages: doc /erudi/attachments/r.pdf 5-9]`. The file is told by its content
+(`documents.readable`), whatever its extension, and the output is looked at once the command
+returned, on every way it runs: a pipe or a redirection still carries every byte. When the command
+does not name the file (a loop, `find -exec`), the lines that hold such bytes are left out and
+counted. A text in another encoding than UTF-8 is shown, and so is one that holds a few control
+characters (an old DOS end of file, the backspaces of a progress bar), without them. An output that
+is not the file's bytes (`find -print0`, `xxd`, a count) is shown the same way. Telling what a file is
+never fails a command that ran: a word that is no path, or a file that cannot be opened, is passed
+over.
+
 A hostile or huge file is bounded: 100 MB for a document, 20 MB for an image, 20 seconds, and
 [what its reading may take of the memory](knowledge_base.md#supported-formats). A PDF stops between two pages at that time and says
 where; any other reader is interrupted 4 seconds later. Each one works in a thread of its own, two at

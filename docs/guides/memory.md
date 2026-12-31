@@ -75,7 +75,8 @@ the agent writes, so nothing is kept that the card does not show. One command ch
 and keeps 16 KB of text at most. Auto mode always asks where the rule says Ask:
 what it measures is files. A **Refuse** rule also takes the command out of what the model is told.
 
-`/erudi` is mounted read-only: a redirection, `mv`, `sed -i` or `python3` changes nothing there. A
+`/erudi` is mounted read-only: a redirection, `mv`, `sed -i` or `python3` changes nothing there,
+and its error names the command that does (`remember`, `note`, `forget`). A
 free conversation's notes are in its work folder and hidden from it: the agent does not see
 `notes` in `/workspace`, and a command that would create it is refused, told to use another name.
 

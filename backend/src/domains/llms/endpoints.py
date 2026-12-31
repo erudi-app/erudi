@@ -105,6 +105,7 @@ from pathlib import Path
 from typing import Any, List, NamedTuple, Optional
 
 from fastapi import BackgroundTasks, Depends, APIRouter, Request, Response, status as http_status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from src.database.core import get_db, SessionLocal
 
@@ -152,6 +153,7 @@ from src.domains.llms.services import (
     cancel_download_job,
     download_llm,
     download_task_running,
+    downloads_closed,
     get_generation_status_snapshot,
     track_download,
 )
@@ -362,24 +364,28 @@ def _run_download(
             # the except below finalizes the job as failed with an explicit message.
             _assert_downloaded_artifact_ok(final_save_dir, temp_save_dir)
 
-            # Finalize FIRST, before any capability probe (#291/#313). The transfer
-            # is done and the artifact has passed the integrity gate, so the job is
-            # genuinely complete at this point. Probing before committing is what
-            # left job 40 stuck at "running" with a complete 9GB model on disk: the
-            # probe hung, the UI polled a non-terminal status forever, and the next
-            # boot's cleanup deleted the artifact. Capabilities are refinements of a
-            # finished download, never preconditions for calling it finished.
+            # The capabilities first: the interface reads the model once, when the
+            # job says "completed", and would show it without its tools or images
+            # until the next reload. The read is bounded, under the time the
+            # interface waits at 100 %, and one that fails or is stuck leaves them
+            # unset (NULL = unknown): it never keeps a download from completing
+            # (#291).
             llm_obj = session.query(Llm).get(model_id)
             if llm_obj:
+                link = llm_obj.link
+                session.commit()  # no connection is held while the files are read
+                try:
+                    for name, value in read_capabilities(link).items():
+                        setattr(llm_obj, name, value)
+                except Exception as e:
+                    logger.warning(
+                        f"Capability detection failed for LLM {model_id}; "
+                        f"leaving capabilities unset: {e}",
+                        exc_info=True,
+                    )
                 llm_obj.local = 1
-                # Measure the real footprint BEFORE the job goes terminal (#349).
-                # This is a plain directory walk, not a probe -- no subprocess, no
-                # model load -- so it costs milliseconds and does not reintroduce
-                # what the comment above forbids. It has to happen here because the
-                # UI refreshes the instant it polls "completed": behind the probes
-                # the rewrite landed ~10s late, and the freshly installed card sat
-                # on the catalog's pre-download guess ("Size: ~4.0 GB" against a
-                # measured ~4.7 GB) until the page was reloaded by hand.
+                # The real footprint too, for the same reason (#349): the new card
+                # would keep the catalog's guess.
                 # One walk, in bytes: the exact figure goes to
                 # artifact_size_bytes (the installed row is exact even when the
                 # catalog only had an estimate) and its GB form to the metadata
@@ -411,23 +417,9 @@ def _run_download(
                 return
             session.commit()
 
-            # Best-effort enrichment. A failure here leaves the model usable with
-            # unset capabilities (NULL = unknown, which every consumer already
-            # treats conservatively) instead of stranding a finished download.
             if llm_obj:
-                try:
-                    # Bounded: a stuck read leaves them unset too.
-                    for name, value in read_capabilities(llm_obj.link).items():
-                        setattr(llm_obj, name, value)
-                    session.commit()
-                except Exception as e:
-                    session.rollback()
-                    logger.warning(
-                        f"Capability detection failed for LLM {model_id} after a "
-                        f"successful download; leaving capabilities unset: {e}",
-                        exc_info=True,
-                    )
-                # Sampling facts (#388), same best-effort stance. Catalog rows
+                # Sampling facts (#388), best effort, after the end: no page
+                # shows them and they may ask the network. Catalog rows
                 # already carry the base repo's hints (copied at _start_download);
                 # a by-link download reads the artifact first (MLX dirs ship
                 # generation_config.json) and only then asks the network.
@@ -469,6 +461,14 @@ def _run_download(
         else:
             logger.info(f"Download job {job_id} was cancelled during transfer; nothing finalized")
     except Exception as e:
+        if isinstance(e, SQLAlchemyError) and downloads_closed():
+            # The database stopped before the end was written: the files are
+            # complete and the next start finishes the job.
+            logger.info(
+                f"Download job {job_id} was finishing when the backend stopped "
+                f"({type(e).__name__}); the next start resolves it"
+            )
+            return
         # Never over a cancel (``_write_job_unless_cancelled``). Nothing
         # written means a cancel only if the row reads ``cancelled``; a row
         # that is gone is still a failure to report.

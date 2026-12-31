@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from src.core import config
 from src.domains.knowledge_base.repository import COPIED_FIELDS
@@ -127,6 +128,53 @@ class TestDownloadCompletionRecordsTheRealBytes:
 
         assert job.status == "completed"
         assert llm.artifact_size_bytes == 2_300
+
+    def test_a_completed_job_already_has_what_its_card_shows(self, tmp_path, monkeypatch):
+        """The interface reads the model once, when the job says it is completed."""
+        final_dir, temp_dir = tmp_path / "final", tmp_path / "temp"
+        endpoints, llm, job = self._arm(monkeypatch, final_dir, temp_dir, catalog_bytes=2_300)
+        read = []
+
+        def capabilities(link):
+            read.append(job.status)
+            return {"supports_tools": True, "supports_tools_wire": True, "supports_vision": False}
+
+        monkeypatch.setattr(endpoints, "read_capabilities", capabilities)
+        endpoints._run_download_task("org/model", 1, temp_dir, final_dir, job_id=1)
+
+        assert (read, job.status) == (["running"], "completed")
+        assert (llm.supports_tools, llm.supports_tools_wire) == (True, True)
+        assert llm.supports_vision is False
+
+    def test_capabilities_that_cannot_be_read_do_not_fail_the_download(self, tmp_path, monkeypatch):
+        final_dir, temp_dir = tmp_path / "final", tmp_path / "temp"
+        endpoints, llm, job = self._arm(monkeypatch, final_dir, temp_dir, catalog_bytes=2_300)
+
+        def broken(link):
+            raise RuntimeError("the template cannot be read")
+
+        monkeypatch.setattr(endpoints, "read_capabilities", broken)
+        endpoints._run_download_task("org/model", 1, temp_dir, final_dir, job_id=1)
+
+        assert (llm.local, job.status, llm.supports_tools) == (1, "completed", None)
+
+    def test_a_database_that_stopped_before_the_end_is_no_failed_download(
+        self, tmp_path, monkeypatch
+    ):
+        """The app closed while the capabilities were read: the next start
+        finishes the job, so nothing says that it failed."""
+        final_dir, temp_dir = tmp_path / "final", tmp_path / "temp"
+        endpoints, _llm, job = self._arm(monkeypatch, final_dir, temp_dir, catalog_bytes=2_300)
+
+        def stopped(*_args):
+            raise OperationalError("UPDATE", {}, Exception("connection refused"))
+
+        written = []
+        monkeypatch.setattr(endpoints, "_write_job_unless_cancelled", stopped)
+        monkeypatch.setattr(endpoints, "downloads_closed", lambda: True)
+        monkeypatch.setattr(endpoints, "recorded_download_error_code", written.append)
+        endpoints._run_download_task("org/model", 1, temp_dir, final_dir, job_id=1)
+        assert (job.status, written) == ("running", [])
 
 
 # ---------------------------------------------------------------- integration

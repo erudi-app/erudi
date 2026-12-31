@@ -116,7 +116,7 @@ The definitions of the tools are part of every request, so they have a share of 
 |---|---|---|---|---|---|
 | Tokens for the tools | 500 | 1 000 | 2 000 | 4 000 | 8 000 |
 
-never over a fifth of the model's window. The tools that only read come first; those that do not fit
+never over a fifth of the window the model is loaded with. The tools that only read come first; those that do not fit
 are left out of the turn, and `/context` names them.
 
 A result is cut to its first 6 000 and last 2 000 characters, starts with whose data it is

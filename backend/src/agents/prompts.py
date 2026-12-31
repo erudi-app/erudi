@@ -30,7 +30,7 @@ lives in the LangGraph checkpointer (via ``SummarizationMiddleware``).
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, List, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, List, Optional, Sequence
 
 from src.agents.language import names_an_answer_language, question_language
 from src.agents.token_accounting import counter_head, counter_text_tokens
@@ -480,25 +480,28 @@ def answer_language_line(question: str) -> str:
 
 # What follows a summary when files are attached to the conversation (#890).
 ATTACHMENTS_LISTING_OPENING = "\n\n[Files and images the user attached to this conversation"
+ATTACHMENTS_READ_AGAIN = "each with the bash command that reads it again"
 ATTACHMENTS_SHOWN = 20
 ATTACHMENTS_LISTING_CHARS = 800
 
 
-def attachments_listing(names: list) -> str:
-    """The attached files named to the model, in the order given, each quoted
-    on a line of its own; ``""`` without any. Bounded, the same bytes for the
-    same names. It says neither where they are nor how to read them: it stays
-    in the thread for models that may have no shell, whose description says
-    both to the ones that have it (``src.shell.tool``)."""
+def attachments_listing(names: list, reads: Optional[Callable[[str], Optional[str]]] = None) -> str:
+    """The attached files named to the model, in the order given, each on a line
+    of its own; ``""`` without any. Bounded, the same bytes for the same names.
+    ``reads`` gives the command that reads a file again, for a model that has the
+    shell; a file without one, and every file for a model that has no shell, is
+    named alone, quoted."""
     if not names:
         return ""
     lines: list = []
     for name in names[:ATTACHMENTS_SHOWN]:
-        line = f"- {json.dumps(name, ensure_ascii=False)}"
+        command = reads(name) if reads is not None else None
+        line = f"- {command or json.dumps(name, ensure_ascii=False)}"
         if lines and sum(map(len, lines)) + len(line) > ATTACHMENTS_LISTING_CHARS:
             break
         lines.append(line)
     if len(names) > len(lines):
         lines.append(f"and {len(names) - len(lines)} more")
     shown = "\n".join(lines)
-    return f"{ATTACHMENTS_LISTING_OPENING}, kept with it:\n{shown}]"
+    how = f", {ATTACHMENTS_READ_AGAIN}" if reads is not None else ""
+    return f"{ATTACHMENTS_LISTING_OPENING}, kept with it{how}:\n{shown}]"
