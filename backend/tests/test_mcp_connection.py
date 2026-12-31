@@ -270,6 +270,29 @@ async def bounded(work) -> float:
     return time.monotonic() - before
 
 
+async def test_a_try_that_ignores_its_end_holds_nothing(started, monkeypatch):
+    """Whatever the library makes of a cancellation."""
+    release = asyncio.Event()
+
+    async def stubborn(_self, _refresh_path):
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+
+    monkeypatch.setattr(connections, "END_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(connections.Connection, "_hold", stubborn)
+    hub, store = await started(local())
+    await asyncio.sleep(0)
+    store.on.clear()
+    assert await bounded(hub.apply(1)) < 0.5
+    assert hub.status(1).state == "off"
+    release.set()
+    await asyncio.sleep(0.05)
+    assert not connections._ABANDONED
+
+
 class TestASessionThatEndsDuringACall:
     """What the user changes takes effect, and the call learns it, whatever the server does."""
 

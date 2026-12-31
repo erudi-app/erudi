@@ -241,7 +241,7 @@ class Connection:
         """End a try, whatever it is doing."""
         live = self._open
         if live is not None:
-            if live.forgotten and live.calls:
+            if live.forgotten and live.calls and not self.stopping:
                 await asyncio.wait(live.calls, timeout=GOODBYE_TIMEOUT_S)
             live.over.set()
             if self.config.kind == ONLINE:
