@@ -151,8 +151,11 @@ def _resample(image: Image.Image, size: tuple[int, int]) -> Image.Image:
     return colour
 
 
-def _reduce(data: bytes) -> Optional[ModelImage]:
+def _reduce(data: bytes, max_pixels: Optional[int]) -> Optional[ModelImage]:
     with Image.open(io.BytesIO(data), formats=_READ_FORMATS) as source:
+        # The header says it: nothing is decoded yet.
+        if max_pixels is not None and source.width * source.height > max_pixels:
+            raise ValueError(f"{source.width}x{source.height}, over {max_pixels} pixels")
         write_format = _WRITE_FORMAT.get(source.format or "")
         if write_format is None:
             return None
@@ -184,12 +187,12 @@ def _reduce(data: bytes) -> Optional[ModelImage]:
     )
 
 
-def downscale_image(data: bytes) -> Optional[ModelImage]:
+def downscale_image(data: bytes, max_pixels: Optional[int] = None) -> Optional[ModelImage]:
     """The copy a model reads of the image ``data``, or None (one WARNING)
-    when Pillow cannot read it. Deterministic: the same ``data`` always gives
-    the same bytes."""
+    when Pillow cannot read it or when it has more than ``max_pixels``.
+    Deterministic: the same ``data`` always gives the same bytes."""
     try:
-        reduced = _reduce(data)
+        reduced = _reduce(data, max_pixels)
     except Exception as exc:
         # Whatever a decoder raises on a file it cannot read (OSError for an
         # unidentified or truncated image or a missing codec, Pillow's own
@@ -210,9 +213,9 @@ def model_image_url(data_url: str) -> str:
     return reduced_image_url(data_url) or data_url
 
 
-def reduced_image_url(data_url: str) -> Optional[str]:
+def reduced_image_url(data_url: str, max_pixels: Optional[int] = None) -> Optional[str]:
     """The same, or None, with one WARNING, for what cannot be reduced (not a
-    base64 data URL, or nothing Pillow reads)."""
+    base64 data URL, nothing Pillow reads, or more than ``max_pixels``)."""
     header, sep, payload = data_url.partition(",")
     if not sep or not header.startswith("data:") or not header.endswith(";base64"):
         logger.warning("Image not reduced: not a base64 data URL")
@@ -222,7 +225,7 @@ def reduced_image_url(data_url: str) -> Optional[str]:
     except binascii.Error:
         logger.warning("Image not reduced: its data URL is not valid base64")
         return None
-    reduced = downscale_image(data)
+    reduced = downscale_image(data, max_pixels)
     if reduced is None:
         return None
     return f"data:{reduced.mime};base64,{base64.b64encode(reduced.data).decode('ascii')}"

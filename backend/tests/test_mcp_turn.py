@@ -267,7 +267,25 @@ class TestResults:
             ImageContent(type="image", data="not base64!", mimeType="image/png"),
         ]
         message = await self._read(answer(*pictures), vision=True)
-        assert message.content == f"{DATA}(2 image(s) that cannot be read)"
+        assert message.content == f"{DATA}(2 image(s) that cannot be read or are too large)"
+
+    async def test_a_small_file_with_too_many_pixels_is_not_decoded(self, monkeypatch):
+        import io
+
+        from PIL import Image, ImageFile
+
+        held = io.BytesIO()
+        Image.new("L", (9000, 9000)).save(held, "PNG")
+        data = base64.b64encode(held.getvalue()).decode()
+        assert len(data) < 200_000
+        decoded, load_image = [], ImageFile.ImageFile.load
+        monkeypatch.setattr(
+            ImageFile.ImageFile, "load", lambda self: decoded.append(self.size) or load_image(self)
+        )
+        picture = ImageContent(type="image", data=data, mimeType="image/png")
+        message = await self._read(answer(picture), vision=True)
+        assert message.content == f"{DATA}(1 image(s) that cannot be read or are too large)"
+        assert decoded == []
 
     async def test_the_backend_goes_on_while_images_are_decoded(self):
         import io
