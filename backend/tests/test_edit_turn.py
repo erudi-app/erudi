@@ -970,7 +970,7 @@ class TestEditRefusals:
         finally:
             conversation_turns.end(conversation.id, stuck)
 
-        assert 0.19 <= elapsed < 1.5
+        assert 0.15 <= elapsed < 1.5  # the event loop steps by about 16 ms on Windows
         assert events[0]["refused"] == "turn_in_progress"
         assert events[-1] == {"t": "done", "user_message_id": None, "assistant_message_id": None}
         assert _rows(service, conversation.id) == [("user", "q1"), ("llm", "a1")]
