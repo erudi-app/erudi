@@ -28,8 +28,8 @@
   },
   "welcome": {
     "title": "欢迎！",
-    "intro": "<logo/> 是一个<accent>个人</accent> AI 训练平台。",
-    "tagline": "准备好与您<accent>自己的</accent> AI 模型聊天并对其进行<accent>专项训练</accent>吧！",
+    "intro": "<logo/> 是您的<accent>个人</accent> AI 应用。",
+    "tagline": "与您<accent>自己的</accent> AI 模型聊天，并让它们处理<accent>您的文件</accent>。",
     "notice": {
       "title": "重要提示",
       "local": "您下载的模型在您的设备上运行：使用它们时，任何数据都不会离开您的电脑。性能取决于您的硬件。",

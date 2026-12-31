@@ -52,7 +52,8 @@ database knows only the *name* of the entry ([Secrets](../architecture.md#secret
 
 The list is read at the provider (`GET /v1/models`, every page) when you add it and on **Refresh the
 list**. Models that are not made for chat (embeddings, speech, images) are left out. The **five most
-recent** are on at first, or as soon as the provider answers if it was off then; the switch of each one says whether the picker shows it. Turning one off
+recent** are on at first; a provider that was off then gets its list, and those five, at the first
+**Refresh the list** that it answers. The switch of each one says whether the picker shows it. Turning one off
 never touches a conversation or an assistant that uses it. A model the provider stops listing leaves
 the table, and its conversations ask for another one. **An assistant whose model or provider is gone**
 is what it is when a local base model is deleted: it keeps its documents and its conversations, cannot
