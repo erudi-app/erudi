@@ -14,6 +14,9 @@
     "conversation": "Creado en una conversación",
     "added": "Añadido a la carpeta"
   },
+  "builtIn": {
+    "skill-creator": "Crear o mejorar un skill, siguiendo las buenas prácticas."
+  },
   "files_one": "{{count}} archivo",
   "files_other": "{{count}} archivos",
   "scripts_one": "{{count}} script",

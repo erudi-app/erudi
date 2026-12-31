@@ -65,7 +65,7 @@ export default function ExploreModelCard({
     <GradientBox
       data-testid="catalog-model-card"
       data-link={model.link}
-      className="h-full bg-[#1a1a1a]/60 backdrop-blur-sm border border-white/10 transition-colors duration-200 hover:border-[var(--fit-good)]/40 after:pointer-events-none after:absolute after:inset-0 after:z-[5] after:bg-[var(--fit-good)] after:opacity-0 after:transition-opacity after:duration-200 hover:after:opacity-[0.07]"
+      className="h-full bg-[#1a1a1a]/60 backdrop-blur-sm border border-white/10 transition-colors duration-200 hover:border-[color-mix(in_srgb,var(--fit-good)_40%,transparent)] after:pointer-events-none after:absolute after:inset-0 after:z-[5] after:bg-[var(--fit-good)] after:opacity-0 after:transition-opacity after:duration-200 hover:after:opacity-[0.07]"
       // eslint-disable-next-line i18next/no-literal-string -- Tailwind class list, not copy
       contentClassName="relative z-10 flex flex-col h-full p-4"
     >

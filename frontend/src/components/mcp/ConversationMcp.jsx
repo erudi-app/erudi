@@ -245,6 +245,8 @@ export default function ConversationMcp({
       <button
         type="button"
         data-testid="conversation-mcp-settings-link"
+        // It leaves the window: never where the window puts the focus.
+        data-dialog-close=""
         onClick={() => {
           onNavigate?.();
           navigate(SETTINGS_PATH, { state: { focus: SETTINGS_FOCUS_MCP } });

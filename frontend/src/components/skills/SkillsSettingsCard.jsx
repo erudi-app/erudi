@@ -6,9 +6,14 @@ import SettingsCard from "../SettingsCard";
 import ToggleSwitch from "../ToggleSwitch";
 import ConfirmDialog from "../modals/ConfirmDialog";
 import apiClient from "../../services/api/client";
-import { problemText, refusalText, skillPath } from "../../utils/skills";
+import {
+  BUILT_IN,
+  problemText,
+  refusalText,
+  skillDescription,
+  skillPath,
+} from "../../utils/skills";
 
-const BUILT_IN = "built_in";
 // A name that is taken (the backend's reason), and what the window asks.
 const TAKEN = Object.freeze({
   already_installed: "skills:replace.body",
@@ -108,7 +113,7 @@ function SkillRow({ skill, onSwitch, onDelete }) {
           <div className="text-[12px] text-amber-300/90">{problemText(skill.problem)}</div>
         ) : (
           <div className="line-clamp-2 break-words text-[12px] text-[var(--ink-dim)]">
-            {skill.description}
+            {skillDescription(skill)}
           </div>
         )}
       </div>
