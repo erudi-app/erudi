@@ -87,7 +87,7 @@ from typing import Callable, Optional
 
 from src.core.logging import logger
 from src.shell import applies, compose, cow, folders, mirrors, readonly
-from src.shell.documents import Documents
+from src.shell.documents import Documents, holds_bytes
 from src.shell.effects import (
     FILES_READ,
     ShellEffects,
@@ -98,6 +98,7 @@ from src.shell.effects import (
 from src.shell.fallback import RESERVED, classify
 from src.shell.hidden import ignores_case, names_one
 from src.shell.reads import (
+    DOCUMENT_COMMANDS,
     RECORDING_COMMANDS,
     hides_errors,
     reads_only,
@@ -584,8 +585,8 @@ class ShellSession:
             command,
             ShellEffects(safe=FILES_READ),
             exit_code=result.exit_code,
-            stdout=result.stdout or "",
-            stderr=result.stderr or "",
+            stdout=result.stdout,
+            stderr=result.stderr,
             changes=self._recorded(),
             images=self.documents.taken(),
             notes=_left_out_notes(result, composed),
@@ -657,8 +658,8 @@ class ShellSession:
                 command,
                 ShellEffects(safe=verdict),
                 exit_code=result.exit_code,
-                stdout=result.stdout or "",
-                stderr=result.stderr or "",
+                stdout=result.stdout,
+                stderr=result.stderr,
                 changes=self._recorded(),
                 images=self.documents.taken(),
             )
@@ -716,8 +717,8 @@ class ShellSession:
                 command,
                 ShellEffects(),
                 exit_code=result.exit_code,
-                stdout=result.stdout or "",
-                stderr=result.stderr or "",
+                stdout=result.stdout,
+                stderr=result.stderr,
                 R0=R0,
                 touches=_touches(analysis),
                 changes=self._recorded(),
@@ -796,9 +797,16 @@ class ShellSession:
         for recorder in self.recorders:
             recorder.places = places
         self._running = bash
+        stood = self.pwd
         future = asyncio.ensure_future(bash.execute(command))
         try:
-            return await asyncio.shield(future)
+            result = await asyncio.shield(future)
+            stdout = result.stdout or ""
+            if holds_bytes(stdout):
+                words = _words(bash.analyze(command))
+                stands = (bash.shell_state().cwd, stood)
+                stdout = await asyncio.to_thread(self.documents.readable, stdout, words, stands)
+            return _Ran(result.exit_code, stdout, result.stderr or "")
         except asyncio.CancelledError:
             bash.cancel()
             bash = None  # this frame outlives the stop, in its traceback
@@ -928,8 +936,8 @@ class ShellSession:
             measured.error = UNMEASURED_ERROR.format(reason=type(exc).__name__)
             return measured
         measured.exit_code = result.exit_code
-        measured.stdout = result.stdout or ""
-        measured.stderr = result.stderr or ""
+        measured.stdout = result.stdout
+        measured.stderr = result.stderr
         measured.ran = True
         measured.images = self.documents.taken()
         measured.notes = _left_out_notes(result, composed)
@@ -992,6 +1000,28 @@ class ShellSession:
         if self.mirror is not None:
             mirrors.discard(self.mirror)
             self.mirror = None
+
+
+@dataclass(frozen=True)
+class _Ran:
+    """What a command gave, its output as the model may read it."""
+
+    exit_code: int
+    stdout: str
+    stderr: str
+
+
+def _words(analysis) -> list:
+    """What the commands were given and read from, but for the commands that
+    read documents: their output is text already."""
+    words = [
+        arg
+        for simple in analysis.commands
+        if simple.name not in DOCUMENT_COMMANDS
+        for arg in simple.args
+    ]
+    words += [r.path for r in analysis.redirects if not r.is_write]
+    return [word for word in words if word]
 
 
 # The commands that may give a file a new date without writing it.

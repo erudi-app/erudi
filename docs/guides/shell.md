@@ -366,6 +366,16 @@ run in place on a folder of yours, and reach nothing `cat` does not.
   The image counts in `/context` and stays until a summary absorbs it, like one you attach. With a
   model that sees no image the command says so, and the tool's description does not name it.
 
+**Bytes never reach the model.** The output of a command that prints a file that is no text (`cat`,
+`head` or `sed` on a PDF, a Word file, an image, an archive) is replaced by one line that says what
+the file is and which command reads it, or that none does: `[/erudi/attachments/r.pdf is a PDF. Its
+bytes are not shown, nor is the rest of this output. To read it: doc /erudi/attachments/r.pdf, or
+some of its pages: doc /erudi/attachments/r.pdf 5-9]`. The file is told by its content
+(`documents.readable`), whatever its extension, and the output is looked at once the command
+returned, on every way it runs: a pipe or a redirection still carries every byte. When the command
+does not name the file (a loop, `find -exec`), the lines that hold such bytes are left out and
+counted. A text in another encoding than UTF-8 is shown.
+
 A hostile or huge file is bounded: 100 MB for a document, 20 MB for an image, 20 seconds, and
 [what its reading may take of the memory](knowledge_base.md#supported-formats). A PDF stops between two pages at that time and says
 where; any other reader is interrupted 4 seconds later. Each one works in a thread of its own, two at

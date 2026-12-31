@@ -345,3 +345,112 @@ async def test_a_scan_says_it_has_no_text(shell, monkeypatch):
     _pdf(monkeypatch, s.attachments / "scan.pdf", ["", ""])
     read = await s.run("doc /erudi/attachments/scan.pdf")
     assert "no text on these pages (a scan?)" in read.stdout
+
+
+# ------------------------------------------------------------ bytes in an output
+
+PDF_BYTES = (
+    b"%PDF-1.3\n%\xc4\xe5\n1 0 obj\n<< /Length 9 >>\nstream\nx\x9c\x01\x00\xffz\x13\nendstream\n"
+)
+
+
+def _zip(path: Path, inside: str):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(inside, "x" * 50)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat report.pdf",
+        "head -3 report.pdf",
+        "tail -c 20 report.pdf",
+        "sed -n 1,5p report.pdf",
+        "cat < report.pdf",
+        "cat *.pdf",
+        "cat /erudi/attachments/report.pdf | head -4",
+    ],
+)
+async def test_the_bytes_of_a_pdf_never_reach_the_model(shell, command):
+    s = shell()
+    (s.attachments / "report.pdf").write_bytes(PDF_BYTES)
+    read = await s.run(f"cd /erudi/attachments && {command}")
+    assert read.exit_code == 0
+    assert read.stdout.startswith("[/erudi/attachments/report.pdf is a PDF.")
+    assert "doc /erudi/attachments/report.pdf 5-9" in read.stdout
+    assert len(read.stdout.splitlines()) == 1 and "obj" not in read.stdout
+
+
+async def test_a_pipe_or_a_file_gets_every_byte(shell):
+    s = shell()
+    (s.attachments / "report.pdf").write_bytes(PDF_BYTES)
+    made = await s.session.measure(
+        "cat /erudi/attachments/report.pdf > a.pdf; cat a.pdf | cat > b.pdf; wc -c < b.pdf"
+    )
+    assert made.stdout.strip() == str(len(PDF_BYTES))
+    for name in ("a.pdf", "b.pdf"):
+        assert (s.session.mirror / name).read_bytes() == PDF_BYTES
+    await s.session.release()
+
+
+async def test_a_file_is_told_by_its_content_and_the_command_given_reads_it(shell, monkeypatch):
+    s = shell(vision=True)
+    _pdf(monkeypatch, s.attachments / "scan 1.txt", ["the page"])
+    _zip(s.attachments / "letter.docx", "word/document.xml")
+    _zip(s.attachments / "table.bin", "xl/workbook.xml")
+    _zip(s.attachments / "all.zip", "a.txt")
+    _png(s.attachments / "photo.png")
+    _png(s.attachments / "photo")
+    (s.attachments / "wide.txt").write_bytes("h\xe9 oui".encode("utf-16"))
+    (s.attachments / "data.bin").write_bytes(b"\x00\x01\x02 data")
+    at = "/erudi/attachments"
+    for name, said in {
+        "scan 1.txt": f"a PDF. {{}} To read it: doc '{at}/scan 1.txt'",
+        "letter.docx": f"a Word document. {{}} To read it: doc {at}/letter.docx]",
+        "table.bin": f"an Excel file. {{}} To read it: cp {at}/table.bin /tmp/copy.xlsx && doc",
+        "all.zip": "a zip archive. {} No command here opens it.",
+        "photo.png": f"an image. {{}} To see it: look {at}/photo.png]",
+        "photo": f"an image. {{}} To see it: cp {at}/photo /tmp/copy.png && look /tmp/copy.png]",
+        "wide.txt": f"a text in UTF-16. {{}} To read it: iconv -f UTF-16 -t UTF-8 {at}/wide.txt]",
+        "data.bin": "no text. {} No command here reads it.",
+    }.items():
+        read = await s.run(f"cat '{at}/{name}'")
+        middle = "Its bytes are not shown, nor is the rest of this output."
+        assert said.format(middle) in read.stdout, name
+
+    assert "the page" in (await s.run(f"doc '{at}/scan 1.txt'")).stdout
+    copied = await s.run(f"cp {at}/photo /tmp/copy.png && look /tmp/copy.png")
+    assert len(copied.images) == 1
+    assert (await s.run(f"iconv -f UTF-16 -t UTF-8 {at}/wide.txt")).stdout == "h\xe9 oui"
+
+
+async def test_an_image_is_not_offered_to_a_model_that_sees_none(shell):
+    s = shell()
+    _png(s.attachments / "photo.png")
+    read = await s.run("cat /erudi/attachments/photo.png")
+    assert "This model cannot see images." in read.stdout and "look" not in read.stdout
+
+
+async def test_a_text_is_shown_whatever_its_encoding_or_its_subject(shell):
+    s = shell()
+    (s.attachments / "old.txt").write_bytes("d\xe9j\xe0 vu\n".encode("latin-1"))
+    (s.attachments / "code.txt").write_bytes(b"a PDF starts with %PDF-\n")
+    for name, shown in (("old.txt", "j\ufffd vu"), ("code.txt", "starts with %PDF-")):
+        assert shown in (await s.run(f"cat /erudi/attachments/{name}")).stdout
+
+
+async def test_a_file_the_command_does_not_name_loses_its_lines_alone(shell):
+    s = shell()
+    (s.attachments / "data.bin").write_bytes(b"\x00\xff\xfe\x01\n")
+    read = await s.run('echo before; for f in /erudi/attachments/*; do cat "$f"; done; echo after')
+    assert read.stdout.startswith("before\nafter\n")
+    assert "[1 line(s) left out" in read.stdout and "\x00" not in read.stdout
+
+
+async def test_it_holds_in_the_folder_the_user_chose(shell, tmp_path):
+    chosen = tmp_path / "docs"
+    chosen.mkdir()
+    (chosen / "report.pdf").write_bytes(PDF_BYTES)
+    s = shell(chosen=chosen)
+    for command in ("cat report.pdf", "cat report.pdf; echo x > made.txt"):
+        assert (await s.run(command)).stdout.startswith("[/workspace/report.pdf is a PDF.")
