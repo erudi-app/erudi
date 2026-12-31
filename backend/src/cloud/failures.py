@@ -38,6 +38,7 @@ TRANSIENT = frozenset({RATE_LIMITED, OVERLOADED, UNREACHABLE, CUT})
 # What an error type or code says when no status came with it.
 _STATUS_OF_TYPE = {
     "authentication_error": 401,
+    "invalid_api_key": 401,
     "billing_error": 402,
     "permission_error": 403,
     "not_found_error": 404,
@@ -48,24 +49,32 @@ _STATUS_OF_TYPE = {
     "timeout_error": 504,
     "overloaded_error": 529,
 }
+# The other types and codes that speak of the request, not of the service:
+# ``invalid_prompt``, ``image_too_large``, ``context_length_exceeded``...
+_OF_THE_REQUEST = re.compile(r"^(invalid|unsupported)_|image|context_length")
 # In the code or the type of an error, never in its sentence: OpenAI's
 # ``credit_balance_exhausted``, ``insufficient_quota``, ``project_spend_limit_exceeded``...
 _NO_CREDIT = re.compile(r"credit|balance|quota|billing|spend_limit|usage_limit", re.IGNORECASE)
 _LOW_CREDIT_SENTENCE = "credit balance is too low"
 # A model that takes no image, in the words of the services: "does not support
 # image input", "No endpoints found that support image input", "is not a multimodal
-# model", "image_url is only supported by certain models".
+# model", "image_url is only supported by certain models", "unknown variant
+# `image_url`", and llama-server's "image input is not supported".
 _NO_IMAGES = re.compile(
-    r"(\bnot|n't|no endpoints found that) support\w*( \w+)? (images?|vision|multimodal)\b"
-    r"(?! (types?|format|size|dimension|media|mime|file|encod)\w*)"
-    r"|\bimages?( inputs?)? (is|are) not supported|\bnot an? (multimodal|vision)\b"
-    r"|image_url\W* is only supported by",
+    r"(\bnot|n't|no endpoints found that) support\w*( \w+)? "
+    r"(images?|image_url|vision|multimodal)\b"
+    r"(?! (types?|format|size|dimension|media|mime|file|encod|urls?\b"
+    r"|(larg|bigg|great|wid|high)er|over|above|exceed|of|with|more)\w*)"
+    r"|\bimage(s|_url)?\W*( inputs?| content)? (is|are) not (supported|enabled|allowed)"
+    r"|\bnot an? (multimodal|vision)\b"
+    r"|image_url\W* is only supported by|unknown variant \W?image_url",
     re.IGNORECASE,
 )
 # One image it does not take, for its size or its format.
 _BAD_IMAGE = re.compile(
     r"(?=.*\bimages?\b).*(exceed|too (large|big|many|small)|dimension|pixel|could not process"
-    r"|invalid|unsupported|format|mime|image types?|media.type|decod)",
+    r"|(larg|bigg|great)er than|\bover \d|invalid|unsupported|format|mime|image types?"
+    r"|media.type|decod|parse|empty)",
     re.IGNORECASE | re.DOTALL,
 )
 # A 404 about the model, not about the address or the API it is served by.
@@ -139,7 +148,7 @@ def failure_of(
     kind = _kind_of(status, code, kind_name, sentence, has_images, has_tools)
     refused = None
     if kind == REFUSED:
-        refused = _refused_field(error.get("param"), f"{sentence} {code}", optional_fields)
+        refused = _refused_field(error.get("param"), code, sentence, optional_fields)
     return CloudCallException(kind, message, http_status=status, refused_field=refused)
 
 
@@ -168,6 +177,9 @@ def _kind_of(
         return NOT_ALLOWED
     if has_tools and status in (400, 404, 422) and _TOOLS.search(sentence):
         return TOOLS_REFUSED
+    if has_images and _NO_IMAGES.search(sentence):
+        # Whatever the status: llama-server says it with a 500.
+        return IMAGES_REFUSED
     if status == 404:
         known = code == "model_not_found" or _MODEL_GONE.search(sentence)
         return MODEL_GONE if known else WRONG_ADDRESS
@@ -176,9 +188,8 @@ def _kind_of(
     if status == 408 or 300 <= status < 400:
         # A redirect is never followed: the key would go with it.
         return UNREACHABLE
-    if has_images and _NO_IMAGES.search(sentence):
-        return IMAGES_REFUSED
-    if has_images and "tool_use" not in sentence and _BAD_IMAGE.search(sentence):
+    said = f"{sentence} {code.replace('_', ' ')}"
+    if has_images and "tool_use" not in sentence and _BAD_IMAGE.search(said):
         return IMAGE_REJECTED
     return REFUSED
 
@@ -209,13 +220,15 @@ def _status_of(exc: BaseException, code: str, type_name: str) -> Optional[int]:
         return said
     if _NO_CREDIT.search(code) or _NO_CREDIT.search(type_name):
         return 402
+    if _OF_THE_REQUEST.search(type_name) or _OF_THE_REQUEST.search(code):
+        return 400
     return 500 if type_name or code else None
 
 
 def _is_overflow(status: int, code: str, sentence: str) -> bool:
-    if status not in (400, 413, 422):
-        return False
-    return code == "context_length_exceeded" or bool(_OVERFLOW.search(sentence))
+    if code == "context_length_exceeded":
+        return True
+    return status in (400, 413, 422) and bool(_OVERFLOW.search(sentence))
 
 
 def _figure(patterns: Iterable[re.Pattern], sentence: str) -> Optional[int]:
@@ -226,13 +239,27 @@ def _figure(patterns: Iterable[re.Pattern], sentence: str) -> Optional[int]:
     return None
 
 
-def _refused_field(param: object, sentence: str, fields: Iterable[str]) -> Optional[str]:
-    fields = tuple(fields)
-    if isinstance(param, str):
+def _refused_field(param: object, code: str, sentence: str, fields: Iterable[str]) -> Optional[str]:
+    """The one of ``fields`` a refusal is about: by its code
+    (``invalid_encrypted_content``), else by the field it points at, which may
+    be another one, else by its sentence. There, a name that is a word too
+    (``include``, ``reasoning``, ``temperature``) counts only where a field is
+    named: first, or right after "parameter", "field"..."""
+    words = {name for name in fields if re.fullmatch(r"[a-z]+", name)}
+    for name in fields:
+        if name not in words and name in code:
+            return name
+    if isinstance(param, str) and param:
         for name in fields:
-            if param == name or param.startswith(f"{name}."):
+            inside = name not in words and param.endswith(f".{name}")
+            if param == name or param.startswith((f"{name}.", f"{name}[")) or inside:
                 return name
-    return next((name for name in fields if re.search(rf"\b{re.escape(name)}\b", sentence)), None)
+        return None
+    for name in fields:
+        named = r"(?:^|\b(?:parameter|field|argument|name|body)s?\b)\W*" if name in words else r"\b"
+        if re.search(rf"{named}{re.escape(name)}\b", sentence):
+            return name
+    return None
 
 
 def _readable(sentence: str, key: Optional[str]) -> str:

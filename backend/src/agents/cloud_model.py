@@ -18,10 +18,10 @@ call has (``chat_model.erudi_client``) over a thin layer of their own:
   Responses API, within the answer under way (``openai_responses``);
 * **a value the provider refuses is given up**. The fields of ``_OPTIONAL``
   differ from one compatible service, or one model, to the next. A 400 that
-  names one, before any text, sends the request again without it, and the
-  choice holds for that value of that field on that model until the app quits:
-  a model that refuses the effort ``none`` still gets ``high``. A title learns
-  nothing, its request is unlike a conversation's;
+  names one, before any text, sends the request again without it. Once that
+  one is answered, the choice holds for that value of that field on that model
+  until the app quits: a model that refuses the effort ``none`` still gets
+  ``high``. A title learns nothing, its request is unlike a conversation's;
 * **an answer has an end**. A stream that stops without saying why was cut
   (``CUT``), and one that says nothing at all is not of this type of API
   (``WRONG_ADDRESS``);
@@ -174,6 +174,9 @@ def _cloud_wire(base):
                         super()._astream(messages, *args, attempt=attempt, **kwargs)
                     ) as stream:
                         async for chunk in stream:
+                            if not said and self.learns:
+                                # Answered: what was left out was the reason.
+                                known |= left_out
                             said = True
                             finished = finished or _finish_reason(chunk) is not None
                             extra = chunk.message.additional_kwargs
@@ -193,11 +196,10 @@ def _cloud_wire(base):
                 reachability.note(self.cloud.provider_id, failure.kind != UNREACHABLE)
                 name = failure.refused_field
                 pair = (name, attempt.carried.get(name, _MISSING))
-                if said or name is None or pair in attempt.left_out:
+                useless = pair[1] == _MISSING and name != REASONING_KWARG
+                if said or name is None or useless or pair in attempt.left_out:
                     raise failure from None
                 left_out.add(pair)
-                if self.learns:
-                    known.add(pair)
                 logger.info(
                     f"Provider {self.cloud.provider_id} refused a value of the field {name}; "
                     f"asking again without it: model={self.cloud.model}"

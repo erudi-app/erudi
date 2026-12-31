@@ -8,6 +8,7 @@ from src.cloud.failures import failure_of
 pytestmark = pytest.mark.unit
 
 KEY = "sk-very-secret-key-1234"
+OVERFLOW = failures.CONTEXT_OVERFLOW
 
 
 class SdkError(Exception):
@@ -63,6 +64,13 @@ def anthropic_error(status, type_name, message=""):
         (anthropic_error(200, "overloaded_error"), failures.OVERLOADED),
         (openai_error(None, "Rate limit", code=429), failures.RATE_LIMITED),
         (openai_error(None, "boom", type="server_error"), failures.OVERLOADED),
+        (openai_error(None, "", code="vector_store_timeout"), failures.OVERLOADED),
+        (openai_error(None, "Invalid prompt.", code="invalid_prompt"), failures.REFUSED),
+        (anthropic_error(200, "invalid_request_error"), failures.REFUSED),
+        (openai_error(None, "", code="invalid_api_key"), failures.KEY_REFUSED),
+        # An overflow is one whatever came with it.
+        (openai_error(None, "Too long.", code="context_length_exceeded"), OVERFLOW),
+        (openai_error(500, "Too long.", code="context_length_exceeded"), OVERFLOW),
     ],
 )
 def test_kinds(exc, kind):
@@ -131,6 +139,11 @@ def test_tools_are_refused_only_by_a_request_that_had_some(status, sentence):
         ("No endpoints found that support image input", failures.IMAGES_REFUSED),
         ("mock-blind is not a multimodal model", failures.IMAGES_REFUSED),
         ("Images are not supported by this model", failures.IMAGES_REFUSED),
+        ("Image input is not enabled for this model", failures.IMAGES_REFUSED),
+        ("This model does not support image_url content", failures.IMAGES_REFUSED),
+        ("messages[0]: unknown variant `image_url`, expected `text`", failures.IMAGES_REFUSED),
+        ("This model does not support images larger than 5 MB", failures.IMAGE_REJECTED),
+        ("This model does not support images over 20 megapixels", failures.IMAGE_REJECTED),
         ("image exceeds 5 MB maximum: 6291456 bytes > 5242880 bytes", failures.IMAGE_REJECTED),
         ("image dimensions exceed max allowed size: 8000 pixels", failures.IMAGE_REJECTED),
         ("Could not process image", failures.IMAGE_REJECTED),
@@ -141,6 +154,27 @@ def test_tools_are_refused_only_by_a_request_that_had_some(status, sentence):
 )
 def test_an_image_refused_is_not_a_model_without_images(sentence, kind):
     assert failure_of(openai_error(400, sentence), has_images=True).kind == kind
+
+
+@pytest.mark.parametrize("status", [404, 500])
+def test_a_model_without_images_is_one_whatever_the_status(status):
+    """OpenRouter says it with a 404, llama-server with a 500."""
+    exc = openai_error(status, "image input is not supported - hint: provide the mmproj")
+    assert failure_of(exc, has_images=True).kind == failures.IMAGES_REFUSED
+
+
+@pytest.mark.parametrize(
+    "code, kind",
+    [
+        ("image_too_large", failures.IMAGE_REJECTED),
+        ("invalid_image_format", failures.IMAGE_REJECTED),
+        ("unsupported_image_media_type", failures.IMAGE_REJECTED),
+        ("image_parse_error", failures.IMAGE_REJECTED),
+        ("image_content_policy_violation", failures.REFUSED),
+    ],
+)
+def test_an_image_refused_inside_a_stream(code, kind):
+    assert failure_of(openai_error(None, "", code=code), has_images=True).kind == kind
 
 
 @pytest.mark.parametrize(
@@ -182,6 +216,38 @@ def test_the_optional_field_that_was_refused_is_named():
     assert failure_of(by_sentence, optional_fields=fields).refused_field == "stream_options"
     assert failure_of(nested, optional_fields=fields).refused_field == "stream_options"
     assert failure_of(openai_error(400, "Bad tools"), optional_fields=fields).refused_field is None
+
+
+RESPONSES_FIELDS = ("reasoning.effort", "reasoning", "include", "temperature", "encrypted_content")
+
+
+@pytest.mark.parametrize(
+    "sentence, more, field",
+    [
+        # Words of the sentence, not fields.
+        ("Invalid schema for function 'x': all fields must include a type", {}, None),
+        ("Item 'rs_1' of type 'reasoning' was provided without its following item.", {}, None),
+        ("The temperature of the room is not a number", {}, None),
+        # Another field is pointed at.
+        ("Supported values include 'a'.", {"param": "input[3].content"}, None),
+        ("reasoning: no", {"param": "tools[0].parameters.properties.reasoning"}, None),
+        # A field named as one.
+        ("Unsupported parameter: 'include'", {}, "include"),
+        ("temperature: Extra inputs are not permitted", {}, "temperature"),
+        ("`temperature` is not supported", {}, "temperature"),
+        ("Unsupported value", {"param": "reasoning.effort"}, "reasoning.effort"),
+        ("Unsupported value", {"param": "include[0]"}, "include"),
+        ("No", {"param": "input[3].encrypted_content"}, "encrypted_content"),
+        (
+            "The encrypted content for item rs_1 could not be verified.",
+            {"code": "invalid_encrypted_content", "param": "input"},
+            "encrypted_content",
+        ),
+    ],
+)
+def test_a_word_is_not_a_field(sentence, more, field):
+    failure = failure_of(openai_error(400, sentence, **more), optional_fields=RESPONSES_FIELDS)
+    assert failure.refused_field == field
 
 
 def test_the_key_is_taken_out_of_what_the_provider_says():

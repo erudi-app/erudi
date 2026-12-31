@@ -167,6 +167,21 @@ async def test_what_came_of_a_cut_answer_is_what_the_model_goes_on_from(
     assert CUT_ANSWER_USER_NOTE in str(follow) and "go on" in str(follow)
 
 
+@pytest.mark.parametrize(
+    "code, kind",
+    [
+        ("context_length_exceeded", "context_overflow_unsized"),
+        ("invalid_prompt", None),
+        ("server_error", "cloud_overloaded"),
+    ],
+)
+async def test_an_error_inside_a_responses_stream(provider, learnt, monkeypatch, code, kind):
+    monkeypatch.setattr(cloud_data, "RESPONSES_HOSTS", ("127.0.0.1",))
+    events = await turn(AgentRunner(InMemorySaver()), cloud_llm(provider), f"[CLOUD:late={code}]")
+    assert events[-1].get("curated_error", {}).get("kind") == kind
+    assert events[-1]["text"].startswith(ERROR_SENTINEL)
+
+
 @pytest.mark.parametrize("protocol", ["openai", "responses", "anthropic"])
 async def test_an_image_a_tool_returned(provider, protocol, monkeypatch):
     """``look``, and an MCP tool, answer with images: chat completions take

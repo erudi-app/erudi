@@ -13,7 +13,7 @@ from src.agents.reasoning_effort import NO_REASONING_PLAN, EffortPlan
 from src.cloud import failures, model as cloud_data, reachability
 from src.cloud.model import CloudModel
 from src.core.exceptions import CloudCallException
-from tests._provider_mock import KEY, running_provider
+from tests._provider_mock import KEY, mock, running_provider
 
 pytestmark = pytest.mark.unit
 
@@ -262,6 +262,21 @@ async def test_failures(provider, protocol, asked, kind):
     assert failed.value.__cause__ is None and failed.value.__suppress_context__
 
 
+async def test_an_answer_that_cannot_be_read_is_a_failure_of_the_provider(
+    provider, monkeypatch, caplog
+):
+    """What the SDK raises on it is no bug of the app."""
+
+    def odd(self, _event):
+        raise KeyError("output_index")
+
+    monkeypatch.setattr(cloud_model.Events, "read", odd)
+    with pytest.raises(CloudCallException) as failed:
+        await answer(client(provider, "responses"), "hi")
+    assert failed.value.kind == failures.WRONG_ADDRESS
+    assert "cannot be read: KeyError" in caplog.text
+
+
 @pytest.mark.parametrize("protocol", PROTOCOLS)
 async def test_a_refused_key_is_not_quoted(provider, protocol):
     with pytest.raises(CloudCallException) as failed:
@@ -421,6 +436,49 @@ async def test_a_refused_level_leaves_the_others(provider, protocol):
     again = client(provider, protocol, effort_plan=EffortPlan(level="low", wire_effort="low"))
     await answer(again, ask)
     assert efforts()[before + 1 :] == [None] and again.effort_changed
+
+
+@pytest.mark.parametrize(
+    "sentence, asked_again",
+    [
+        ("Invalid schema for function 'x': all fields must include a type", 0),
+        # It names one, wrongly: the request without it is refused too.
+        ("Unsupported parameter: 'include'", 1),
+    ],
+)
+async def test_only_a_refusal_that_the_field_caused_is_learnt(
+    provider, monkeypatch, sentence, asked_again
+):
+    real = mock.check_responses
+
+    def check(body):
+        if "[bad]" in json.dumps(body):
+            raise mock.Refusal(400, sentence)
+        real(body)
+
+    monkeypatch.setattr(mock, "check_responses", check)
+    with pytest.raises(CloudCallException):
+        await answer(client(provider, "responses"), "[bad]")
+    assert len(bodies(provider)) == 1 + asked_again
+    assert (await answer(client(provider, "responses"), "hi")).content
+    assert bodies(provider)[-1]["include"] == ["reasoning.encrypted_content"]
+
+
+async def test_sealed_reasoning_the_provider_cannot_open_is_left_out(provider, monkeypatch):
+    monkeypatch.setattr(mock, "_sealed", lambda model: "sealed otherwise")
+    items = [{"from": "7:mock-large", "item": {"type": "reasoning", "encrypted_content": "old"}}]
+    history = [
+        HumanMessage("one"),
+        AIMessage(
+            "",
+            tool_calls=[{"name": "lookup", "args": {}, "id": "a"}],
+            additional_kwargs={"reasoning_items": items},
+        ),
+        ToolMessage("found", tool_call_id="a"),
+    ]
+    assert (await answer(client(provider, "responses").bind_tools([TOOL]), history)).content
+    kinds = [[item["type"] for item in body["input"]] for body in bodies(provider)]
+    assert ["reasoning" in sent for sent in kinds] == [True, False]
 
 
 async def test_two_calls_refused_together_both_go_on(provider):
