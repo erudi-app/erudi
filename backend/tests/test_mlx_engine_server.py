@@ -1456,6 +1456,25 @@ class TestSilentToolCallsPatch:
             assert not shown or shown == ""
         assert sum(beats) == 26 and beats[4] and not any(beats[:4])
 
+    def test_a_call_that_never_closes_goes_silent(self, monkeypatch):
+        """The parent then stops it, as any silence."""
+        from src.agents.tool_call_bound import MAX_CALLS_PER_COMPLETION, TOOL_ARGUMENT_CHARS
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        assert runner.TOOL_CALL_BEAT_CHARS > max(TOOL_ARGUMENT_CHARS.values())
+        assert runner.TOOL_CALL_BEAT_CALLS >= MAX_CALLS_PER_COMPLETION
+        suppress, clock = self._patched(monkeypatch, self._upstream)
+
+        def beats(written):
+            clock[0] += 10
+            return bool(suppress(written, True, "<tool_call>", "x")[1])
+
+        answer = "a" * 50_000 + "<tool_call>"  # what is before the call does not count
+        assert beats(answer + "x" * runner.TOOL_CALL_BEAT_CHARS)
+        assert not beats(answer + "x" * (runner.TOOL_CALL_BEAT_CHARS + 1))
+        assert beats("<tool_call>x" * runner.TOOL_CALL_BEAT_CALLS)
+        assert not beats("<tool_call>x" * (runner.TOOL_CALL_BEAT_CALLS + 1))
+
     def test_reported_when_upstream_moved(self, monkeypatch):
         from src.engines import _mlx_vlm_server_runner as runner
 

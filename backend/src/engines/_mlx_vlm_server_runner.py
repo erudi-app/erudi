@@ -578,6 +578,11 @@ def _patch_unread_tool_calls() -> bool:
 #: Seconds between two signs of life of a tool call being written: far under the
 #: silence the parent takes for a hang (``src.agents.chat_model.INTER_CHUNK_BUDGET_S``).
 TOOL_CALL_BEAT_S = 5.0
+#: The longest call that gets them, in characters, and how many in one answer:
+#: past what the parent runs (``src.agents.tool_call_bound``, which sees nothing
+#: of a call before its end), so one that never closes ends as a silence does.
+TOOL_CALL_BEAT_CHARS = 24_000
+TOOL_CALL_BEAT_CALLS = 5
 
 
 class _Beat(str):
@@ -596,8 +601,8 @@ def _patch_silent_tool_calls() -> bool:
     model that writes a file in one is silent for as long as it takes: 1,500
     tokens at 13 tokens a second passed the parent's 120 seconds, and a healthy
     turn was stopped as a hang. The wrapper turns the suppressed text into an
-    empty delta every ``TOOL_CALL_BEAT_S``. A model that stopped decoding calls
-    nothing here and stays silent. One request runs at a time in this child, so
+    empty delta every ``TOOL_CALL_BEAT_S``, up to ``TOOL_CALL_BEAT_CHARS``. A
+    model that stopped decoding calls nothing here and stays silent. One request runs at a time in this child, so
     one clock is enough. Idempotent.
 
     Returns:
@@ -624,7 +629,12 @@ def _patch_silent_tool_calls() -> bool:
             last[0] = now
         elif not shown and now - last[0] >= TOOL_CALL_BEAT_S:
             last[0] = now
-            return inside, _Beat()
+            call = full_output.rpartition(tc_start)[2]
+            if (
+                len(call) <= TOOL_CALL_BEAT_CHARS
+                and full_output.count(tc_start) <= TOOL_CALL_BEAT_CALLS
+            ):
+                return inside, _Beat()
         return inside, shown
 
     _state.suppress_tool_call_content = suppress_tool_call_content
