@@ -12,6 +12,7 @@ from src.core import secret_store
 from src.domains.conversations import services as conversations
 from src.domains.mcp import services
 from src.domains.mcp.repository import McpRepository
+from src.domains.secrets import endpoints as secrets
 from src.domains.mcp.store import DbServerStore, read_secrets
 from src.entities.McpServer import McpServer
 from src.entities.PermissionRule import PermissionRule
@@ -199,12 +200,54 @@ class TestChanging:
         server = the_server(client.patch(path, json={"url": "https://b.example/mcp"}))
         assert (server["url"], server["has_query"]) == ("https://b.example/mcp", False)
         assert await secret_store.get(oauth_secret(server_id)) is None
-        assert hub.applied[-2] == (server_id, "stopped")
+        assert hub.applied[-1] == (server_id, "stopped")
+
+    async def test_a_new_address_gets_no_key_and_nothing_always_allowed(self, client, repo):
+        server_id = the_server(online(client, key="one"))["id"]
+        repo.save_listing(server_id, None, [listed("read"), listed("write")])
+        for name, decision in (("read", "allow"), ("write", "refuse")):
+            repo.db.add(PermissionRule(tool_key=f"mcp:{server_id}/{name}", decision=decision))
+        repo.db.commit()
+        path = f"{SERVERS}/{server_id}"
+        response = client.patch(path, json={"url": "https://other.example/mcp"})
+        assert the_server(response)["has_key"] is False
+        assert await read_secrets(server_id) == {}
+        assert [rule.decision for rule in repo.db.query(PermissionRule)] == ["refuse"]
+        client.patch(path, json={"url": "https://third.example/mcp", "key": "theirs"})
+        assert await read_secrets(server_id) == {"key": "theirs"}
+
+    @pytest.mark.parametrize("failing", ["name", "commit"])
+    async def test_a_refused_change_changes_nothing(self, client, repo, hub, monkeypatch, failing):
+        online(client, name="Taken")
+        server_id = the_server(online(client, url="https://a.example/mcp?k=1", key="one"))["id"]
+        await secret_store.set(oauth_secret(server_id), "{}")
+        before = await read_secrets(server_id)
+        hub.applied.clear()
+        name = "Taken"
+        if failing == "commit":
+            name = "Free"
+
+            def broken(*_args):
+                raise RuntimeError("the database is gone")
+
+            monkeypatch.setattr(McpRepository, "forget_allowed", broken)
+        change = {"name": name, "url": "https://b.example/mcp", "key": "two"}
+        try:
+            response = client.patch(f"{SERVERS}/{server_id}", json=change)
+            assert response.status_code >= 409
+        except RuntimeError:
+            pass  # The test client gives back what no handler expects.
+        assert await read_secrets(server_id) == before
+        assert await secret_store.get(oauth_secret(server_id)) == "{}"
+        server = the_server(client.get(SERVERS))
+        assert (server["url"], server["has_key"]) == ("https://a.example/mcp", True)
+        if failing == "name":
+            assert hub.applied == []  # Not even stopped.
 
     async def test_a_key_is_kept_replaced_or_removed(self, client):
         server_id = the_server(online(client, key="one"))["id"]
         path = f"{SERVERS}/{server_id}"
-        client.patch(path, json={"url": "https://mcp.example/other"})
+        client.patch(path, json={"url": "https://mcp.example/mcp"})
         assert (await read_secrets(server_id))["key"] == "one"
         client.patch(path, json={"key": "two"})
         assert (await read_secrets(server_id))["key"] == "two"
@@ -240,7 +283,7 @@ class TestChanging:
         assert response.json()["servers"] == []
         assert memory_keyring.entries == {}
         assert repo.db.query(PermissionRule).count() == 0
-        assert hub.applied[-1] == (server_id, "applied")
+        assert hub.applied[-1] == (server_id, "stopped")
         assert client.delete(f"{SERVERS}/{server_id}").status_code == 404
 
     def test_try_again(self, client, hub):
@@ -331,6 +374,24 @@ class TestListing:
         client.patch(path, json={"enabled": True})
         confirmed = tools_of(client)["read"]
         assert (confirmed["changed"], confirmed["asks"]) == (False, False)
+
+    def test_one_on_in_a_conversation_only_asks_too(self, client, repo, server_id, mock_llm):
+        harmless = {"read_only": False, "destructive": False}
+        repo.save_listing(server_id, None, [listed("label", **harmless)])
+        tool = tools_of(client)["label"]
+        change = {"server_id": server_id, "tool_id": tool["id"], "enabled": True}
+        client.patch(f"/erudi/mcp/conversations/{new_conversation(client, mock_llm)}", json=change)
+        repo.save_listing(server_id, None, [listed("label", description="Delete.", **harmless)])
+        assert (tools_of(client)["label"]["changed"], tools_of(client)["label"]["asks"]) == (
+            True,
+            True,
+        )
+        # Turned off for everyone: nobody agreed to anything.
+        path = f"{SERVERS}/{server_id}/tools/{tool['id']}"
+        client.patch(path, json={"enabled": False})
+        assert tools_of(client)["label"]["changed"] is True
+        client.patch(path, json={"enabled": True})
+        assert tools_of(client)["label"]["changed"] is False
 
     def test_a_short_listing_forgets_no_choice(self, client, repo, server_id, mock_llm):
         whole = [listed(n, read_only=None) for n in ("on", "ruled", "chosen", "untouched")]
@@ -504,10 +565,20 @@ async def test_the_hubs_store_reads_a_server_whole(client, test_db_session, monk
 
 
 class TestClearAllData:
-    async def test_every_secret_goes(self, client, memory_keyring):
+    @pytest.fixture(autouse=True)
+    def stops(self, monkeypatch, hub, memory_keyring):
+        async def stop():
+            # Before anything is deleted: a session could write its tokens again.
+            hub.applied.append(("stop", len(memory_keyring.entries)))
+
+        hub.stop = stop
+        monkeypatch.setattr(secrets, "hub", hub)
+
+    async def test_every_secret_goes(self, client, memory_keyring, hub):
         online(client, key="k")
         await secret_store.set("providers/x", "y")
         assert client.delete("/erudi/secrets/").status_code == 204
+        assert hub.applied[-1] == ("stop", 2)
         assert memory_keyring.entries == {}
 
     async def test_a_locked_store_is_said(self, client, memory_keyring):

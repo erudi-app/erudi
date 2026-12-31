@@ -10,6 +10,7 @@ from typing import Iterable, Mapping, Optional
 
 from sqlalchemy import func, or_, select
 
+from src.agents.permissions import RULE_ALLOW
 from src.core.exceptions import McpServerNotFoundException, StateConflictException
 from src.entities.ConversationMcpChoice import ConversationMcpChoice
 from src.entities.McpServer import McpServer
@@ -63,13 +64,20 @@ class McpRepository:
         self.db.delete(server)
         self.db.flush()
 
+    def forget_allowed(self, server_id: int) -> None:
+        """Forget what the user always allows its tools, here or in a conversation."""
+        self._delete_rules(
+            (tool_key(server_id, name) for name in self._tool_names(server_id)), only=RULE_ALLOW
+        )
+
     def _tool_names(self, server_id: int) -> list:
         return [n for (n,) in self.db.query(McpTool.name).filter(McpTool.server_id == server_id)]
 
-    def _delete_rules(self, keys: Iterable[str]) -> None:
-        self.db.query(PermissionRule).filter(PermissionRule.tool_key.in_(list(keys))).delete(
-            synchronize_session=False
-        )
+    def _delete_rules(self, keys: Iterable[str], only: Optional[str] = None) -> None:
+        rules = self.db.query(PermissionRule).filter(PermissionRule.tool_key.in_(list(keys)))
+        if only is not None:
+            rules = rules.filter(PermissionRule.decision == only)
+        rules.delete(synchronize_session=False)
 
     # ----------------------------------------------------------- the listing
 
@@ -78,7 +86,8 @@ class McpRepository:
         first listing are on when they only read; one that comes later is off.
         One that is gone is kept aside when it is on, or when the user decided
         something about it: a server whose own source is down lists less for a
-        while. One the user turned on and whose definition changed is marked."""
+        while. One the user turned on, for everyone or in a conversation, and
+        whose definition changed is marked."""
         server = self.db.get(McpServer, server_id)
         if server is None:
             return  # Deleted while it was connecting.
@@ -86,6 +95,7 @@ class McpRepository:
             row.name: row
             for row in self.db.query(McpTool).filter(McpTool.server_id == server_id).all()
         }
+        used = {tool_id for (tool_id,) in self._choices(rows.values()).filter_by(enabled=True)}
         names = set()
         for tool in listed:
             if tool.name in names:
@@ -104,7 +114,7 @@ class McpRepository:
                 continue
             row.gone = False
             if any(getattr(row, field) != value for field, value in definition.items()):
-                row.changed = row.changed or row.enabled
+                row.changed = row.changed or row.enabled or row.id in used
                 for field, value in definition.items():
                     setattr(row, field, value)
         decided = self._decided(server_id, rows.values())
@@ -121,10 +131,13 @@ class McpRepository:
         """The tools (their ids) with a rule, or a switch in a conversation."""
         keys = {tool_key(server_id, row.name): row.id for row in rows}
         rules = self.db.query(PermissionRule.tool_key).filter(PermissionRule.tool_key.in_(keys))
-        choices = self.db.query(ConversationMcpChoice.tool_id).filter(
-            ConversationMcpChoice.tool_id.in_(keys.values())
+        return {keys[key] for (key,) in rules} | {i for (i,) in self._choices(rows)}
+
+    def _choices(self, rows: Iterable[McpTool]):
+        """The conversations' own switches of these tools."""
+        return self.db.query(ConversationMcpChoice.tool_id).filter(
+            ConversationMcpChoice.tool_id.in_([row.id for row in rows])
         )
-        return {keys[key] for (key,) in rules} | {tool_id for (tool_id,) in choices}
 
     # ---------------------------------------------------------- the switches
 
@@ -140,10 +153,11 @@ class McpRepository:
 
     def switch_tool(self, server: McpServer, tool: McpTool, enabled: bool) -> None:
         """Turning a tool on turns its server on, and says its definition is
-        the one the user agrees with."""
+        the one the user agrees with; turning it off says nothing of it, and a
+        conversation may still have it on."""
         tool.enabled = enabled
-        tool.changed = False
         if enabled:
+            tool.changed = False
             server.enabled = True
 
     def choose(

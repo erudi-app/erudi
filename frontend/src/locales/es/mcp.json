@@ -73,6 +73,8 @@
     "key": "Clave o token (opcional)",
     "keyKept": "Se conserva tal cual",
     "removeKey": "Quitar la clave guardada",
+    "moved": "Otra dirección es otro servidor: indica su clave. Lo que siempre permitías a las herramientas de la anterior se olvida.",
+    "keyInAddress": "Una clave que va después de ? en la dirección se guarda con las claves. Una escrita en su ruta se queda en la dirección, que se muestra en pantalla y se guarda en la base de datos de Erudi.",
     "command": "Comando",
     "variables": "Variables (opcional)",
     "variablesHint": "Una por línea, NOMBRE=valor. Pon tus claves aquí y no en el comando, que se muestra en pantalla.",

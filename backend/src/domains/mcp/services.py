@@ -1,14 +1,13 @@
 """What the MCP routes do (#543): the rows, the secrets, and the running servers.
 
 A change is committed first, then the server is brought in line with it (``hub.apply``), which
-never waits for the server itself. A secret goes to the credential store before the server
-that needs it starts, and is deleted before the row that names it.
+never waits for the server itself. The keys, the address and the command change while it is
+stopped (``hub.stopped``), and a change that is refused leaves everything as it was.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from typing import Optional
 
 from fastapi.concurrency import run_in_threadpool
@@ -19,6 +18,7 @@ from src.core.exceptions import (
     InvalidInputException,
     McpAddressRefusedException,
     McpCommandRefusedException,
+    SecretStoreException,
     StateConflictException,
 )
 from src.core.logging import logger
@@ -192,6 +192,7 @@ class McpService:
         return await self.servers()
 
     async def update(self, server_id: int, asked: McpServerUpdate) -> McpServersResponse:
+        """What is asked, or nothing of it when any part is refused."""
         given = asked.model_fields_set
         row = await run_in_threadpool(self.repo.server, server_id)
         kind, address = row.kind, row.url
@@ -199,29 +200,14 @@ class McpService:
         if given & foreign:
             raise InvalidInputException(sorted(given & foreign)[0])
         fields: dict = {}
-        restart = bool(given & {"url", "key", "command", "env"})
-        if restart:
-            secrets = await read_secrets(server_id)
-            if asked.url is not None:
-                fields["url"], query = _address(asked.url)
-                if fields["url"] != address:
-                    secrets["query"] = query
-                    # The tokens are the former server's.
-                    await secret_store.delete(oauth_secret(server_id))
-                elif query:
-                    secrets["query"] = query
-            if asked.key is not None:
-                secrets["key"] = asked.key
-            if asked.command is not None:
-                fields["command"] = _command(asked.command)
-            if asked.env is not None:
-                stored = secrets.get("env", {})
-                env = {n: stored.get(n) if v is None else v for n, v in asked.env.items()}
-                secrets["env"] = {name: value for name, value in env.items() if value}
-                fields["env_names"] = sorted(secrets["env"])
-            await write_secrets(server_id, secrets)
-            fields["has_key"] = bool(secrets.get("key"))
-            fields["has_query"] = bool(secrets.get("query"))
+        query = None
+        if asked.url is not None:
+            fields["url"], query = _address(asked.url)
+        if asked.command is not None:
+            fields["command"] = _command(asked.command)
+        # Another address is another server: it gets none of the former one's
+        # keys, and nothing the user always allowed there.
+        moved = fields.get("url", address) != address
 
         def work():
             server = self.repo.server(server_id)
@@ -232,18 +218,47 @@ class McpService:
                 server.enabled = asked.enabled
             for name, value in fields.items():
                 setattr(server, name, value)
+            if moved:
+                self.repo.forget_allowed(server_id)
 
-        async with hub.stopped(server_id) if restart else contextlib.nullcontext():
+        if not given & {"url", "key", "command", "env"}:
             await self._in_database(work)
-        await hub.apply(server_id)
+            await hub.apply(server_id)
+            return await self.servers()
+        if asked.name is not None:
+            await run_in_threadpool(self.repo.refuse_taken_name, asked.name, server_id)
+        # Stopped first: a session still open could write its tokens again.
+        async with hub.stopped(server_id):
+            secrets = {} if moved else await read_secrets(server_id)
+            if query:
+                secrets["query"] = query
+            if asked.key is not None:
+                secrets["key"] = asked.key
+            if asked.env is not None:
+                stored = secrets.get("env", {})
+                env = {n: stored.get(n) if v is None else v for n, v in asked.env.items()}
+                secrets["env"] = {name: value for name, value in env.items() if value}
+                fields["env_names"] = sorted(secrets["env"])
+            fields["has_key"] = bool(secrets.get("key"))
+            fields["has_query"] = bool(secrets.get("query"))
+            names = (config_secret(server_id), oauth_secret(server_id))
+            before = {name: await secret_store.get(name) for name in names}
+            try:
+                await write_secrets(server_id, secrets)
+                if moved:
+                    await secret_store.delete(oauth_secret(server_id))
+                await self._in_database(work)
+            except Exception:
+                await _put_back(before)
+                raise
         return await self.servers()
 
     async def delete(self, server_id: int) -> McpServersResponse:
         await run_in_threadpool(self.repo.server, server_id)
-        for secret in (config_secret(server_id), oauth_secret(server_id)):
-            await secret_store.delete(secret)
-        await self._in_database(lambda: self.repo.delete(self.repo.server(server_id)))
-        await hub.apply(server_id)
+        async with hub.stopped(server_id):
+            for secret in (config_secret(server_id), oauth_secret(server_id)):
+                await secret_store.delete(secret)
+            await self._in_database(lambda: self.repo.delete(self.repo.server(server_id)))
         logger.info(f"MCP server {server_id} deleted")
         return await self.servers()
 
@@ -275,6 +290,16 @@ class McpService:
         raise StateConflictException(
             "The sign-in could not start.", status_code=409, detail={"reason": reason}
         )
+
+
+async def _put_back(secrets: dict) -> None:
+    """Each secret as it was. What refused the change may refuse this too: the
+    first failure is the one that is told."""
+    for name, value in secrets.items():
+        try:
+            await (secret_store.delete(name) if value is None else secret_store.set(name, value))
+        except SecretStoreException:
+            logger.warning("A secret of an MCP server could not be put back")
 
 
 def _address(typed: Optional[str]) -> tuple:
