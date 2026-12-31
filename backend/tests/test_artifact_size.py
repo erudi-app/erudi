@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from src.core import config
 from src.domains.knowledge_base.repository import COPIED_FIELDS
@@ -156,6 +157,24 @@ class TestDownloadCompletionRecordsTheRealBytes:
         endpoints._run_download_task("org/model", 1, temp_dir, final_dir, job_id=1)
 
         assert (llm.local, job.status, llm.supports_tools) == (1, "completed", None)
+
+    def test_a_database_that_stopped_before_the_end_is_no_failed_download(
+        self, tmp_path, monkeypatch
+    ):
+        """The app closed while the capabilities were read: the next start
+        finishes the job, so nothing says that it failed."""
+        final_dir, temp_dir = tmp_path / "final", tmp_path / "temp"
+        endpoints, _llm, job = self._arm(monkeypatch, final_dir, temp_dir, catalog_bytes=2_300)
+
+        def stopped(*_args):
+            raise OperationalError("UPDATE", {}, Exception("connection refused"))
+
+        written = []
+        monkeypatch.setattr(endpoints, "_write_job_unless_cancelled", stopped)
+        monkeypatch.setattr(endpoints, "downloads_closed", lambda: True)
+        monkeypatch.setattr(endpoints, "recorded_download_error_code", written.append)
+        endpoints._run_download_task("org/model", 1, temp_dir, final_dir, job_id=1)
+        assert (job.status, written) == ("running", [])
 
 
 # ---------------------------------------------------------------- integration

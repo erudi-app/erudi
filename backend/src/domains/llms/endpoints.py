@@ -105,6 +105,7 @@ from pathlib import Path
 from typing import Any, List, NamedTuple, Optional
 
 from fastapi import BackgroundTasks, Depends, APIRouter, Request, Response, status as http_status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from src.database.core import get_db, SessionLocal
 
@@ -152,6 +153,7 @@ from src.domains.llms.services import (
     cancel_download_job,
     download_llm,
     download_task_running,
+    downloads_closed,
     get_generation_status_snapshot,
     track_download,
 )
@@ -370,8 +372,10 @@ def _run_download(
             # (#291).
             llm_obj = session.query(Llm).get(model_id)
             if llm_obj:
+                link = llm_obj.link
+                session.commit()  # no connection is held while the files are read
                 try:
-                    for name, value in read_capabilities(llm_obj.link).items():
+                    for name, value in read_capabilities(link).items():
                         setattr(llm_obj, name, value)
                 except Exception as e:
                     logger.warning(
@@ -457,6 +461,14 @@ def _run_download(
         else:
             logger.info(f"Download job {job_id} was cancelled during transfer; nothing finalized")
     except Exception as e:
+        if isinstance(e, SQLAlchemyError) and downloads_closed():
+            # The database stopped before the end was written: the files are
+            # complete and the next start finishes the job.
+            logger.info(
+                f"Download job {job_id} was finishing when the backend stopped "
+                f"({type(e).__name__}); the next start resolves it"
+            )
+            return
         # Never over a cancel (``_write_job_unless_cancelled``). Nothing
         # written means a cancel only if the row reads ``cancelled``; a row
         # that is gone is still a failure to report.
