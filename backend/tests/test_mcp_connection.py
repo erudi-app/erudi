@@ -4,6 +4,7 @@ real processes and a loopback server, no store but one in memory."""
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import shlex
 import sys
@@ -17,7 +18,7 @@ import pytest
 from src.core import secret_store
 from src.mcp_client import connection as connections
 from src.mcp_client import hub as hubs
-from src.mcp_client import answers, oauth, stdio
+from src.mcp_client import answers, definitions, oauth, session, stdio
 from src.mcp_client.connection import (
     ServerConfig,
     ServerLost,
@@ -293,6 +294,33 @@ async def test_a_try_that_ignores_its_end_holds_nothing(started, monkeypatch):
     assert not connections._ABANDONED
 
 
+async def test_a_reading_nobody_waits_for_any_more_stops(started, monkeypatch):
+    read = []
+
+    def slow(_self, tool):
+        read.append(tool.name)
+        time.sleep(0.03)
+        raise definitions.UnreadableTool("name")
+
+    monkeypatch.setattr(definitions.Listing, "_readable", slow)
+    monkeypatch.setattr(connections, "LOCAL_CONNECT_TIMEOUT_S", 1.5)
+    hub, _store = await started(local("--extra", "180"))
+    await reach(hub, "failed", reason="timeout")
+    await hub.stop()
+    await asyncio.sleep(0.1)
+    seen = len(read)
+    await asyncio.sleep(0.3)
+    assert 0 < len(read) == seen
+
+
+async def test_a_local_server_that_never_lists_its_tools_is_tried_again(started, monkeypatch):
+    monkeypatch.setattr(connections, "LOCAL_CONNECT_TIMEOUT_S", 0.5)
+    hub, _store = await started(local("--silent-list"))
+    for _ in range(2):
+        await reach(hub, "failed", reason="timeout")
+        await reach(hub, "connecting")
+
+
 class TestASessionThatEndsDuringACall:
     """What the user changes takes effect, and the call learns it, whatever the server does."""
 
@@ -358,6 +386,26 @@ class TestOnline:
             # A stop of its own, not one after the other's.
             assert await bounded(hub.apply(2)) < connections.GOODBYE_TIMEOUT_S
             await bounded(first)
+
+    async def test_a_server_that_hangs_is_tried_again(self, started, monkeypatch):
+        """It answers neither the listing nor the goodbye."""
+        monkeypatch.setattr(connections, "ONLINE_CONNECT_TIMEOUT_S", 0.4)
+        monkeypatch.setattr(connections, "GOODBYE_TIMEOUT_S", 0.2)
+        with online("--silent-list", "--silent-delete") as url:
+            hub, _store = await started(remote(url))
+            for _ in range(2):
+                await reach(hub, "failed", reason="timeout")
+                await reach(hub, "connecting")
+
+    async def test_a_session_ended_from_inside_waits_for_no_goodbye(self, started, monkeypatch):
+        monkeypatch.setattr(answers, "MAX_MESSAGE_BYTES", 20_000)
+        with online("--silent-delete") as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "long", {"n": 30_000}), 2)
+            await reach(hub, "ready")
+            assert text_of(await hub.call(1, "get_item", {"id": "1"})) == "item 1"
 
     async def test_an_answer_larger_than_a_message_ends_the_session(self, started, monkeypatch):
         monkeypatch.setattr(answers, "MAX_MESSAGE_BYTES", 20_000)

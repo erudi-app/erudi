@@ -130,7 +130,8 @@ the tool then does is up to it. A call is
 never made twice, but for one case: an online server that forgot its session, which means the call
 did not reach the tool.
 
-Erudi connects again by itself after 2, 5, 15 and 60 seconds, then every 5 minutes. It waits for you
+Erudi connects again by itself after 2, 5, 15 and 60 seconds, then every 5 minutes, also to a server that
+hangs and does not even answer the end of its session. It waits for you
 when only you can do something: a sign-in, a refused key, a missing program. When a local server stops by
 itself, Settings shows its last words, your variables' values hidden.
 

@@ -17,6 +17,8 @@ Standard library only: the end-to-end suite starts it with the runner's Python. 
     slow          {"s": number}  read-only; answers after s seconds
     crash         {}             read-only; the process ends at once (HTTP: answers 500)
 
+HTTP, a call of ``nonsense``, which is not listed, is answered by JSON that is no message.
+
 Options:
 
     --name NAME           the server's name and the first word of its instructions
@@ -40,6 +42,7 @@ Options:
                           ?refresh=503 answer that to the next refreshes
     --token-seconds N     HTTP: the life of an access token (3600)
     --forget-sessions     HTTP: the first call of each session is answered 404, once
+    --silent-list         the list of the tools is never answered
     --silent-delete       HTTP: a session's DELETE is never answered
 """
 
@@ -174,6 +177,8 @@ class Server:
                 "instructions": f"{self.options.name}: read an item before you change it.",
             }
         elif method == "tools/list":
+            if self.options.silent_list:
+                time.sleep(20)
             result = {"tools": self.tools()}
         elif method == "tools/call":
             result = self.call(params["name"], params.get("arguments") or {})
@@ -367,8 +372,11 @@ def http_server(server: Server, port: int) -> McpHttpServer:
                     del sessions[session]
                     sessions["forgotten"] = True
                     return self._send(404)
-            if (message.get("params") or {}).get("name") == "crash":
+            called = (message.get("params") or {}).get("name")
+            if called == "crash":
                 return self._send(500)
+            if called == "nonsense":
+                return self._send(200, {"no": "message"})
             response = server.answer(message)
             if response is None:
                 return self._send(202)
@@ -397,6 +405,7 @@ def main(argv: list[str] | None = None) -> None:
         "detach",
         "oauth",
         "forget-sessions",
+        "silent-list",
         "silent-delete",
     ):
         parser.add_argument(f"--{flag}", action="store_true")
