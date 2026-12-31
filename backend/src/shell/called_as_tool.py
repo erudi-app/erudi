@@ -6,8 +6,8 @@ them as tools all the same (Qwen3.5 4B: ``remember {"title": ..., "detail":
 kept. ``command_of`` writes the command such a call means, its texts quoted, so
 that the call goes on as the ``bash`` call it stands for
 (``src.agents.tool_call_bound``): the rules, the card and the history know no
-other. It guesses nothing: arguments that could make two commands make none,
-and the model reads how to call it (``not_a_tool``).
+other. It guesses nothing: only arguments of a known name make a command
+(``_TAKES``), and else the model reads how to call it (``not_a_tool``).
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import re
 import shlex
 from typing import Any, Optional
 
+from src.memory.index import NOTES_MOUNT, SHARED_MOUNT
 from src.memory.shelf import FORGET, NOTE, REMEMBER
 from src.shell.reads import DOC, DOC_RANGE, LOOK
 from src.skills.shelf import INSTALL
@@ -37,96 +38,99 @@ _NOT_A_TOOL = (
     "Error: {name} is not a tool, it is a command of the tool bash. Nothing was done. "
     "Call bash with this command: {how}"
 )
-# The arguments that hold the command line, or what follows the name in it.
+# Where a memory's error sends the model that wanted to read, not to write.
+_LISTED = {REMEMBER: SHARED_MOUNT, NOTE: NOTES_MOUNT}
+_LIST_THEM = " What is kept is read there too: ls {mount}"
+
+# The argument that holds the command line, or what follows the name in it.
 _COMMAND_LINE = frozenset({"command", "cmd"})
-_TITLE = frozenset({"title", "name", "subject", "topic", "key", "heading"})
-_DETAIL = frozenset(
-    {"detail", "details", "content", "text", "body", "description", "value", "note", "memory"}
-)
+# The names an argument may have, for each text a command takes, in its order.
+_TITLE = frozenset({"title", "name", "subject", "topic", "heading"})
+_DETAIL = frozenset({"detail", "details", "content", "text", "body", "description"})
+_FILE = frozenset({"file", "path", "filename", "file_path", "document"})
+_RANGE = frozenset({"range", "pages", "page", "lines", "line"})
+_TAKES = {
+    REMEMBER: (_TITLE, _DETAIL),
+    NOTE: (_TITLE, _DETAIL),
+    FORGET: (frozenset({"id", "memory_id", "memory"}),),
+    DOC: (_FILE, _RANGE),
+    LOOK: (_FILE | {"image", "images"},),
+    INSTALL: (frozenset({"folder", "path", "directory"}),),
+}
 
 
 def not_a_tool(name: str) -> str:
     """What the model reads of a call that makes no command."""
     command = _NAMED[name]
-    return _NOT_A_TOOL.format(name=name, how=HOW[command])
+    said = _NOT_A_TOOL.format(name=name, how=HOW[command])
+    mount = _LISTED.get(command)
+    return said + _LIST_THEM.format(mount=mount) if mount else said
 
 
 def command_of(name: str, args: dict) -> Optional[str]:
     """The command a call of ``name`` (one of ``CALLED_AS_TOOLS``) with
-    ``args`` means, None when they do not say."""
+    ``args`` means, None when they do not say: an argument of another name
+    than the ones above always leaves it unsaid."""
     command = _NAMED[name]
-    filled = {k: v for k, v in args.items() if v not in (None, "", [])}
-    given = {str(k).casefold(): v for k, v in filled.items()}
-    if len(given) < len(filled):
+    given = {k: v for k, v in args.items() if v not in (None, "", [])}
+    if len(given) == 1 and given.keys() <= _COMMAND_LINE:
+        return _from_a_line(command, *given.values())
+    if command == DOC and not given.keys() & _FILE:
         return None
-    if len(given) == 1:
-        ((key, value),) = given.items()
-        if key in _COMMAND_LINE and isinstance(value, str):
-            words = _split(value)
-            if words and words[0] == command:
-                return value
-            texts = _after_the_name(command, value, words)
-        else:
-            texts = value if isinstance(value, list) else [value]
-    else:
-        texts = _in_order(command, given)
-    if not texts or any(isinstance(t, bool) or not isinstance(t, (str, int)) for t in texts):
-        return None
-    texts = [str(t) for t in texts]
-    if any("\0" in t for t in texts) or not _fits(command, texts):
-        return None
-    return _written(command, texts)
-
-
-def _split(line: str) -> list:
-    try:
-        return shlex.split(line)
-    except ValueError:  # an apostrophe: a text, not a command line
-        return []
-
-
-def _after_the_name(command: str, value: str, words: list) -> list:
-    if words and value.lstrip()[:1] in ("'", '"'):
-        return words
-    if command == DOC:
-        file, _, last = value.rpartition(" ")
-        if file and DOC_RANGE.fullmatch(last):
-            return [file, last]
-    return [value]
-
-
-def _in_order(command: str, given: dict) -> Optional[list]:
-    """Two arguments in the order of ``command``, by their names for a memory,
-    by what they hold for a document."""
-    if len(given) != 2:
-        return None
-    if command in (REMEMBER, NOTE):
-        titles, details = given.keys() & _TITLE, given.keys() & _DETAIL
-        if len(titles) > 1 or len(details) > 1 or not titles | details:
+    texts = []
+    for names in _TAKES[command]:
+        found = [given.pop(key) for key in given.keys() & names]
+        if len(found) > 1:
             return None
-        first = min(titles) if titles else min(given.keys() - details)
-        return [given[first], *(v for k, v in given.items() if k != first)]
-    if command == DOC:
-        return sorted(given.values(), key=_is_range)
-    return None
+        texts += found
+    if given or not texts:
+        return None
+    if command == LOOK and isinstance(texts[0], list):
+        texts = texts[0]
+    if any(isinstance(t, bool) or not isinstance(t, (str, int)) for t in texts):
+        return None
+    return _written(command, [str(t) for t in texts])
 
 
-def _is_range(value: Any) -> bool:
-    return DOC_RANGE.fullmatch(str(value)) is not None
-
-
-def _fits(command: str, texts: list) -> bool:
+def _from_a_line(command: str, line: Any) -> Optional[str]:
+    """The command of an argument named ``command``: the whole line, or what
+    follows the name in it. An option is no text, and the unquoted words of a
+    memory could be another command (``ls /erudi/memory``)."""
+    if not isinstance(line, str):
+        return None
+    try:
+        words = shlex.split(line)
+    except ValueError:  # quotes that do not close
+        words = []
+    if words[:1] == [command]:
+        return line
+    if line.split()[:1] == [command] or any(w.startswith("-") for w in words):
+        return None
+    if line.lstrip().startswith(("'", '"')):
+        return _written(command, words)
     if command in (REMEMBER, NOTE):
-        return len(texts) <= 2
-    if command == DOC:
-        return [_is_range(t) for t in texts] in ([False], [False, True])
-    return command == LOOK or len(texts) == 1
+        return None
+    file, _, last = line.rpartition(" ")
+    if command == DOC and file and DOC_RANGE.fullmatch(last):
+        return _written(command, [file, last])
+    return _written(command, [line])
 
 
-def _written(command: str, texts: list) -> str:
-    dashed = any(t.startswith("-") for t in texts)
-    if dashed and command in (REMEMBER, NOTE, FORGET):
-        command = f"{command} --"
-    elif dashed:  # a path
-        texts = [re.sub("^-", "./-", t) for t in texts]
+def _written(command: str, texts: list) -> Optional[str]:
+    """The command with ``texts`` quoted, None when it does not take them."""
+    memory = command in (REMEMBER, NOTE)
+    if (
+        not texts
+        or any("\0" in t for t in texts)
+        or (len(texts) > len(_TAKES[command]) and command != LOOK)
+        or (command == DOC and len(texts) == 2 and not DOC_RANGE.fullmatch(texts[1]))
+        # An option rather than all there is to keep.
+        or (memory and len(texts) == 1 and texts[0].startswith("-"))
+    ):
+        return None
+    if any(t.startswith("-") for t in texts):
+        if memory or command == FORGET:
+            command = f"{command} --"
+        else:  # a path
+            texts = [re.sub("^-", "./-", t) for t in texts]
     return " ".join([command, *map(shlex.quote, texts)])

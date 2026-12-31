@@ -396,9 +396,10 @@ applied, the model reads why, in one sentence.
 calls them as tools all the same: `remember {"title": "Sister", "detail": "Ines"}`. Such a call goes on
 as the `bash` call it means, `remember Sister Ines`, its texts quoted
 (`src/shell/called_as_tool.py`): the card, the rules, the step in the thread and the history hold
-that call and no other. The names and the order of the arguments do not matter as long as they make one
-command; when they do not (two titles, an argument too many), nothing runs and the model reads which
-command to write. It is done only when the turn offers `bash` and no tool of that name: a tool another
+that call and no other. The order of the arguments does not matter, and each may have a few usual names
+(`title` or `name`, `detail` or `content`, `page` or `range`). Any other name, two titles, or a memory that
+is only an option (`-l`) makes no command: nothing runs, and the model reads which command to write, and
+how to list what is kept. It is done only when the turn offers `bash` and no tool of that name: a tool another
 server offers as `remember` stays that server's.
 
 ## Implementation

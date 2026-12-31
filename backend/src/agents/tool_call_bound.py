@@ -182,7 +182,8 @@ class _Call:
         self.name = ""
         self.id: Optional[str] = None
         self.args = ""
-        self.announced = False  # its name went out, its arguments did not
+        self.announced = False  # it is said begun, its arguments did not go out
+        self.named = True  # said begun by its name (else its name goes with them)
         self.settled = False  # released whole, or dropped
 
     def signature(self) -> str:
@@ -363,12 +364,13 @@ class ToolCallBound:
             not call.settled
             and not self._seen
             and call.name
-            and call.name not in self._commands
             and not call.announced
             and call.index is not None
         ):
             # The first call is named at once: what the model wrote before it
-            # is then known to be narration, not the answer.
+            # is then known to be narration, not the answer. A command of the
+            # shell is said begun without its name, not known yet (``bash``).
+            call.named = call.name not in self._commands
             out.append(self._chunk(call))
             call.announced = True
         return out
@@ -429,11 +431,12 @@ class ToolCallBound:
 
         fragments = []
         if call is not None:
+            # LangChain concatenates what it merges: named once.
+            naming = call.named != call.announced
             fragments = [
                 tool_call_chunk(
-                    # LangChain concatenates what it merges: named once.
-                    name=None if call.announced else call.name,
-                    id=None if call.announced else call.id,
+                    name=call.name if naming else None,
+                    id=call.id if naming else None,
                     args=args,
                     index=call.index,
                 )

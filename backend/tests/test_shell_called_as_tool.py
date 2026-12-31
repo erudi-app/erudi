@@ -16,6 +16,7 @@ import src.agents.runner as runner_module
 from src.agents.permissions import MODE_NEVER_ASK
 from src.agents.runner import AgentRunner
 from src.agents.tool_call_bound import MAX_ARGUMENT_CHARS
+from src.core.exceptions import RunawayToolCallException
 from src.memory.shelf import MEMORY_COMMANDS
 from src.shell.called_as_tool import HOW, command_of, not_a_tool
 from src.shell.reads import DOCUMENT_COMMANDS, RECORDING_COMMANDS
@@ -44,11 +45,8 @@ pytestmark = pytest.mark.unit
         ("look", {"command": "erudi-t5-sign.png"}, "look erudi-t5-sign.png"),
         # Other names, another order, one text alone, what is empty.
         ("note", {"content": "in euros", "name": "Amounts"}, "note Amounts 'in euros'"),
-        ("note", {"title": "Amounts", "why": "in euros"}, "note Amounts 'in euros'"),
-        ("note", {"why": "in euros", "title": "Amounts"}, "note Amounts 'in euros'"),
         ("remember", {"text": "Answer in French"}, "remember 'Answer in French'"),
         ("remember", {"title": "Alone", "detail": None}, "remember Alone"),
-        ("note", {"args": ["Amounts", "in euros"]}, "note Amounts 'in euros'"),
         # Nothing of a text is read by the shell.
         (
             "note",
@@ -87,7 +85,28 @@ def test_the_arguments_that_make_one_command(name, args, command):
         ("remember", {"title": "A", "detail": "b", "tags": "c"}),
         ("remember", {"title": "A", "detail": {"x": 1}}),
         ("remember", {"title": True}),
-        ("note", {"args": ["a", "b", "c"]}),
+        # A way to list, or to look for, what is kept.
+        ("remember", {"command": "-l"}),
+        ("remember", {"command": "--list"}),
+        ("remember", {"command": "list"}),
+        ("remember", {"command": "ls /erudi/memory"}),
+        ("remember", {"title": "-l"}),
+        ("remember", {"action": "list"}),
+        ("remember", {"query": "sister"}),
+        ("remember", {"args": ["list"]}),
+        ("remember", {"action": "read", "title": "Sister"}),
+        ("remember", {"scope": "global", "content": "Likes tea"}),
+        ("note", {"title": "Amounts", "why": "in euros"}),
+        # Quotes that do not close.
+        ("remember", {"command": "remember 'It's Ines'"}),
+        ("doc", {"command": "doc it's.pdf"}),
+        ("forget", {"command": "-l"}),
+        # A number that is no page.
+        ("doc", {"file": "r.pdf", "max_pages": 5}),
+        ("doc", {"file": "r.pdf", "limit": 2000}),
+        ("doc", {"file": "r.pdf", "offset": 3}),
+        ("doc", {"file": "r.pdf", "page": "last"}),
+        ("doc", {"page": 5}),
         ("note", {"title": "a\0b"}),
         ("forget", {"id": "a", "why": "b"}),
         ("forget", {"ids": ["a", "b"]}),
@@ -101,6 +120,11 @@ def test_the_arguments_that_do_not_say_which_command(name, args):
     assert command_of(name, args) is None
     said = not_a_tool(name)
     assert name in said and "bash" in said and HOW[name] in said
+
+
+@pytest.mark.parametrize("name, folder", [("remember", "/erudi/memory"), ("note", "/erudi/notes")])
+def test_the_error_of_a_memory_says_how_to_list_them(name, folder):
+    assert f"ls {folder}" in not_a_tool(name)
 
 
 def test_every_command_of_the_shell_says_how_it_is_called():
@@ -179,6 +203,39 @@ async def test_the_same_command_called_both_ways_runs_once(server):
     hop = chain(_fragments(0, ARGS, name="remember"), _fragments(1, again, name="bash"), _ending())
     step, _ = await _step(server, hop, [bash])
     assert _calls(step) == MEANT
+
+
+async def test_two_commands_of_one_completion_both_run(server):
+    other = json.dumps({"file": "r.pdf", "page": 7})
+    hop = chain(_fragments(0, ARGS, name="remember"), _fragments(1, other, name="doc"), _ending())
+    step, _ = await _step(server, hop, [bash])
+    assert _calls(step) == [*MEANT, ("bash", {"command": "doc r.pdf 7"})]
+
+
+async def test_a_command_whose_index_is_null_runs_whole(server):
+    head = {"index": None, "id": "c0", "type": "function"}
+    named = _chunk({"tool_calls": [{**head, "function": {"name": "remember", "arguments": ""}}]})
+    pieces = [
+        _chunk({"tool_calls": [{"index": None, "function": {"arguments": ARGS[at : at + 7]}}]})
+        for at in range(0, len(ARGS), 7)
+    ]
+    step, named_as = await _step(server, [named, *pieces, *_ending()], [bash])
+    assert _calls(step) == MEANT and named_as == {"bash"}
+
+
+async def test_the_words_before_it_are_known_for_narration_at_once(server):
+    """The call says it began, without a name, long before it is whole."""
+    server.hops = [chain(_fragments(0, ARGS, name="remember"), _ending())]
+    reads = []
+    async for chunk in _client().bind_tools([bash]).astream([HumanMessage("q")]):
+        reads += [server.read] if chunk.tool_call_chunks else []
+    assert reads[0] == 1 and len(reads) == 2 and reads[1] > 3
+
+
+async def test_a_command_cut_before_its_end_never_runs(server):
+    cut = _fragments(0, ARGS[:-4], name="remember")
+    with pytest.raises(RunawayToolCallException):
+        await _step(server, chain(cut, _ending("length")), [bash])
 
 
 async def test_a_long_text_has_the_shells_bound(server):

@@ -619,7 +619,8 @@ a Stop during that hold loses it; any other text, JSON included, streams as it c
 answer, untouched. One that got to its `"arguments"` and stops there is a call that is not whole: it
 neither runs nor shows. A command of the shell called as a tool (`remember`, `doc`) counts as one the
 turn offers when it carries the shell, and goes on as the `bash` call it means
-([The agent's shell](shell.md#a-command-called-as-a-tool)).
+([The agent's shell](shell.md#a-command-called-as-a-tool)). What the model wrote before it leaves the
+answer as soon as the call begins, like before any call, though its name is only known once it is whole.
 
 ### How much the model may think: reasoning effort
 
