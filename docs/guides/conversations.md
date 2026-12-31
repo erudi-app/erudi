@@ -790,6 +790,7 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
 | `loop_limit` | — | The tool-loop limit, with no answer written |
 | `metal_out_of_memory` | — | The MLX child's GPU ran out of memory (Metal); keeps its Details |
+| `answer_too_long` | — | Under an answer the model had no room to finish (`finish_reason` `length`), on every engine; the model reads on its next request that this answer was cut |
 | `empty_answer_length` | — | Cut during reasoning, no answer written (a normal answer, not red) |
 | `empty_answer_stop` | — | The turn closed without an answer (a normal answer, not red) |
 | `empty_answer_after_tools` | — | Tools were called, and the model wrote no answer, asked twice (a normal answer, not red) |

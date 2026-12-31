@@ -475,7 +475,7 @@
     }
   },
   "cloud": {
-    "leaves": "This whole conversation goes to {{provider}}: your messages, your attachments, the excerpts of your documents, and the files and memories the agent has read leave this computer.",
+    "leaves": "This whole conversation goes to {{provider}}: your messages, your attachments, the excerpts of your documents, and the files, memories and tool results the agent has read leave this computer.",
     "composer": "Message {{model}} ({{provider}})…",
     "unreachable": "unreachable",
     "row": "Goes to {{provider}}",

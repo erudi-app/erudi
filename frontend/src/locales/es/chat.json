@@ -475,7 +475,7 @@
     }
   },
   "cloud": {
-    "leaves": "Toda esta conversación va a {{provider}}: tus mensajes, tus archivos adjuntos, los fragmentos de tus documentos y los archivos y recuerdos que ha leído el agente salen de este ordenador.",
+    "leaves": "Toda esta conversación va a {{provider}}: tus mensajes, tus archivos adjuntos, los fragmentos de tus documentos y los archivos, recuerdos y resultados de herramientas que ha leído el agente salen de este ordenador.",
     "composer": "Mensaje para {{model}} ({{provider}})…",
     "unreachable": "inaccesible",
     "row": "Va a {{provider}}",

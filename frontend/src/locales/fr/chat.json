@@ -475,7 +475,7 @@
     }
   },
   "cloud": {
-    "leaves": "Toute cette conversation part chez {{provider}} : vos messages, vos pièces jointes, les extraits de vos documents, ainsi que les fichiers et les souvenirs que l'agent a lus quittent cet ordinateur.",
+    "leaves": "Toute cette conversation part chez {{provider}} : vos messages, vos pièces jointes, les extraits de vos documents, ainsi que les fichiers, les souvenirs et les résultats d'outils que l'agent a lus quittent cet ordinateur.",
     "composer": "Message à {{model}} ({{provider}})…",
     "unreachable": "injoignable",
     "row": "Part chez {{provider}}",

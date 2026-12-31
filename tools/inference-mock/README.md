@@ -568,14 +568,17 @@ python tools/inference-mock/provider_mock_server.py --port-file /tmp/provider.po
 
 | | Base URL | Routes |
 |---|---|---|
-| OpenAI-compatible | `http://127.0.0.1:<port>/v1` | `/models`, `/chat/completions` |
+| OpenAI-compatible | `http://127.0.0.1:<port>/v1` | `/models`, `/chat/completions`, `/responses` |
 | Anthropic-compatible | `http://127.0.0.1:<port>/anthropic` | `/v1/models`, `/v1/messages` |
 
 It takes one key, `KEY`, or none with `--no-key`. It refuses what the services
 refuse: an unknown field, sampling settings and thinking blocks on the Anthropic
 side, messages that do not alternate, a tool result without its call. Its models
 each have a character (`mock-strict` refuses the optional fields, `mock-reasoner`
-wants its reasoning back, `mock-blind` reads no image). The last user message
+wants its reasoning back, `mock-blind` reads no image). `/responses` wants the
+encrypted reasoning of a call back with its result, and refuses the effort
+`none`; with `openai_rules` set, chat completions refuse tools to a model that
+reasons, as OpenAI's do. The last user message
 steers the answer with `[CLOUD:...]`; the list is at the top of the file. The
 journal holds every request, one JSON object per line.
 

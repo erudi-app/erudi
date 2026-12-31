@@ -605,6 +605,10 @@ Models that run elsewhere, with a key of mine (`docs/guides/providers.md`). Type
 - [ ] When I ask a cloud model to read and change files of the working folder, then the same permission cards show as with a local model, and the answer goes on after I allow.
 - [ ] When I switch a conversation that has tool calls and reasoning from a local model to a cloud one, then to a cloud one of the other type, then back, then each answers with the whole history.
 - [ ] When I send an image to a cloud model that reads images, then it describes it; to one that does not, then the answer says so and the next message goes through.
+- [ ] When my provider is OpenAI itself and I use one of its recent models at **Effort** High with the shell on, then it answers, calls the tools and shows a summary of its reasoning.
+- [ ] When I ask a model, local or cloud, for an answer longer than it can write at once, then the text stops with a line that says so, still there after a reload, and "go on" continues it.
+- [ ] When I send an image larger than the provider takes, then the answer says so, and the model is not taken for one without images.
+- [ ] When I type a provider's address without its `/v1`, then the test or the first answer says to check the address.
 - [ ] When I press **Stop** in a cloud answer, then it stops at once and what was written stays.
 - [ ] When I compare a local model and a cloud one in the **Arena**, then both answer at the same time; two local ones still answer one after the other.
 - [ ] When I open the page that creates a knowledge-base assistant, then the cloud models are offered under their provider's heading and a line says that the excerpts found for a question go to that provider; when I make one, then its document is indexed here, it answers from it, its row in **Your models** reads "Uses <model> at <provider>", and when I delete the provider, then the row says the model is no longer available and **Re-bind** gives it a local or a cloud model, its conversations and documents kept (CH-V7).

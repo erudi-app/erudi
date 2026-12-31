@@ -20,6 +20,8 @@ Cloud providers and their models. See [Cloud providers](../guides/providers.md).
 
 ::: src.agents.cloud_model
 
+::: src.agents.openai_responses
+
 ::: src.domains.providers.endpoints
 
 ::: src.domains.providers.services

@@ -69,12 +69,12 @@ The first launch of a new version shows the release notes that came with its dow
 A [provider](guides/providers.md) is an address you type, with your own key. As long as a conversation is on one of its models, this goes to that address and nowhere else ([cloud_model.py](https://github.com/erudi-app/erudi/blob/main/backend/src/agents/cloud_model.py), [http.py](https://github.com/erudi-app/erudi/blob/main/backend/src/cloud/http.py)):
 
 - **the conversation**: your messages, the answers, the reduced copies of your images, the text of your attachments, your custom instructions and the messages you starred. A conversation begun with a local model and moved to a cloud one is sent with its whole history: the excerpts, the files and the memories the agent had read in it included;
-- **what the agent reads for it**: the commands of its shell and their output, so the files of the folder it works in that it opens, and its web searches' results;
+- **what the agent reads for it**: the commands of its shell and their output, so the files of the folder it works in that it opens, its web searches' results, and those of your [external tools](guides/mcp.md);
 - **the excerpts of a knowledge base**, for an assistant on a cloud model: your documents are read, indexed and searched on this computer, and the passages found for a question go with it. The document itself, its other passages and the index do not;
-- **its notes**, and your **global memory** only if you turned on **Use the global memory with cloud models** (off by default): the titles with every message, a memory's text when the agent opens it;
+- **its notes**, and your **global memory** only if you turned on **Use the global memory with cloud models** (off by default): the titles with every message, a memory's text when the agent opens it. With the switch off, what a local model had already read of it in a conversation is still part of that conversation, and goes with it;
 - **titles and summaries**: the same model writes the conversation's title and summarizes it when it grows.
 
-With each request go your key and the headers HTTP needs; the client names itself `Erudi`. The SDKs' own headers (your system, its architecture) and whatever `OPENAI_*` or `ANTHROPIC_*` variables your environment holds are held back. What the provider keeps, and for how long, is between you and it.
+With each request go your key and the headers HTTP needs; the client names itself `Erudi`. The SDKs' own headers (your system, its architecture) and whatever `OPENAI_*` or `ANTHROPIC_*` variables your environment holds, a key included, are held back. OpenAI itself is asked to store nothing (`store: false`). A proxy set in your environment carries what goes to the internet, through a tunnel it cannot read, and nothing of what goes to this computer or your network. What the provider keeps, and for how long, is between you and it.
 
 The card in Settings, a line at the top of the conversation and an icon in Recents say where a conversation goes; for a provider on this very computer (Ollama, LM Studio on `localhost`) they do not say that it leaves it.
 
