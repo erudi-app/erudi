@@ -139,10 +139,15 @@ class TestLocal:
         self, started, monkeypatch, tmp_path
     ):
         monkeypatch.setattr(connections, "RELIST_AFTER_S", 0.2)
+        asked, list_tools = [], session.Session.list_tools
+        monkeypatch.setattr(
+            session.Session, "list_tools", lambda *args: asked.append(1) or list_tools(*args)
+        )
         state = tmp_path / "state"
         hub, store = await started(local("--state", str(state), "--announce-changes"))
         await reach(hub, "ready")
         await asyncio.sleep(1)
+        assert 2 <= len(asked) <= 6  # The first one, then one every 0.2 s.
         assert len(store.listings) == 1  # Nothing changed: nothing is written.
         state.write_text(json.dumps({"extra": 1}))
         await asyncio.sleep(0.6)
@@ -425,6 +430,27 @@ class TestOnline:
                 await asyncio.wait_for(hub.call(1, "crash", {}), 2)
             await reach(hub, "ready")
 
+    async def test_an_answer_that_is_no_message_ends_the_session(self, started):
+        with online() as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "nonsense", {}), 2)
+            await reach(hub, "ready")
+
+    async def test_a_call_that_learns_late_of_a_forgotten_session_ends_no_other(self, started):
+        with online("--forget-sessions") as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            connection = hub._connections[1]
+            forgotten = connection._open
+            await hub.call(1, "get_item", {"id": "1"})
+            reopened = connection._open
+            assert reopened is not forgotten
+            await connection._reopen(forgotten)
+            await asyncio.sleep(0.05)
+            assert connection._usable is reopened
+
     async def test_two_calls_on_a_forgotten_session_are_both_made(self, started, tmp_path):
         calls = tmp_path / "calls"
         with online("--forget-sessions", "--calls", str(calls)) as url:
@@ -463,6 +489,23 @@ class TestOnline:
             await reach(hub, "key_refused")
         assert "hunter" not in repr(config)
         assert "hunter" not in caplog.text
+
+
+async def test_a_compressed_answer_is_refused():
+    import httpx
+
+    asked = []
+
+    def answer(request):
+        asked.append(request.headers["Accept-Encoding"])
+        packed = gzip.compress(b"{}")
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=packed)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        answers.bound_answers(client, lambda: None)
+        with pytest.raises(httpx.DecodingError):
+            await client.get("https://mcp.example/mcp")
+    assert asked == ["identity"]
 
 
 def _browse(address: str) -> str:
