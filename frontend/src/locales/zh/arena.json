@@ -36,6 +36,9 @@
     "model": {
       "description": "让所有面板使用同一个模型"
     },
+    "mcp": {
+      "description": "为所有面板启用或关闭 MCP 服务器"
+    },
     "permissions": {
       "description": "设置所有面板的权限"
     },

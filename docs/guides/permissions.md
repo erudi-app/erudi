@@ -27,7 +27,9 @@ waits for your approval on a card, or it is refused. Two settings decide.
 | Knowledge base search | `knowledge_base` | Allow |
 | Shell: a note of this conversation added or forgotten | `memory.conversation` | Allow |
 | Shell: something remembered, or forgotten, for every conversation | `memory.global` | Ask |
+| Shell: a [skill](skills.md) installed | `skill.install` | Ask, or Refuse: never Allow |
 | Calculator | `calculator` | Allow |
+| A tool of an MCP server | `mcp:<server id>/<tool>` | what its server declares: Allow when it only reads or destroys nothing, else Ask ([External tools](mcp.md#permissions)) |
 
 The shell's five keys are decided from what a command **does**, measured on a copy of the
 work folder before anything is applied, never from its text ([The agent's shell](shell.md)),
@@ -53,9 +55,14 @@ The two memory keys are the shell's too: a command that runs `remember`, `note` 
 falls under the key of each memory it changes ([The agent's memory](memory.md)). They are about
 writing; whether a conversation reads the global memory is a switch of its settings.
 
+**Installing a skill always asks** (`always_asks` in the registry): a skill is a lasting instruction in
+every conversation. Its rule is Ask or Refuse, the routes refuse Allow (422), Auto and Never ask show
+the card all the same, and the card, "Install this skill?", offers neither **Always allow** nor **In
+this conversation**: allowed, it is allowed once, whatever else the same command does.
+
 When every one of the five file rules in effect is **Refuse**, the shell is not offered at all:
 the request no longer carries its description (about 250 tokens), and the agent has no memory
-either, which it reads and writes through the shell. A command whose card waited is still
+either, nor skills, which it reads and writes through the shell. A command whose card waited is still
 answered, by the rule.
 
 The web search switch of a conversation still says whether the tool is offered to the
@@ -133,7 +140,8 @@ A shell command's card (`explanation.key` `shell`) carries one sentence per kind
 under a key that asked, most destructive first (`sentences`, built by
 `backend/src/shell/effects.py` from the measured effects, then by `backend/src/memory/shelf.py`
 from the memories the command changes, each by its title; the titles and texts themselves are listed
-under it, `memories`): one file names the file, whole
+under it, `memories`) and by `backend/src/skills/shelf.py` for the skills it installs, listed
+with their description and files (`skills`): one file names the file, whole
 (never cut in the middle); more than one gives a count and the folder; and every sentence
 that loses something says where it goes ("Deletes notes.md, which will go to the Trash.",
 "Replaces final.txt with draft.txt; the previous final.txt will go to the Trash.",

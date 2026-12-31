@@ -1,0 +1,74 @@
+{
+  "title": "Skills",
+  "description": "可重复使用的方法：当任务适合时，代理会在所有对话中照着做。以 /名称 开头发送消息，即可自己使用某个 skill。",
+  "import": "导入 skill",
+  "importFolder": "从文件夹…",
+  "importZip": "从 zip 文件…",
+  "importing": "正在导入…",
+  "openFolder": "打开文件夹",
+  "switchLabel": "使用 {{name}}",
+  "deleteLabel": "删除 {{name}}",
+  "origin": {
+    "built_in": "Erudi 内置",
+    "imported": "已导入",
+    "conversation": "在对话中创建",
+    "added": "已添加到文件夹"
+  },
+  "files_one": "{{count}} 个文件",
+  "files_other": "{{count}} 个文件",
+  "scripts_one": "{{count}} 个脚本",
+  "scripts_other": "{{count}} 个脚本",
+  "problems": {
+    "no_skill_md": "未使用：此文件夹中没有 SKILL.md 文件。",
+    "no_description": "未使用：其 SKILL.md 没有说明这个 skill 的用途。",
+    "name": "未使用：文件夹名称只能包含字母、数字、连字符、点或下划线，不能有空格。",
+    "reserved_name": "未使用：此名称是消息框的一个命令。请重命名文件夹。",
+    "link": "未使用：这是一个链接。请复制文件夹本身，或将其导入。",
+    "too_large": "未使用：其 SKILL.md 超过 256 KB。",
+    "unreadable": "未使用：无法读取其文件。",
+    "unknown": "未使用：此文件夹不是 skill。"
+  },
+  "refused": {
+    "no_skill_md": "这不是 skill：没有 SKILL.md 文件。",
+    "several": "其中包含多个 skill。请逐个导入。",
+    "no_description": "其 SKILL.md 没有说明这个 skill 的用途。",
+    "name": "无法使用此 skill 的名称。请在其 SKILL.md 中更正。",
+    "reserved_name": "此 skill 与消息框的某个命令同名。请在其 SKILL.md 中更改名称。",
+    "path": "其中一个文件的名称或路径无法在所有电脑上使用。",
+    "duplicate": "其中有两个文件同名。",
+    "link": "其中包含指向其他位置的链接，Erudi 不会跟随。",
+    "too_many_files": "其中的文件超过 500 个。",
+    "too_large": "超过 20 MB，或其 SKILL.md 超过 256 KB。",
+    "compressed": "解压后的大小远远超过其本身，像是用来占满磁盘的文件。如果您信任它，请先解压，再导入文件夹。",
+    "file_there": "skill 文件夹中有一个与此 skill 同名的文件。请将其移走，然后重试。",
+    "too_many_skills": "skill 文件夹中已有 200 个文件夹。请先移除一些。",
+    "encrypted": "此 zip 文件受密码保护。",
+    "damaged": "此文件不是可读取的 zip。",
+    "unreadable": "无法读取。",
+    "no_trash": "此磁盘的废纸篓已关闭：未做任何更改。您可以自行删除该 skill 的文件夹。",
+    "in_use": "无法更改 skills 文件夹：可能有文件在其他程序中打开，或磁盘已满或只读。",
+    "failed": "无法导入此 skill。"
+  },
+  "replace": {
+    "title": "替换此 skill？",
+    "body": "已安装名为 {{name}} 的 skill。它将移到此电脑的废纸篓，由新的 skill 取代。",
+    "confirm": "替换"
+  },
+  "delete": {
+    "title": "删除此 skill？",
+    "body": "{{name}} 将移到此电脑的废纸篓，您仍可从中恢复。",
+    "confirm": "删除"
+  },
+  "errors": {
+    "load": "无法读取 skills。",
+    "switch": "无法保存您的更改。",
+    "delete": "无法删除此 skill。",
+    "folder": "无法打开文件夹。"
+  },
+  "menu": "Skills",
+  "card": {
+    "files": "文件",
+    "more_one": "还有 {{count}} 个",
+    "more_other": "还有 {{count}} 个"
+  }
+}

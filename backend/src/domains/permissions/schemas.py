@@ -11,12 +11,21 @@ RuleDecision = Literal["allow", "ask", "refuse"]
 ToolKey = str
 
 
+class PermissionRuleOrigin(BaseModel):
+    """What a rule on an MCP tool is named by: its server and its own name."""
+
+    server: str
+    tool: str
+
+
 class PermissionRuleItem(BaseModel):
-    """A rule as a screen lists it."""
+    """A rule as a screen lists it. ``origin``: an MCP tool's; any other key
+    has a name of the interface's own."""
 
     tool_key: ToolKey
     group: str
     decision: RuleDecision
+    origin: Optional[PermissionRuleOrigin] = None
 
 
 class PermissionRuleUpdate(BaseModel):
@@ -66,7 +75,7 @@ class ApprovalExplanation(BaseModel):
     command's card (``key`` ``shell``) carries one sentence per kind of
     effect instead (``sentences``: ``{key, params}`` each, under
     ``permissions:explain.shell``), the rule keys it asks under when there are
-    several, and the memories it would keep
+    several, and the memories and the skills it would keep
     (``src.agents.permissions.explanation``)."""
 
     key: str
@@ -74,6 +83,7 @@ class ApprovalExplanation(BaseModel):
     sentences: Optional[List[dict]] = None
     tool_keys: Optional[List[str]] = None
     memories: Optional[List[dict]] = None
+    skills: Optional[List[dict]] = None
 
 
 class ApprovalCallItem(BaseModel):

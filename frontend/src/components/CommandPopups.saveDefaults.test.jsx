@@ -11,6 +11,7 @@ const { patchMock, putMock, getMock } = vi.hoisted(() => ({
   putMock: vi.fn(),
   getMock: vi.fn(),
 }));
+vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 vi.mock("../services/api/client", () => ({
   default: { patch: patchMock, put: putMock, get: getMock },
 }));

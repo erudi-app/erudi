@@ -36,6 +36,9 @@
     "model": {
       "description": "Give every panel the same model"
     },
+    "mcp": {
+      "description": "Turn MCP servers on or off for every panel"
+    },
     "permissions": {
       "description": "Set the permissions of every panel"
     },

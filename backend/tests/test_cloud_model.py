@@ -129,6 +129,21 @@ async def test_a_conversation_begun_on_a_local_model_goes_on(provider, protocol)
     assert "local thoughts" not in json.dumps(bodies(provider))
 
 
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+async def test_an_image_a_tool_returned(provider, protocol):
+    """``look``, and an MCP tool, answer with images."""
+    picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}
+    calls = [{"name": "lookup", "args": {}, "id": name} for name in ("a", "b")]
+    history = [
+        HumanMessage("what is it?"),
+        AIMessage("", tool_calls=calls),
+        ToolMessage([{"type": "text", "text": "seen"}, picture], tool_call_id="a"),
+        ToolMessage("nothing", tool_call_id="b"),
+    ]
+    assert (await answer(client(provider, protocol).bind_tools([TOOL]), history)).content
+    assert "iVBORw0KGgo=" in json.dumps(bodies(provider)[-1])
+
+
 async def test_what_an_openai_request_holds(provider):
     model = client(
         provider,

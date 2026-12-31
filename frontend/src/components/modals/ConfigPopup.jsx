@@ -13,6 +13,7 @@ import ConversationPermissions, {
   CONVERSATIONS_SHAPE,
   DraftPermissionMode,
 } from "../permissions/ConversationPermissions";
+import ConversationMcp from "../mcp/ConversationMcp";
 import ConversationMemory from "../memory/ConversationMemory";
 import { formatNumber } from "../../i18n/format";
 import { COMPACTION_THRESHOLDS, formatCompactionThreshold } from "../../utils/compactionThreshold";
@@ -88,7 +89,9 @@ SaveFailedNotice.propTypes = { shown: PropTypes.bool };
  * own rules (`ConversationPermissions`, with `onModePicked`;
  * `onPermissionsSettled` when a mode change refused a waiting card); on the
  * draft, the new conversation's mode alone (`DraftPermissionMode`, carried by
- * the creation). With `hasMemory` (not in the Arena nor in an ephemeral
+ * the creation). Then its MCP servers (`ConversationMcp`, #543): the
+ * conversation's switches, or the draft's (`draftMcpChoices`), carried by the
+ * creation too. With `hasMemory` (not in the Arena nor in an ephemeral
  * conversation), its Memory section (`ConversationMemory`; `onSeeNotes` opens
  * the memory window in place of this one). At the bottom, "Save as defaults for <model>" (#704) hands
  * over to `onSaveAsDefaults`, which opens the same popup as /config global: the
@@ -422,6 +425,16 @@ export default function ConfigPopup({
           />
         </div>
       )}
+      {isOpen && (
+        <div className="mt-6 border-t border-white/10 pt-5">
+          <ConversationMcp
+            conversations={conversations}
+            choices={settings.draftMcpChoices}
+            onChoices={settings.setDraftMcpChoices}
+            onNavigate={close}
+          />
+        </div>
+      )}
       {hasMemory && isOpen && (
         <div className="mt-6 border-t border-white/10 pt-5">
           <ConversationMemory
@@ -468,6 +481,8 @@ ConfigPopup.propTypes = {
     webSearchPartial: PropTypes.bool,
     draftPermissionMode: PropTypes.string,
     setDraftPermissionMode: PropTypes.func,
+    draftMcpChoices: PropTypes.array,
+    setDraftMcpChoices: PropTypes.func,
   }).isRequired,
   model: PropTypes.object,
   models: PropTypes.array.isRequired,

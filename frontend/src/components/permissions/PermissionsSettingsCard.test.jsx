@@ -52,6 +52,20 @@ describe("the Settings permissions card", () => {
     expect(ask.getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("offers no Allow for what always asks", async () => {
+    getMock.mockResolvedValue({
+      mode: "never_ask",
+      rules: [{ tool_key: "skill.install", group: "other", decision: "ask" }],
+    });
+    render(<PermissionsSettingsCard />);
+    await screen.findAllByTestId("permission-rule");
+    const install = within(rule("skill.install"));
+    expect(install.queryByTestId("permission-rule-allow")).toBeNull();
+    expect(install.getByTestId("permission-rule-ask").getAttribute("aria-pressed")).toBe("true");
+    expect(install.getByTestId("permission-rule-refuse")).toBeTruthy();
+    expect(rule("skill.install").textContent).toContain("Install a skill");
+  });
+
   it("sends a mode change alone and shows what the backend answers", async () => {
     putMock.mockResolvedValue({ ...GLOBAL, mode: "never_ask" });
     render(<PermissionsSettingsCard />);

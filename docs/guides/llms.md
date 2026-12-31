@@ -65,6 +65,38 @@ foundation publishers (`Database_Seeder.FOUNDATION_ORGS`): there is no hand-main
 model names. A community quant or fine-tune is not in it; the
 [Hugging Face search](#searching) finds it.
 
+For each publisher, `Model_Seeder.discover_instruct_models` lists the repositories of the chat
+pipelines (`text-generation`, `image-text-to-text`, `any-to-any`), the most downloaded then the
+newest, with one quota for text (14 of the most downloaded) and one for vision (8). One more
+listing, of all the publisher's repositories, finds the releases those miss, with quotas of their
+own (16 for text and 16 for vision of the most downloaded, more than one publisher fills, so that
+its next release has room): those that state no pipeline (Mistral states none on its open releases;
+their `config.json` then says whether they take images, and without a readable one it stays
+unknown), and those the Hub does not label as chat models. All of them go through the same rules:
+
+- **A chat release only**: the Hub's `conversational` tag, or a name that says so (`-Instruct`,
+  `-it`, `-chat`). A release with neither (DeepSeek V3.2 and V4, Qwen4, Mistral Small 4) is one when
+  it ships the format of a conversation: a chat template, a Python encoder in its place
+  (`encoding_dsv4.py`) or a `SYSTEM_PROMPT.txt`. The listing says so, no file is read. It must also
+  generate text, be named as a chat model (no guard, no speech model, no prover, none of NVIDIA's
+  Cosmos), finetune no other publisher's model (`tmax-9b`, made from Qwen's) and not be a pretrain:
+  named as one (`-Base`, `-pt`), or beside a chat release of the same name (`Llama-3.2-1B` beside
+  `Llama-3.2-1B-Instruct`). A template alone proves nothing there: a pretrain may carry its
+  sibling's.
+- **Not a build of another model.** A repository declares what it was quantized, merged or adapted
+  from. It stays when each declared parent is its own publisher's pretrain
+  (`Ministral-3-8B-Base-2512` for `Ministral-3-8B-Instruct-2512`, which ships in FP8;
+  `SmolLM2-1.7B` for `SmolLM2-1.7B-Instruct`) or the same model under a name that only adds a format
+  (`Ergo-bf16` for `Ergo`). It is left out when a parent is a chat release (`-4GB`, `-ExecuTorch`,
+  `-1.58bit`) or another publisher's model.
+- **One row per model**, the repository whose name states no format whatever the downloads:
+  `Ministral-3-8B-Instruct-2512`, not its `-BF16`.
+
+The catalog is built whole or not at all. The build's Hub client retries a timeout, a lost
+connection, a `429` and a server error, on every request (`config.catalog_hf_api`); a listing
+that still fails, fails the build (`CatalogListingError`), which would else lack the publisher's
+releases.
+
 ### Catalog facts
 
 Each catalog row carries `catalog_facts`, a JSON object built with the catalog
@@ -81,7 +113,7 @@ Each catalog row carries `catalog_facts`, a JSON object built with the catalog
 | `size_b` | the name | The size the name states, in billions (`E4B` reads 4, `30B-A3B` reads 30) |
 | `params_total_b` | `safetensors.total` of the base | **Total** parameters in billions, never the active count a mixture-of-experts name states (`Llama-4-Scout-17B-16E` holds about 108.6) |
 | `moe` | `config.json` (the quant's when the base is gated) | `true` for a mixture of experts (an expert count above 1), `false` for dense; without a readable config, `true` only when the name states experts (`-A3B`, `-16E`, `8x7B`), else `null` |
-| `multimodal` | the base's pipeline | Image input (`image-text-to-text`, `any-to-any`) |
+| `multimodal` | the base's pipeline, else its `config.json` | Image input (`image-text-to-text`, `any-to-any`, or a vision tower in the config); `null` when neither says |
 | `thinking` | the name | A thinking-only checkpoint (`-Thinking`, `-Reasoning`, the R1 and Z1 lines, Magistral) |
 | `lineup` | `line`, `kind`, `moe` | `qwen:general:dense`: what an update never leaves |
 | `release_date` | the base's `created_at` | ISO-8601 |

@@ -22,6 +22,8 @@ Exception Hierarchy:
     ├── ConversationNotFoundException (404, CONVERSATION_NOT_FOUND)
     ├── FolderRefusedException (422, FOLDER_REFUSED)
     ├── MessageNotFoundException (404, MESSAGE_NOT_FOUND)
+    ├── SkillNotFoundException (404, SKILL_NOT_FOUND)
+    ├── SkillRefusedException (422, SKILL_REFUSED)
     ├── InsufficientMemoryException (507, INSUFFICIENT_MEMORY)
     ├── UnsupportedPlatformException (501, UNSUPPORTED_PLATFORM)
     ├── DownloadJobNotFoundException (404, DOWNLOAD_JOB_NOT_FOUND)
@@ -37,6 +39,9 @@ Exception Hierarchy:
     ├── ProviderNotFoundException (404, PROVIDER_NOT_FOUND)
     ├── ProviderRefusedException (422 | 409, PROVIDER_REFUSED)
     ├── CloudCallException (502, PROVIDER_ERROR)
+    ├── McpServerNotFoundException (404, MCP_SERVER_NOT_FOUND)
+    ├── McpAddressRefusedException (422, MCP_ADDRESS_REFUSED)
+    ├── McpCommandRefusedException (422, MCP_COMMAND_REFUSED)
     ├── SecretStoreUnavailableException (409, SECRET_STORE_UNAVAILABLE)
     ├── SecretStoreException (409, SECRET_STORE_LOCKED | 500, SECRET_STORE_ERROR)
     └── SessionTokenRefusedException (401, SESSION_TOKEN_REQUIRED |
@@ -859,6 +864,33 @@ class MemoryNotFoundException(AppBaseException):
         )
 
 
+class SkillNotFoundException(AppBaseException):
+    """No skill of that name in the skills folder (``/erudi/skills``)."""
+
+    def __init__(self, trace: Optional[str] = None):
+        super().__init__(
+            message="Skill not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="SKILL_NOT_FOUND",
+            trace=trace,
+        )
+
+
+class SkillRefusedException(AppBaseException):
+    """What the user asked to import is no skill Erudi installs.
+    ``detail.reason``: a code (``src.skills.package.InvalidPackage``); the
+    message, which is logged, leaves the path out."""
+
+    def __init__(self, reason: str, trace: Optional[str] = None):
+        super().__init__(
+            message=f"Skill refused: {reason}",
+            status_code=422,
+            erudi_code="SKILL_REFUSED",
+            trace=trace,
+            detail={"reason": reason},
+        )
+
+
 class QueueItemNotFoundException(AppBaseException):
     """Exception raised when a queued message cannot be found by its
     ``queue_id`` (``PATCH /conversations/queue/{queue_id}``): it was sent,
@@ -1235,6 +1267,45 @@ class CompactionSeparatorException(AppBaseException):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             erudi_code="COMPACTION_SEPARATOR_NOT_SAVED",
             trace=trace,
+        )
+
+
+class McpServerNotFoundException(AppBaseException):
+    """No MCP server, or none of its tools, has this id (404)."""
+
+    def __init__(self, server_id: int, trace: Optional[str] = None):
+        super().__init__(
+            message=f"MCP server {server_id} not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="MCP_SERVER_NOT_FOUND",
+            trace=trace,
+        )
+
+
+class McpAddressRefusedException(AppBaseException):
+    """The address of an MCP server cannot be used (422); ``detail.reason``:
+    ``invalid``, ``insecure`` (``http`` outside the local network) or
+    ``credentials`` (a name and a password in it)."""
+
+    def __init__(self, reason: str):
+        super().__init__(
+            message=f"This address cannot be used ({reason})",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            erudi_code="MCP_ADDRESS_REFUSED",
+            detail={"reason": reason},
+        )
+
+
+class McpCommandRefusedException(AppBaseException):
+    """The command line of an MCP server starts nothing (422): it is empty, or
+    a quote in it is never closed."""
+
+    def __init__(self):
+        super().__init__(
+            message="This command cannot be used",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            erudi_code="MCP_COMMAND_REFUSED",
+            detail={"reason": "command"},
         )
 
 

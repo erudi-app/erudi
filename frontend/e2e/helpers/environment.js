@@ -46,7 +46,7 @@ function launchNumbers(env) {
  * @param {object} env - `process.env`.
  * @returns {{cdpUrl: string, backendUrl: string, dataRoot: string, backendLog: string,
  *   appLog: string, controlDir: string | null, allowedErrorsFile: string,
- *   summaryFile: string | null, launch: number, launches: number}}
+ *   summaryFile: string | null, mcpServer: string[], launch: number, launches: number}}
  */
 export function readE2eEnvironment(env) {
   const missing = REQUIRED.filter((name) => !env[name]);
@@ -71,6 +71,8 @@ export function readE2eEnvironment(env) {
     allowedErrorsFile: path.join(dataRoot, "e2e-allowed-backend-errors.ndjson"),
     // The job summary the launcher writes to; null on a local run.
     summaryFile: env.ERUDI_E2E_SUMMARY_FILE || null,
+    // The command that starts the MCP server double, word by word (mcp.spec.js).
+    mcpServer: JSON.parse(env.ERUDI_E2E_MCP_SERVER || "[]"),
     ...launchNumbers(env),
   };
 }

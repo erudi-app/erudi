@@ -448,6 +448,25 @@ async def test_a_rule_is_never_written_for_a_key_that_cannot_hold_one(test_db_se
     assert "my tool" not in repo.global_rules()
 
 
+async def test_allowing_a_skill_writes_no_rule_and_says_once(test_db_session, mock_llm):
+    """#542: whatever answer the client sends, the next one asks again, and a
+    card that also deletes writes no rule for the deletion."""
+    from src.agents.permissions import RecordedCall
+
+    _service, cid, _checkpointer = _setup(test_db_session, mock_llm)
+    repo = PermissionRepository(test_db_session)
+    effects = {"asked_keys": ["files.delete", "skill.install"]}
+    call = RecordedCall("c1", "bash", "skill.install", {}, "pending", None, effects=effects)
+    approval_id = repo.record_step(cid, "m1", [call])
+    test_db_session.commit()
+    before = repo.global_rules()
+
+    _flipped, event = approvals.answer(test_db_session, cid, approval_id, "allow_always", None)
+
+    assert (event["decision"], event["scope"]) == ("allowed", "once")
+    assert repo.global_rules() == before
+
+
 async def test_a_step_with_long_and_repeated_call_ids_never_fails_the_turn(
     test_db_session, mock_llm, monkeypatch
 ):

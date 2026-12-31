@@ -70,6 +70,9 @@
     "context": {
       "description": "Voir quelle part du contexte du modèle cette conversation occupe"
     },
+    "mcp": {
+      "description": "Voir les serveurs MCP et les activer ou non ici"
+    },
     "memory": {
       "description": "Voir et corriger ce qu'Erudi retient"
     },
@@ -331,6 +334,8 @@
       "notLoaded": "Le modèle n'est pas chargé : voici la fenêtre pour laquelle il a été entraîné. La fenêtre que permet cet ordinateur est connue une fois le modèle chargé.",
       "unknownWindow": "La fenêtre du modèle est inconnue, aucune part n'est donc affichée.",
       "kbExcluded": "Les décomptes n'incluent pas les extraits de la base de connaissances que chaque question récupère.",
+      "mcpLeftOut_one": "{{count}} outil MCP n'a pas la place dans le contexte de ce modèle et reste de côté : {{tools}}.",
+      "mcpLeftOut_other": "{{count}} outils MCP n'ont pas la place dans le contexte de ce modèle et restent de côté : {{tools}}.",
       "pastThreshold": "La conversation a dépassé son seuil de compaction : le prochain tour résumera d'abord les messages précédents.",
       "overWindow": "La prochaine requête ne tiendrait pas dans la fenêtre du modèle : le prochain tour résumera d'abord les messages précédents."
     },

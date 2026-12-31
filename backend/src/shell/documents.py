@@ -44,7 +44,7 @@ from src.core.exceptions import (
 from src.core.logging import logger
 from src.ingestion.extractors import pdf
 from src.ingestion.reader import IMAGE_EXTENSIONS, DocumentReader
-from src.shell.fallback import _absolute
+from src.shell.places import absolute, on_disk
 from src.shell.reads import DOC, LOOK, _unquoted
 from src.shell.readonly import Shown
 from src.utils.attachment_utils import counted, document_parts
@@ -178,9 +178,7 @@ class Documents:
         """The next command: its text, and ``(path in the shell, folder)`` for
         each folder mounted in its instance."""
         direct = not _ELSEWHERE & set(_unquoted(command).replace("&&", ""))
-        self._run = _Run(
-            sorted(places, key=lambda place: -len(place[0])), PART_CHARS if direct else None
-        )
+        self._run = _Run(places, PART_CHARS if direct else None)
 
     def taken(self) -> tuple:
         """The images the command showed."""
@@ -285,19 +283,15 @@ def _range(word: str) -> Optional[tuple]:
 def _found(context, name: str, places: list) -> Iterator[Path]:
     """The file ``name`` of the shell, on the disk: itself, or a copy for the
     time of the reading when it is in the shell's scratch space."""
-    path = str(_absolute(name, context.cwd))
-    for mount, folder in places:
-        if path == mount or path.startswith(f"{mount}/"):
-            root = os.path.realpath(folder)
-            real = os.path.realpath(os.path.join(root, *path[len(mount) :].split("/")))
-            if real != root and not real.startswith(root + os.sep):
-                raise _Failed(f"{name}: no such file")
-            if os.path.isdir(real):
-                raise _Failed(f"{name}: a folder; give it a file")
-            if not os.path.isfile(real):
-                raise _Failed(f"{name}: no such file")
-            yield Path(real)
-            return
+    mounted, real = on_disk(name, context.cwd, places)
+    if mounted:
+        if real is not None and real.is_dir():
+            raise _Failed(f"{name}: a folder; give it a file")
+        if real is None or not real.is_file():
+            raise _Failed(f"{name}: no such file")
+        yield real
+        return
+    path = str(absolute(name, context.cwd))
     try:
         data = context.fs.read_file(path)
     except Exception:  # bashkit's own errors: absent, a folder, too large

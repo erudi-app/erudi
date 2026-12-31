@@ -594,8 +594,8 @@ mention of the smoke variable, in the action and the release workflows alike
 
 Every leg, and every leg of the smoke gate, also runs `backend --bashkit-probe` on the
 frozen backend (`src/core/bashkit_probe.py`, `ERUDI_PROBE_TRASH=1`): the shell tool's
-dependencies must import, run their sandboxed shell and send a file to the OS Trash, and
-any `PROBE <name>=FAIL` line fails the leg.
+dependencies must import, run their sandboxed shell and send a file to the OS Trash, the MCP
+client must convert a tool and import the credential store of its system, and any `PROBE <name>=FAIL` line fails the leg.
 
 Every leg installs its requirements through
 `scripts/ci/install_backend_requirements.sh`. It creates a fresh venv under

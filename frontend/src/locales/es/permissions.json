@@ -43,6 +43,12 @@
         "hint": "lo que recuerda u olvida para todas las conversaciones; su lectura se ajusta en la tarjeta Memoria"
       }
     },
+    "skill": {
+      "install": {
+        "label": "Instalar un skill",
+        "hint": "un método que el agente sigue después en todas las conversaciones: siempre se pregunta, o se rechaza"
+      }
+    },
     "calculator": {
       "label": "Calculadora",
       "hint": "hacer un cálculo"
@@ -79,6 +85,7 @@
     "knowledge_base": "Busca «{{query}}» en los documentos del asistente.",
     "calculator": "Calcula {{expression}}.",
     "generic": "Usa la herramienta «{{tool}}» con los argumentos de arriba.",
+    "mcp": "Usa la herramienta «{{tool}}» del servidor {{server}}, con los argumentos de arriba.",
     "shell": {
       "where": {
         "conversation": "en la carpeta de esta conversación",
@@ -138,12 +145,16 @@
       "notes": "Anota «{{title}}», solo para esta conversación.",
       "notes_many_one": "Anota {{count}} cosa, solo para esta conversación.",
       "notes_many_other": "Anota {{count}} cosas, solo para esta conversación.",
+      "installs_skill": "Instala el skill «{{name}}»: el agente lo seguirá en todas las conversaciones, hasta que lo desactives o lo elimines.",
+      "replaces_skill": "Reemplaza el skill instalado «{{name}}», cuya versión actual irá a la Papelera: el agente seguirá la nueva en todas las conversaciones.",
+      "overrides_skill": "Instala el skill «{{name}}», que el agente seguirá en lugar del integrado en Erudi.",
       "changes": "Modifica archivos {{where}}."
     }
   },
   "card": {
     "titleTool": "¿Permitir esta herramienta?",
     "titleCommand": "¿Permitir este comando?",
+    "titleSkill": "¿Instalar este skill?",
     "refuseWithReason": "Rechazar y decir por qué…",
     "reasonLabel": "Por qué rechazas",
     "reasonPlaceholder": "El modelo lee tu motivo.",

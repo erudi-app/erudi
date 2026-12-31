@@ -83,7 +83,8 @@ showed: the same texts, as many of them, and a memory to forget only in the vers
 model reads "Kept as" or "Forgotten" only once it is done.
 
 In the shell's fallback mode, where a command cannot be measured, a memory command runs with commands
-that only read; among others, it asks to be run on its own. There a command that names the notes'
+that only read; among others, it asks to be run on its own. After a command Erudi could not foresee, it runs
+only on its own. There a command that names the notes'
 folder is refused before it runs (`src/shell/hidden.py`), under any spelling the disk takes for it
 (`Notes`), a variable's value and the text of a script included. A name a command puts together from
 pieces (`${x}ES`) is not recognised: such a command is one of those Erudi cannot foresee, and asks.

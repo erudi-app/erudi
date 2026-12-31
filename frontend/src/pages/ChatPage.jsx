@@ -377,7 +377,7 @@ export default function ChatPage() {
               provider={llm?.provider ?? null}
               attention={!llm}
               models={models}
-              currentModelId={selectedId}
+              currentModelId={llm?.id ?? null}
               onPickModel={pickModel}
               effort={draft.values.reasoning_effort}
               onOpenEffort={() => runCommand(EFFORT_COMMAND)}

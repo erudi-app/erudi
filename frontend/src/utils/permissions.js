@@ -13,6 +13,22 @@ export const PERMISSION_MODES = Object.freeze(["ask", "auto", "never_ask"]);
 /** The decisions a rule takes, in the order every control offers them. */
 export const RULE_DECISIONS = Object.freeze(["allow", "ask", "refuse"]);
 
+/**
+ * The keys no rule can allow and no mode answers for: each call asks, and its
+ * card is allowed once (`always_asks`, backend/src/agents/permissions.py).
+ */
+export const ALWAYS_ASKED = Object.freeze(["skill.install"]);
+
+/** The decisions the rule of `toolKey` may take. */
+export function decisionsFor(toolKey) {
+  return ALWAYS_ASKED.includes(toolKey)
+    ? RULE_DECISIONS.filter((decision) => decision !== "allow")
+    : RULE_DECISIONS;
+}
+
+/** The rule keys a call asks under. */
+export const askedKeys = (call) => call?.explanation?.tool_keys ?? [call?.tool_key ?? call?.tool];
+
 /** The answers a card takes (`POST .../approvals/{approval_id}`). */
 export const APPROVAL_ANSWERS = Object.freeze({
   ALLOW_ONCE: "allow_once",
@@ -57,6 +73,12 @@ export function toolLabel(toolKey) {
 /** What a tool does, in a few words, or null when the catalog has nothing. */
 export function toolHint(toolKey) {
   return lookup(`permissions:tools.${toolKey}.hint`);
+}
+
+/** A rule's name and hint: an MCP tool's are its own and its server's. */
+export function ruleWords({ tool_key: toolKey, origin }) {
+  if (origin) return { label: origin.tool, hint: origin.server };
+  return { label: toolLabel(toolKey), hint: toolHint(toolKey) };
 }
 
 /** A group of rules' heading: the catalog's, else the group's code. */
@@ -133,7 +155,9 @@ export function callText(call) {
 
 /** The tool's name for the user and its first argument's value, on one line. */
 export function callSummary(call) {
-  const name = call?.tool_key ? toolLabel(call.tool_key) : String(call?.tool ?? "");
+  // An MCP tool's key is made of ids: the name the model calls it by says more.
+  const named = call?.tool_key && !String(call.tool_key).startsWith("mcp:");
+  const name = named ? toolLabel(call.tool_key) : String(call?.tool ?? "");
   const args = call?.args && typeof call.args === "object" ? Object.values(call.args) : [];
   const first = args.length > 0 ? argumentText(args[0]).replace(/\s+/g, " ").trim() : "";
   return first ? `${name} · ${first}` : name;

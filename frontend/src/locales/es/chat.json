@@ -70,6 +70,9 @@
     "context": {
       "description": "Ver cuánto del contexto del modelo ocupa esta conversación"
     },
+    "mcp": {
+      "description": "Ver los servidores MCP y activarlos o no aquí"
+    },
     "memory": {
       "description": "Ver y corregir lo que Erudi recuerda"
     },
@@ -331,6 +334,8 @@
       "notLoaded": "El modelo no está cargado: esta es la ventana para la que se entrenó. La ventana que permite este ordenador se conoce una vez cargado el modelo.",
       "unknownWindow": "No se conoce la ventana del modelo, así que no se muestra ningún porcentaje.",
       "kbExcluded": "Los recuentos no incluyen los fragmentos de la base de conocimiento que recupera cada pregunta.",
+      "mcpLeftOut_one": "{{count}} herramienta MCP no cabe en el contexto de este modelo y se deja fuera: {{tools}}.",
+      "mcpLeftOut_other": "{{count}} herramientas MCP no caben en el contexto de este modelo y se dejan fuera: {{tools}}.",
       "pastThreshold": "La conversación superó su umbral de compactación: el próximo turno resumirá primero los mensajes anteriores.",
       "overWindow": "La próxima solicitud no cabría en la ventana del modelo: el próximo turno resumirá primero los mensajes anteriores."
     },

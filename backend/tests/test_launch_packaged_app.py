@@ -1255,6 +1255,12 @@ def test_the_e2e_environment_arms_the_seams_with_the_checkout_doubles(tmp_path):
     assert embedder == ["/venv/bin/python", str(launch.REPO_ROOT / launch.EMBEDDING_DOUBLE)]
     assert (launch.REPO_ROOT / launch.MOCK_SERVER).is_file()
     assert (launch.REPO_ROOT / launch.EMBEDDING_DOUBLE).is_file()
+    # The MCP server double, for the suite to type into the form.
+    assert json.loads(env["ERUDI_E2E_MCP_SERVER"]) == [
+        "/venv/bin/python",
+        str(launch.REPO_ROOT / launch.MCP_SERVER),
+    ]
+    assert (launch.REPO_ROOT / launch.MCP_SERVER).is_file()
     # The MLX seams belong to the macOS run (below).
     assert build_flags.MOCK_MLX_SERVER not in env
     assert build_flags.MOCK_MLX_EMBEDDER not in env

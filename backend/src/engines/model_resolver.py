@@ -137,6 +137,14 @@ def base_key(base_id: str) -> str:
     return normalize(slug or owner, owner)
 
 
+def without_format(name: str) -> str:
+    """``name`` (a repo id or its last segment) without its trailing format tokens, its case
+    and separators kept: ``Nemotron-3-Nano-4B-BF16`` → ``Nemotron-3-Nano-4B``."""
+    while (m := re.fullmatch(r"(.+)[-_]([^-_/]+)", name)) and m[2].lower() in FORMAT_TOKENS:
+        name = m[1]
+    return name
+
+
 # Quant preference for picking among several EXACT matches, read in the tokens of
 # the repo's name (MLX mostly; for GGUF the single best .gguf file is chosen later
 # by pick_best_gguf, so repo choice falls back to download count, among the repos

@@ -7,7 +7,7 @@ made from it names the same provider and id. The global
 memory's switch for cloud models is off for every install.
 
 Revision ID: a6d2f8c4e1b7
-Revises: c8e1f5b3a9d2
+Revises: e4b8d2f6a1c5
 Create Date: 2026-12-31
 """
 
@@ -18,7 +18,7 @@ import sqlalchemy as sa
 
 
 revision: str = "a6d2f8c4e1b7"
-down_revision: Union[str, Sequence[str], None] = "c8e1f5b3a9d2"
+down_revision: Union[str, Sequence[str], None] = "e4b8d2f6a1c5"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

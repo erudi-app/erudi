@@ -70,6 +70,9 @@
     "context": {
       "description": "查看此对话占用了模型上下文的多少"
     },
+    "mcp": {
+      "description": "查看 MCP 服务器，并在此处启用或关闭"
+    },
     "memory": {
       "description": "查看并修改 Erudi 记住的内容"
     },
@@ -331,6 +334,8 @@
       "notLoaded": "模型尚未加载：这是它训练时的窗口。加载模型后才能知道这台电脑允许的窗口。",
       "unknownWindow": "模型的窗口未知，因此不显示占比。",
       "kbExcluded": "计数不包括每个问题检索到的知识库片段。",
+      "mcpLeftOut_one": "此模型的上下文容纳不下 {{count}} 个 MCP 工具，它们未被提供：{{tools}}。",
+      "mcpLeftOut_other": "此模型的上下文容纳不下 {{count}} 个 MCP 工具，它们未被提供：{{tools}}。",
       "pastThreshold": "对话已超过压缩阈值：下一轮会先总结之前的消息。",
       "overWindow": "下一次请求将超出模型的窗口：下一轮会先总结之前的消息。"
     },

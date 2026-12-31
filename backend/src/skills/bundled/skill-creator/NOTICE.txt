@@ -1,0 +1,13 @@
+skill-creator
+Copyright Anthropic, PBC.
+Licensed under the Apache License, Version 2.0 (see LICENSE.txt).
+
+This is a modified version of Anthropic's "skill-creator" skill, as published
+in its skill-creator plugin (claude-plugins-official). Changes made for Erudi:
+
+- SKILL.md is rewritten to a shorter text, for small local models, around
+  Erudi's shell and its install-skill command; what it left out is in
+  references/writing.md, references/scripts.md and references/testing.md.
+- The parts that need sub-agents, a browser, a network or a command line tool
+  are removed: the evaluation viewer, the benchmark and description
+  optimisation scripts, and the grader, comparator and analyzer agents.

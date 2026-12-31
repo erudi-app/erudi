@@ -86,7 +86,6 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from src.core.logging import logger
-from src.memory.shelf import MEMORY_COMMANDS, Shelf
 from src.shell import applies, compose, cow, folders, mirrors, readonly
 from src.shell.documents import Documents
 from src.shell.effects import (
@@ -98,7 +97,14 @@ from src.shell.effects import (
 )
 from src.shell.fallback import RESERVED, classify
 from src.shell.hidden import ignores_case, names_one
-from src.shell.reads import hides_errors, reads_only, reads_widely, refused_a_write
+from src.shell.reads import (
+    RECORDING_COMMANDS,
+    hides_errors,
+    reads_only,
+    reads_widely,
+    refused_a_write,
+)
+from src.shell.recorder import Recorder
 from src.utils import trash
 
 # Bound of one command, in seconds (bashkit's own timeout: exit code 124).
@@ -257,8 +263,9 @@ class Measured:
     applied: bool = False
     # The command may give a file a new date (``cow._saved_since``).
     touches: bool = False
-    # The memories it adds or forgets (``src.memory.shelf.Change``), none written yet.
-    memory: tuple = ()
+    # What its commands ask for beside the files (the memories, the skills:
+    # ``src.shell.recorder``), none of it written yet.
+    changes: tuple = ()
     # The images it shows the model (``src.shell.documents``).
     images: tuple = ()
     # What the output alone would hide from the model.
@@ -281,8 +288,9 @@ class Measured:
 class ShellSession:
     """See the module docstring. ``ensure_workdir`` creates the work folder
     (marked) and returns it; ``allowed_root`` is the folder bashkit may
-    mount from (the agent's home). ``memory``: what the shell reads and keeps
-    of the conversation's memory, or None. ``documents``: its ``doc`` and
+    mount from (the agent's home). ``recorders``: the commands that ask for
+    a change beside the files, with the folders they show (its memory, the
+    skills). ``documents``: its ``doc`` and
     ``look``, and the conversation's attachments. ``hidden``: the names of the
     work folder's top that are Erudi's, never the agent's (its notes, its
     attachments)."""
@@ -294,12 +302,12 @@ class ShellSession:
         ensure_workdir: Callable[[], Path],
         allowed_root: Path,
         chosen: Optional[ChosenSpace] = None,
-        memory: Optional[Shelf] = None,
+        recorders: tuple = (),
         documents: Optional[Documents] = None,
         hidden: frozenset = frozenset(),
     ):
         self.chosen = chosen
-        self.memory = memory
+        self.recorders: tuple[Recorder, ...] = recorders
         self.documents = documents or Documents()
         self.hidden = hidden
         self._shown: Optional[tuple] = None  # what ``_bash`` shows at ``/erudi``
@@ -412,8 +420,8 @@ class ShellSession:
         ]
         roots = [self._allowed_root] + ([self.workdir] if self.chosen is not None else [])
         builtins = {} if LINKS_WORK else {"ln": _no_links}
-        if self.memory is not None:
-            builtins.update(self.memory.builtins())
+        for recorder in self.recorders:
+            builtins.update(recorder.builtins())
         builtins.update(self.documents.builtins())
         bash = Bash(
             cwd=WORKSPACE,
@@ -472,7 +480,7 @@ class ShellSession:
             self._hand_over(self._bash, bash)
             await self._go_to_pwd(bash)
             if not writable:
-                self._open_memory()
+                self._open_recorders()
             places = [(WORKSPACE, self.workdir)]
             if composed is not None:
                 places = [(WORKSPACE, base)]
@@ -578,19 +586,31 @@ class ShellSession:
             exit_code=result.exit_code,
             stdout=result.stdout or "",
             stderr=result.stderr or "",
-            memory=self._memory_changes(),
+            changes=self._recorded(),
             images=self.documents.taken(),
             notes=_left_out_notes(result, composed),
         )
 
-    def _open_memory(self) -> None:
-        """The next command runs to be measured: its memory commands add to
-        the list its call is decided on."""
-        if self.memory is not None:
-            self.memory.open()
+    def _open_recorders(self) -> None:
+        """The next command runs to be measured: what it asks for goes to the
+        lists its call is decided on."""
+        for recorder in self.recorders:
+            recorder.open()
 
-    def _memory_changes(self) -> tuple:
-        return self.memory.taken() if self.memory is not None else ()
+    def _recorded(self) -> tuple:
+        return tuple(change for recorder in self.recorders for change in recorder.taken())
+
+    def apply_changes(self, changes: tuple) -> list:
+        """Write what an applied command asked for beside its files; a line for
+        the model on each. Blocking."""
+        if self._bash is not None:
+            readonly.hide(self._bash)
+            self._shown = None
+        return [
+            line
+            for recorder in self.recorders
+            for line in recorder.apply([c for c in changes if c.key in recorder.keys])
+        ]
 
     def _too_many(self, command: str, exc: Exception) -> Measured:
         logger.warning(f"Shell folder {self.workdir.name} not opened: {exc}")
@@ -619,14 +639,18 @@ class ShellSession:
             return self._refused(command, RESERVED_ERROR.format(detail=""))
         if self.hidden and await asyncio.to_thread(self._names_hidden, command, analysis):
             return self._refused(command, KEPT_ERROR)
+        recording = RECORDING_COMMANDS & set(analysis.command_names)
+        # One such command alone stays proven whatever ran before: bashkit's
+        # analysis tells when a function, an alias or a trap comes with it.
+        alone = bool(recording) and len(analysis.commands) == 1
         # In the user's folder a read ran above, read-only: what comes here
         # is left to the rules.
-        if self.chosen is not None or not self._proven_reads_hold():
+        if self.chosen is not None or not (alone or self._proven_reads_hold()):
             verdict = None
-        if verdict == FILES_READ and MEMORY_COMMANDS & set(analysis.command_names):
-            # What it changes of the memory is known only once it ran, and it
-            # writes nothing else.
-            self._open_memory()
+        if verdict == FILES_READ and recording:
+            # What it asks for is known only once it ran, and it writes
+            # nothing else.
+            self._open_recorders()
             result = await self._execute(command, self._bash)
             await self._read_pwd()
             return Measured(
@@ -635,7 +659,7 @@ class ShellSession:
                 exit_code=result.exit_code,
                 stdout=result.stdout or "",
                 stderr=result.stderr or "",
-                memory=self._memory_changes(),
+                changes=self._recorded(),
                 images=self.documents.taken(),
             )
         return Measured(command, ShellEffects(unknown=verdict is None, safe=verdict), ran=False)
@@ -684,7 +708,7 @@ class ShellSession:
         self._R0 = R0
         self._online = bool(R0.online)
         await self._go_to_pwd(self._bash)
-        self._open_memory()
+        self._open_recorders()
         result = await self._execute(command, self._bash)
         try:
             await self._read_pwd()
@@ -696,7 +720,7 @@ class ShellSession:
                 stderr=result.stderr or "",
                 R0=R0,
                 touches=_touches(analysis),
-                memory=self._memory_changes(),
+                changes=self._recorded(),
                 images=self.documents.taken(),
             )
             try:
@@ -755,7 +779,10 @@ class ShellSession:
     async def _execute(self, command: str, bash, places: Optional[list] = None):
         """``places``: the folders ``bash`` has mounted, when it is not the
         run's own instance."""
-        shown = [*(self.memory.folders() if self.memory else ()), *self.documents.folders()]
+        shown = [
+            *(one for recorder in self.recorders for one in recorder.folders()),
+            *self.documents.folders(),
+        ]
         mounted = self._shown if bash is self._bash else None
         mounted = await asyncio.to_thread(
             readonly.refresh, bash, shown, self._allowed_root, mounted
@@ -766,6 +793,8 @@ class ShellSession:
             places = [(WORKSPACE, self.workdir if self._on_folder else self.mirror)]
         places = places + [(f"{readonly.MOUNT}/{one.name}", one.folder) for one in shown]
         self.documents.begin(command, places)
+        for recorder in self.recorders:
+            recorder.places = places
         self._running = bash
         future = asyncio.ensure_future(bash.execute(command))
         try:
@@ -875,7 +904,7 @@ class ShellSession:
         """The fallback mode: run the classified command on the folder. A
         command that is not a read mounts the work folder first (creating
         it); the user's folder is mounted for it alone (``_in_place``)."""
-        self._memory_changes()  # it is not measured: no list is open for it
+        self._recorded()  # it is not measured: no list is open for it
         before = await asyncio.to_thread(_reserved_names, self.workdir, self.hidden)
         composed = None
         try:

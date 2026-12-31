@@ -259,7 +259,23 @@ class _World:
 
 @pytest.fixture
 def world(test_db_session, tmp_path, monkeypatch):
+    # A turn a failed test left open would be waited for by the next ones.
+    monkeypatch.setattr(conversation_turns, "_open", {})
     return _World(test_db_session, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+async def waiting(monkeypatch):
+    """Set once the update waits for the turns open at that moment: the ones
+    registered later are not among them."""
+    begun, wait_current = asyncio.Event(), conversation_turns.wait_current
+
+    async def wait():
+        begun.set()
+        await wait_current()
+
+    monkeypatch.setattr(conversation_turns, "wait_current", wait)
+    return begun
 
 
 @pytest.fixture
@@ -759,21 +775,22 @@ async def test_a_backend_that_stops_leaves_the_deletion_to_the_next_start(world,
     assert (world.old_dir / "model.gguf").exists()
 
 
-async def test_a_turn_begun_on_the_old_model_during_the_wait_keeps_its_weights(world):
+async def test_a_turn_begun_on_the_old_model_during_the_wait_keeps_its_weights(world, waiting):
     """A chat opened on the old model, still listed, whose message reads a
     document while the deletion waits for an earlier turn."""
     job_id = world.job("completed", "pending").id
     first_id = world.conversation(world.old).id
     first = conversation_turns.begin(first_id)
     finishing = asyncio.create_task(update_runner.finish_update(job_id, None))
-    assert await _settles(lambda: world.state(job_id) == "moved")
+    await asyncio.wait_for(waiting.wait(), 5)
     late_id = world.conversation(world.db.get(Llm, world.old_id)).id
     late = conversation_turns.begin(late_id)
 
     conversation_turns.end(first_id, first)
-    await asyncio.sleep(0.2)
+    assert await _settles(
+        lambda: world.db.get(Conversation, late_id, populate_existing=True).llm_id != world.old_id
+    )
     assert (world.old_dir / "model.gguf").exists()
-    assert world.db.get(Conversation, late_id, populate_existing=True).llm_id != world.old_id
 
     conversation_turns.end(late_id, late)
     await asyncio.wait_for(finishing, 5)
@@ -783,14 +800,15 @@ async def test_a_turn_begun_on_the_old_model_during_the_wait_keeps_its_weights(w
 
 @pytest.mark.parametrize("keep_old", [False, True])
 async def test_a_card_asked_by_a_turn_that_queued_behind_the_move_is_refused(
-    world, settled, keep_old
+    world, settled, waiting, keep_old
 ):
     conversation_id = world.conversation(world.old).id
     job_id = world.job("completed", "pending", keep_old=keep_old).id
     turn = conversation_turns.begin(conversation_id)  # read the old model already
 
     finishing = asyncio.create_task(update_runner.finish_update(job_id, None))
-    assert await _settles(lambda: world.state(job_id) in ("moved", "done"))
+    await asyncio.wait_for(waiting.wait(), 5)
+    assert world.state(job_id) == ("done" if keep_old else "moved")
     assert settled == []
     world.card(conversation_id)
     conversation_turns.end(conversation_id, turn)

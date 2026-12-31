@@ -21,7 +21,7 @@ import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator, Optional, Sequence
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -60,7 +60,12 @@ from src.agents.runner import (
     not_last_turn_conflict,
     without_retracted,
 )
-from src.database.generation_hints import FALLBACK_MAX_TOKENS, resolve_sampling_defaults
+from src.core import config
+from src.database.generation_hints import (
+    FALLBACK_MAX_TOKENS,
+    resolve_sampling_defaults,
+    trained_context_window,
+)
 from src.agents.mid_turn import USER_INJECTED_EVENT
 from src.domains.conversations import approvals, workdirs
 from src.domains.conversations.attachments import (
@@ -83,18 +88,26 @@ from src.agents.permissions import (
     kb_retrieval_refused,
     shell_refused,
 )
+from src.domains.mcp.repository import McpRepository
+from src.domains.mcp.schemas import ConversationMcpUpdate
+from src.domains.mcp.store import hub as mcp_hub
 from src.domains.permissions.repository import PermissionRepository
 from src.domains.permissions.store import DbPermissionStore
 from src.domains.user_settings.repository import User_Settings_Repository
 from src.memory.access import NOTES_FOLDER, memory_access
 from src.memory.index import memory_section
 from src.memory.shelf import MEMORY_CONVERSATION, MEMORY_GLOBAL, Shelf
+from src.skills.forced import with_skill
+from src.skills.index import skills_section
+from src.skills.shelf import SkillShelf
 from src.domains.conversations.mid_turn import ConversationMidTurn
+from src.domains.skills.repository import all_skills, record_installed
 from src.domains.conversations.repository import (
     ConversationQueueRepository,
     ConversationRepository,
     MessageRepository,
 )
+from src.cloud.model import CloudModel
 from src.domains.llms.conversation_defaults import SOURCE_SAVED, read_conversation_defaults
 from src.domains.llms.repository import detect_reads_one_image, sees_images
 from src.domains.conversations.regenerate import (
@@ -325,14 +338,15 @@ def _is_compaction(event: dict) -> bool:
 def _is_pinned(event: dict) -> bool:
     """What an error turn keeps of its trace and what a cap never drops: its
     compactions, the cleaned cause of its failure, the kind of its curated
-    line and of its notices (what the interface translates them from), and
-    its approval cards with their decisions."""
+    line and of its notices (what the interface translates them from), its
+    approval cards with their decisions, and the MCP servers it went without."""
     return _is_compaction(event) or event.get("t") in (
         ERROR_DETAIL_EVENT,
         CURATED_ERROR_EVENT,
         NOTICE_EVENT,
         APPROVAL_REQUEST_EVENT,
         APPROVAL_DECISION_EVENT,
+        MCP_UNAVAILABLE_EVENT,
     )
 
 
@@ -345,6 +359,10 @@ def _append_failure(partial: str, failure: str) -> str:
 
 def _error_detail_event(detail: str, request_id: Optional[str]) -> dict:
     return {"t": ERROR_DETAIL_EVENT, "text": detail, "request_id": request_id}
+
+
+# The stream and trace event that names the MCP servers a turn went without (#543).
+MCP_UNAVAILABLE_EVENT = "mcp_unavailable"
 
 
 def _cap_trace(events: list) -> Optional[list]:
@@ -567,6 +585,7 @@ class ConversationService:
         permission_mode: Optional[str] = None,
         global_memory_enabled: bool = True,
         folder_path: Optional[str] = None,
+        mcp_choices: Sequence[ConversationMcpUpdate] = (),
     ) -> Conversation:
         """Create a new conversation with the given LLM and generation params.
 
@@ -582,6 +601,8 @@ class ConversationService:
         ``permission_mode`` is the mode the draft's settings window set
         (#902); None: the conversation follows the global mode.
         ``global_memory_enabled`` is its switch of the same window (#578).
+        ``mcp_choices`` are the switches of the MCP servers the same window
+        changed (#543); one about a server deleted meanwhile is dropped.
         ``folder_path`` is the folder it works in (#541), resolved and
         checked here whatever the interface did, and never changed.
 
@@ -619,6 +640,9 @@ class ConversationService:
         if permission_mode is not None:
             conversation.permission_mode = permission_mode
         conversation.global_memory_enabled = global_memory_enabled
+        if mcp_choices:
+            self.db.flush()
+            McpRepository(self.db).choose_all(conversation.id, mcp_choices)
         return conversation
 
     @staticmethod
@@ -762,6 +786,8 @@ class ConversationService:
             if images:
                 await run_in_threadpool(self._remove_pasted_images, conversation_id, images)
             await run_in_threadpool(self._dispose_workdir, conversation_id, *workdir)
+        # A server it had on for itself alone has no reason left to run.
+        mcp_hub.sync_soon()
 
     def workdir_of(self, conversation_id: int) -> dict:
         """Where the conversation's shell works: the folder the user chose
@@ -2714,6 +2740,15 @@ class ConversationService:
                         vision=supports_vision is True,
                     )
                 )
+            mcp_offer = await run_in_threadpool(
+                functools.partial(
+                    self._mcp_offer_of,
+                    conversation_id,
+                    llm,
+                    resumed=resume is not None,
+                    vision=supports_vision is True,
+                )
+            )
             plan = await run_in_threadpool(
                 plan_turn,
                 llm,
@@ -2731,8 +2766,20 @@ class ConversationService:
                 effort_section=effort_plan.prompt_section,
                 # #541: the shell on the conversation's work folder.
                 shell=shell_turn,
+                skills_section=self._skills_section_of(shell_turn),
                 memory_section=self._memory_section_of(conversation_id, shell_turn),
+                # #543: the tools of the MCP servers it has on.
+                mcp=mcp_offer,
+                window=_known_window_of(llm),
             )
+            if mcp_offer is not None and mcp_offer.unavailable and resume is None:
+                # Said in the answer's trace: the turn goes on without them.
+                event = {
+                    "t": MCP_UNAVAILABLE_EVENT,
+                    "servers": list(mcp_offer.unavailable),
+                }
+                trace.append(event)
+                yield _ndjson(event)
             if resume is not None and not plan.tools:
                 # The conversation no longer offers a tool (its web search was
                 # switched off while the card waited): the paused step cannot
@@ -2757,11 +2804,7 @@ class ConversationService:
                 ""
                 if resume is not None
                 else await run_in_threadpool(
-                    build_user_message,
-                    prepend_attachment_block(
-                        attachments.shell_block if with_shell else attachments.block, question
-                    ),
-                    images,
+                    _model_message, self.db, question, attachments, images, with_shell
                 )
             )
             params = GenParams(
@@ -3664,11 +3707,11 @@ class ConversationService:
         effort_plan = await run_in_threadpool(
             plan_reasoning_effort, llm, conversation.reasoning_effort
         )
-        # Counted as a turn carries it: the tool's schema and the memory's
-        # section. ``resumed``: without a look at the folder the user chose.
+        # Counted as a turn carries it: the tools' schemas and the closing
+        # sections. ``resumed``: without a look at the folder the user chose.
         shell = None
+        vision = await run_in_threadpool(sees_images, llm)
         if not await run_in_threadpool(self._shell_refused, conversation_id):
-            vision = await run_in_threadpool(sees_images, llm)
             shell = await run_in_threadpool(
                 functools.partial(
                     self._shell_turn_of, conversation, llm, resumed=True, vision=vision is True
@@ -3686,7 +3729,11 @@ class ConversationService:
             effort_section=effort_plan.prompt_section,
             context_count=True,
             shell=shell,
+            skills_section=self._skills_section_of(shell),
             memory_section=self._memory_section_of(conversation_id, shell),
+            # #543: the tools of the MCP servers it has on.
+            mcp=await run_in_threadpool(self._mcp_offer_of, conversation_id, llm),
+            window=_known_window_of(llm),
         )
         usage = await self.runner.acontext_usage(
             llm=llm,
@@ -3695,12 +3742,32 @@ class ConversationService:
             tools=plan.tools,
             compaction_threshold=conversation.compaction_threshold,
         )
-        return {**usage, "kb_excerpts_excluded": plan.systematic_kb}
+        return {
+            **usage,
+            "kb_excerpts_excluded": plan.systematic_kb,
+            "mcp_tools_left_out": list(plan.mcp_left_out),
+        }
+
+    def _mcp_offer_of(self, conversation_id: int, llm, *, resumed: bool = False, vision=False):
+        """What the conversation may use of the MCP servers
+        (``src.mcp_client.turn``), or None. Asks no server anything."""
+        servers = McpRepository(self.db).views(conversation_id)
+        if not servers:
+            return None
+        from src.mcp_client.turn import offer
+
+        return offer(
+            mcp_hub,
+            servers,
+            resumed=resumed,
+            vision=vision,
+            one_image=vision and detect_reads_one_image(llm.link),
+        )
 
     def _shell_turn_of(self, conversation, llm, *, vision: bool, resumed: bool = False):
-        """The conversation's shell with the memory it may use, for the model
-        ``llm``, which sees images or not (``vision``). A cloud model has the
-        global memory only if the user said so in Settings (#901)."""
+        """The conversation's shell with the memory it may use and the skills,
+        for the model ``llm``, which sees images or not (``vision``). A cloud
+        model has the global memory only if the user said so in Settings (#901)."""
         settings = User_Settings_Repository(self.db).get()
         return _shell_turn_for(
             conversation,
@@ -3709,21 +3776,25 @@ class ConversationService:
             global_memory=not is_cloud(llm)
             or (settings is not None and bool(settings.cloud_memory_enabled)),
             vision=vision,
+            skills=tuple(all_skills(self.db)),
             one_image=vision and detect_reads_one_image(llm.link),
         )
 
+    def _skills_section_of(self, shell):
+        """What builds the skills' section of the system prompt for a size of
+        model (``plan_turn``, in its thread); None without a shell."""
+        if shell is None:
+            return None
+        return functools.partial(skills_section, shell.skills.skills)
+
     def _memory_section_of(self, conversation_id: int, shell):
-        """What builds the memory's section of the system prompt for a size
-        of model (``plan_turn``, in its thread); None without a memory."""
+        """The same for the memory's section; None without a memory."""
         if shell is None or shell.memory is None:
             return None
 
         def build(size_category: str) -> str:
             permissions = PermissionRepository(self.db)
-            rules = (
-                permissions.conversation_rules(conversation_id),
-                permissions.global_rules(),
-            )
+            rules = (permissions.conversation_rules(conversation_id), permissions.global_rules())
             return memory_section(
                 shell.memory.access,
                 size_category,
@@ -3805,6 +3876,33 @@ class _ConversationCompactionStore:
             raise CompactionSeparatorException() from exc
 
 
+def _known_window_of(llm) -> Optional[int]:
+    """The window the next request of ``llm`` has at most, as far as it is known
+    without loading it: the loaded child's when it serves this model, else the
+    one it was trained with. A cloud model's is its provider's."""
+    if is_cloud(llm):
+        return CloudModel.of(llm).window
+    engine = config.LLM_Engine
+    trained = trained_context_window(llm)
+    handle = getattr(engine, "_model", None)
+    if isinstance(handle, dict) and engine.loaded_child_serves(llm.id, llm.link):
+        loaded = handle.get("context_tokens")
+        if loaded:
+            return min(loaded, trained) if trained else loaded
+    return trained
+
+
+def _model_message(db, question: str, attachments, images, with_shell: bool):
+    """What the model reads of a question: the skill it names (``/name``), its
+    documents, its words as typed, and its images. Blocking."""
+    text = prepend_attachment_block(
+        attachments.shell_block if with_shell else attachments.block, question
+    )
+    if question.lstrip().startswith("/"):
+        text = with_skill(question, text, all_skills(db), with_shell=with_shell)
+    return build_user_message(text, images)
+
+
 def _keep_attachments(keeper: AttachmentKeeper, payload: ConversationQuery):
     """A question's images and documents copied into the conversation's folder:
     the payload with the images' copies, and the documents read from theirs."""
@@ -3825,6 +3923,7 @@ def _shell_turn_for(
     memory_enabled: bool = True,
     global_memory: bool = True,
     vision: bool = False,
+    skills: tuple = (),
     one_image: bool = False,
 ):
     """The shell of a conversation's turn, and the permissions it reads: on
@@ -3838,9 +3937,11 @@ def _shell_turn_for(
 
     It carries the memory the conversation may use (``memory_access``;
     ``memory_enabled`` is the general switch, ``global_memory`` whether its
-    model may use the global one), shows what is attached to it
+    model may use the global one) and the ``skills`` in use, which every
+    conversation has, an ephemeral one too; it shows what is attached to it
     read-only (``src.shell.documents``; ``vision``: the model sees images;
-    ``one_image``: only one per request), and never shows the notes nor the attachments in its own work folder."""
+    ``one_image``: only one per request), and never shows the notes nor the
+    attachments in its own work folder."""
     from functools import partial
 
     from src.launcher.runtime_paths import home_dir
@@ -3850,6 +3951,7 @@ def _shell_turn_for(
 
     access = memory_access(conversation, enabled=memory_enabled, shared=global_memory)
     memory = Shelf(access) if access is not None else None
+    shelf = SkillShelf(skills, on_installed=record_installed)
     documents = Documents(
         attachments_folder(conversation.workdir_id), vision=vision, one_image=one_image
     )
@@ -3867,6 +3969,7 @@ def _shell_turn_for(
             store=DbPermissionStore(),
             chosen=ChosenSpace(volume),
             memory=memory,
+            skills=shelf,
             documents=documents,
         )
     return ShellTurn(
@@ -3878,6 +3981,7 @@ def _shell_turn_for(
         home=home_dir(),
         store=DbPermissionStore(),
         memory=memory,
+        skills=shelf,
         documents=documents,
         hidden=frozenset(
             {ATTACHMENTS_FOLDER} | (set() if conversation.ephemeral else {NOTES_FOLDER})

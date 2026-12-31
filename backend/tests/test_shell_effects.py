@@ -11,8 +11,8 @@ from __future__ import annotations
 import pytest
 
 from src.agents.tools import (
-    PAST_SHELL_HEAD_CHARS,
-    PAST_SHELL_TAIL_CHARS,
+    PAST_OUTPUT_HEAD_CHARS,
+    PAST_OUTPUT_TAIL_CHARS,
     past_result_text,
 )
 from src.shell.cow import Effects
@@ -36,6 +36,7 @@ from src.shell.effects import (
     written_by_the_system,
 )
 from src.memory import shelf
+from src.skills import shelf as skill_shelf
 from src.shell.fallback import RESERVED, classify
 from src.shell.session import cap_output
 
@@ -387,6 +388,16 @@ def test_the_model_reads_what_changed(effects, line):
     assert changed_line(effects, R0, M1) == line
 
 
+def test_a_file_moved_out_of_a_deleted_folder_is_not_deleted_with_it():
+    f, d = _node("f"), _node("d")
+    effects = Effects(deleted=["old"], moved=[("old/x", "x"), ("old/sub", "sub")])
+    R0 = {"old": d, "old/x": f, "old/y": f, "old/sub": d, "old/sub/z": f}
+    line = changed_line(effects, R0, {"x": f, "sub": d, "sub/z": f})
+    assert (
+        line == "[changed in /workspace: deleted old/ (1 file); moved old/x -> x, old/sub/ -> sub/]"
+    )
+
+
 def test_what_changed_stays_short_however_deep_the_paths():
     deep = [f"{i}/" + "folder/" * 40 + "x.txt" for i in range(8)]
     effects = Effects(created=deep, deleted=[f"old-{p}" for p in deep], modified=["notes.md"])
@@ -477,7 +488,7 @@ def test_a_long_output_keeps_its_beginning_and_its_end():
 def test_a_past_shell_output_is_cut_once_and_keeps_its_exit_code():
     text = "line\n" * 2000 + "[exit code 0]"
     copy = past_result_text("bash", text)
-    assert len(copy) < PAST_SHELL_HEAD_CHARS + PAST_SHELL_TAIL_CHARS + 80
+    assert len(copy) < PAST_OUTPUT_HEAD_CHARS + PAST_OUTPUT_TAIL_CHARS + 80
     assert copy.endswith("[exit code 0]")
     assert past_result_text("bash", copy) == copy
     assert past_result_text("bash", "short\n[exit code 1]") == "short\n[exit code 1]"
@@ -594,7 +605,7 @@ def test_the_sentence_keys_are_the_ones_the_interface_carries():
     table = json.loads(
         (Path(__file__).parent / "fixtures" / "shell_sentences.json").read_text(encoding="utf-8")
     )
-    assert [*SENTENCE_KEYS, *shelf.SENTENCE_KEYS] == table["keys"]
+    assert [*SENTENCE_KEYS, *shelf.SENTENCE_KEYS, *skill_shelf.SENTENCE_KEYS] == table["keys"]
     assert COUNTED_KEYS | shelf.COUNTED_KEYS == set(table["counted"])
     assert table["where"] == [WHERE_CONVERSATION, WHERE_FOLDER]
 
@@ -686,7 +697,7 @@ _ALLOWED = sorted(
         "basename", "cat", "cd", "cut", "dirname", "doc", "du", "echo", "false", "grep", "head", "look", "ls",
         "md5sum", "nl", "printf", "pwd", "readlink", "realpath", "sha1sum", "sha256sum",
         "stat", "tail", "test", "tr", "true", "wc",
-        "remember", "note", "forget",
+        "remember", "note", "forget", "install-skill",
     }
 )  # fmt: skip
 

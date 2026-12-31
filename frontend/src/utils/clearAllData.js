@@ -1,7 +1,10 @@
 // Clear All Data (Help menu): empty everything Erudi stored, so that the next
 // start is a first run.
 //
-// The order matters. The backend is stopped first, through the same graceful
+// The order matters. The keys and tokens go first (deleteSecrets): they are in
+// the system's credential store, and only the running backend knows which are
+// Erudi's; when it cannot delete them all, the rest goes on and the user is told
+// once, at the end. The backend is then stopped, through the same graceful
 // path a quit takes, so the embedded PostgreSQL closes its files and the
 // backend its log; the window is then pointed at a blank page, so the
 // interface writes nothing to its storage after it was cleared; the
@@ -136,6 +139,7 @@ const sameContext = (a, b) =>
  * @param {boolean} deps.rootRefused ERUDI_DATA_ROOT is the home folder or above.
  * @param {() => Promise<boolean>} deps.confirm
  * @param {() => void} deps.markQuitting
+ * @param {() => Promise<void>} deps.deleteSecrets Throws when some may be left.
  * @param {() => Promise<void>} deps.stopBackend
  * @param {() => Promise<void>} deps.quietRenderer
  * @param {() => Promise<void>} deps.clearStorage
@@ -145,7 +149,7 @@ const sameContext = (a, b) =>
  * @param {(dir: string) => boolean} deps.isOwned
  * @param {(target: string) => boolean} deps.isForeign
  * @param {string} deps.markerPath
- * @param {(result: {complete: boolean, leftInPlace: string[]}) => Promise<void>} deps.showResult
+ * @param {(result: {complete: boolean, leftInPlace: string[], secretsLeft: boolean}) => Promise<void>} deps.showResult
  * @param {() => Promise<void>} deps.showRootRefused
  * @param {(left: string[]) => Promise<void>} deps.showGaveUp Tells the user,
  *   once, what a pending clear gave up on.
@@ -177,6 +181,16 @@ export function createClearAllDataFlow(deps) {
     }
   }
 
+  async function deleteSecretsSafely() {
+    try {
+      await deps.deleteSecrets();
+      return true;
+    } catch (error) {
+      logWarn("Clear All Data: the credential store may still hold keys of Erudi", error);
+      return false;
+    }
+  }
+
   async function clearFromMenu() {
     if (!deps.available) {
       logWarn("Clear All Data is not available in a dev run without ERUDI_DATA_ROOT");
@@ -198,6 +212,7 @@ export function createClearAllDataFlow(deps) {
     // stands down instead of respawning the backend stopped below.
     deps.markQuitting();
     try {
+      const secretsDeleted = await deleteSecretsSafely();
       await deps.stopBackend();
       await deps.quietRenderer();
       const storageError = await clearStorageSafely();
@@ -221,6 +236,7 @@ export function createClearAllDataFlow(deps) {
         complete,
         pending: result.pending,
         leftInPlace: [...result.skipped, ...result.refused.map((r) => r.path)],
+        secretsLeft: !secretsDeleted,
       });
     } catch (error) {
       logError("Failed to clear the data", error);

@@ -124,9 +124,13 @@ from src.domains.hardware.endpoints import router as hardware_router
 from src.domains.knowledge_base.endpoints import router as knowledge_base_router
 from src.domains.startup.endpoints import router as startup_router
 from src.domains.user_settings.endpoints import router as user_settings_router
+from src.domains.mcp.endpoints import router as mcp_router
+from src.domains.mcp.store import hub as mcp_hub
 from src.domains.memory.endpoints import router as memory_router
 from src.domains.providers.endpoints import router as providers_router
+from src.domains.skills.endpoints import router as skills_router
 from src.domains.permissions.endpoints import router as permissions_router
+from src.domains.secrets.endpoints import router as secrets_router
 from src.domains.diagnostics.endpoints import router as diagnostics_router
 from src.core.health import router as health_router
 
@@ -284,6 +288,9 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(permissions_router, prefix="/erudi")
     app.include_router(memory_router, prefix="/erudi")
     app.include_router(providers_router, prefix="/erudi")
+    app.include_router(skills_router, prefix="/erudi")
+    app.include_router(mcp_router, prefix="/erudi")
+    app.include_router(secrets_router, prefix="/erudi")
     app.include_router(diagnostics_router, prefix="/erudi")
 
 
@@ -587,6 +594,10 @@ async def _start_services(app: FastAPI, _phase) -> None:
     # The weekly published model catalog (#403): looked for shortly after the
     # start, then once a day. The boot's own catalog write is over by now.
     start_catalog_refresh(getattr(app.state, "emit_event", None) or emit_event)
+    # The MCP servers (#543) connect in the background: no request waits for
+    # them, and one that fails says so where it is listed.
+    app.state.mcp_start_task = asyncio.create_task(mcp_hub.start(), name="mcp_start")
+    app.state.mcp_start_task.add_done_callback(_log_background_task_failure)
     # Boot is over: park every object it built (catalog, ORM metadata, routers) in the
     # permanent generation so the collector never scans them again (fewer, shorter
     # full collections; no effect on resident memory) (#621).
@@ -684,14 +695,16 @@ async def lifespan(app: FastAPI):
            the approval cards left waiting at the last quit
            (close_interrupted_at_start)
         8. Start the cleanup background task (30s interval), the memory
-           pressure monitor (60s interval) and the catalog refresh (its first
-           check a few seconds later, then daily)
+           pressure monitor (60s interval), the catalog refresh (its first
+           check a few seconds later, then daily) and the connections to the
+           MCP servers, in the background
         9. Freeze the GC generations (``gc.freeze()``): boot objects are never
            scanned again
         10. **[YIELD]** → Application handles requests
         11. Shutdown: conversation turns interrupted (each ends like a Stop),
             the checkpoint prune and the catalog refresh cancelled, and every
-            piece of conversation work awaited (bounded) → active
+            piece of conversation work awaited (bounded), the MCP servers
+            stopping beside it → active
             downloads interrupted and their tasks awaited (bounded) → a
             catalog being written awaited (bounded from its cancel) → then,
             in reverse order: cleanup task → pressure
@@ -800,6 +813,11 @@ async def _stop_services(app: FastAPI) -> None:
     # So is the catalog refresh (#403): its transfer is dropped, and a catalog
     # being written is waited for below, before the database stops.
     await step("request_catalog_refresh_stop", request_catalog_refresh_stop)
+    # The MCP servers stop beside the conversation work (#543): the turns were
+    # just interrupted, and a call one still waits for ends in words. A local
+    # server is a process, ended with everything it started (bounded,
+    # ``MCP_STOP_SECONDS``, shorter than the drain below: it adds nothing).
+    mcp_stop = asyncio.create_task(mcp_hub.stop(), name="mcp_stop")
     # The conversation work FIRST (#817): a turn interrupted by the shutdown
     # persists its answer, and closes its thread, before the engine, the
     # checkpointer and the database stop under it.
@@ -807,6 +825,7 @@ async def _stop_services(app: FastAPI) -> None:
         "stop_conversation_work",
         lambda: stop_conversation_work(CONVERSATION_WORK_STOP_SECONDS),
     )
+    await step("stop_mcp_servers", lambda: mcp_stop)
     # Then the downloads: a download task writes its progress and its outcome to
     # the database, and its transfer threads would otherwise hold the process
     # until the model is fully transferred (#706). Interrupted, a download

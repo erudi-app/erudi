@@ -7,11 +7,10 @@ import SegmentedControl from "../SegmentedControl";
 import apiClient from "../../services/api/client";
 import {
   PERMISSION_MODES,
-  RULE_DECISIONS,
+  decisionsFor,
   groupLabel,
   groupRules,
-  toolHint,
-  toolLabel,
+  ruleWords,
 } from "../../utils/permissions";
 
 // The tone of each rule decision in its segmented control.
@@ -77,12 +76,13 @@ ModeCards.propTypes = {
 /** The global rules, grouped, in a list of bounded height that scrolls. */
 function RuleList({ rules, onDecide, disabled }) {
   const { t } = useTranslation();
-  const decisionOptions = RULE_DECISIONS.map((decision) => ({
-    value: decision,
-    label: t(`permissions:decisions.${decision}`),
-    testId: `permission-rule-${decision}`,
-    tone: DECISION_TONES[decision],
-  }));
+  const decisionOptions = (toolKey) =>
+    decisionsFor(toolKey).map((decision) => ({
+      value: decision,
+      label: t(`permissions:decisions.${decision}`),
+      testId: `permission-rule-${decision}`,
+      tone: DECISION_TONES[decision],
+    }));
   return (
     <div
       aria-label={t("permissions:settings.rulesLabel")}
@@ -95,8 +95,7 @@ function RuleList({ rules, onDecide, disabled }) {
             {groupLabel(group)}
           </h3>
           {grouped.map((rule) => {
-            const label = toolLabel(rule.tool_key);
-            const hint = toolHint(rule.tool_key);
+            const { label, hint } = ruleWords(rule);
             return (
               <div
                 key={rule.tool_key}
@@ -111,7 +110,7 @@ function RuleList({ rules, onDecide, disabled }) {
                 <SegmentedControl
                   size="sm"
                   label={label}
-                  options={decisionOptions}
+                  options={decisionOptions(rule.tool_key)}
                   value={rule.decision}
                   onChange={(decision) => onDecide(rule.tool_key, decision)}
                   disabled={disabled}
@@ -131,6 +130,7 @@ RuleList.propTypes = {
       tool_key: PropTypes.string.isRequired,
       group: PropTypes.string,
       decision: PropTypes.string,
+      origin: PropTypes.shape({ server: PropTypes.string, tool: PropTypes.string }),
     })
   ).isRequired,
   onDecide: PropTypes.func.isRequired,

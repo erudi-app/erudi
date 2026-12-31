@@ -19,7 +19,7 @@ Erudi is a desktop app that downloads open-source language models, runs them on 
 - **Nothing you type, with the models of this computer.** Prompts, answers and documents are processed by a model running in a child process on this computer, started from a local file and bound to `127.0.0.1`, and stored in an embedded database in your user folder.
 - **What you send to a cloud model, if you add one.** You can add providers compatible with the OpenAI or Anthropic API, with your own key. A conversation on one of their models goes to that provider: your messages, your attachments, what the agent reads, its notes, and the excerpts a knowledge-base assistant finds in your documents. Erudi says so in Settings and at the top of the conversation, and keeps your global memory out of it unless you turn that on. No provider is set up for you.
 - **No account, no telemetry, no crash reporter.** The backend listens on `127.0.0.1` only; nothing on your network can reach it.
-- **Two requests you did not ask for, neither carrying your data**: an update check against this repository's releases, which you can turn off in Settings, and a fetch of a model's generation defaults after you download it. Everything else — model downloads, Hugging Face search, the optional web search (off by default) — happens when you press the button.
+- **Two requests you did not ask for, neither carrying your data**: an update check against this repository's releases, which you can turn off in Settings, and a fetch of a model's generation defaults after you download it. Everything else — model downloads, Hugging Face search, the optional web search (off by default), the online tools you connect yourself (none by default) — happens when you press the button.
 
 Every request, when it happens and the code behind it: **[What leaves your computer →](https://www.erudi.app/open-source/desktop/docs/privacy)**
 
@@ -31,6 +31,7 @@ Every request, when it happens and the code behind it: **[What leaves your compu
 - **Inference that fits the hardware.** [MLX](https://github.com/ml-explore/mlx) on Apple Silicon, [llama.cpp](https://github.com/ggerganov/llama.cpp) with CUDA on NVIDIA GPUs, llama.cpp on CPU otherwise — picked automatically at launch.
 - **Cloud models, if you want them.** Add any service that speaks the OpenAI or the Anthropic API, or a server of yours (Ollama, LM Studio), and pick its models beside your local ones, with the same tools and permissions. Your key stays in your system's credential store. [How it works](docs/guides/providers.md).
 - **Reasoning and tool calls you can see.** Thinking models stream their reasoning into a strip above the answer; when a model searches your documents or the web, the call and its result are shown there, never mixed into the answer.
+- **Your own tools, over MCP.** Connect servers, online or on your computer, and the agent uses them: each tool has its switch and its permission, and the keys stay in the credential store of your system.
 - **Conversations kept on your machine**, restored across restarts, summarized as they grow.
 - **Fully offline** once a model is downloaded.
 

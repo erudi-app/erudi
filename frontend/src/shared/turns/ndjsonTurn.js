@@ -144,6 +144,7 @@ export function createTurnAccumulator({ conversationId } = {}) {
       case "thinking":
       case "tool_call":
       case "tool_result":
+      case "mcp_unavailable":
       case "approval_request":
       case "approval_decision":
         reloading = false;

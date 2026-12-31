@@ -54,6 +54,7 @@ from pydantic import AfterValidator, BaseModel, Field, model_validator, validato
 from datetime import datetime
 from typing import Annotated, Dict, List, Literal, Optional
 
+from src.domains.mcp.schemas import ConversationMcpUpdate
 from src.domains.permissions.schemas import PendingApproval, PermissionMode
 from src.domains.user_settings.schemas import CompactionThreshold, ReasoningEffort
 from src.entities.Conversation import TEMPERATURE_MAX, TEMPERATURE_MIN, TOP_P_MAX, TOP_P_MIN
@@ -294,6 +295,8 @@ class ConversationCreate(ConversationBase):
     # The permission mode the draft's settings window set (#902); None: the
     # conversation follows the global mode.
     permission_mode: Optional[PermissionMode] = None
+    # The MCP switches the same window changed (#543).
+    mcp_choices: List[ConversationMcpUpdate] = Field(default_factory=list, max_length=512)
     global_memory_enabled: bool = Field(
         default=True,
         description="Whether the agent reads and writes the global memory here (#578).",
@@ -811,12 +814,14 @@ class ContextUsageResponse(BaseModel):
     ``kb_excerpts_excluded``: an assistant that searches its knowledge base on
     every question is counted without the excerpts a question retrieves.
     ``over_window``: the next request would not fit the window (it will be
-    summarized first).
+    summarized first). ``mcp_tools_left_out``: the MCP tools it has on that the
+    requests have no room for, by the name the model would call.
     """
 
     categories: ContextCategories
     window: ContextWindow
     kb_excerpts_excluded: bool
+    mcp_tools_left_out: List[str]
     over_window: bool
 
 

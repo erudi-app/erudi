@@ -36,7 +36,8 @@ and what your permissions ask about waits for your answer on a card
   `/home`) are a scratch space in memory that is gone at the end of the answer. There is
   no network (`curl` and `wget` answer that network access is not configured). `python3`
   runs, without packages and without network (bashkit's embedded Monty). `/erudi/memory` and
-  `/erudi/notes` hold what the agent remembers, read-only, and `/erudi/attachments` what you
+  `/erudi/notes` hold what the agent remembers, read-only, `/erudi/skills` the [skills](skills.md)
+  switched on, one folder each, and `/erudi/attachments` what you
   attached ([Documents and images](#documents-and-images)); `notes` and `attachments` in a free
   conversation's work folder are hidden from it ([The agent's memory](memory.md)).
 - **Deleting a conversation** sends its work folder to the Trash; **leaving an ephemeral
@@ -49,8 +50,8 @@ The shell is offered on the same gate as the web search: a model whose tool call
 verified on this engine's wire (`supports_tools_wire`), on plain and agentic turns, never on
 the systematic knowledge-base path. It is not offered either when every
 [file rule](permissions.md) in effect is Refuse. It adds the tool and its description to the
-request and, where the conversation has a [memory](memory.md), the memory's section of the system
-prompt.
+request, the list of the [skills](skills.md) to the system prompt and, where the conversation has a
+[memory](memory.md), the memory's section.
 
 ## A folder of yours
 
@@ -327,7 +328,9 @@ variable assignment, no command substitution, and a `cd` only to a literal relat
 `files.create`, `files.move`, `files.overwrite` and `files.delete` together, so a **Refuse** on any
 of them refuses it, and the card says Erudi cannot foresee its effects. Once a command outside the proof ran in the answer (it may have defined a function
 or an alias, or set `CDPATH`), and while an alias or `CDPATH` is set, no command is proven
-any more: every one follows the rules until the answer ends or pauses on a card. Where the
+any more: every one follows the rules until the answer ends or pauses on a card. A single command that only asks
+for a change (`remember`, `note`, `forget`, `install-skill`) is the exception, unless a function,
+an alias or a trap comes with it: its own rule decides. Where the
 shell stands is bashkit's own state (`shell_state().cwd`), never what a `pwd` prints. A command that names a
 `.erudi-` name at the folder's top is refused, like on a mirror; one that computed such a
 name and made it there gets it sent to the Trash at once, and is told so. There is no
@@ -397,7 +400,9 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/cow.py` | the mirror, the identity diff, the journaled apply, `recover` |
 | `backend/src/shell/attributes.py` | the access list and the tags a rewritten file keeps |
 | `backend/src/shell/documents.py` | `doc` and `look`, their bounds, the threads they read in |
-| `backend/src/shell/readonly.py` | the read-only `/erudi`: the memory's folders and the attachments |
+| `backend/src/shell/readonly.py` | the read-only `/erudi`: the memory's folders, the skills and the attachments |
+| `backend/src/shell/recorder.py` | the commands that ask for a change beside the files: the memory's, `install-skill` |
+| `backend/src/shell/places.py` | where a path of the shell is on the disk, for `doc`, `look` and `install-skill` |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
 | `backend/src/shell/effects.py` | effects to rule keys, the card's sentences, Auto mode's paths |
 | `backend/src/shell/tool.py` | the `bash` tool and its permission step |

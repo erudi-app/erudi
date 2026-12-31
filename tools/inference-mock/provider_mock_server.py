@@ -137,6 +137,8 @@ def check_openai(body: dict) -> None:
         if extra:
             raise Refusal(400, f"messages[{index}]: unknown field {sorted(extra)}")
         calls |= {call["id"] for call in message.get("tool_calls") or []}
+        if message["role"] == "tool" and _has_image([message]):
+            raise Refusal(400, "Image URLs are only allowed for messages with role 'user'")
         if message["role"] == "tool" and message.get("tool_call_id") not in calls:
             raise Refusal(400, f"messages[{index}]: a tool result without its call")
     if model == "mock-blind" and _has_image(messages):

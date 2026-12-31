@@ -1,0 +1,114 @@
+{
+  "card": {
+    "title": "外部工具（MCP）",
+    "description": "连接 MCP 服务器，为智能体提供新的工具：您的代码仓库、笔记、数据库。已启用的工具会提供给所有支持工具的模型的对话。",
+    "add": "添加服务器",
+    "manyTools_one": "已启用 {{count}} 个工具。超过二十个左右时，小模型容易混淆，可能选错工具。请关闭您不用的工具。",
+    "manyTools_other": "已启用 {{count}} 个工具。超过二十个左右时，小模型容易混淆，可能选错工具。请关闭您不用的工具。"
+  },
+  "kinds": {
+    "online": "在线",
+    "local": "在这台电脑上"
+  },
+  "keyStored": "已保存密钥",
+  "state": {
+    "off": "已关闭",
+    "connecting": "正在连接…",
+    "ready_one": "已连接 · {{total}} 个工具中启用 {{on}} 个",
+    "ready_other": "已连接 · {{total}} 个工具中启用 {{on}} 个",
+    "failed": "未连接",
+    "sign_in": "需要登录",
+    "key_refused": "密钥被拒绝",
+    "missing_program": "找不到 {{program}}"
+  },
+  "reasons": {
+    "missing_program": "此服务器需要 {{program}}，但这台电脑上没有。请先安装，然后重试：Erudi 不会替您安装。",
+    "sign_in": "此服务器要求您登录。浏览器会打开它的页面，然后返回这里。",
+    "sign_in_refused": "访问在浏览器中被拒绝。您可以重新登录。",
+    "sign_in_failed": "登录未完成。您可以重试。",
+    "registration_refused": "此服务器不接受来自 Erudi 的登录。请在其网站上创建密钥，然后通过“修改”添加。",
+    "key_refused": "服务器拒绝了该密钥。请检查后通过“修改”更换。",
+    "unreachable": "服务器在此地址没有响应。Erudi 会自动重试。",
+    "timeout": "服务器响应时间过长。Erudi 会自动重试。",
+    "server_error": "服务器返回了错误。Erudi 会自动重试。",
+    "not_mcp": "此地址有响应，但不是 MCP 服务器。请检查地址：它通常以 /mcp 结尾。",
+    "protocol": "服务器与 Erudi 无法互相理解。Erudi 会自动重试。",
+    "not_started": "无法启动该程序。请检查命令。",
+    "bad_command": "无法启动此命令：引号没有闭合，或缺少程序。",
+    "stopped": "程序自行停止了。它最后的输出：",
+    "not_saved": "无法保存它的工具列表。Erudi 会自动重试。",
+    "secrets": "无法从这台电脑的凭据存储中读取它的密钥。请解锁后重试。",
+    "off": "此服务器已关闭。请先启用它。"
+  },
+  "server": {
+    "switch": "提供它的工具",
+    "switchLabel": "提供 {{name}} 的工具",
+    "signIn": "登录",
+    "install": "安装 {{program}}",
+    "retry": "重试",
+    "edit": "修改",
+    "delete": "删除",
+    "deleteTitle": "删除 {{name}}？",
+    "deleteBody": "它的工具、规则和密钥会从这台电脑上删除。您在服务器上所做的内容会保留在那里。如果想保留配置，请改为关闭服务器。"
+  },
+  "tools": {
+    "label": "工具",
+    "hint": "只启用您需要的工具：工具太多时，小模型会混淆。服务器声明为破坏性的工具，或未作说明的工具，在“询问”模式下会请求您的同意。",
+    "asks": "会请求您的同意",
+    "changed": "已更改：请检查",
+    "changedHint": "自您启用以来，服务器更改了此工具，因此它会再次请求您的同意。阅读说明后请点击。",
+    "onFirst": "已启用的在前",
+    "none": "此服务器不提供任何工具。"
+  },
+  "form": {
+    "title": "添加 MCP 服务器",
+    "editTitle": "修改此服务器",
+    "kind": "服务器类型",
+    "online": "在线（地址）",
+    "local": "在这台电脑上（命令）",
+    "onlineHint": "在线服务器不会在您的电脑上启动任何程序。智能体发送给它的工具的内容会离开您的电脑。",
+    "localHint": "本地服务器是由 Erudi 启动的程序：它可以访问对话文件夹之外的文件。请只添加您信任的服务器。",
+    "name": "名称",
+    "address": "地址",
+    "key": "密钥或 token（可选）",
+    "keyKept": "保持不变",
+    "removeKey": "移除已保存的密钥",
+    "command": "命令",
+    "variables": "变量（可选）",
+    "variablesHint": "每行一个，格式为 名称=值。请把密钥放在这里，而不是放在会显示在屏幕上的命令中。",
+    "variablesKept": "每行一个，格式为 名称=值。只写名称会保留原有的值；删除一行会移除该变量。",
+    "keptInSystem": "密钥保存在这台电脑的凭据存储中，绝不会保存在 Erudi 的数据库里。",
+    "keptInFile": "这台电脑没有凭据存储：密钥保存在只有您的账户可以读取的文件中。",
+    "connect": "连接",
+    "save": "保存"
+  },
+  "conversation": {
+    "help": "此对话使用的 MCP 服务器和工具。这里的开关优先于设置，仅对此对话有效。",
+    "onHere": "设置中已关闭，此处已启用",
+    "offHere": "设置中已启用，此处已关闭",
+    "none": "没有连接任何服务器。",
+    "all": "显示全部 {{count}} 个工具",
+    "onlyOn": "只显示已启用的工具",
+    "manage": "在设置中管理服务器"
+  },
+  "window": {
+    "title": "外部工具"
+  },
+  "trace": {
+    "unavailable": "回答时没有使用 {{server}} 的工具：服务器未连接。"
+  },
+  "errors": {
+    "load": "无法读取服务器列表。",
+    "failed": "无法完成更改。请重试。",
+    "name_taken": "已有服务器使用此名称。",
+    "invalid": "这不是网址。网址以 https:// 开头。",
+    "insecure": "请使用 https：使用 http 时，您的密钥会以明文经过互联网。http 仅适用于这台电脑和您的本地网络。",
+    "credentials": "请从地址中去掉用户名和密码，并把密钥填入对应的字段。",
+    "command": "无法启动此命令：引号没有闭合，或缺少程序。",
+    "variables": "每行写一个变量，格式为 名称=值。",
+    "MCP_SERVER_NOT_FOUND": "此服务器已不存在。",
+    "SECRET_STORE_LOCKED": "这台电脑的凭据存储已锁定，或您拒绝了访问。没有任何更改。",
+    "SECRET_STORE_UNAVAILABLE": "保存您密钥的凭据存储没有运行。请启动它，然后重试。",
+    "SECRET_STORE_ERROR": "无法写入这台电脑的凭据存储。没有任何更改。"
+  }
+}

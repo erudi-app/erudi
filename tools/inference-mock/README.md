@@ -581,3 +581,20 @@ journal holds every request, one JSON object per line.
 
 It follows the public documentation of both APIs, not recordings: no test runs
 against a real provider.
+
+## The MCP server double
+
+`mcp_server.py` stands for the MCP servers a user connects: a local one, on its input and
+output, or an online one (`--http PORT`, `http://127.0.0.1:PORT/mcp`), with a key (`--key`) or a
+sign-in (`--oauth`: it is then its own authorization server, and says yes at once). Standard
+library only. It is not a seam: the app starts it, or reaches it, from the form of its Settings
+like any other server.
+
+Its tools cover what a server may declare (read-only, not destructive, destructive, nothing) and
+what may go wrong (an error, a late answer, a long one, a crash), and its options the servers that
+misbehave: a banner on its output, no exit when its input closes, a process of its own, a refusal
+to start, a session it forgets, a list of tools that changes while it runs (`--state`). The file's
+docstring lists them. `--calls FILE` journals every call it receives.
+
+Used by `backend/tests/test_mcp_stdio.py`, `test_mcp_connection.py`, `test_mcp_real_backend.py`
+and `frontend/e2e/mcp.spec.js`.

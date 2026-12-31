@@ -20,7 +20,12 @@ relative paths (data/) resolve correctly at runtime.
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_submodules,
+    copy_metadata,
+)
 
 spec_root = Path(SPECPATH)  # resolves to backend/
 
@@ -61,6 +66,12 @@ datas.append((str(spec_root / "src" / "database" / "base_models_fallback.json"),
 # The e5 tokenizer frozen in the repository: KB chunking and retrieval count
 # tokens with it, reading it at ROOT_DIR/src/ingestion/e5_tokenizer.json.gz.
 datas.append((str(spec_root / "src" / "ingestion" / "e5_tokenizer.json.gz"), "src/ingestion"))
+# The built-in skills, with their licences: src/skills/library.py reads them at
+# ROOT_DIR/src/skills/bundled, and the shell mounts them from there.
+_bundled_skills = spec_root / "src" / "skills" / "bundled"
+for _sf in _bundled_skills.rglob("*"):
+    if _sf.is_file() and not _sf.name.startswith("."):
+        datas.append((str(_sf), str(_sf.relative_to(spec_root).parent)))
 
 # Build-time catalog snapshot (#112): the full resolved remote catalog for this
 # engine format, so first boot loads it instantly (zero HF calls). The macOS bundle
@@ -122,6 +133,7 @@ hiddenimports += [
     # run.py imports it in a function (the --bashkit-probe mode).
     "src.core.bashkit_probe",
     "src.shell.probe",
+    "src.mcp_client.probe",
     "bashkit._bashkit",
     "send2trash",
     "send2trash.mac.legacy",
@@ -131,6 +143,11 @@ hiddenimports += [
 # src/core/secret_store.py imports the backend of its own system in a function,
 # and never through keyring's discovery, which reads package metadata.
 hiddenimports += ["keyring.backends.macOS"]
+
+# ── MCP client ────────────────────────────────────────────────────────────────
+# mcp.server.fastmcp, which the adapters import, reads mcp's version from its
+# metadata when it is imported.
+datas += copy_metadata("mcp")
 
 # ── Build flags: a smoke (test) build or a release ────────────────────────────
 # pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
@@ -251,6 +268,12 @@ a = Analysis(
         "langchain_openai",
         # The Anthropic-compatible providers' client, imported at the first cloud turn.
         "langchain_anthropic",
+        # The MCP client, imported at FUNCTION scope only (src/mcp_client).
+        "langchain_mcp_adapters.tools",
+        "mcp.client.auth",
+        "mcp.client.session",
+        "mcp.client.streamable_http",
+        "jsonschema",
         # Ingestion splitters: imported at FUNCTION scope only (#160 lazy
         # imports, src/ingestion/chunking.py) — pinned for the same reason.
         "langchain_text_splitters",

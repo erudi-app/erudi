@@ -54,15 +54,19 @@ import os
 import re
 import shutil
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, Optional
 from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
 from src.core.logging import logger
-from src.database.catalog_facts import MIN_GB_PER_BILLION_PARAMS, build_catalog_facts
+from src.database.catalog_facts import (
+    MIN_GB_PER_BILLION_PARAMS,
+    build_catalog_facts,
+    names_a_chat_model,
+)
 from src.database.generation_hints import (
     capture_generation_hints,
     capture_model_config,
@@ -89,13 +93,18 @@ from src.domains.llms.repository import dir_size_bytes, remove_tree_reporting
 from src.domains.llms.update_steps import finish_updates_at_start
 from src.domains.llms.updates import backfill_local_catalog_facts
 from src.domains.hardware.services import Hardware_Service
-from src.engines.model_resolver import resolve_quant, base_key
+from src.engines.model_resolver import resolve_quant, base_key, without_format
+from src.engines.vision_capability import config_declares_vision
 from src.database.catalog_classify import (
     categorize,
     is_conversational,
     is_derivative,
     is_nonchat_task,
+    generates_text,
     param_size_billions,
+    relation_targets,
+    ships_chat_format,
+    without_chat_markers,
 )
 
 from src.entities.Conversation import Conversation
@@ -165,6 +174,14 @@ def _safetensors_total(model_info) -> Optional[int]:
     return int(total) if total else None
 
 
+def catalog_model_name(base_id: str) -> str:
+    """The displayed name of a catalog row: its model's, never ending with a format
+    (``Nemotron-3-Nano-4B-BF16`` reads "Nemotron 3 Nano 4B"). The catalog holds one row per
+    model, so the name stays unique; a by-link download keeps the format in its own, which
+    tells two quants of one model apart in the model pickers."""
+    return humanize_model_name(without_format(base_id))
+
+
 # ============ Configuration Data Classes ============
 
 
@@ -197,6 +214,20 @@ class Model_Config:
 # pass with its own small quota and a higher downloads floor to filter noise.
 FRESH_TOP_N: int = 5
 FRESH_MIN_DOWNLOADS: int = 50_000
+# Places of the downloads pass over the releases the pipeline listings miss: more than the
+# listed passes have, because one publisher alone, Mistral, states no pipeline at all. It fills
+# 15 text and 12 vision of them (2026-12-30), so a new release of its has room.
+MISSED_TOP_N: int = 16
+MISSED_VISION_TOP_N: int = 16
+# Depth of the one listing of all an org's repositories: one page of the Hub API, past the
+# 2,000-download floor of every foundation org (NVIDIA, the largest, has 336 repositories
+# above it).
+ALL_LISTING: int = 500
+
+
+class CatalogListingError(RuntimeError):
+    """A publisher's repositories could not be listed: a catalog built without them would
+    lack its releases, so none is built."""
 
 
 # ============ Model Seeding Service ============
@@ -264,6 +295,13 @@ class Model_Seeder:
             "assistant",
             "fp8",
             "nvfp4",
+            "dspark",
+            "dflash",
+            "dflash2",
+            "dspine",
+            "dspine2",
+            # Not "eagle2": NVIDIA's vision models carry it.
+            "eagle",
         }
     )
     # Non-chat task filtering by name (is_nonchat_task, catalog_classify) comes on
@@ -272,6 +310,8 @@ class Model_Seeder:
     # multimodal VLMs whose primary pipeline is image-text-to-text / any-to-any.
     TEXT_PIPELINES: tuple = ("text-generation",)
     VISION_PIPELINES: tuple = ("image-text-to-text", "any-to-any")
+    # Those, or none stated: where an unlabelled chat release is looked for.
+    CHAT_PIPELINES: tuple = (None, *TEXT_PIPELINES, *VISION_PIPELINES)
 
     def discover_instruct_models(
         self,
@@ -282,6 +322,8 @@ class Model_Seeder:
         min_downloads: int = 2000,
         fresh_top_n: int = FRESH_TOP_N,
         fresh_min_downloads: int = FRESH_MIN_DOWNLOADS,
+        missed_top_n: int = MISSED_TOP_N,
+        missed_vision_top_n: int = MISSED_VISION_TOP_N,
     ) -> List[Model_Config]:
         """Discover an org's chat-capable models (text + multimodal) as base candidates.
 
@@ -298,22 +340,34 @@ class Model_Seeder:
           (``fresh_min_downloads``). Fresh candidates ADD to the downloads-ranked
           set — they never displace it.
 
-        Both passes share the same rejection rules — quant/merge/adapter derivatives
-        (``base_model`` relation tags), intermediate artifacts, raw pretrains — and
-        dedup by normalized slug. Anything without an engine-format quant
-        self-corrects later (the resolver returns None).
-        """
-        out: List[Model_Config] = []
-        seen: set = set()
+        Then the same two passes over the releases those listings miss, with quotas of
+        their own (``missed_top_n``/``missed_vision_top_n``, then ``fresh_top_n``), so they
+        displace nothing: those that state no pipeline (Mistral states
+        none on its open releases), and those the Hub does not tag as conversational
+        (``_is_unlabelled_chat``). ONE listing of all the org's repositories, deep enough
+        to reach the downloads floor, serves both passes, and carries what decides. The
+        ``config.json`` of a release kept without a pipeline says whether it is text or
+        vision (the build reads that file anyway).
 
-        def fetch(pipeline: str, sort: str) -> list:
+        Every pass shares the same rejection rules — quant/merge/adapter derivatives
+        (``base_model`` relation tags), intermediate artifacts, raw pretrains — and one
+        dedup by normalized slug: of two repositories of one model, the row is the one
+        whose name states no format, whatever the downloads. Anything without an
+        engine-format quant self-corrects later (the resolver returns None).
+
+        Raises:
+            CatalogListingError: a listing failed (the client has already retried it).
+        """
+        rows: Dict[str, Model_Config] = {}
+
+        def fetch(pipeline: Optional[str], sort: str, limit: int = 80, also=()) -> list:
+            asked = {"pipeline_tag": pipeline} if pipeline else {}
             try:
                 return list(
                     self.hf_api.list_models(
                         author=org,
-                        pipeline_tag=pipeline,
                         sort=sort,
-                        limit=80,
+                        limit=limit,
                         expand=[
                             "safetensors",
                             "cardData",
@@ -321,67 +375,126 @@ class Model_Seeder:
                             "pipeline_tag",
                             "gated",
                             "downloads",
+                            "createdAt",
+                            *also,
                         ],
+                        **asked,
                     )
                 )
             except Exception as e:
-                logger.warning(f"Org discovery failed for {org}/{pipeline} (sort={sort}): {e}")
-                return []
+                raise CatalogListingError(
+                    f"Could not list the models of {org} (pipeline {pipeline}, by {sort}): {e}"
+                ) from e
 
-        def accept(m, floor: int) -> Optional[Model_Config]:
-            """One candidate through every rejection rule; None means rejected.
-            Shared by both passes so the freshness door can't bypass a filter."""
-            if (getattr(m, "downloads", 0) or 0) < floor:
-                return None
-            name = m.id.split("/")[-1]
-            pipeline_tag = getattr(m, "pipeline_tag", None)
-            tags = list(getattr(m, "tags", None) or [])
-            if set(re.split(r"[-_.]", name.lower())) & self.ARTIFACT_TOKENS:
-                return None
-            if is_nonchat_task(name):
-                return None
-            if is_derivative(tags):
-                return None
-            # #182: the Base catalog is chat-only. Keep only conversational
-            # (instruct/chat) releases; raw pretrains (Llama-3.2-1B,
-            # Mistral-7B-v0.1) are dropped and reachable only via HF search.
-            if not is_conversational(tags, name):
-                return None
-            key = base_key(m.id)
-            if key in seen:
-                return None
-            seen.add(key)
-            return Model_Config(
-                name,
-                m.id,
-                model_type,
-                safetensors_total=_safetensors_total(m),
-                category=categorize(name, tags, pipeline_tag),
-                pipeline_tag=pipeline_tag,
-            )
+        def take(
+            repos: Iterable, floor: int, room: Dict[bool, int], pipeline: Optional[str]
+        ) -> None:
+            """The chat releases of a listing into ``rows`` while ``room`` (places left, by
+            "is vision") has a place. ``pipeline`` is the listing's."""
+            for m in repos:
+                key = base_key(m.id)
+                held = rows.get(key)
+                if held is not None:
+                    if without_format(held.link) != held.link and without_format(m.id) == m.id:
+                        rows[key] = self._model_config(m, model_type, pipeline)
+                    continue
+                if (getattr(m, "downloads", 0) or 0) < floor or not any(room.values()):
+                    continue
+                found = self._model_config(m, model_type, pipeline)
+                vision = found.pipeline_tag in self.VISION_PIPELINES
+                if room[vision]:
+                    room[vision] -= 1
+                    rows[key] = found
 
-        for pipelines, cap in ((self.TEXT_PIPELINES, top_n), (self.VISION_PIPELINES, vision_top_n)):
-            added = 0
-            fresh_added = 0
-            for pipeline in pipelines:
-                if added < cap:
-                    for m in fetch(pipeline, "downloads"):
-                        if added >= cap:
-                            break
-                        if (mc := accept(m, min_downloads)) is not None:
-                            out.append(mc)
-                            added += 1
-                # Freshness pass (#305): newest repos first (`created_at` on the
-                # installed huggingface_hub maps to the raw API's `createdAt`,
-                # descending). Own quota, higher floor, same filters and dedup.
-                if fresh_added < fresh_top_n:
-                    for m in fetch(pipeline, "created_at"):
-                        if fresh_added >= fresh_top_n:
-                            break
-                        if (mc := accept(m, fresh_min_downloads)) is not None:
-                            out.append(mc)
-                            fresh_added += 1
-        return out
+        room = {False: top_n, True: vision_top_n}
+        fresh_room = {False: fresh_top_n, True: fresh_top_n}
+        for pipeline in (*self.TEXT_PIPELINES, *self.VISION_PIPELINES):
+            vision = pipeline in self.VISION_PIPELINES
+            if room[vision]:
+                repos = filter(self._is_chat_release, fetch(pipeline, "downloads"))
+                take(repos, min_downloads, room, pipeline)
+            # Freshness pass (#305): newest repos first (`created_at` on the
+            # installed huggingface_hub maps to the raw API's `createdAt`,
+            # descending). Own quota, higher floor, same filters and dedup.
+            if fresh_room[vision]:
+                repos = filter(self._is_chat_release, fetch(pipeline, "created_at"))
+                take(repos, fresh_min_downloads, fresh_room, pipeline)
+
+        listed = fetch(None, "downloads", ALL_LISTING, also=("config", "siblings"))
+        pretrains = {
+            stem for m in listed if (stem := without_chat_markers(key := base_key(m.id))) != key
+        }
+        missed = [
+            m
+            for m in listed
+            if (self._is_chat_release(m) and getattr(m, "pipeline_tag", None) is None)
+            or self._is_unlabelled_chat(m, pretrains)
+        ]
+        take(missed, min_downloads, {False: missed_top_n, True: missed_vision_top_n}, None)
+        oldest = datetime.min.replace(tzinfo=timezone.utc)
+        missed.sort(key=lambda m: m.created_at or oldest, reverse=True)
+        take(missed, fresh_min_downloads, {False: fresh_top_n, True: fresh_top_n}, None)
+        return list(rows.values())
+
+    def _is_release(self, m) -> bool:
+        """Whether a listed repository is a model of its own: no quant, draft, task model
+        or build of another one."""
+        name = m.id.split("/")[-1]
+        if set(re.split(r"[-_.]", name.lower())) & self.ARTIFACT_TOKENS:
+            return False
+        return not is_nonchat_task(name) and not is_derivative(m.id, getattr(m, "tags", None))
+
+    def _is_chat_release(self, m) -> bool:
+        """Whether a listed repository is a release the Hub, or its name, says is a chat
+        model (#182). Raw pretrains (Llama-3.2-1B) are reachable only via HF search."""
+        return self._is_release(m) and is_conversational(
+            getattr(m, "tags", None), m.id.split("/")[-1]
+        )
+
+    def _is_unlabelled_chat(self, m, pretrains: set) -> bool:
+        """Whether a release neither the Hub nor its name calls a chat model is one
+        (DeepSeek V3.2, Mistral Small 4). Nothing may say it is a pretrain: its name, or a
+        chat sibling (``pretrains``: the org's normalized names, less a chat marker). It is
+        named as a chat model and no prover, finetunes no other publisher's model, generates
+        text, and ships the format of a conversation."""
+        if getattr(m, "pipeline_tag", None) not in self.CHAT_PIPELINES or not self._is_release(m):
+            return False
+        name, model_config = m.id.split("/")[-1], getattr(m, "config", None)
+        if is_conversational(getattr(m, "tags", None), name):
+            return False
+        org = m.id.partition("/")[0].lower()
+        finetuned = relation_targets(getattr(m, "tags", None)).get("finetune", [])
+        if any(parent.partition("/")[0].lower() != org for parent in finetuned):
+            return False
+        if "prover" in re.split(r"[-_.]", name.lower()):
+            return False
+        files = [f.rfilename for f in getattr(m, "siblings", None) or []]
+        return (
+            base_key(m.id) not in pretrains
+            and names_a_chat_model(m.id)
+            and generates_text(model_config)
+            and ships_chat_format(model_config, files)
+        )
+
+    def _model_config(self, m, model_type: str, pipeline: Optional[str]) -> Model_Config:
+        """The candidate of a listed repository. ``pipeline`` is the listing's, else the
+        repository's own; without one, its ``config.json`` tells text from vision, and an
+        unreadable one leaves it unknown."""
+        pipeline = pipeline or getattr(m, "pipeline_tag", None)
+        if pipeline is None:
+            model_config = capture_model_config(m.id, self.hf_api)
+            if model_config is not None:
+                vision = config_declares_vision(model_config)
+                pipeline = (self.VISION_PIPELINES if vision else self.TEXT_PIPELINES)[0]
+        name = m.id.split("/")[-1]
+        return Model_Config(
+            name,
+            m.id,
+            model_type,
+            safetensors_total=_safetensors_total(m),
+            category=categorize(name, list(getattr(m, "tags", None) or []), pipeline),
+            pipeline_tag=pipeline,
+        )
 
     # Suffix tokens that mark a chat-tuned release (vs its raw pretrain sibling).
     _INSTRUCT_SUFFIX: frozenset = frozenset({"it", "instruct", "chat"})
@@ -567,7 +680,7 @@ class Model_Seeder:
 
         # Use embedded metadata and param_size from JSON
         return Llm(
-            name=humanize_model_name(model_data["link"]),
+            name=catalog_model_name(model_data["link"]),
             local=0,
             link=actual_link,
             type=model_data["type"],
@@ -620,7 +733,7 @@ class Model_Seeder:
         metadata = format_model_info_metadata(model_info, size_estimate, True)
 
         return Llm(
-            name=humanize_model_name(model_config.link),
+            name=catalog_model_name(model_config.link),
             local=0,
             link=quant_link,
             type=model_config.model_type,
@@ -673,7 +786,7 @@ class Model_Seeder:
         )
 
         return Llm(
-            name=humanize_model_name(model_config.link),
+            name=catalog_model_name(model_config.link),
             local=0,
             link=quant_link,
             type=model_config.model_type,

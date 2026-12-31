@@ -70,6 +70,9 @@
     "context": {
       "description": "Show how much of the model's context this conversation uses"
     },
+    "mcp": {
+      "description": "See the MCP servers and turn them on or off here"
+    },
     "memory": {
       "description": "See and correct what Erudi remembers"
     },
@@ -331,6 +334,8 @@
       "notLoaded": "The model is not loaded: this is the window it was trained for. The window this computer allows is known once the model is loaded.",
       "unknownWindow": "The model's window is not known, so no share is shown.",
       "kbExcluded": "The counts leave out the knowledge-base excerpts each question retrieves.",
+      "mcpLeftOut_one": "{{count}} MCP tool has no room in this model's context and is left out: {{tools}}.",
+      "mcpLeftOut_other": "{{count}} MCP tools have no room in this model's context and are left out: {{tools}}.",
       "pastThreshold": "The conversation is past its compaction threshold: the next turn will summarize earlier messages first.",
       "overWindow": "The next request would not fit the model's window: the next turn will summarize earlier messages first."
     },

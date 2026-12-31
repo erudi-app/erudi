@@ -62,6 +62,13 @@ describe("readE2eEnvironment", () => {
     );
   });
 
+  it("reads the command of the MCP server double, word by word", () => {
+    const words = ["C:\\Program Files\\python.exe", "/repo/mcp_server.py"];
+    const env = { ...BASE, ERUDI_E2E_MCP_SERVER: JSON.stringify(words) };
+    expect(readE2eEnvironment(env).mcpServer).toEqual(words);
+    expect(readE2eEnvironment(BASE).mcpServer).toEqual([]);
+  });
+
   it("has no control directory when the mock does not run", () => {
     expect(readE2eEnvironment(BASE).controlDir).toBeNull();
   });

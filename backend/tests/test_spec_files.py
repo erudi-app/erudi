@@ -135,6 +135,12 @@ def test_all_specs_pin_lazy_langchain_stacks():
         '"langchain_openai"',
         '"langchain_anthropic"',
         '"langchain_text_splitters"',
+        '"langchain_mcp_adapters.tools"',
+        '"mcp.client.auth"',
+        '"mcp.client.session"',
+        '"mcp.client.streamable_http"',
+        '"jsonschema"',
+        'copy_metadata("mcp")',
         '"src.agents.middleware"',
         '"src.agents.kb_mode"',
         '"src.agents.tools"',
@@ -341,6 +347,24 @@ def test_every_spec_ships_the_frozen_e5_tokenizer():
 
 
 @pytest.mark.unit
+def test_every_spec_ships_the_built_in_skills():
+    # src/skills/library.py reads them at ROOT_DIR/src/skills/bundled; the
+    # loop keeps the tree, the licence files included.
+    for spec in ("backend.spec", "backend-mac-silicon.spec"):
+        text = _read(spec)
+        start = text.index('_bundled_skills = spec_root / "src" / "skills" / "bundled"')
+        datas: list = []
+        names = {"spec_root": _BACKEND, "datas": datas}
+        exec(text[start : text.index("\n\n", start)], names)  # noqa: S102 -- the spec's own lines
+        shipped = {pathlib.Path(source).name: target for source, target in datas}
+        root = pathlib.Path("src/skills/bundled/skill-creator")
+        assert pathlib.Path(shipped["SKILL.md"]) == root
+        assert pathlib.Path(shipped["scripts.md"]) == root / "references"
+        assert {"LICENSE.txt", "NOTICE.txt"} <= set(shipped)
+    assert "backend.spec" in _read("backend-cpu.spec")
+
+
+@pytest.mark.unit
 def test_release_and_smoke_check_the_frozen_bundle_ships_the_docx_parts():
     # The spec option is only text; what proves it is the frozen tree on disk.
     # Both the release build and the boot gate run the check right after
@@ -486,6 +510,7 @@ def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex
     hooks.collect_all = lambda *a, **k: ([], [], [])
     hooks.collect_data_files = lambda *a, **k: []
     hooks.collect_submodules = lambda *a, **k: []
+    hooks.copy_metadata = lambda *a, **k: []
     for module_name, module in (
         ("PyInstaller", types.ModuleType("PyInstaller")),
         ("PyInstaller.utils", types.ModuleType("PyInstaller.utils")),

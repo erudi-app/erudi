@@ -80,12 +80,26 @@
       "activated_by": ["PR-18"],
       "scenarios": ["CH-V1", "CH-V2", "CH-V3", "CH-V4", "CH-V5", "CH-V6", "CH-V7"]
     },
+    "mcp": {
+      "description": "The user connects MCP servers, online or local, and the agent uses their tools: each server and tool has its switch, a conversation changes them for itself, a call follows the permissions, the keys stay in the system's credential store, and a server that is slow or stopped never holds a conversation.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-17"],
+      "scenarios": ["CH-M1", "CH-M2", "CH-M3", "CH-M4", "CH-M5", "CH-M6"]
+    },
     "model_update": {
       "description": "An installed model updates to its newer release in one step: the new one is downloaded and checked, the conversations and the assistants move to it, and the old one is deleted unless the user keeps it.",
       "release": "1.6.0",
       "status": "active",
       "activated_by": ["PR-11"],
       "scenarios": ["CH-C3", "CH-C4"]
+    },
+    "agent_skills": {
+      "description": "Skills in the Agent Skills format, as folders the user can read and change: the model reads the names and descriptions of the ones switched on with every question, in every conversation, and a method when a task calls for it; a message that starts with a skill's name forces it. They are imported from a folder or a zip, or written by the agent and installed on a card that always asks; one is built in.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-16"],
+      "scenarios": ["CH-SK1", "CH-SK2", "CH-SK3", "CH-SK4", "CH-SK5"]
     }
   }
 }

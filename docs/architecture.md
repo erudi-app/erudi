@@ -42,7 +42,7 @@ database, ingestion, launcher) live outside the domains.
 
 Routers are mounted under the `/erudi` prefix in `register_routers`
 (`backend/src/core/api.py`): `llms`, `hardware`, `knowledge_base`,
-`conversations`, `health`, `startup`, `user_settings`, `permissions`.
+`conversations`, `health`, `startup`, `user_settings`, `permissions`, `memory`, `mcp`, `secrets`.
 
 ### 1. Conversations
 
@@ -142,6 +142,10 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   the default reasoning effort, the default compaction threshold, the idle
   unload delay and the system notifications switch (`UserSettings`).
   See [Internationalization](i18n.md).
+- `/erudi/mcp/servers` and `/erudi/mcp/conversations/{id}` hold the MCP servers, their tools and
+  their switches ([External tools](guides/mcp.md)); no answer carries a key.
+- `DELETE /erudi/secrets/` deletes every key of this data folder: what Clear All Data asks before
+  it stops the backend.
 - Connectivity for the status pill is read in the renderer from `navigator.onLine`
   and the `online` / `offline` events, corrected by requests that fail on the wire
   (`frontend/src/utils/networkStatus.js`). No request is made to answer it.
@@ -266,7 +270,9 @@ replaces going to the Trash (except a write that keeps the file on a hard-link m
 fallback mode, which runs on the folder itself). What the agent remembers (`src/memory`, [The
 agent's memory](guides/memory.md)) is files of the agent's home: their titles end the system prompt
 of a turn that carries the shell, their details are read there, and three commands of the shell
-change them under the same decision.
+change them under the same decision. So are the skills (`src/skills`, [Skills](guides/skills.md)): their
+names and descriptions go in the prompt, each one in use is a read-only folder of the shell, and
+installing one always asks.
 
 Every turn runs through one streaming primitive, `AgentRunner`
 (`backend/src/agents/runner.py`), built on LangChain's `create_agent`. An
@@ -455,7 +461,8 @@ requested, save their answers like a Stop; a model load in progress is told to s
 after them (a turn stopped mid-load has left it running in the background, and a new
 conversation's title is what loads its model, which would otherwise hold the drain); the prune
 of older checkpoints running and the catalog refresh are cancelled, without waiting; and every
-piece of conversation work is awaited (at most 15 s). Then it reverses the order: interrupt
+piece of conversation work is awaited (at most 15 s), the MCP servers stopping beside it (at most
+4 s, `MCP_STOP_SECONDS`). Then it reverses the order: interrupt
 the downloads, wait for a catalog being written to the database (at most 2 s from its cancel),
 cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
 the stopped model load (at most 5 s from the stop request, so the wait overlaps the earlier

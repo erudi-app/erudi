@@ -613,6 +613,53 @@ Models that run elsewhere, with a key of mine (`docs/guides/providers.md`). Type
 - [ ] When I turn a model off in the card, then the picker no longer shows it and the conversations on it go on; when I add a model by its identifier or type its context window, then `/context` counts against that window.
 - [ ] In French, Spanish and Chinese, the card, the form, the line of the conversation and the errors read naturally, and the French never says "machine".
 
+## Skills
+
+Methods the agent follows, as folders of `~/.erudi/skills` (`docs/guides/skills.md`). Use a model whose tool calls are verified.
+
+- [ ] When I open **Settings → Skills** on a new install, then **skill-creator** is listed as "Built into Erudi", switched on, with no way to delete it.
+- [ ] When I press **Import a skill**, **From a folder…** and pick a skill's folder, then it is listed as "Imported" with its description, its number of files and scripts, and `~/.erudi/skills` holds it; the same with **From a zip file…**, a zip made by the Finder or by Windows included (CH-SK1).
+- [ ] When I import a skill whose name is already installed, then the app asks before it replaces it; **Cancel** changes nothing, **Replace** puts the previous one in the Trash (CH-SK1). One named `skill-creator` asks too, and says it is followed instead of the built-in one.
+- [ ] When I import a folder without a `SKILL.md`, a zip with several skills, one protected by a password, or a file that is no zip, then a sentence says why and nothing is installed.
+- [ ] When I ask for something a skill's description covers, in a **new** conversation, then the agent reads the skill (the step shows it) and follows it; in an **ephemeral** conversation and in the **Arena** too (CH-SK2).
+- [ ] When I type `/`, then the message box lists its commands, then the skills in use under **Skills**; picking one writes its name and a space, and I finish my message.
+- [ ] When I send `/<name>` and a request, then the answer follows the skill, my message shows as I typed it, and regenerating or editing it follows the skill again; it works with a model without tools too (CH-SK3).
+- [ ] When I switch a skill off, then neither the message box nor the agent knows it any more, from the next message; on again, they do (CH-SK4).
+- [ ] When I ask "Make a skill of what we just did", then the agent asks what it needs, writes the skill in its folder, and a card asks "Install this skill?" with its name, its description and its files. **Refuse** installs nothing; **Allow once** installs it, listed as "Created in a conversation" (CH-SK5).
+- [ ] When the permission mode is **Auto**, then **Never ask**, then installing a skill still shows the card, without **Always allow** nor **In this conversation**; **Settings → Agent permissions** offers only **Ask** and **Refuse** for **Install a skill**, and **Refuse** refuses without a card (CH-SK5).
+- [ ] When `ERUDI_HOME_DIR` is on a USB key in exFAT (or an SMB share) and I ask for a skill, then the agent writes it and installs it in the same answer: the card **Install this skill?** shows, and it is installed once allowed.
+- [ ] When I ask the agent to improve an installed skill, then the card says it replaces it and that the current version goes to the Trash.
+- [ ] When I ask the agent to write directly in `/erudi/skills`, in **Never ask** too, then nothing changes there.
+- [ ] When a skill has a script, then the agent runs it with `bash` or `python3`; one that imports a package fails, and the agent says so instead of making up a result.
+- [ ] When I put a folder of mine in the folder **Open the folder** shows and come back to Erudi, then it is listed as "Added to the folder"; one without a `SKILL.md`, one named with a space and one named `compact` are listed with the reason, and answers work as before.
+- [ ] When I put my own `skill-creator` folder there, then mine is listed and used; when I delete it, the built-in one is back. After an update of Erudi, my folders are as I left them.
+- [ ] When I delete a skill, then a confirmation says it goes to the Trash, and it is there. **Help → Clear All Data** says it deletes the skills, and does.
+- [ ] When I have used, imported and forced skills, then no line of the logs holds their text or their description, one the agent wrote included.
+- [ ] In French, Spanish and Chinese, the Skills card, the install card and the reasons of a refusal read naturally, and the French never says "machine".
+
+## External tools (MCP)
+
+MCP servers, whose tools the agent uses. Use a model whose tool calls are verified (`docs/guides/mcp.md`). A local server that needs nothing: the double, `python tools/inference-mock/mcp_server.py`, on a computer with Python; a real one: `uvx mcp-server-sqlite --db-path <file>` with uv installed.
+
+- [ ] When I open **Settings → External tools (MCP) → Add a server** and pick **On this computer**, then the form says that such a server is a program that can reach my files outside the conversation's folder; once added it shows *Connecting…*, then *Connected* with the number of its tools that are on: only those that only read (CH-M1).
+- [ ] When I ask something one of them answers, then the tool runs without a card and the answer uses its result (CH-M2).
+- [ ] When I turn on a tool marked **asks for your approval** and ask for what it does, then a card names the tool and its server and shows the exact arguments; **Refuse** runs nothing; **Allow once** runs it once; **Always allow** then shows in Settings → Agent permissions, under MCP, with the server's name (CH-M3).
+- [ ] When I turn a server off with `/mcp`, then this conversation no longer uses it and another one does; when I turn it off in Settings, then no conversation does, and its tools' switches are as I left them when I turn it on again. A server off in Settings and turned on in one conversation works in that one only, and its line says so (CH-M4).
+- [ ] When I add a local server whose program is not installed, then its line says *uv not found* (or Node.js), with a link to install it; once installed, **Try again** connects it without restarting Erudi (CH-M5).
+- [ ] When a server I use stops or cannot start, then Settings says why, with its last words; a question still gets its answer, with one line saying it was written without that server's tools (CH-M5).
+- [ ] When I add an online server with a wrong key, then it says *Key refused*; **Change** never shows the key, and the right one connects it. No line of `backend.log` nor `erudi-backend.log` holds either key, and the Keychain (Credential Manager, GNOME Keyring) has an entry that starts with *Erudi* (CH-M6).
+- [ ] When I add `https://mcp.notion.com/mcp` or `https://mcp.linear.app/mcp` without a key, then **Sign in** opens my browser on the service's page; once I agree, the page tells me to go back to Erudi and the server is connected; after a restart of Erudi it still is, without a browser. When I refuse in the browser, Settings says so and offers to sign in again.
+- [ ] When I add an `http://` address on the internet, then it is refused and says why; `http://` to my local network works.
+- [ ] When I unplug the network with an online server connected, then a question still gets its answer; plugged in again, the server comes back by itself within five minutes, or at once with **Try again**.
+- [ ] When more than 20 tools are on, then the card warns that a small model gets lost; `/context` names the tools that have no room.
+- [ ] When I start a new conversation after changing the switches in its settings window, then it has them, and the general ones did not move.
+- [ ] In the **Arena**, both panels use the tools, `/mcp` changes every panel, and each pauses on its own card.
+- [ ] When a call is running and I press **Stop**, then the answer ends at once and the server still answers the next question.
+- [ ] When I quit Erudi with a local server running (`npx` or `uvx`), then no process of it is left: Activity Monitor, Task Manager or `ps` shows none. The same after a restart of the engine and after closing the window.
+- [ ] When I delete a server, then its tools, their rules and its entries in the credential store are gone. **Help → Clear All Data** removes every entry that starts with *Erudi*.
+- [ ] On **Linux without a Secret Service**, the form says that keys go to a file only my account can read; `secrets.json` in the data folder has the rights `-rw-------`.
+- [ ] In French, Spanish and Chinese, the card, the form, `/mcp`, the settings section and the card's sentence read naturally, and the French never says "machine".
+
 ## Session controls & slash commands — the chat composer
 
 **Header**
@@ -1042,6 +1089,7 @@ say which hardware was missing. The rest run on any machine.*
 - [ ] When I quit and relaunch, then my conversations, knowledge bases, downloaded models, and settings all persist.
 - [ ] When the catalog refreshes on restart, then my downloaded and in-progress models are never altered (only remote suggestions reconcile, with stable IDs).
 - [ ] When I update from a version whose catalog listed community quants, then after the first launch `curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llms/remote` lists foundation publishers' models only, and a community model I had installed is still in **Your models**, with its conversations, and still answers.
+- [ ] When I look through the Models page's catalog, then the Mistral family is there with its open releases (Ministral 3 3B, 8B and 14B, Mistral Small 3.2, Mistral Nemo, Devstral Small 2), each model once, and no catalog name ends with a weight format (`BF16`, `FP8`, `MXFP4`); a model I installed earlier under such a name keeps it. *(needs bundled snapshots built after this discovery: `docs/dev/release-qa-checklist.md`, "Refresh the bundled catalog")*
 - [ ] When I **force-kill** the app and relaunch, then it recovers (stale DB locks pruned) and interrupted download/KB jobs are marked failed and cleaned up.
 - [ ] When I close the window on **macOS**, then the app keeps running; on **Windows/Linux**, closing the last window quits and stops the backend.
 - [ ] When I use Help → **"Clear All Data"** and confirm, then the backend stops, the data is deleted, and the app quits.
