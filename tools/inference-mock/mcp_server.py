@@ -35,6 +35,8 @@ Options:
     --key KEY             HTTP: 401 without "Authorization: Bearer KEY"
     --oauth               HTTP: 401 without a token it gave; it is also the authorization
                           server (discovery, registration, PKCE, refresh), which says yes at once
+                          POST /revoke makes it forget the access tokens, and with
+                          ?refresh=503 answer that to the next refreshes
     --token-seconds N     HTTP: the life of an access token (3600)
     --forget-sessions     HTTP: the first call of each session is answered 404, once
     --silent-delete       HTTP: a session's DELETE is never answered
@@ -227,6 +229,7 @@ class Authorization:
         self.codes: dict[str, dict] = {}
         self.access: dict[str, float] = {}
         self.refresh: set[str] = set()
+        self.refusal = 0
 
     def register(self, metadata: dict) -> dict:
         client = secrets.token_hex(8)
@@ -335,6 +338,12 @@ def http_server(server: Server, port: int) -> McpHttpServer:
             raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
             if options.oauth and self.path == "/clients":
                 return self._send(201, authorization.register(json.loads(raw)))
+            if options.oauth and self.path.startswith("/revoke"):
+                authorization.access.clear()
+                authorization.refusal = int(self.path.partition("=")[2] or 0)
+                return self._send(200)
+            if options.oauth and self.path == "/grant" and authorization.refusal:
+                return self._send(authorization.refusal)
             if options.oauth and self.path == "/grant":
                 token = authorization.token(dict(urllib.parse.parse_qsl(raw.decode())))
                 return self._send(200, token) if token else self._send(400, {"error": "no"})

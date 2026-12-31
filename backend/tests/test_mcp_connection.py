@@ -8,6 +8,7 @@ import json
 import shlex
 import sys
 import time
+import urllib.parse
 import urllib.request
 from types import SimpleNamespace
 
@@ -437,6 +438,47 @@ class TestSignIn:
             await secret_store.set(oauth_secret(1), json.dumps(stale))
             hub, _store = await started(remote(url))
             await reach(hub, "sign_in")
+
+    @pytest.fixture
+    async def signed_in(self, started):
+        with online("--oauth") as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "sign_in")
+            page = await hub.sign_in(1)
+            await asyncio.to_thread(_browse, page)
+            await reach(hub, "ready")
+
+            async def revoke(how=""):
+                asked = urllib.request.Request(url.replace("/mcp", f"/revoke{how}"), b"")
+                await asyncio.to_thread(urllib.request.urlopen, asked)
+
+            yield hub, revoke, page
+
+    async def test_a_token_revoked_after_the_sign_in_is_refreshed(self, signed_in):
+        hub, revoke, page = signed_in
+        await revoke()
+        many = [hub.call(1, "get_item", {"id": str(i)}) for i in range(5)]
+        answers = await asyncio.wait_for(asyncio.gather(*many), 5)
+        assert [text_of(answer) for answer in answers] == [f"item {i}" for i in range(5)]
+        back = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(page).query))["redirect_uri"]
+        with pytest.raises(OSError):  # Nothing listens for a browser any more.
+            await asyncio.to_thread(urllib.request.urlopen, back)
+
+    async def test_a_slow_call_holds_no_other(self, signed_in):
+        hub, _revoke, _page = signed_in
+        slow = asyncio.create_task(hub.call(1, "slow", {"s": 2}))
+        await asyncio.sleep(0.2)
+        assert text_of(await asyncio.wait_for(hub.call(1, "get_item", {"id": "1"}), 1)) == "item 1"
+        assert text_of(await slow) == "done"
+
+    async def test_an_authorization_server_that_is_down_asks_the_user_nothing(self, signed_in):
+        hub, revoke, _page = signed_in
+        await revoke("?refresh=503")
+        with pytest.raises(ServerLost):
+            await asyncio.wait_for(hub.call(1, "get_item", {"id": "1"}), 5)
+        await reach(hub, "failed", reason="server_error")
+        await revoke()
+        await reach(hub, "ready")
 
     async def test_a_second_sign_in_replaces_the_first(self, started):
         with online("--oauth") as url:

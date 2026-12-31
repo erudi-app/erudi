@@ -305,8 +305,10 @@ class Connection:
             async with asyncio.timeout(timeout):
                 hello = await session.initialize()
                 await self._list(session, hello.instructions)
-            if self._sign_in is not None and not self._sign_in.address.done():
-                self._sign_in.address.set_result(None)
+            if self._sign_in is not None:
+                self._sign_in.finish()
+                if not self._sign_in.address.done():
+                    self._sign_in.address.set_result(None)
             live = self._open = _Open(session)
             try:
                 await self._set(Status(STATE_READY))
