@@ -814,7 +814,10 @@ async def _stop_services(app: FastAPI) -> None:
     # The MCP servers stop beside the conversation work (#543): the turns were
     # just interrupted, and a call one still waits for ends in words. A local
     # server is a process, ended with everything it started (bounded,
-    # ``MCP_STOP_SECONDS``, shorter than the drain below: it adds nothing).
+    # ``MCP_STOP_SECONDS``, shorter than the drain below: it adds nothing). A
+    # start still reading its list is dropped: the database stops too.
+    if (starting := getattr(app.state, "mcp_start_task", None)) is not None:
+        starting.cancel()
     mcp_stop = asyncio.create_task(mcp_hub.stop(), name="mcp_stop")
     # The conversation work FIRST (#817): a turn interrupted by the shutdown
     # persists its answer, and closes its thread, before the engine, the
