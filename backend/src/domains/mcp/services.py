@@ -8,6 +8,7 @@ that needs it starts, and is deleted before the row that names it.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import Optional
 
 from fastapi.concurrency import run_in_threadpool
@@ -232,8 +233,9 @@ class McpService:
             for name, value in fields.items():
                 setattr(server, name, value)
 
-        await self._in_database(work)
-        await hub.apply(server_id, restart=restart)
+        async with hub.stopped(server_id) if restart else contextlib.nullcontext():
+            await self._in_database(work)
+        await hub.apply(server_id)
         return await self.servers()
 
     async def delete(self, server_id: int) -> McpServersResponse:

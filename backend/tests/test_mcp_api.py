@@ -3,6 +3,7 @@ themselves are a double (``tests/test_mcp_connection.py`` runs real ones)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
@@ -33,8 +34,13 @@ class FakeHub:
         self.states = {}
         self.address = "https://auth.example/go"
 
-    async def apply(self, server_id, *, restart=False):
-        self.applied.append((server_id, restart))
+    async def apply(self, server_id):
+        self.applied.append((server_id, "applied"))
+
+    @contextlib.asynccontextmanager
+    async def stopped(self, server_id):
+        self.applied.append((server_id, "stopped"))
+        yield
 
     async def retry(self, server_id):
         self.applied.append((server_id, "retry"))
@@ -95,7 +101,7 @@ class TestAdding:
         assert (server["state"], server["enabled"]) == ("connecting", True)
         assert "hunter" not in response.text + client.get(SERVERS).text
         assert await read_secrets(server["id"]) == {"key": "hunter22", "query": "api=hunter33"}
-        assert hub.applied == [(server["id"], False)]
+        assert hub.applied == [(server["id"], "applied")]
         assert response.json()["secrets_location"] == "system"
 
     async def test_a_local_server_and_its_variables(self, client):
@@ -180,7 +186,7 @@ class TestChanging:
         assert the_server(client.patch(path, json={"name": "Hub"}), "Hub")["enabled"] is True
         response = client.patch(path, json={"enabled": False})
         assert the_server(response, "Hub")["enabled"] is False
-        assert hub.applied[1:] == [(server_id, False)] * 2
+        assert hub.applied[1:] == [(server_id, "applied")] * 2
 
     async def test_a_new_address_forgets_the_former_ones_tokens(self, client, hub):
         server_id = the_server(online(client, url="https://a.example/mcp?k=1"))["id"]
@@ -193,7 +199,7 @@ class TestChanging:
         server = the_server(client.patch(path, json={"url": "https://b.example/mcp"}))
         assert (server["url"], server["has_query"]) == ("https://b.example/mcp", False)
         assert await secret_store.get(oauth_secret(server_id)) is None
-        assert hub.applied[-1] == (server_id, True)
+        assert hub.applied[-2] == (server_id, "stopped")
 
     async def test_a_key_is_kept_replaced_or_removed(self, client):
         server_id = the_server(online(client, key="one"))["id"]
@@ -234,7 +240,7 @@ class TestChanging:
         assert response.json()["servers"] == []
         assert memory_keyring.entries == {}
         assert repo.db.query(PermissionRule).count() == 0
-        assert hub.applied[-1] == (server_id, False)
+        assert hub.applied[-1] == (server_id, "applied")
         assert client.delete(f"{SERVERS}/{server_id}").status_code == 404
 
     def test_try_again(self, client, hub):
@@ -398,7 +404,7 @@ class TestSwitches:
         assert of(one) == (True, False, [True, False])
         assert of(two) == (False, False, [True, False])
         assert repo.wanted() == {server_id}
-        assert hub.applied[-1] == (server_id, False)
+        assert hub.applied[-1] == (server_id, "applied")
         # Back to the general switch.
         client.patch(path, json={"server_id": server_id, "enabled": None})
         assert of(one)[0] is False

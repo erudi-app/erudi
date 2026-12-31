@@ -19,6 +19,7 @@ from src.mcp_client import hub as hubs
 from src.mcp_client import oauth, stdio
 from src.mcp_client.connection import (
     ServerConfig,
+    ServerLost,
     ServerUnavailable,
     SignInNotStarted,
     oauth_secret,
@@ -230,7 +231,105 @@ class TestWanted:
         await reach(hub, "ready", 5)
 
 
+@pytest.fixture(params=["local", "online"])
+def slow_one(request):
+    """A server of each kind, on which a call can be left running."""
+    if request.param == "local":
+        yield local()
+    else:
+        with online() as url:
+            yield remote(url)
+
+
+async def bounded(work) -> float:
+    before = time.monotonic()
+    await asyncio.wait_for(work, hubs.MCP_STOP_SECONDS)
+    return time.monotonic() - before
+
+
+class TestASessionThatEndsDuringACall:
+    """What the user changes takes effect, and the call learns it, whatever the server does."""
+
+    @pytest.fixture
+    async def calling(self, started, slow_one):
+        hub, store = await started(slow_one, local(server_id=2))
+        await reach(hub, "ready", 1)
+        await reach(hub, "ready", 2)
+        call = asyncio.create_task(hub.call(1, "slow", {"s": 8}))
+        await asyncio.sleep(0.3)
+        return hub, store, call
+
+    async def test_a_switch_ends_both(self, calling):
+        hub, store, call = calling
+        store.on.discard(1)
+        await bounded(hub.apply(1))
+        with pytest.raises(ServerLost):
+            await asyncio.wait_for(call, 0.1)
+        assert hub.status(1).state == "off"
+        await asyncio.sleep(0.5)
+        assert hub.status(1).state == "off" and len(store.listings) == 2
+
+    async def test_a_new_setup_starts_again(self, calling):
+        hub, _store, call = calling
+        async with hub.stopped(1):
+            assert hub.status(1).state == "off"
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(call, 0.1)
+        await reach(hub, "ready", 1)
+
+    async def test_a_stop_during_a_change_waits_for_it_too(self, calling):
+        hub, store, call = calling
+        store.on.discard(1)
+        change = asyncio.create_task(hub.apply(1))
+        await asyncio.sleep(0)
+        await bounded(hub.stop())
+        await asyncio.wait_for(change, 0.1)
+        assert call.done() and call.exception()
+
+    async def test_a_call_given_up_is_cancelled_at_the_server(self, started, tmp_path, monkeypatch):
+        calls = tmp_path / "calls"
+        hub, _store = await started(local("--calls", str(calls)))
+        await reach(hub, "ready")
+        call = asyncio.create_task(hub.call(1, "slow", {"s": 5}))
+        await asyncio.sleep(0.3)
+        call.cancel()
+        monkeypatch.setattr(connections, "CALL_TIMEOUT_S", 0.2)
+        with pytest.raises(Exception, match="(?i)timed out"):
+            await hub.call(1, "slow", {"s": 5})
+        await asyncio.sleep(0.2)
+        assert len([entry for entry in journal(calls) if "cancelled" in entry]) == 2
+
+
 class TestOnline:
+    async def test_a_server_that_never_answers_a_goodbye_holds_nothing(self, started):
+        with online("--silent-delete") as url:
+            hub, store = await started(remote(url), local(server_id=2))
+            await reach(hub, "ready", 1)
+            await reach(hub, "ready", 2)
+            store.on.clear()
+            first = asyncio.create_task(hub.apply(1))
+            await asyncio.sleep(0)
+            # A stop of its own, not one after the other's.
+            assert await bounded(hub.apply(2)) < connections.GOODBYE_TIMEOUT_S
+            await bounded(first)
+
+    async def test_a_call_answered_by_a_failure_ends_at_once(self, started):
+        with online() as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "crash", {}), 2)
+            await reach(hub, "ready")
+
+    async def test_two_calls_on_a_forgotten_session_are_both_made(self, started, tmp_path):
+        calls = tmp_path / "calls"
+        with online("--forget-sessions", "--calls", str(calls)) as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            both = [hub.call(1, "create_item", {"name": name}) for name in "ab"]
+            assert [text_of(r) for r in await asyncio.gather(*both)] == ["created a", "created b"]
+        assert len(journal(calls)) == 2
+
     async def test_a_key_is_sent_and_a_wrong_one_waits_for_the_user(self, started):
         with online("--key", "good") as url:
             hub, _store = await started(remote(url, key="good"), remote(url, 2, key="bad"))

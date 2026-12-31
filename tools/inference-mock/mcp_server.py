@@ -15,7 +15,7 @@ Standard library only: the end-to-end suite starts it with the runner's Python. 
     long          {"n": int}     read-only; n characters
     fail          {}             read-only; an error result
     slow          {"s": number}  read-only; answers after s seconds
-    crash         {}             read-only; the process ends at once
+    crash         {}             read-only; the process ends at once (HTTP: answers 500)
 
 Options:
 
@@ -25,7 +25,8 @@ Options:
     --describe TEXT       the description of get_item
     --state FILE          a JSON object of the options `only`, `extra` and `describe`, read at
                           every listing: a test changes the server while it runs
-    --calls FILE          a line of JSON per call it received, {"tool", "arguments"}
+    --calls FILE          a line of JSON per call it received, {"tool", "arguments"}, and
+                          {"cancelled": id} per call it is told to give up
     --banner              writes a line that is no message on its output first
     --ignore-eof          stays when its input closes and ignores SIGTERM
     --child               starts a process of its own, whose pid goes to --calls first
@@ -35,6 +36,7 @@ Options:
                           server (discovery, registration, PKCE, refresh), which says yes at once
     --token-seconds N     HTTP: the life of an access token (3600)
     --forget-sessions     HTTP: the first call of each session is answered 404, once
+    --silent-delete       HTTP: a session's DELETE is never answered
 """
 
 from __future__ import annotations
@@ -156,6 +158,8 @@ class Server:
         """The response to a JSON-RPC message, None for a notification."""
         method, identifier = message.get("method"), message.get("id")
         if identifier is None:
+            if method == "notifications/cancelled":
+                self.journal({"cancelled": message["params"]["requestId"]})
             return None
         params = message.get("params") or {}
         if method == "initialize":
@@ -312,6 +316,8 @@ def http_server(server: Server, port: int) -> McpHttpServer:
             return self._send(405 if url.path == "/mcp" else 404)
 
         def do_DELETE(self) -> None:
+            if options.silent_delete:
+                time.sleep(20)
             self._send(200)
 
         def do_POST(self) -> None:
@@ -337,6 +343,8 @@ def http_server(server: Server, port: int) -> McpHttpServer:
                     del sessions[session]
                     sessions["forgotten"] = True
                     return self._send(404)
+            if (message.get("params") or {}).get("name") == "crash":
+                return self._send(500)
             response = server.answer(message)
             if response is None:
                 return self._send(202)
@@ -357,7 +365,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--refuse")
     parser.add_argument("--key")
     parser.add_argument("--token-seconds", type=int, default=3600)
-    for flag in ("banner", "ignore-eof", "child", "oauth", "forget-sessions"):
+    for flag in ("banner", "ignore-eof", "child", "oauth", "forget-sessions", "silent-delete"):
         parser.add_argument(f"--{flag}", action="store_true")
     server = Server(parser.parse_args(argv))
     if server.options.http is None:
