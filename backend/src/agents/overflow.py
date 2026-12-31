@@ -42,6 +42,9 @@ import re
 from dataclasses import dataclass, replace
 from typing import Optional
 
+# The kind of a cloud provider's overflow (``src.cloud.failures``), which its
+# client already parsed.
+CLOUD_CONTEXT_OVERFLOW = "cloud_context_overflow"
 _LLAMA_OVERFLOW_TYPE = "exceed_context_size_error"
 _MLX_MARKER = "MAX_KV_SIZE"
 # The attribute the chat client sets on an overflow error before it re-raises
@@ -92,16 +95,20 @@ class ContextOverflow:
 
 def parse_context_overflow(exc: object) -> Optional[ContextOverflow]:
     """``exc`` -> ``ContextOverflow`` iff it is one of the two known
-    context-overflow wire shapes coming back from the local engines, else
-    ``None``.
+    context-overflow wire shapes coming back from the local engines, or the
+    overflow of a cloud provider, else ``None``.
 
     Defensive by construction: never raises on a malformed or unexpected
     exception shape (bad ``.body``, non-exception input), and never matches
     the llama shape on message text alone -- only the ``type`` field is a
     stable contract there.
     """
+    overflow = None
     body = getattr(exc, "body", None)
-    overflow = _parse_llama_body(body) if isinstance(body, dict) else None
+    if getattr(exc, "kind", None) == CLOUD_CONTEXT_OVERFLOW:
+        overflow = ContextOverflow(exc.prompt_tokens, exc.context_tokens)
+    elif isinstance(body, dict):
+        overflow = _parse_llama_body(body)
     if overflow is None:
         overflow = _parse_mlx_detail(str(exc))
     if overflow is None:

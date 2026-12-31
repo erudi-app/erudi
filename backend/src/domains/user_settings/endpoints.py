@@ -49,7 +49,7 @@ async def get_user_settings(
             "inference_backend": "auto", "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80, "idle_unload_minutes": 5,
             "system_notifications_enabled": true, "catalog_refresh_enabled": true,
-            "agent_memory_enabled": true}
+            "agent_memory_enabled": true, "cloud_memory_enabled": false}
     """
     try:
         settings = settings_repo.get_or_create()
@@ -75,7 +75,7 @@ async def update_user_settings(
             "inference_backend": "auto", "default_reasoning_effort": "medium",
             "default_compaction_threshold": 80, "idle_unload_minutes": 5,
             "system_notifications_enabled": true, "catalog_refresh_enabled": true,
-            "agent_memory_enabled": true}
+            "agent_memory_enabled": true, "cloud_memory_enabled": false}
     """
     try:
         settings = settings_repo.get_or_create()
@@ -107,6 +107,8 @@ async def update_user_settings(
             settings_repo.set_catalog_refresh_enabled(settings, payload.catalog_refresh_enabled)
         if payload.agent_memory_enabled is not None:
             settings_repo.set_agent_memory_enabled(settings, payload.agent_memory_enabled)
+        if payload.cloud_memory_enabled is not None:
+            settings_repo.set_cloud_memory_enabled(settings, payload.cloud_memory_enabled)
         db.commit()
         logger.info(
             "User settings updated: "
@@ -120,7 +122,8 @@ async def update_user_settings(
             f"idle_unload_minutes={settings.idle_unload_minutes} "
             f"system_notifications_enabled={settings.system_notifications_enabled} "
             f"catalog_refresh_enabled={settings.catalog_refresh_enabled} "
-            f"agent_memory_enabled={settings.agent_memory_enabled}"
+            f"agent_memory_enabled={settings.agent_memory_enabled} "
+            f"cloud_memory_enabled={settings.cloud_memory_enabled}"
         )
         if payload.idle_unload_minutes is not None:
             # The running engine takes the delay at once (its next idle tick

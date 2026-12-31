@@ -18,8 +18,10 @@ import { createLogger } from "../utils/logger";
 import { conversationPath, MODELS_PATH } from "../utils/routes";
 import { greetingPeriod } from "../utils/greeting";
 import { canAttachImages } from "../utils/modelCapabilities";
+import { withCloudModels } from "../utils/cloudModels";
 import { hasMissingWeights, isKbAssistant, offeredModels } from "../utils/modelWeights";
 import { COMMAND_SCOPES, commandsFor, commandsOutside } from "../utils/slashCommands";
+import { noteConversation } from "../shared/turns/cloudConversations";
 import useConversationSettings, { DRAFT } from "../shared/hooks/useConversationSettings";
 import CommandNotice from "../components/CommandNotice";
 import { markEphemeral } from "../utils/ephemeralConversations";
@@ -58,9 +60,9 @@ export default function ChatPage() {
   const { completionCount } = useDownloadModal();
 
   const [models, setModels] = useState([]);
-  // The first answer of /llms/local came: before it, "no model" is not known.
+  // The first answer of the models came: before it, "no model" is not known.
   const [modelsLoaded, setModelsLoaded] = useState(false);
-  const [selectedModel, setSelectedModel] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
   // The URL parameters whose model is picked, or which a pick of the user's
   // overrides.
   const [settledParams, setSettledParams] = useState(null);
@@ -116,7 +118,7 @@ export default function ChatPage() {
   // The header's picker and the Model popup pick through the same path.
   const pickModel = (model) => {
     setSettledParams(searchParams);
-    setSelectedModel(model.name);
+    setSelectedId(model.id);
   };
   const explainUnavailable = (command) =>
     setCommandNotice({
@@ -125,8 +127,7 @@ export default function ChatPage() {
     });
 
   const fetchModels = useCallback(() => {
-    apiClient
-      .get("/llms/local")
+    withCloudModels(apiClient.get("/llms/local"))
       .then((data) => {
         // An empty list is an answer too: the last models are gone.
         if (Array.isArray(data)) {
@@ -139,10 +140,11 @@ export default function ChatPage() {
           // fail. With nothing selectable the selection stays empty and the
           // composer disabled. A model an update replaced hands its place to
           // the new one.
-          setSelectedModel((prev) => {
-            const current = data.find((m) => m.name === prev) ?? successorIn(data, { name: prev });
-            if (current && !hasMissingWeights(current)) return current.name;
-            return data.find((m) => !hasMissingWeights(m))?.name ?? "";
+          setSelectedId((prev) => {
+            const offered = offeredModels(data);
+            const current =
+              offered.find((m) => m.id === prev) ?? successorIn(offered, { id: prev });
+            return (current ?? offered[0])?.id ?? null;
           });
         }
       })
@@ -189,7 +191,7 @@ export default function ChatPage() {
   // the user made since.
   if (modelFromParamUsable && settledParams !== searchParams) {
     setSettledParams(searchParams);
-    setSelectedModel(modelFromParam.name);
+    setSelectedId(modelFromParam.id);
   }
 
   const refetchedForParamRef = useRef(null);
@@ -213,7 +215,7 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, models]);
 
-  const llm = models.find((m) => m.name === selectedModel);
+  const llm = models.find((m) => m.id === selectedId);
   // Installed, but none can answer. When every entry is a KB assistant, their
   // base model was deleted (a plain model that lost its folder is not that
   // story, so it gets the no-models text).
@@ -255,6 +257,7 @@ export default function ChatPage() {
           );
         }
         const conversation = await res.json();
+        noteConversation(conversation);
         // Leaving it deletes it (EphemeralConversationGuard).
         if (conversation.ephemeral) markEphemeral(conversation.id);
 
@@ -329,8 +332,12 @@ export default function ChatPage() {
             autoFocus={restarts > 0}
             draftKey={NEW_CONVERSATION_DRAFT_KEY}
             onSend={handleAsk}
-            disabled={!selectedModel}
-            placeholder={t("chat:composer.placeholderNew")}
+            disabled={!llm}
+            placeholder={
+              llm?.provider
+                ? t("chat:cloud.composer", { model: llm.name, provider: llm.provider.name })
+                : t("chat:composer.placeholderNew")
+            }
             // The home page's "+" menu opens below the message box.
             plusMenuPlacement={PLUS_MENU_PLACEMENT}
             canAttachImages={canAttachImages(llm)}
@@ -366,8 +373,9 @@ export default function ChatPage() {
         ) : (
           modelsLoaded && (
             <HomeModelLine
-              modelName={selectedModel}
-              attention={!selectedModel}
+              modelName={llm?.name ?? ""}
+              provider={llm?.provider ?? null}
+              attention={!llm}
               models={models}
               currentModelId={llm?.id ?? null}
               onPickModel={pickModel}
@@ -395,7 +403,7 @@ export default function ChatPage() {
         model={llm}
         models={models}
         onPickModel={pickModel}
-        modelAttention={!selectedModel}
+        modelAttention={!llm}
         // The settings window's Unload button reads the loaded model again
         // when the draft's model changes.
         unloadRefreshKey={llm?.id}

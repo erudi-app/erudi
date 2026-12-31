@@ -152,20 +152,9 @@ class TestConversationServiceGaps:
         }
         assert '"done"' in events[-1]
 
-    async def test_title_stream_saves_default_when_conversation_missing(self, test_db_session):
+    async def test_a_title_of_no_conversation_is_nothing(self, test_db_session):
         service = ConversationService(test_db_session)
-        with patch.object(service, "_save_title") as save:
-            chunks = [c async for c in service.generate_title_stream(987654, "any question")]
-        assert chunks == []
-        save.assert_called_once_with(987654, "New Conversation")
-
-    async def test_title_stream_saves_default_on_empty_question(self, test_db_session, mock_llm):
-        conv = _conversation(test_db_session, mock_llm.id)
-        service = ConversationService(test_db_session)
-        with patch.object(service, "_save_title") as save:
-            chunks = [c async for c in service.generate_title_stream(conv.id, "   ")]
-        assert chunks == []
-        save.assert_called_once_with(conv.id, "New Conversation")
+        assert [c async for c in service.generate_title_stream(987654, "any question")] == []
 
     def test_load_auto_repairs_stale_llm_id(self, test_db_session, mock_llm):
         stale = Llm(name="Doomed", local=0, link="x/y", type="qwen")

@@ -105,8 +105,10 @@ def _readable(tool: Any) -> ListedTool:
 def plain_schema(schema: Mapping[str, Any]) -> dict:
     """The schema of a tool's arguments as the module docstring says."""
     found = _Reading(schema).node(schema, 0, frozenset())
+    # A choice between whole sets of arguments goes too: the cloud services refuse
+    # the request over one, and the server checks it.
     return {
-        **{key: value for key, value in found.items() if key != "description"},
+        **{key: value for key, value in found.items() if key not in ("description", "anyOf")},
         "type": "object",
         "properties": found.get("properties", {}),
     }

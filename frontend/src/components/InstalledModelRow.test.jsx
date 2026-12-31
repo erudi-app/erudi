@@ -168,8 +168,8 @@ describe("InstalledModelRow for a KB assistant (#225/#208)", () => {
     expect(chat.disabled).toBe(true);
     fireEvent.click(chat);
     expect(onChat).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTitle("Re-bind to another installed model"));
-    expect(screen.getByText("No installed base model available")).toBeTruthy();
+    fireEvent.click(screen.getByTitle("Re-bind to another model"));
+    expect(screen.getByText("No base model available")).toBeTruthy();
   });
 
   it("a plain model whose folder is gone says so too, with nothing to re-bind", () => {

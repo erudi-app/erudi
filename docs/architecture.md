@@ -62,7 +62,9 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   permissions of the agent's tools: `GET` / `PUT /erudi/conversations/{id}/permissions`,
   `POST /erudi/conversations/{id}/approvals/{approval_id}` (answer an approval card and resume
   the paused turn) and `.../stop`, with the global ones on `GET` / `PUT /erudi/permissions/`;
-  the notes of a conversation are on `/erudi/memory`, with `conversation_id`
+  the notes of a conversation are on `/erudi/memory`, with `conversation_id`; the
+  cloud providers and their models are on `/erudi/providers`
+  ([Cloud providers](guides/providers.md))
 - **Entities**: `Conversation`, `Message`, `ConversationQueueItem`, `PermissionRule`,
   `ToolApproval`
 - **Permissions of the agent's tools**: every tool call of a conversation turn is decided by
@@ -758,6 +760,8 @@ memory: a test that reaches the real store fails (`tests/conftest.py`).
 - **KBJob** — ingestion jobs
 - **DownloadJob** — download jobs (status, progress, total bytes)
 - **HardwareProfile** — detected hardware and its performance scores
+- **Provider** — a cloud provider: its protocol, its address, the name of its key; its
+  models are `Llm` rows with `local = 3`, deleted with it
 - **StartupVariables**, **UserSettings** — first-run flags and UI language
 
 See [Entities Reference](reference/entities.md).

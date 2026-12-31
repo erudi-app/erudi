@@ -73,6 +73,13 @@
       "activated_by": ["PR-15"],
       "scenarios": ["CH-K1", "CH-K2", "CH-K3", "CH-K4", "CH-K5", "CH-K6"]
     },
+    "cloud_models": {
+      "description": "Models of a cloud provider the user adds, over an OpenAI- or Anthropic-compatible API: its key stays in the system's credential store, its models join the picker, and a conversation on one takes nothing of this computer's engine and says that it leaves the computer.",
+      "release": "1.6.0",
+      "status": "active",
+      "activated_by": ["PR-18"],
+      "scenarios": ["CH-V1", "CH-V2", "CH-V3", "CH-V4", "CH-V5", "CH-V6", "CH-V7"]
+    },
     "mcp": {
       "description": "The user connects MCP servers, online or local, and the agent uses their tools: each server and tool has its switch, a conversation changes them for itself, a call follows the permissions, the keys stay in the system's credential store, and a server that is slow or stopped never holds a conversation.",
       "release": "1.6.0",

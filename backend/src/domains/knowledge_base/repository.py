@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from src.entities.KnowledgeBase import KnowledgeBase
 from src.entities.KnowledgeDocument import KnowledgeDocument
-from src.entities.Llm import Llm
+from src.entities.Llm import CLOUD, Llm, is_cloud
 from src.entities.KBJob import KBJobModel
 from src.core.logging import logger
 
@@ -43,9 +43,12 @@ from src.core.logging import logger
 #
 # Deliberately excluded because they are identity/state, not description, and
 # must stay assistant-specific: id (fresh pk), name/description (the assistant's
-# own), local (forced to 1 -- the assistant is ready to use), is_attached_to_kb
-# and kb_id (the KB wiring set below).
+# own), is_attached_to_kb and kb_id (the KB wiring set below).
 COPIED_FIELDS = (
+    # Where the model runs: this computer (its folder) or a provider (#901).
+    "local",
+    "provider_id",
+    "provider_model",
     "link",
     "type",
     "category",
@@ -60,6 +63,14 @@ COPIED_FIELDS = (
     # advertise) the same recommendation.
     "generation_hints",
 )
+
+
+def fields_from_base(base_llm: Llm) -> dict:
+    """What an assistant takes from ``base_llm``. ``in_picker`` is its own: the
+    switch of a cloud model says whether the picker shows that model, not the
+    assistants made from it."""
+    fields = {field: getattr(base_llm, field) for field in COPIED_FIELDS}
+    return {**fields, "in_picker": True if is_cloud(base_llm) else None}
 
 
 class KB_Repository:
@@ -215,31 +226,34 @@ class KB_Repository:
         """
         return db.query(Llm).filter(Llm.id == llm_id).first()
 
-    def get_local_llm_by_id(self, db: Session, llm_id: int) -> Optional[Llm]:
-        """Fetch local Llm by ID (local=1 filter).
+    def get_usable_llm_by_id(self, db: Session, llm_id: int) -> Optional[Llm]:
+        """Fetch a model an assistant can run on, by ID: installed, or a cloud
+        provider's.
 
         Args:
             db: Database session.
             llm_id: Llm primary key.
 
         Returns:
-            Llm instance or None if not found or not local.
+            Llm instance or None if not found or neither.
         """
-        return db.query(Llm).filter(Llm.id == llm_id, Llm.local == 1).first()
+        return db.query(Llm).filter(Llm.id == llm_id, Llm.local.in_((1, CLOUD))).first()
 
-    def get_local_llm_by_name(self, db: Session, name: str) -> Optional[Llm]:
-        """Fetch a local Llm whose name matches case-insensitively (trimmed).
+    def get_offered_llm_by_name(self, db: Session, name: str) -> Optional[Llm]:
+        """Fetch an Llm the pickers offer whose name matches case-insensitively
+        (trimmed).
 
         Used by the KB create guard (#317): a new assistant must not reuse the
-        name of any installed model, or the two become indistinguishable in
-        every picker (chat, arena, KB library, installed list).
+        name of any model installed or shown in the picker, or the two become
+        indistinguishable in every picker (chat, arena, KB library, installed
+        list).
 
         Args:
             db: Database session.
             name: Candidate assistant name (leading/trailing spaces ignored).
 
         Returns:
-            Llm instance or None if no local model carries that name.
+            Llm instance or None if no such model carries that name.
         """
         normalized = (name or "").strip().lower()
         if not normalized:
@@ -247,7 +261,7 @@ class KB_Repository:
         return (
             db.query(Llm)
             .filter(
-                Llm.local == 1,
+                (Llm.local == 1) | Llm.in_picker.is_(True),
                 func.lower(func.trim(Llm.name)) == normalized,
             )
             .first()
@@ -258,9 +272,10 @@ class KB_Repository:
     ) -> Llm:
         """Create specialized LLM attached to Knowledge Base.
 
-        Inherits every descriptive column of the base model (COPIED_FIELDS) so
-        the assistant's landing card matches the base, then overrides the
-        assistant-specific identity/state (name, description, local=1, KB wiring).
+        Inherits every descriptive column of the base model
+        (``fields_from_base``) so the assistant's landing card matches the base
+        and it runs where the base does, then sets the assistant's own
+        identity/state (name, description, KB wiring).
         Notably supports_tools is inherited so plan_turn routes the assistant to
         the agentic KB path just like its base (#84).
 
@@ -274,14 +289,12 @@ class KB_Repository:
         Returns:
             Created Llm instance with ID assigned.
         """
-        inherited = {field: getattr(base_llm, field) for field in COPIED_FIELDS}
         specialized_llm = Llm(
             name=name,
             description=description,
-            local=1,
             is_attached_to_kb=1,
             kb_id=kb_id,
-            **inherited,
+            **fields_from_base(base_llm),
         )
         db.add(specialized_llm)
         db.flush()

@@ -418,9 +418,7 @@ async def _stream_kwargs(service, conversation_id, monkeypatch) -> dict:
 
     stream_kwargs: dict = {}
     monkeypatch.setattr("src.domains.conversations.services.plan_turn", _plan_spy({}))
-    monkeypatch.setattr(
-        "src.domains.conversations.services.detect_supports_vision", lambda link: False
-    )
+    monkeypatch.setattr("src.domains.conversations.services.sees_images", lambda llm: False)
     monkeypatch.setattr(service.runner, "astream_text", _stream_spy(stream_kwargs))
     async for _ in service.query_and_respond_stream(
         conversation_id, ConversationQuery(question="hi")

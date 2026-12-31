@@ -404,7 +404,8 @@ The model never reads the image the thread shows. Every image a turn sends goes 
   side; the copy carries no metadata (no EXIF, no colour profile);
 - in its own format: a JPEG stays a JPEG (quality 85), a PNG stays a PNG with its transparency (the
   colour and the alpha are resampled apart, so a transparent pixel keeps its colour for an engine
-  that drops the alpha), a 16-bit grey PNG stays 16-bit, a BMP stays a BMP. A GIF sends its first frame, and a WebP is sent as a PNG, losslessly: a GIF's
+  that drops the alpha), a 16-bit grey PNG stays 16-bit. A BMP is sent as a PNG, losslessly (the
+  cloud providers read no BMP). A GIF sends its first frame, and a WebP is sent as a PNG, losslessly: a GIF's
   256-colour palette cannot hold the resampled colours without a second, lossy step, and
   llama-server decodes images with stb_image, which reads no WebP. A multi-picture JPEG (what many
   phones write) sends its first picture as a JPEG.
@@ -810,6 +811,7 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
 | `loop_limit` | — | The limit of tool steps, with no answer written; what the steps did stays (a normal answer, not red) |
 | `metal_out_of_memory` | — | The MLX child's GPU ran out of memory (Metal); keeps its Details |
+| `answer_too_long` | — | Under an answer the model had no room to finish (`finish_reason` `length`), on every engine; the model reads on its next request that this answer was cut |
 | `empty_answer_length` | — | Cut during reasoning, no answer written (a normal answer, not red) |
 | `empty_answer_stop` | — | The turn closed without an answer (a normal answer, not red) |
 | `empty_answer_after_tools` | — | Tools were called, and the model wrote no answer, asked twice (a normal answer, not red) |
@@ -889,7 +891,9 @@ accumulation (`ndjsonTurn.js`, the pure reducer of the cases above), the line sp
 (`readNdjson.js`) and the title stream, and serializes the
 conversations' turns through a renderer-side engine slot (`engineSlot.js`, the image of the
 backend's generation lock: one FIFO by arrival across the conversations and the
-[Arena](#the-arena)'s panels, which are conversations too).
+[Arena](#the-arena)'s panels, which are conversations too). A conversation on a
+[cloud model](providers.md) is outside it: it waits for its own answers only
+(`cloudConversations.js`, from the `provider` of each conversation read).
 The conversation page renders the rows it fetched plus the store's tail (the
 live bubbles, the messages queued behind them (see
 [Messages sent while an answer is written](#messages-sent-while-an-answer-is-written)), and the
@@ -970,8 +974,8 @@ with (`com.erudi.app`). A run from source shows them under Electron's name, or n
 ### Persistence of a turn
 
 A turn first waits for the work its conversation already runs to end: a turn the client stopped,
-which persists its answer after the generation lock is released, or a title. Each turn, title and
-manual compaction is registered on its conversation
+which persists its answer after the generation lock is released, or a manual compaction. Each turn,
+title and manual compaction is registered on its conversation
 (`backend/src/domains/conversations/turns.py`), and a new turn waits for what was registered before
 it (`ConversationTurns.wait_for_open`), never for itself nor for later work, so two questions sent
 together cannot wait for each other. Its question is therefore written after the previous answer,
@@ -980,9 +984,10 @@ question, stopped answer, question, answer). The wait never refuses: past 15 s
 (`OPEN_WORK_WAIT_S`) the turn goes on, so a turn whose end never comes costs the next one 15 s,
 never the conversation. The registry knows each piece of work's kind (`turn`, `title`,
 `compact`, `exclusive`): an earlier turn still open is one `WARNING` (`Conversation N: K earlier
-turn(s) still open after 15 s; ...`), since its answer may land after the new question; a title
-or a manual compaction still running is one `INFO` line, since neither writes a message row and
-the generation lock orders the model calls. A [take-back](#take-back-a-turn), a
+turn(s) still open after 15 s; ...`), since its answer may land after the new question; a manual
+compaction still running is one `INFO` line, since it writes no message row and the generation lock
+orders the model calls. A title is waited for by a delete alone: it writes only the conversation's
+name, and only over the default one, so a name you give while it is generated stays. A [take-back](#take-back-a-turn), a
 [settle of queued messages](#queued-messages) or a [regenerate](#regenerate-the-answer)
 under way (`exclusive`) is waited for first, by a turn, a title and a `/compact` alike, up
 to its own bound of 30 s (`SECTION_WAIT_S`, one `WARNING` past it).
@@ -1258,7 +1263,8 @@ The composer is never locked by an answer: a message sent while one is being wri
 conversation or another, is accepted at once and waits its turn in the renderer's queue
 (`frontend/src/shared/turns/turnStore.js`). The engine slot (`engineSlot.js`) answers one message
 at a time, in the order they were sent across the whole app, whether or not their conversation is
-on screen; each is answered with its own conversation's model and settings as they are when its
+on screen (a conversation on a [cloud model](providers.md) answers beside them, and waits for its own
+messages only); each is answered with its own conversation's model and settings as they are when its
 turn comes (a `/model` switch made meanwhile applies to it). Every message that does not start at
 once shows as queued and is mirrored (below).
 
@@ -1527,7 +1533,8 @@ or before the first stream event) cannot end the turn at once: nothing is persis
 is abandoned and never stored, the message is still sent, and the turn ends at its first event, so
 the question is saved and carries the "Answer interrupted" marker. The title of a first message is
 what loads the model: stopped, it ends at once and leaves the load running in the background, so
-the message's request, which waits for the title, names its turn at once too.
+the message's request, which waits for the title, names its turn at once too. On a
+[cloud model](providers.md) the title is asked for when the backend names the turn, and Stop leaves it.
 
 ### Take back my message
 
@@ -1945,7 +1952,8 @@ tells one of its conversations from another ephemeral one. What the Arena is liv
   it as it does for four panels.
 - **A prompt goes to every panel**, each through its conversation's own turn, in the order of the
   panels. The turns take the engine slot first come, first served, so two local models answer one
-  after the other and only one is in memory at a time. The prompt shows as queued in the panels
+  after the other and only one is in memory at a time. A panel on a [cloud model](providers.md) takes
+  no slot and answers beside them; a panel never opens on one by itself while a local model is there. The prompt shows as queued in the panels
   that wait. A second prompt waits its turn in every panel; a click on a queued one, or Arrow Up in
   the empty composer, takes it out of every panel and back into the composer, once, as long as no
   panel has started it. Several that come back together come back in the order they were sent.

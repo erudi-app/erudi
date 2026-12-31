@@ -17,7 +17,7 @@
   "messages": {
     "successTitle": "成功",
     "modelDeleted": "模型 {{name}} 已成功删除。",
-    "assistantRebound": "{{assistant}} 现在使用 {{target}} 的权重。",
+    "assistantRebound": "{{assistant}} 现在使用 {{target}}。",
     "fetchLocalModelsFailed": "无法获取本地模型。请重试，并联系 Erudi 团队获取支持。",
     "deleteModelFailed": "无法删除该模型。请重试，并联系 Erudi 团队获取支持。",
     "rebindFailed": "无法重新绑定该助手。请重试，并联系 Erudi 团队获取支持。",
@@ -32,7 +32,7 @@
     "tagline": "准备好与您<accent>自己的</accent> AI 模型聊天并对其进行<accent>专项训练</accent>吧！",
     "notice": {
       "title": "重要提示",
-      "local": "Erudi 完全在您的设备上运行——任何数据都不会离开您的电脑。性能取决于您的硬件。",
+      "local": "您下载的模型在您的设备上运行：使用它们时，任何数据都不会离开您的电脑。性能取决于您的硬件。",
       "earlyRelease": "这是一个早期版本，可能仍有一些不完善之处。如果您遇到问题，我们很乐意听取您的反馈。",
       "feedback": "您的反馈决定我们接下来要构建的内容——感谢您使用 Erudi。",
       "closing": "欢迎来到您的私人 AI 工作空间"

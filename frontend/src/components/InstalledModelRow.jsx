@@ -162,6 +162,9 @@ function RebindPicker({ assistant, targets, onRebind }) {
                 }}
               >
                 {target.name}
+                {target.provider && (
+                  <span className="ml-1.5 text-gray-400">{target.provider.name}</span>
+                )}
               </button>
             ))
           )}
@@ -183,9 +186,10 @@ RebindPicker.propTypes = {
  *
  * A KB assistant runs its base model's weights (its own link is a copy, it
  * owns no disk space, #208): it names that base (`baseModelName`) instead of a
- * size and a date. When those weights are gone (#225), Chat is blocked, since
- * it can only fail, and the middle column offers the installed base models it
- * can be re-bound to (`rebindTargets`).
+ * size and a date; one on a cloud model names that model and its provider
+ * (#901). When its model is gone (#225), Chat is blocked, since it can only
+ * fail, and the middle column offers the models it can be re-bound to
+ * (`rebindTargets`).
  *
  * A model with a newer release has the Update button (`onUpdate`), which waits,
  * and says why, while another model downloads (`downloadRunning`). While its
@@ -256,7 +260,10 @@ export default function InstalledModelRow({
     state = <p className="text-xs text-[var(--ink-faint)]">{t("models:update.noFit")}</p>;
   }
 
-  const chatLabel = weightsMissing ? t("models:card.chatBlocked") : t("common:nav.chat");
+  // An assistant whose cloud model is gone has no folder that went missing.
+  const lost = model.link === null ? "modelGone" : "weightsMissing";
+  const blocked = model.link === null ? "chatBlockedModelGone" : "chatBlocked";
+  const chatLabel = weightsMissing ? t(`models:card.${blocked}`) : t("common:nav.chat");
   const layout = state ? "installed-row installed-row--state" : "installed-row";
 
   return (
@@ -288,13 +295,18 @@ export default function InstalledModelRow({
           )}
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-gray-300">
             {weightsMissing && (
-              <p className="text-red-400 font-medium">{t("models:card.weightsMissing")}</p>
+              <p className="text-red-400 font-medium">{t(`models:card.${lost}`)}</p>
             )}
             {isAssistant && !weightsMissing && (
               <p>
-                {t("models:card.usesWeightsOf", {
-                  name: baseModelName || t("models:card.itsBaseModel"),
-                })}
+                {model.provider
+                  ? t("models:card.runsAt", {
+                      model: model.provider_model,
+                      provider: model.provider.name,
+                    })
+                  : t("models:card.usesWeightsOf", {
+                      name: baseModelName || t("models:card.itsBaseModel"),
+                    })}
               </p>
             )}
             {!isAssistant && (

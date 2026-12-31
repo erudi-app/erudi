@@ -43,7 +43,7 @@ from src.agents.prompts import (
 )
 from src.core.logging import logger
 from src.utils.kb_utils import KbExcerpt
-from src.utils.prompt_utils import get_prompting_strategy
+from src.utils.prompt_utils import get_prompting_strategy, prompting_size
 
 
 @dataclass(frozen=True)
@@ -62,15 +62,11 @@ class TurnPlan:
     mcp_left_out: tuple = ()
 
 
-def _param_size(llm) -> float:
-    return llm.param_size if getattr(llm, "param_size", None) is not None else 2
-
-
 def should_use_kb(llm) -> bool:
     """True when the model has a KB attached AND its size tier allows context."""
     if not getattr(llm, "is_attached_to_kb", False):
         return False
-    return get_prompting_strategy(_param_size(llm)).get("use_kb_context", False)
+    return get_prompting_strategy(prompting_size(llm)).get("use_kb_context", False)
 
 
 def plan_turn(
@@ -177,7 +173,7 @@ def plan_turn(
 
         shell_tools = [bash_tool(shell)]
     shell_context = shell if not context_count else None
-    size_category = get_prompting_strategy(_param_size(llm))["system_prompt_size_category"]
+    size_category = get_prompting_strategy(prompting_size(llm))["system_prompt_size_category"]
     external = mcp.turn(size_category, window) if mcp is not None and wire_capable else None
     mcp_tools = external.tools if external is not None else []
 
@@ -221,7 +217,7 @@ def plan_turn(
                 "per-model verified wire capability "
                 "(supports_tools=True, supports_tools_wire=True)"
             )
-        budget = get_prompting_strategy(_param_size(llm))["kb_token_budget"]
+        budget = get_prompting_strategy(prompting_size(llm))["kb_token_budget"]
         _log_web(mode_allows_tools=True)
         if not context_count:
             logger.info(
@@ -325,7 +321,7 @@ def plan_turn(
     # web toggle (#310) carries web_search, a conversation's shell (#541)
     # carries bash, and the MCP servers (#543) carry their tools.
     if web or shell_tools or mcp_tools:
-        budget = get_prompting_strategy(_param_size(llm))["kb_token_budget"]
+        budget = get_prompting_strategy(prompting_size(llm))["kb_token_budget"]
         return TurnPlan(
             system_prompt=build_agent_system_prompt(
                 llm,

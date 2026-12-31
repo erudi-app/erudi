@@ -19,7 +19,24 @@ vi.mock("../contexts/DownloadModalContext", () => ({
 }));
 
 vi.mock("../services/api/client", () => ({
-  default: { get: vi.fn(async () => ({})) },
+  default: {
+    get: vi.fn(async (path) =>
+      path === "/providers/picker"
+        ? [
+            {
+              id: 7,
+              name: "Mock",
+              protocol: "openai",
+              reach: "internet",
+              models: [
+                { id: 11, name: "Mock Large", in_picker: true },
+                { id: 12, name: "Mock Small", in_picker: false },
+              ],
+            },
+          ]
+        : {}
+    ),
+  },
   apiClient: { get: vi.fn(async () => ({})) },
   tracedFetch: tracedFetchMock,
 }));
@@ -114,11 +131,11 @@ describe("LandingPage orphaned assistant cards (#225/#208)", () => {
     await screen.findByText("docs-assistant");
     const before = localListCalls().length;
 
-    fireEvent.click(screen.getByTitle("Re-bind to another installed model"));
+    fireEvent.click(screen.getByTitle("Re-bind to another model"));
 
     // The picker offers only installed base models with weights on disk —
     // never assistants (healthy or orphaned).
-    const dropdown = screen.getByTitle("Re-bind to another installed model").nextElementSibling;
+    const dropdown = screen.getByTitle("Re-bind to another model").nextElementSibling;
     expect(within(dropdown).getByText("qwen-base")).toBeTruthy();
     expect(within(dropdown).queryByText("notes-assistant")).toBeNull();
     expect(within(dropdown).queryByText("docs-assistant")).toBeNull();
@@ -132,5 +149,26 @@ describe("LandingPage orphaned assistant cards (#225/#208)", () => {
 
     // The installed list is re-fetched so the card leaves its orphan state.
     await waitFor(() => expect(localListCalls().length).toBeGreaterThan(before));
+  });
+
+  it("says what an assistant on a cloud model runs on, and one that lost it", async () => {
+    const provider = { id: 7, name: "Mock", protocol: "openai", reach: "internet" };
+    const cloud = { link: null, model_metadata: "", kb_id: 9 };
+    const rows = [
+      { ...cloud, id: 4, name: "far-assistant", provider, provider_model: "mock-large" },
+      { ...cloud, id: 5, name: "lost-assistant", weights_available: false },
+    ];
+    tracedFetchMock.mockImplementation(async (url) =>
+      jsonResponse(String(url).endsWith("/llms/local") ? rows : [])
+    );
+    render(<LandingPage />);
+    expect(await screen.findByText("Uses mock-large at Mock")).toBeTruthy();
+    expect(screen.getByText("Model no longer available")).toBeTruthy();
+    // It can be bound to a cloud model the picker shows, named with its provider.
+    const rebind = screen.getByTitle("Re-bind to another model");
+    fireEvent.click(rebind);
+    const target = await within(rebind.parentElement).findByRole("button", { name: /Mock Large/ });
+    expect(target.textContent).toBe("Mock LargeMock");
+    expect(within(rebind.parentElement).queryByText("Mock Small")).toBeNull();
   });
 });

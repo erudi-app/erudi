@@ -86,4 +86,17 @@ describe("ModelLibrary", () => {
     );
     expect(screen.getByPlaceholderText("Enter model name...").value).toBe("my-model-2");
   });
+
+  it("has one heading per place, and says what leaves the computer when one is away", () => {
+    const provider = { id: 7, name: "Mock", protocol: "openai", reach: "internet" };
+    const { rerender } = render(<ModelLibrary models={models} />);
+    expect(screen.queryByTestId("model-section")).toBeNull();
+    expect(screen.queryByTestId("kb-what-leaves")).toBeNull();
+    rerender(<ModelLibrary models={[...models, { id: "c", name: "Mock Large", provider }]} />);
+    expect(screen.getAllByTestId("model-section").map((h) => h.textContent)).toEqual([
+      "On this computer",
+      "Mock",
+    ]);
+    expect(screen.getByTestId("kb-what-leaves").textContent).toContain("excerpts");
+  });
 });

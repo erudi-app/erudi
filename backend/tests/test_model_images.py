@@ -9,8 +9,8 @@ llama.cpp image cache keys on them).
 
 * each side is divided by 2, rounded down, never under 1 px;
 * the EXIF orientation is applied first, and the copy carries no metadata;
-* a JPEG stays a JPEG (quality 85), a PNG stays a PNG with its alpha, a BMP
-  stays a BMP; a GIF (its first frame) and a WebP become a PNG;
+* a JPEG stays a JPEG (quality 85), a PNG stays a PNG with its alpha; a
+  BMP, a GIF (its first frame) and a WebP become a PNG;
 * what Pillow cannot read is sent as it came.
 """
 
@@ -193,12 +193,12 @@ class TestTheFormat:
         # No orientation left for a reader to apply a second time.
         assert image.getexif().get(_ORIENTATION) is None
 
-    def test_a_bmp_stays_a_bmp(self):
+    def test_a_bmp_becomes_a_png(self):
         reduced = downscale_image(_encode(Image.new("RGB", (30, 10), (1, 2, 3)), "BMP"))
 
-        assert reduced.mime == "image/bmp"
+        assert reduced.mime == "image/png"
         image = _open(reduced.data)
-        assert image.format == "BMP"
+        assert image.format == "PNG"
         assert image.size == (15, 5)
 
     def test_an_animated_gif_sends_its_first_frame_as_a_png(self):
@@ -409,7 +409,7 @@ class TestEveryEntryPoint:
         self, test_db_session, mock_llm, monkeypatch, engine, pasted_dir
     ):
         seen = _recording(monkeypatch, "A gradient.", "Yes.")
-        monkeypatch.setattr(conversation_services, "detect_supports_vision", lambda _link: True)
+        monkeypatch.setattr(conversation_services, "sees_images", lambda llm: True)
         reductions: list = []
         reduce = model_images.downscale_image
         monkeypatch.setattr(

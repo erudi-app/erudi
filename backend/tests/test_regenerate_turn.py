@@ -2149,9 +2149,7 @@ class TestRefusals:
     async def test_an_earlier_title_still_open_does_not_stop_it(
         self, test_db_session, mock_llm, monkeypatch, engine
     ):
-        """A title writes the conversation's name only: past the bound the
-        regenerate goes on."""
-        monkeypatch.setattr(turns_module, "OPEN_WORK_WAIT_S", 0.1)
+        """A title writes the conversation's name only."""
         _recording(monkeypatch, "A1 again")
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
@@ -2160,7 +2158,7 @@ class TestRefusals:
         )
         title = conversation_turns.begin(conversation.id, kind="title")
         try:
-            await _regenerate(service, conversation.id, TURN_2)
+            await asyncio.wait_for(_regenerate(service, conversation.id, TURN_2), 5)
         finally:
             conversation_turns.end(conversation.id, title)
 
@@ -2224,7 +2222,7 @@ class TestTheSection:
         _seed_rows(
             service, conversation.id, [("user", "q1", TURN_1, None), ("llm", "a1", None, None)]
         )
-        earlier = conversation_turns.begin(conversation.id, kind="title")
+        earlier = conversation_turns.begin(conversation.id, kind="compact")
         events: list = []
         task, _ = _consume(
             service, conversation.id, _query(service, conversation.id, TURN_2), events

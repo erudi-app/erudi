@@ -499,7 +499,9 @@ log (`mlx-child-<port>.log`) gets the same reduction from a log-record factory
 the child installs before mlx-vlm configures its handlers
 (`install_data_url_record_factory`), since mlx-vlm quotes the whole URL in its
 "Failed to load image" error. Secrets never reach a line: the
-`HF_TOKEN`, the `--api-key` minted for `llama-server`, the local API's session
+`HF_TOKEN`, the key of a cloud provider (its SDK's errors carry the request, so they are replaced by
+`CloudCallException` before anything logs them, and the renderer logs no body of a
+`/providers/` request), the `--api-key` minted for `llama-server`, the local API's session
 token (`ERUDI_SESSION_TOKEN`, the `X-Erudi-Session` header: a refused request's
 `INFO` record names its code, `SESSION_TOKEN_REQUIRED`, `SESSION_TOKEN_INVALID`
 or `SESSION_TOKEN_NOT_CONFIGURED`, never a value), database URLs with a

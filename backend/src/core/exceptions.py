@@ -36,6 +36,9 @@ Exception Hierarchy:
     ├── LoadedModelChangedException (409, LOADED_MODEL_CHANGED)
     ├── CompactionFailedException (503, COMPACTION_FAILED)
     ├── CompactionSeparatorException (500, COMPACTION_SEPARATOR_NOT_SAVED)
+    ├── ProviderNotFoundException (404, PROVIDER_NOT_FOUND)
+    ├── ProviderRefusedException (422 | 409, PROVIDER_REFUSED)
+    ├── CloudCallException (502, PROVIDER_ERROR)
     ├── McpServerNotFoundException (404, MCP_SERVER_NOT_FOUND)
     ├── McpAddressRefusedException (422, MCP_ADDRESS_REFUSED)
     ├── McpCommandRefusedException (422, MCP_COMMAND_REFUSED)
@@ -478,6 +481,73 @@ class RunawayToolCallException(AppBaseException):
         super().__init__(message)
         self.reason = reason
         self.dropped = dropped
+
+
+class ProviderNotFoundException(AppBaseException):
+    """No such cloud provider, or no such model of it (404, #901)."""
+
+    def __init__(self, provider_id: int):
+        super().__init__(
+            message=f"Provider {provider_id} not found",
+            status_code=status.HTTP_404_NOT_FOUND,
+            erudi_code="PROVIDER_NOT_FOUND",
+        )
+
+
+class ProviderRefusedException(AppBaseException):
+    """What the user typed for a cloud provider cannot be kept (#901).
+    ``detail.reason`` says which rule: those of ``src.cloud.address`` and
+    ``src.domains.providers.services``. The value itself is never quoted."""
+
+    def __init__(self, reason: str, status_code: int = status.HTTP_422_UNPROCESSABLE_CONTENT):
+        super().__init__(
+            message=f"This provider cannot be saved ({reason}).",
+            status_code=status_code,
+            erudi_code="PROVIDER_REFUSED",
+            detail={"reason": reason},
+        )
+
+
+class CloudCallException(AppBaseException):
+    """A request to a provider of cloud models failed (#901).
+
+    Built by ``src.cloud.failures`` from whatever the provider's client raised,
+    and raised ``from None``: the client's own exceptions hold the request, and
+    its headers the key. ``message`` is the provider's sentence, bounded and
+    without the key.
+
+    Attributes:
+        kind: What it means for the user (``src.cloud.failures``).
+        said: Whether ``message`` is a sentence of the provider or of the
+            network, not the one that stands for none.
+        http_status: The provider's HTTP status, None when it gave none.
+        refused_field: The optional field of the request it refused, if any.
+        prompt_tokens, context_tokens: The figures of a context overflow, each
+            None when the provider did not give it.
+    """
+
+    def __init__(
+        self,
+        kind: str,
+        message: str = "",
+        *,
+        http_status: Optional[int] = None,
+        refused_field: Optional[str] = None,
+        prompt_tokens: Optional[int] = None,
+        context_tokens: Optional[int] = None,
+    ):
+        super().__init__(
+            message=message or "The provider could not answer.",
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            erudi_code="PROVIDER_ERROR",
+            detail={"reason": kind},
+        )
+        self.kind = kind
+        self.said = bool(message)
+        self.http_status = http_status
+        self.refused_field = refused_field
+        self.prompt_tokens = prompt_tokens
+        self.context_tokens = context_tokens
 
 
 class GenerationTimeoutException(AppBaseException):

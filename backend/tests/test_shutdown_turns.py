@@ -415,7 +415,7 @@ class TestAQueryAfterTheStop:
         _model(monkeypatch, lambda: _HangingModel(messages=iter([]), first="never "))
         service = ConversationService(test_db_session, InMemorySaver())
         conversation = service.create_conversation(llm_id=mock_llm.id)
-        earlier = conversation_turns.begin(conversation.id, kind="title")
+        earlier = conversation_turns.begin(conversation.id, kind="compact")
         events: list = []
 
         task = _consume(service, conversation.id, ConversationQuery(question="Q"), events)

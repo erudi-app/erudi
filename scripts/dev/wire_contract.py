@@ -1110,6 +1110,10 @@ FIELD_READERS: Tuple[Dict[str, Any], ...] = (
 #: Functions of ``FIELD_READER_SCOPE`` that decode JSON which is not a
 #: child's answer, each with what it decodes.
 NOT_WIRE_DECODERS: Dict[str, str] = {
+    "backend/src/agents/cloud_model.py::_openai_class.Erudi_Cloud_OpenAI"
+    "._convert_chunk_to_generation_chunk": (
+        "a cloud provider's stream, not a local server's: tests/test_cloud_model.py"
+    ),
     "backend/src/agents/runner.py::_parse_tool_args": (
         "the arguments the model wrote for a tool call, not a server field"
     ),

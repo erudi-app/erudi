@@ -11,7 +11,9 @@
     "forgetAllBody_one": "El único recuerdo, muestre lo que muestre la lista, irá a la Papelera de este ordenador, donde aún podrá recuperarlo. Las notas de las conversaciones no se tocan.",
     "forgetAllBody_other": "Los {{count}} recuerdos irán a la Papelera de este ordenador, no solo los que muestra la lista. Aún podrá recuperarlos de ahí. Las notas de las conversaciones no se tocan.",
     "left_one": "{{count}} recuerdo no pudo ir a la Papelera y sigue aquí.",
-    "left_other": "{{count}} recuerdos no pudieron ir a la Papelera y siguen aquí."
+    "left_other": "{{count}} recuerdos no pudieron ir a la Papelera y siguen aquí.",
+    "cloudSwitch": "Usar la memoria global con los modelos en la nube",
+    "cloudSwitchHint": "Desactivado, un modelo en la nube no lee ni escribe estos recuerdos. Lo que ya se leyó en una conversación se queda en ella y va con ella si la pasas a un modelo en la nube. Las notas de una conversación van a su proveedor en cualquier caso."
   },
   "list": {
     "search": "Buscar en los recuerdos…",
@@ -59,7 +61,8 @@
     "noNotes": "ninguna nota por ahora",
     "notesCount_one": "{{count}} nota",
     "notesCount_other": "{{count}} notas",
-    "see": "Ver"
+    "see": "Ver",
+    "cloudOff": "no se usa con los modelos en la nube (Ajustes)"
   },
   "errors": {
     "gone": "Este recuerdo ya no está: se olvidó, se renombró o se eliminó.",

@@ -79,6 +79,8 @@ class TestSchemas:
                 "odd": {"type": "tuple"},
             },
             "required": ["kind", 3],
+            # The cloud services refuse a choice at the top.
+            "anyOf": [{"required": ["either"]}, {"required": ["odd"]}],
         }
         assert plain_schema(schema) == {
             "type": "object",
