@@ -285,7 +285,7 @@ class Provider_Service:
             raise ProviderRefusedException(INVALID_MODEL)
 
         def write() -> None:
-            self.repo.delete_model(row)
+            self.repo.delete_models(provider_id, [row])
             self.db.commit()
 
         await run_in_threadpool(write)

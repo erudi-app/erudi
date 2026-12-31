@@ -5,8 +5,10 @@ import logging
 import socket
 
 import pytest
+from sqlalchemy import event
 
 from src.cloud import failures, keys, reachability
+from src.cloud.listing import ListedModel
 from src.core.exceptions import CloudCallException
 from src.domains.providers import repository, services
 from src.domains.providers.repository import remember_facts
@@ -348,6 +350,60 @@ def test_what_a_refusal_says_of_a_model_is_kept(client, provider, test_db_sessio
     ]
     assert (after["context_window"], after["supports_vision"]) == (8192, False)
     remember_facts(10**6, {"images": False})
+
+
+def test_refreshing_forgets_what_refusals_told_and_nothing_else(
+    client, provider, test_db_session, monkeypatch
+):
+    """With or without a list: a provider that gives none has models too."""
+
+    async def listed(*_args):
+        return found
+
+    found = [ListedModel("said", "Said", images=False, tools=False), ListedModel("told", "Told")]
+    monkeypatch.setattr(services, "list_models", listed)
+    monkeypatch.setattr(repository.core, "SessionLocal", lambda: test_db_session)
+    monkeypatch.setattr(test_db_session, "close", lambda: None)
+    added = add(client, provider.openai_url).json()
+    client.post(f"/erudi/providers/{added['id']}/models", json={"model": "by hand"})
+
+    def can():
+        test_db_session.expire_all()
+        rows = test_db_session.query(Llm).filter(Llm.provider_id == added["id"])
+        return {
+            r.provider_model: (r.generation_hints.get("images"), r.supports_tools) for r in rows
+        }
+
+    ids = {r.provider_model: r.id for r in test_db_session.query(Llm).filter(Llm.local == CLOUD)}
+    before = can()
+    assert before == {"said": (False, False), "told": (None, True), "by hand": (None, True)}
+    for found in ([], found):
+        for name in ("told", "by hand"):
+            remember_facts(ids[name], {"images": False})
+            remember_facts(ids[name], {"tools": False})
+        assert can()["told"] == can()["by hand"] == (False, False)
+        assert client.post(f"/erudi/providers/{added['id']}/refresh").status_code == 200
+        assert can() == before
+
+
+def test_a_long_list_is_read_in_a_few_queries(test_db_session):
+    repo = repository.Provider_Repository(test_db_session)
+    provider = repo.add(name="x", protocol="openai", base_url="https://h.example/v1")
+    listed = [ListedModel(f"m{i}", f"m{i}") for i in range(300)]
+    repo.take_list(provider.id, listed)
+    test_db_session.commit()
+    asked = []
+    connection = test_db_session.connection()
+    count = lambda *args: asked.append(args[2])  # noqa: E731
+    event.listen(connection, "before_cursor_execute", count)
+    try:
+        repo.take_list(provider.id, listed)
+        repo.take_list(provider.id, listed[:10])
+        test_db_session.flush()
+    finally:
+        event.remove(connection, "before_cursor_execute", count)
+    assert len(asked) < 20
+    assert test_db_session.query(Llm).filter(Llm.provider_id == provider.id).count() == 10
 
 
 def test_no_route_logs_a_key(client, provider, caplog):

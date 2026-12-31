@@ -18,6 +18,8 @@ CLOUD_TYPE = "cloud"
 # set, or that a refusal gave, holds against what the list says later.
 BY_HAND = "by_hand"
 CONTEXT_HELD = "context_held"
+# The names of those a refusal told, which reading the list again forgets.
+TOLD = "told"
 
 # The provider's models themselves, without the KB assistants made from them.
 _OFFERED = Llm.is_attached_to_kb.is_(False)
@@ -47,11 +49,11 @@ class Provider_Repository:
         self._orphan_assistants(Llm.provider_id == provider.id)
         self.db.delete(provider)
 
-    def delete_model(self, llm: Llm) -> None:
-        self._orphan_assistants(
-            Llm.provider_id == llm.provider_id, Llm.provider_model == llm.provider_model
-        )
-        self.db.delete(llm)
+    def delete_models(self, provider_id: int, models: List[Llm]) -> None:
+        names = [llm.provider_model for llm in models]
+        self._orphan_assistants(Llm.provider_id == provider_id, Llm.provider_model.in_(names))
+        for llm in models:
+            self.db.delete(llm)
 
     def _orphan_assistants(self, *made_from) -> None:
         """The KB assistants that lose their model are left as those of a
@@ -147,15 +149,16 @@ class Provider_Repository:
         return llm
 
     def forget_told(self, provider_id: int) -> None:
-        """Forget what its models were only told by a refusal: a list read
-        again is how the user has a wrong one undone."""
+        """Forget what refusals told of its models: a list read again is how
+        the user has a wrong one undone."""
         for row in self.db.query(Llm).filter(Llm.provider_id == provider_id):
-            row.generation_hints = {
-                name: fact
-                for name, fact in (row.generation_hints or {}).items()
-                if name not in ("images", "tools")
-            }
-            set_tools(row, None)
+            facts = row.generation_hints or {}
+            told = facts.get(TOLD, ())
+            if told:
+                row.generation_hints = {
+                    name: fact for name, fact in facts.items() if name not in (TOLD, *told)
+                }
+                set_tools(row, row.generation_hints.get("tools"))
 
     def take_list(self, provider_id: int, listed: List[ListedModel]) -> None:
         """Make its models those of ``listed``: the new ones are added, the
@@ -163,10 +166,13 @@ class Provider_Repository:
         unless typed by hand. The newest are in the picker when the provider
         had none of them: it was added while it did not answer, or its address
         leads to another service."""
-        rows = {
-            row.provider_model: row
-            for row in self.db.query(Llm).filter(Llm.provider_id == provider_id, _OFFERED)
-        }
+        rows: Dict[str, Llm] = {}
+        assistants: Dict[str, List[Llm]] = {}
+        for row in self.db.query(Llm).filter(Llm.provider_id == provider_id):
+            if row.is_attached_to_kb:
+                assistants.setdefault(row.provider_model, []).append(row)
+            else:
+                rows[row.provider_model] = row
         shown = set() if any(m.id in rows for m in listed) else set(starting_models(listed))
         for model in listed:
             row = rows.pop(model.id, None)
@@ -174,12 +180,11 @@ class Provider_Repository:
                 self.add_model(provider_id, model, shown=model.id in shown)
                 continue
             row.name = model.name
-            for same in self.rows_of(row):
+            for same in (row, *assistants.get(model.id, ())):
                 same.generation_hints = _up_to_date(same.generation_hints or {}, model)
                 set_tools(same, same.generation_hints.get("tools"))
-        for row in rows.values():
-            if not (row.generation_hints or {}).get(BY_HAND):
-                self.delete_model(row)
+        gone = [row for row in rows.values() if not (row.generation_hints or {}).get(BY_HAND)]
+        self.delete_models(provider_id, gone)
 
     def picker_models(self) -> List[Llm]:
         """The models the picker shows, and those it does not but a
@@ -231,7 +236,10 @@ def remember_facts(llm_id: int, facts: dict) -> None:
             window = said.pop("context_length", None)
             if window is not None:
                 hold_context(same, window)
-            same.generation_hints = {**(same.generation_hints or {}), **said}
+            if said:
+                known = same.generation_hints or {}
+                told = sorted({*known.get(TOLD, ()), *said})
+                same.generation_hints = {**known, **said, TOLD: told}
             if "tools" in said:
                 set_tools(same, said["tools"])
         db.commit()
