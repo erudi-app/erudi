@@ -17,10 +17,15 @@ window, the request's fixed part and what a compaction could still free.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 from src.agents.output_budget import OUTPUT_BUDGET_FLOOR_TOKENS
-from src.agents.token_accounting import APPROX_CHARS_PER_TOKEN, counter_weight
+from src.agents.token_accounting import (
+    APPROX_CHARS_PER_TOKEN,
+    counter_text_tokens,
+    counter_weight,
+    message_text,
+)
 from src.shell.effects import CHANGED_CHARS, IN_THE_TRASH
 
 # The end of a result, kept whatever the room: what a command says last (the
@@ -46,6 +51,22 @@ def attachments_room(window: int, used: int, *, reads_on: bool) -> int:
     keeps room to do it once, up to half of what is left."""
     left = max(0, window - answer_reserve(window) - used)
     return max(left - PART_TOKENS, left // 2) if reads_on else left
+
+
+def history_kept(thread: Sequence, summary: int) -> int:
+    """The tokens of ``thread``, the messages before a question, that a request
+    still carries once they are compacted: a summary of at most ``summary``
+    tokens and the last answer, or the whole when it is shorter."""
+    last = next(
+        (text for m in reversed(thread) if m.type == "ai" and (text := message_text(m))), ""
+    )
+    most = summary + counter_text_tokens(last)
+    total = 0
+    for message in thread:
+        total += counter_text_tokens(message_text(message))
+        if total >= most:
+            return most
+    return total
 
 
 def cut_to_room(text: str, room: int, weight: float) -> str:

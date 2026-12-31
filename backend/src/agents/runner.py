@@ -3294,7 +3294,7 @@ class AgentRunner:
         permissions: Optional[TurnPermissions] = None,
         resume: Optional[dict] = None,
         attachments: str = "",
-        fit: Optional[Callable[[int, ImagePricer], FittedTurn]] = None,
+        fit: Optional[Callable[[int, ImagePricer, Callable], Awaitable[FittedTurn]]] = None,
     ) -> AsyncIterator[dict]:
         """The turn's event stream (:meth:`_astream_events`), closed with its
         consumer.
@@ -3343,8 +3343,9 @@ class AgentRunner:
 
         ``fit``: what the turn sends once the window of the loaded model is
         known (``FittedTurn``), in place of ``system_prompt``, ``tools`` and
-        ``user_message``, which were made before; blocking. Not called when
-        the engine reports no window.
+        ``user_message``, which were made before. It is given the window, the
+        price of the images, and what reads the messages of the thread. Not
+        called when the engine reports no window.
         """
         # ``aclosing``: closing THIS generator closes the capture loop (and,
         # through it, LangGraph) right away, inside the generation guard.
@@ -3395,7 +3396,7 @@ class AgentRunner:
         permissions: Optional[TurnPermissions] = None,
         resume: Optional[dict] = None,
         attachments: str = "",
-        fit: Optional[Callable[[int, ImagePricer], FittedTurn]] = None,
+        fit: Optional[Callable[[int, ImagePricer, Callable], Awaitable[FittedTurn]]] = None,
     ) -> AsyncIterator[dict]:
         """The single capture loop: structured events for the whole turn (#90).
 
@@ -3572,7 +3573,11 @@ class AgentRunner:
                 if fit is not None and _known_window(window):
                     # The turn was planned before the model was loaded, or
                     # before the memory brake moved its window.
-                    fitted = await run_in_threadpool(fit, window, images.pricer)
+                    fitted = await fit(
+                        window,
+                        images.pricer,
+                        functools.partial(self._thread_messages, thread_id),
+                    )
                     system_prompt, user_message = fitted.system_prompt, fitted.user_message
                     effective_tools = fitted.tools if fitted.tools is not None else []
                     overhead = request_overhead(
@@ -4937,6 +4942,14 @@ class AgentRunner:
             pending=pending,
             failure=failure,
         )
+
+    async def _thread_messages(self, thread_id: str) -> list:
+        """The messages of the thread as they were last committed."""
+        if self.checkpointer is None:
+            return []
+        found = await self.checkpointer.aget_tuple({"configurable": {"thread_id": thread_id}})
+        values = (found.checkpoint or {}).get("channel_values") or {} if found else {}
+        return list(values.get("messages") or [])
 
     async def _truncate_committed(
         self,

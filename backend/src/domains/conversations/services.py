@@ -46,7 +46,12 @@ from src.agents.answer_notices import (
     notice_trace_event,
 )
 from src.agents.reasoning_effort import plan_reasoning_effort
-from src.agents.result_room import PART_TOKENS, answer_reserve, attachments_room
+from src.agents.result_room import (
+    PART_TOKENS,
+    answer_reserve,
+    attachments_room,
+    history_kept,
+)
 from src.agents.runner import (
     ANSWER_RETRACTED_EVENT,
     AgentRunner,
@@ -928,24 +933,6 @@ class ConversationService:
                 f"the next message sent tries again",
                 exc_info=True,
             )
-
-    def _history_kept(self, conversation_id: int, question_id: int, window: int) -> int:
-        """The tokens of the conversation before ``question_id`` that a request
-        still carries once compacted: a summary and the last answer, or the whole
-        when it is shorter."""
-        before = [
-            message
-            for message in self.message_repo.get_messages_by_conversation(conversation_id)
-            if message.id < question_id
-        ]
-        last = next((m.content for m in reversed(before) if m.sender == "llm"), "")
-        most = summary_cap(window) + counter_text_tokens(last or "")
-        total = 0
-        for message in before:
-            total += counter_text_tokens(message.content or "")
-            if total >= most:
-                return most
-        return total
 
     def _attachments_listing(
         self, conversation_id: int, workdir_id: str, *, with_shell: bool, vision: bool
@@ -2845,19 +2832,22 @@ class ConversationService:
                 )
             )
 
-            def fit(window: int, pricer: ImagePricer) -> FittedTurn:
+            async def fit(window: int, pricer: ImagePricer, thread) -> FittedTurn:
                 """The request in the window of the loaded model: planned again
                 when it is not the one of the plan (one without tools, that left
                 none out, holds nothing sized on it), its files shortened if they
-                do not fit."""
-                fitted = plan
+                do not fit. ``thread`` reads the conversation before it."""
+                fitted, tools = plan, plan.tools
                 if (plan.tools or plan.mcp_left_out) and window != planned_window:
-                    fitted = make_plan(window=window)
-                carried = attachments is not None and attachments.block
-                kept = (
-                    self._history_kept(conversation_id, user_message_id, window) if carried else 0
-                )
-                message, notices = _fitted_message(
+                    fitted = await run_in_threadpool(make_plan, window=window)
+                    tools = fitted.tools
+                    if resume is not None:
+                        tools = _with_paused_tools(tools, plan.tools, await thread())
+                if attachments is None or not attachments.block:
+                    return FittedTurn(fitted.system_prompt, tools, user_message)
+                kept = history_kept(await thread(), summary_cap(window))
+                message, notices = await run_in_threadpool(
+                    _fitted_message,
                     self.db,
                     question,
                     attachments,
@@ -2866,7 +2856,7 @@ class ConversationService:
                     window,
                     _tokens_beside(fitted, user_message, pricer) + kept,
                 )
-                return FittedTurn(fitted.system_prompt, fitted.tools, message, notices)
+                return FittedTurn(fitted.system_prompt, tools, message, notices)
 
             params = GenParams(
                 temperature=payload.temperature
@@ -2955,9 +2945,7 @@ class ConversationService:
                     permissions=TurnPermissions(conversation_id, DbPermissionStore()),
                     resume={"approval_id": resume.approval_id} if resume is not None else None,
                     attachments=attached,
-                    # The question of a resumed turn is in the thread, and its
-                    # paused step names a tool a new plan could leave out.
-                    fit=fit if resume is None else None,
+                    fit=fit,
                 )
             ) as events:
                 while True:
@@ -3968,6 +3956,15 @@ def _model_message(db, question: str, attachments, images, with_shell: bool):
     """What the model reads of a question: its text (``_question_text``) and its
     images. Blocking."""
     return build_user_message(_question_text(db, question, attachments, with_shell), images)
+
+
+def _with_paused_tools(tools, planned, thread: list) -> list:
+    """``tools`` of a resumed turn's new plan, with those of the first one
+    (``planned``) that its paused step calls: a smaller window may leave out the
+    very tool the user has just allowed."""
+    calls = next((m.tool_calls for m in reversed(thread) if m.type == "ai"), [])
+    named = {call["name"] for call in calls} - {tool.name for tool in tools or []}
+    return [*(tools or []), *(tool for tool in planned or [] if tool.name in named)]
 
 
 def _tokens_beside(plan, message, pricer: ImagePricer) -> int:

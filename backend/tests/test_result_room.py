@@ -8,7 +8,7 @@ one sentence.
 import json
 
 import pytest
-from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 from langchain_core.messages.tool import tool_call_chunk
 from langchain_core.outputs import ChatGenerationChunk
 from langchain_core.tools import tool
@@ -16,6 +16,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents.reasoning_effort import NO_REASONING_PLAN
 from src.agents.result_room import (
+    history_kept,
     KEPT_TAIL_CHARS,
     PART_TOKENS,
     answer_reserve,
@@ -230,6 +231,16 @@ def test_the_files_of_a_question_leave_the_answer_and_one_part_their_room(
     assert attachments_room(window, used, reads_on=reads_on) == room
 
 
+def test_the_history_that_stays_counts_files_and_results_up_to_a_summary():
+    before = [HumanMessage("a file " * 3_000), AIMessage("Short answer.")]
+    answer = counter_text_tokens("Short answer.")
+    assert history_kept(before, 512) == 512 + answer
+    worked = [HumanMessage("Read it"), ToolMessage(PART, tool_call_id="1"), AIMessage("Done.")]
+    assert history_kept(worked, 512) == 512 + counter_text_tokens("Done.")
+    assert history_kept([HumanMessage("Hi"), AIMessage("Hello")], 512) < 10
+    assert history_kept([], 512) == 0
+
+
 def test_the_part_it_leaves_room_for_is_the_one_doc_prints():
     assert PART_TOKENS >= counter_text_tokens("a" * PART_CHARS) - 50
 
@@ -237,8 +248,9 @@ def test_the_part_it_leaves_room_for_is_the_one_doc_prints():
 async def test_what_a_turn_sends_is_fitted_once_the_window_is_known(monkeypatch):
     asked = []
 
-    def fit(window, pricer):
+    async def fit(window, pricer, thread):
         asked.append(window)
+        assert await thread() == []
         notice = {"t": "answer", "text": "Shortened.", "notice": {"kind": "k", "params": {}}}
         return FittedTurn("fitted prompt", [], "fitted question", (notice,))
 

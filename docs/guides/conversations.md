@@ -280,7 +280,7 @@ The files then **follow the window of the loaded model**, which is known only on
 [memory brake](../dev/architecture/engines.md#the-memory-brake-mlx) may have shrunk it since the last turn. Right after the load the runner asks for
 the turn's request in that window (`fit`, `services._fitted_message`): when what the question carries,
 beside the system prompt, the tools, the images and what a compaction always keeps (a summary and the
-last answer, `_history_kept`), leaves less than an eighth of the window (1,024
+last answer, `result_room.history_kept`, read from the thread), leaves less than an eighth of the window (1,024
 tokens at least) for the answer, its files are shortened to what is left. A file that is cut anyway
 also leaves a model with the shell the room to read one part more (`result_room.attachments_room`), up
 to half of what is left. A file that was whole until then is named in a notice of its own. The turn is
@@ -290,8 +290,8 @@ words themselves do not fit.
 
 What the prompt sizes on the window — the [MCP servers' tools](mcp.md), the lists of skills and memories —
 is planned again at the same moment when the window is not the one it was planned for (a model that was
-not loaded). A turn resumed after a card is not: its paused step names a tool that a new plan could
-leave out.
+not loaded). So is a turn resumed after a card, whose paused step keeps the tools it calls
+(`services._with_paused_tools`): a smaller window may leave out the one just allowed.
 
 On a turn that carries the [shell](shell.md), a block cut short also says how long the file is and
 the command that reads on, from the page (a PDF) or the line where it stopped, and the block of a

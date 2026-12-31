@@ -13,6 +13,7 @@ import base64
 import io
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -21,6 +22,7 @@ from PIL import Image
 
 import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
+from src.agents.runner import summary_cap
 from src.agents.token_accounting import counter_text_tokens
 from src.domains.conversations import attachments, workdirs
 from src.domains.conversations.attachments import attachments_folder
@@ -363,15 +365,11 @@ async def test_a_long_file_is_shortened_to_the_window_the_brake_left(
 async def test_the_last_answer_and_a_summary_keep_their_place_beside_a_file(
     test_db_session, llm, monkeypatch, tmp_path
 ):
+    """The first file is in the thread alone: the message rows do not hold it."""
     service, cid, _folder = _service(test_db_session, llm)
-    before = "The house is near the river and the old mill was closed. " * 100
+    before = "The house is near the river and the old mill was closed. " * 50
     _loads_in(monkeypatch, 32_768, [AIMessage(before)])
-    await _ask(service, cid, "Tell me", TURN_1)
-    asked = service.message_repo.get_messages_by_conversation(cid)[-1].id + 1
-    answer = counter_text_tokens(before)
-    kept = service._history_kept(cid, asked, 4_096)
-    assert answer < kept <= answer + 512
-    assert service._history_kept(cid, 0, 4_096) == 0
+    await _ask(service, cid, "Tell me", TURN_1, attachments=[str(_long_text(tmp_path))])
 
     rooms = []
     room = conversation_services.attachments_room
@@ -382,7 +380,16 @@ async def test_the_last_answer_and_a_summary_keep_their_place_beside_a_file(
     )
     _loads_in(monkeypatch, 8_192, [AIMessage("A report.")] * 3)
     await _ask(service, cid, "Translate it", TURN_2, attachments=[str(_long_text(tmp_path))])
+    kept = counter_text_tokens(before) + summary_cap(8_192)
     assert len(rooms) == 1 and rooms[0] > kept
+
+
+def test_a_resumed_turn_keeps_the_tool_its_step_waits_on():
+    bash, look_up, other = (SimpleNamespace(name=n) for n in ("bash", "look_up", "other"))
+    step = AIMessage("", tool_calls=[{"name": "look_up", "args": {}, "id": "1"}])
+    kept = conversation_services._with_paused_tools([bash], [bash, look_up, other], [step])
+    assert kept == [bash, look_up]
+    assert conversation_services._with_paused_tools(None, None, []) == []
 
 
 async def test_a_file_that_was_whole_until_the_window_is_known_is_said_shortened(
