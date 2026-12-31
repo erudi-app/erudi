@@ -92,6 +92,7 @@
         "folder": "dans le dossier {{folder}}"
       },
       "deleted_file": "Supprime {{name}}, qui ira dans la Corbeille.",
+      "deleted_folder_zero": "Supprime le dossier vide {{name}}, qui ira dans la Corbeille.",
       "deleted_folder_one": "Supprime le dossier {{name}} et {{count}} fichier qu'il contient, qui iront dans la Corbeille.",
       "deleted_folder_other": "Supprime le dossier {{name}} et ses {{count}} fichiers, qui iront dans la Corbeille.",
       "deleted_files_one": "Supprime {{count}} fichier {{where}}, qui ira dans la Corbeille.",
@@ -109,6 +110,7 @@
       "modified_file": "Écrase le contenu de {{name}} ; l'ancienne version ira dans la Corbeille.",
       "modified_many_one": "Modifie {{count}} fichier {{where}} ; son ancienne version ira dans la Corbeille.",
       "modified_many_other": "Modifie {{count}} fichiers {{where}} ; leurs anciennes versions iront dans la Corbeille.",
+      "replaced_folder_zero": "Remplace le dossier vide {{name}}, qui ira dans la Corbeille.",
       "replaced_folder_one": "Remplace le dossier {{name}} et {{count}} fichier qu'il contient, qui iront dans la Corbeille.",
       "replaced_folder_other": "Remplace le dossier {{name}} et ses {{count}} fichiers, qui iront dans la Corbeille.",
       "replaced_folders_one": "Remplace {{count}} dossier {{where}} ; ce qu'il contenait ira dans la Corbeille.",
@@ -120,6 +122,7 @@
       "created_many_other": "Crée {{count}} fichiers ou dossiers {{where}}.",
       "created_unknown": "Crée de nouveaux fichiers {{where}}.",
       "moved_one": "Déplace {{name}} vers {{to}}.",
+      "moved_folder_zero": "Déplace le dossier vide {{name}} vers {{to}}.",
       "moved_folder_one": "Déplace le dossier {{name}} et {{count}} fichier qu'il contient vers {{to}}.",
       "moved_folder_other": "Déplace le dossier {{name}} et ses {{count}} fichiers vers {{to}}.",
       "moved_many_one": "Déplace ou renomme {{count}} fichier ou dossier {{where}}.",

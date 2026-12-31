@@ -17,6 +17,8 @@ const TABLE = JSON.parse(
 );
 const LANGUAGES = ["en", "fr", "es", "zh"];
 const COUNTS = [0, 1, 2, 42];
+// Said with the files it holds: an empty one has a sentence of its own.
+const FOLDERS = ["deleted_folder", "replaced_folder", "moved_folder"];
 const PARAMS = {
   name: "rapport final é.pdf",
   by: "brouillon.txt",
@@ -85,7 +87,10 @@ describe("a shell command's card sentences", () => {
             if (key.startsWith("users_files")) {
               expect(sentence).toContain(PARAMS.names);
             }
-            if (count !== undefined) {
+            if (count === 0 && FOLDERS.includes(key)) {
+              expect(sentence, `${language} ${key}`).not.toContain("0");
+              expect(sentence).toContain(PARAMS.name);
+            } else if (count !== undefined) {
               expect(sentence).toContain(String(count));
             }
             if (language === "fr") {

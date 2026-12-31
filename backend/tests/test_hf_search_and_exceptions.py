@@ -12,14 +12,18 @@ the frontend error normalizer rely on.
 
 from __future__ import annotations
 
+import json
+import logging
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import httpx2
 import pytest
 
 from src.core import config
 from src.core import exceptions as exc
 from src.domains.llms import hf_search
+from src.domains.llms.endpoints import search_huggingface_route
 
 
 def _hit(
@@ -108,6 +112,25 @@ class TestSearchHuggingface:
         monkeypatch.setattr(config, "LLM_Engine", FlakyEngine)
         results = hf_search.search_huggingface("model")
         assert [r["link"] for r in results] == ["org/model-gguf"]
+
+
+    async def test_an_unreachable_hub_is_a_failure_not_an_empty_answer(self, monkeypatch, caplog):
+        class Down:
+            def list_models(self, **kwargs):
+                raise httpx2.ConnectError("[Errno 61] Connection refused")
+
+        monkeypatch.setattr(config, "LLM_Engine", _Engine)
+        monkeypatch.setattr(config, "get_hf_api", lambda: Down(), raising=False)
+        with pytest.raises(exc.HuggingFaceAPIException):
+            hf_search.search_huggingface("qwen")
+
+        with caplog.at_level(logging.INFO):
+            answer = await search_huggingface_route("qwen")
+        assert answer.status_code == 503
+        assert json.loads(answer.body)["error"]["type"] == "HUGGINGFACE_API_ERROR"
+        # The network's state, not a defect: one WARNING, no ERROR to count.
+        said = [r for r in caplog.records if "HF search" in r.getMessage()]
+        assert [r.levelno for r in said] == [logging.WARNING]
 
 
 # =====================================================================
