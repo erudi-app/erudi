@@ -8,7 +8,8 @@
  *   (here the launcher's file), in no log; its newest models in the picker
  *   (CH-V1);
  * - a conversation on one of its models: the provider named, nothing said to
- *   leave a double that runs on this very computer, an answer (CH-V2);
+ *   leave a double that runs on this very computer, an answer, and one the
+ *   provider cut, which the next message goes on from (CH-V2);
  * - a cloud answer while the computer's own engine is held by another
  *   conversation (CH-V3);
  * - the global memory kept from a cloud model until its switch is on (CH-V4);
@@ -113,6 +114,14 @@ test("a conversation answers on it and says where it runs (CH-V2)", async ({ app
   await expect(appPage.getByTestId("conversation-provider")).toHaveText(NAME);
   // The double is on this very computer: nothing left it.
   await expect(appPage.getByTestId("conversation-leaves")).toHaveCount(0);
+
+  const cut = "Count [CLOUD:end]";
+  const id = await startConversation(appPage, cloudModel.id, cut);
+  expect(await storedAnswer(api, id, cut)).toContain("tok1 tok2");
+  await sendFromComposer(appPage, "go on");
+  expect(await storedAnswer(api, id, "go on")).toBe("tok1 tok2 tok3 tok4 tok5");
+  const asked = provider.requests().filter(({ body }) => JSON.stringify(body).includes("go on"));
+  expect(JSON.stringify(asked.at(-1).body)).toContain("tok1 tok2");
 });
 
 test("it answers while this computer's engine answers elsewhere (CH-V3)", async ({

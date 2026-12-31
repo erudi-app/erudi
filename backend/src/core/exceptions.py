@@ -518,6 +518,8 @@ class CloudCallException(AppBaseException):
 
     Attributes:
         kind: What it means for the user (``src.cloud.failures``).
+        said: Whether ``message`` is a sentence of the provider or of the
+            network, not the one that stands for none.
         http_status: The provider's HTTP status, None when it gave none.
         refused_field: The optional field of the request it refused, if any.
         prompt_tokens, context_tokens: The figures of a context overflow, each
@@ -541,6 +543,7 @@ class CloudCallException(AppBaseException):
             detail={"reason": kind},
         )
         self.kind = kind
+        self.said = bool(message)
         self.http_status = http_status
         self.refused_field = refused_field
         self.prompt_tokens = prompt_tokens

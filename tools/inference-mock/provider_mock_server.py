@@ -21,7 +21,8 @@ message steers it with ``[CLOUD:name]`` or ``[CLOUD:name=value]``:
     hold             writes one word, then waits for the client to leave
     status=N         HTTP N instead of an answer (429, 529...); code=<text> its error code
     cut              the connection drops after two words
-    late=<type>      an ``error`` event of that type after two words
+    late=<type>      an error of that type after two words (``response.failed`` in
+                     the Responses API, with that code)
     notools          HTTP 400 when the request has tools, as a model without them
     declined         the same, after two words
     long             the answer stops at the longest the model may write
@@ -557,6 +558,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if words == 2 and plan["late"]:
                     error = {"type": plan["late"], "message": "Mock failure midway"}
                     late = {"type": "error", "error": error} if named else {"error": error}
+                    if self.path == "/v1/responses":
+                        error = {"code": plan["late"], "message": error["message"]}
+                        failed = {"id": "resp_mock", "status": "failed", "error": error}
+                        late = {"type": "response.failed", "response": failed}
                     self._event(late, named)
                     break
             else:

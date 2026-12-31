@@ -12,12 +12,14 @@ from src.agents.curated_turns import ERROR_SENTINEL
 from src.agents.reasoning_effort import plan_reasoning_effort
 from src.agents.runner import CUT_ANSWER_USER_NOTE, AgentRunner, GenParams
 from src.agents.tools import calculator
-from src.cloud import keys, reachability
+from src.cloud import keys, model as cloud_data, reachability
 from src.core import config
 from src.domains.providers import repository
 from tests._provider_mock import KEY, running_provider
 
 pytestmark = pytest.mark.integration
+
+PICTURE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}
 
 
 class OutOfReach:
@@ -145,6 +147,26 @@ async def test_what_the_user_reads_when_it_fails(provider, question, kind, caplo
     assert text(await turn(runner, llm, "again")) == "tok1 tok2 tok3 tok4 tok5"
 
 
+@pytest.mark.parametrize("protocol", ["openai", "responses", "anthropic"])
+@pytest.mark.parametrize("asked", ["cut", "end", "late=overloaded_error"])
+async def test_what_came_of_a_cut_answer_is_what_the_model_goes_on_from(
+    provider, protocol, asked, monkeypatch
+):
+    if protocol == "responses":
+        monkeypatch.setattr(cloud_data, "RESPONSES_HOSTS", ("127.0.0.1",))
+    runner = AgentRunner(InMemorySaver())
+    llm = cloud_llm(provider, "anthropic" if protocol == "anthropic" else "openai")
+    events = await turn(runner, llm, f"count [CLOUD:{asked}]")
+    assert text(events).startswith("tok1 tok2")
+    # Details quotes what was said, and nothing was.
+    assert events[-1].get("detail") != "The provider could not answer."
+    await turn(runner, llm, "go on")
+    sent = posts(provider)[-1]
+    question, cut, follow = sent.get("messages", sent.get("input"))[-3:]
+    assert "count" in str(question) and "tok1 tok2" in str(cut) and ERROR_SENTINEL not in str(sent)
+    assert CUT_ANSWER_USER_NOTE in str(follow) and "go on" in str(follow)
+
+
 async def test_a_request_the_provider_refuses_for_its_own_reasons(provider):
     events = await turn(AgentRunner(InMemorySaver()), cloud_llm(provider), "[CLOUD:status=400]")
     assert events[-1]["detail"] == "Mock refusal" and "curated_error" not in events[-1]
@@ -158,8 +180,7 @@ async def test_a_key_that_cannot_be_read(provider, monkeypatch, memory_keyring):
 
 
 async def test_a_model_that_reads_no_image_is_remembered(provider, learnt):
-    picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}
-    question = [{"type": "text", "text": "what is it?"}, picture]
+    question = [{"type": "text", "text": "what is it?"}, PICTURE]
     runner = AgentRunner(InMemorySaver())
     events = await turn(runner, cloud_llm(provider, model="mock-blind"), question)
     assert events[-1]["curated_error"]["kind"] == "cloud_images_refused"

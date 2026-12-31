@@ -2833,6 +2833,8 @@ def _cloud_failure_answer(exc: CloudCallException, provider: str) -> dict:
     kind, naming ``provider``, or the generic failure for a request the
     provider refused for a reason of its own. Its words are the Details."""
     detail = _generic_failure_detail(exc)
+    if not exc.said:
+        del detail["detail"]
     if exc.kind == CLOUD_REQUEST_REFUSED:
         return {"t": "answer", "text": ERROR_MESSAGE, **detail}
     return {**curated_answer(exc.kind, provider=provider), **detail}
@@ -4143,7 +4145,9 @@ class AgentRunner:
                             f"phase={exc.phase}, budget_s={exc.budget_s:.0f}, "
                             f"est_prompt_tokens={exc.estimated_prompt_tokens}"
                         )
-                        await self._repair_alternation(agent, run_config, slipped)
+                        await self._repair_alternation(
+                            agent, run_config, slipped, written="".join(streamed_answer)
+                        )
                         # Text streamed before the timeout stays ahead of the
                         # curated turn.
                         yield _record(
@@ -4168,7 +4172,9 @@ class AgentRunner:
                                 f"context_tokens={overflow.context_tokens}, "
                                 f"alone_share={_share_field(overflow.alone_share)}"
                             )
-                            await self._repair_alternation(agent, run_config, slipped)
+                            await self._repair_alternation(
+                                agent, run_config, slipped, written="".join(streamed_answer)
+                            )
                             yield _record(
                                 _context_overflow_answer(overflow, _memory_bound_of(engine))
                             )
@@ -4180,7 +4186,9 @@ class AgentRunner:
                                 f"llm={getattr(llm, 'id', '?')}, thread_id={thread_id}: "
                                 f"{exc.message}"
                             )
-                            await self._repair_alternation(agent, run_config, slipped)
+                            await self._repair_alternation(
+                                agent, run_config, slipped, written="".join(streamed_answer)
+                            )
                             yield _record(_cloud_failure_answer(exc, target.cloud.provider_name))
                         elif is_child_prefill_timeout(exc):
                             # Defense in depth (#573 alignment): the MLX child's
@@ -5709,6 +5717,7 @@ class AgentRunner:
         slipped: Optional[TurnSlipped] = None,
         *,
         text: str = ERROR_MESSAGE,
+        written: str = "",
     ) -> None:
         """Preserve role alternation in the checkpointer after a failed turn.
 
@@ -5719,12 +5728,19 @@ class AgentRunner:
         template would 400 ("roles must alternate"). The messages that
         slipped into the turn and the committed thread lacks (a hook that
         raised after taking them), the closing tool results and an
-        ``AIMessage`` (``text``: the generic error, or a curated line) are appended (``_turn_closure``) so the thread stays
-        well-formed and holds every slipped message once. A turn already
-        closed is left alone.
+        ``AIMessage`` are appended (``_turn_closure``) so the thread stays
+        well-formed and holds every slipped message once. That message is what
+        the model had ``written`` of its answer, marked as cut like a stopped
+        one, else ``text`` (the generic error, or a curated line). A turn
+        already closed is left alone.
         """
         try:
-            closing = _turn_closure(await self._committed_messages(run_config), text, slipped)
+            closing = _turn_closure(
+                await self._committed_messages(run_config),
+                written if written.strip() else text,
+                slipped,
+                cut=bool(written.strip()),
+            )
             if closing:
                 # as_node="model" is required: updating a non-empty thread is
                 # otherwise "ambiguous". "model" is the create_agent node name.

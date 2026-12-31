@@ -239,7 +239,7 @@ def _cloud_wire(base):
                 )
                 failure = CloudCallException(WRONG_ADDRESS, "")
             if said and failure is not None and failure.kind in (UNREACHABLE, WRONG_ADDRESS):
-                return CloudCallException(CUT, failure.message)
+                return CloudCallException(CUT, failure.message if failure.said else "")
             return failure
 
         def _get_request_payload(self, input_, *, stop=None, attempt=None, **kwargs):
