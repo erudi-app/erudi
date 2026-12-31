@@ -3,8 +3,10 @@ themselves are a double (``tests/test_mcp_connection.py`` runs real ones)."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
+import logging
 
 import pytest
 
@@ -13,6 +15,8 @@ from src.domains.conversations import services as conversations
 from src.domains.mcp import services
 from src.domains.mcp.repository import McpRepository
 from src.domains.secrets import endpoints as secrets
+from src.domains.mcp.schemas import McpServerUpdate
+from src.domains.mcp.services import McpService
 from src.domains.mcp.store import DbServerStore, read_secrets
 from src.entities.McpServer import McpServer
 from src.entities.PermissionRule import PermissionRule
@@ -88,6 +92,26 @@ def tools_of(client, name="GitHub") -> dict:
     return {t["name"]: t for t in the_server(client.get(SERVERS), name)["tools"]}
 
 
+async def secrets_of(client, server_id: int) -> dict:
+    """The secrets the server would be started with."""
+    server = next(s for s in client.get(SERVERS).json()["servers"] if s["id"] == server_id)
+    return await read_secrets(server_id, server["url"] or server["command"])
+
+
+@pytest.fixture
+def hub_store(test_db_session, monkeypatch):
+    """What the hub reads the servers from, on the test's transaction."""
+    from sqlalchemy.orm import sessionmaker
+
+    from src.database import core
+
+    factory = sessionmaker(
+        bind=test_db_session.connection(), join_transaction_mode="create_savepoint"
+    )
+    monkeypatch.setattr(core, "SessionLocal", factory)
+    return DbServerStore()
+
+
 def new_conversation(client, llm) -> int:
     return client.post("/erudi/conversations/", json={"llm_id": llm.id}).json()["id"]
 
@@ -101,7 +125,10 @@ class TestAdding:
         assert server["has_key"] is True
         assert (server["state"], server["enabled"]) == ("connecting", True)
         assert "hunter" not in response.text + client.get(SERVERS).text
-        assert await read_secrets(server["id"]) == {"key": "hunter22", "query": "api=hunter33"}
+        assert await secrets_of(client, server["id"]) == {
+            "key": "hunter22",
+            "query": "api=hunter33",
+        }
         assert hub.applied == [(server["id"], "applied")]
         assert response.json()["secrets_location"] == "system"
 
@@ -116,7 +143,7 @@ class TestAdding:
         server = the_server(response, "SQLite")
         assert (server["command"], server["env_names"]) == (body["command"], ["DB_KEY"])
         assert "hunter22" not in response.text
-        assert await read_secrets(server["id"]) == {"env": {"DB_KEY": "hunter22"}}
+        assert await secrets_of(client, server["id"]) == {"env": {"DB_KEY": "hunter22"}}
 
     async def test_no_secret_reaches_the_database(self, client, test_db_session):
         online(client, url="https://mcp.example/mcp?api=hunter33", key="hunter22")
@@ -172,6 +199,24 @@ class TestAdding:
         assert response.status_code == 409
         assert response.json()["error"]["detail"]["reason"] == "name_taken"
 
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"kind": "online", "url": "https://a.example/mcp", "key": "hunter22" * 2000},
+            {"kind": "online", "url": "https://a.example/mcp?k=" + "hunter22" * 1000},
+            {"kind": "local", "command": "s", "env": {"A": "hunter22" * 2000}},
+            {"kind": "local", "command": "s", "env": {"hunter22=x": "1"}},
+            {"kind": "hunter22"},
+        ],
+    )
+    def test_a_refused_value_is_never_repeated(self, client, caplog, fields):
+        with caplog.at_level(logging.DEBUG):
+            response = client.post(SERVERS, json={"name": "x", **fields})
+        assert response.status_code == 422
+        assert "hunter22" not in response.text + caplog.text
+        (refused,) = response.json()["detail"]
+        assert set(refused) == {"type", "loc", "msg"} and refused["loc"][0] == "body"
+
     def test_a_store_that_refuses_the_key_adds_nothing(self, client, memory_keyring, hub):
         import keyring.errors
 
@@ -214,17 +259,63 @@ class TestChanging:
         path = f"{SERVERS}/{server_id}"
         response = client.patch(path, json={"url": "https://other.example/mcp"})
         assert the_server(response)["has_key"] is False
-        assert await read_secrets(server_id) == {}
+        assert await secrets_of(client, server_id) == {}
         assert [rule.decision for rule in repo.db.query(PermissionRule)] == ["refuse"]
         client.patch(path, json={"url": "https://third.example/mcp", "key": "theirs"})
-        assert await read_secrets(server_id) == {"key": "theirs"}
+        assert await secrets_of(client, server_id) == {"key": "theirs"}
+
+    async def test_a_new_command_is_another_program(self, client, repo):
+        body = {"name": "L", "kind": "local", "command": "uvx a", "env": {"A": "1"}}
+        server_id = the_server(client.post(SERVERS, json=body), "L")["id"]
+        repo.save_listing(server_id, None, [listed("read")])
+        repo.db.add(PermissionRule(tool_key=f"mcp:{server_id}/read", decision="allow"))
+        repo.db.commit()
+        path = f"{SERVERS}/{server_id}"
+        client.patch(path, json={"command": " uvx a ", "env": {"A": None}})
+        assert await secrets_of(client, server_id) == {"env": {"A": "1"}}
+        assert repo.db.query(PermissionRule).count() == 1
+        response = client.patch(path, json={"command": "uvx other"})
+        assert the_server(response, "L")["env_names"] == []
+        assert await secrets_of(client, server_id) == {}
+        assert repo.db.query(PermissionRule).count() == 0
+        env = {"A": None, "B": "2"}
+        response = client.patch(path, json={"command": "uvx third", "env": env})
+        assert the_server(response, "L")["env_names"] == ["B"]
+        assert await secrets_of(client, server_id) == {"env": {"B": "2"}}
+
+    @pytest.mark.parametrize("ends", ["the request", "the database"])
+    async def test_a_key_never_meets_another_address(
+        self, client, repo, hub_store, monkeypatch, ends
+    ):
+        """Whatever stops a change half-way."""
+        server_id = the_server(online(client, url="https://old.example/mcp", key="old"))["id"]
+        if ends == "the request":
+            written = secret_store.set
+
+            async def interrupted(name, value):
+                await written(name, value)
+                raise asyncio.CancelledError()
+
+            monkeypatch.setattr(secret_store, "set", interrupted)
+        else:
+
+            def gone():
+                raise RuntimeError("the database is gone")
+
+            monkeypatch.setattr(repo.db, "commit", gone)
+        change = McpServerUpdate(url="https://new.example/mcp", key="NEWKEY")
+        with pytest.raises((asyncio.CancelledError, RuntimeError)):
+            await McpService(repo.db).update(server_id, change)
+        repo.db.rollback()  # What the end of a request does.
+        config = await hub_store.config(server_id)
+        assert (config.url, config.key) == ("https://old.example/mcp", None)
 
     @pytest.mark.parametrize("failing", ["name", "commit"])
     async def test_a_refused_change_changes_nothing(self, client, repo, hub, monkeypatch, failing):
         online(client, name="Taken")
         server_id = the_server(online(client, url="https://a.example/mcp?k=1", key="one"))["id"]
         await secret_store.set(oauth_secret(server_id), "{}")
-        before = await read_secrets(server_id)
+        before = await secrets_of(client, server_id)
         hub.applied.clear()
         name = "Taken"
         if failing == "commit":
@@ -240,7 +331,7 @@ class TestChanging:
             assert response.status_code >= 409
         except RuntimeError:
             pass  # The test client gives back what no handler expects.
-        assert await read_secrets(server_id) == before
+        assert await secrets_of(client, server_id) == before
         assert await secret_store.get(oauth_secret(server_id)) == "{}"
         server = the_server(client.get(SERVERS))
         assert (server["url"], server["has_key"]) == ("https://a.example/mcp", True)
@@ -251,11 +342,11 @@ class TestChanging:
         server_id = the_server(online(client, key="one"))["id"]
         path = f"{SERVERS}/{server_id}"
         client.patch(path, json={"url": "https://mcp.example/mcp"})
-        assert (await read_secrets(server_id))["key"] == "one"
+        assert (await secrets_of(client, server_id))["key"] == "one"
         client.patch(path, json={"key": "two"})
-        assert (await read_secrets(server_id))["key"] == "two"
+        assert (await secrets_of(client, server_id))["key"] == "two"
         assert the_server(client.patch(path, json={"key": ""}))["has_key"] is False
-        assert await read_secrets(server_id) == {}
+        assert await secrets_of(client, server_id) == {}
 
     async def test_a_variable_left_null_keeps_its_value(self, client):
         body = {"name": "L", "kind": "local", "command": "s", "env": {"A": "1", "B": "2"}}
@@ -264,7 +355,7 @@ class TestChanging:
             f"{SERVERS}/{server_id}", json={"env": {"A": None, "C": "3", "D": None}}
         )
         assert the_server(response, "L")["env_names"] == ["A", "C"]
-        assert (await read_secrets(server_id))["env"] == {"A": "1", "C": "3"}
+        assert (await secrets_of(client, server_id))["env"] == {"A": "1", "C": "3"}
 
     def test_a_field_of_the_other_kind_is_refused(self, client):
         server_id = the_server(online(client))["id"]
@@ -288,6 +379,24 @@ class TestChanging:
         assert repo.db.query(PermissionRule).count() == 0
         assert hub.applied[-1] == (server_id, "stopped")
         assert client.delete(f"{SERVERS}/{server_id}").status_code == 404
+
+    async def test_a_refused_deletion_leaves_the_key(self, client, memory_keyring):
+        import keyring.errors
+
+        server_id = the_server(online(client, key="k"))["id"]
+        await secret_store.set(oauth_secret(server_id), "{}")
+        delete, deleted = memory_keyring.delete_password, []
+
+        def once(service, username):
+            if deleted:
+                raise keyring.errors.KeyringLocked("no")
+            deleted.append(service)
+            delete(service, username)
+
+        memory_keyring.delete_password = once
+        assert client.delete(f"{SERVERS}/{server_id}").status_code == 409
+        assert the_server(client.get(SERVERS))["has_key"] is True
+        assert await secrets_of(client, server_id) == {"key": "k"}
 
     def test_try_again(self, client, hub):
         server_id = the_server(online(client))["id"]
@@ -550,17 +659,9 @@ class TestPermissionScreens:
         assert body["rules"][0]["origin"] == {"server": "GitHub", "tool": "read"}
 
 
-async def test_the_hubs_store_reads_a_server_whole(client, test_db_session, monkeypatch):
-    from sqlalchemy.orm import sessionmaker
-
-    from src.database import core
-
+async def test_the_hubs_store_reads_a_server_whole(client, hub_store):
     server_id = the_server(online(client, url="https://a.example/mcp?q=1", key="k"))["id"]
-    factory = sessionmaker(
-        bind=test_db_session.connection(), join_transaction_mode="create_savepoint"
-    )
-    monkeypatch.setattr(core, "SessionLocal", factory)
-    store = DbServerStore()
+    store = hub_store
     config = await store.config(server_id)
     assert (config.key, config.address) == ("k", "https://a.example/mcp?q=1")
     assert await store.wanted() == {server_id}

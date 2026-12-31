@@ -158,13 +158,32 @@ class TestDeletion:
 @pytest.mark.parametrize("damage", ["", "{", "[]", '{"location": "system"}'])
 async def test_a_damaged_list_of_names_hides_no_secret_and_promises_nothing(store, root, damage):
     await secret_store.set("a", "1")
-    (root("data") / "secret_names.json").write_text(damage)
+    (root("data") / "secret_names.json").write_text(damage, encoding="utf-8")
     assert await secret_store.location() == "system"
     assert await secret_store.get("a") == "1"
     with pytest.raises(SecretStoreException):
         await secret_store.delete_all()
     await secret_store.set("b", "2")
     assert await secret_store.get("b") == "2"
+    # A list started anew does not know "a": what it knows goes, and it says so again.
+    for _ in range(2):
+        with pytest.raises(SecretStoreException):
+            await secret_store.delete_all()
+    assert await secret_store.get("b") is None
+    assert await secret_store.get("a") == "1"
+
+
+@pytest.mark.parametrize("written_since", [True, False])
+async def test_a_secret_no_list_names_any_more_is_deleted_by_its_name(store, root, written_since):
+    await secret_store.set("a", "1" * 3000)
+    (root("data") / "secret_names.json").write_text("{", encoding="utf-8")
+    if written_since:
+        await secret_store.set("b", "2")
+    await secret_store.delete("a")
+    assert len(store.entries) == written_since
+    await secret_store.set("a", "z" * 3000)
+    await secret_store.set("a", "4")
+    assert not any("z" in value for value in store.entries.values())
 
 
 class TestWhatIsWrittenElsewhere:

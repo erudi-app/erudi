@@ -62,6 +62,7 @@ import os
 import time
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -87,6 +88,7 @@ from src.core.exceptions import (
     app_base_exception_handler,
     database_pool_timeout_handler,
     unhandled_exception_handler,
+    validation_error_handler,
 )
 from src.core import config
 from src.core.build_flags import seam_startup_record
@@ -302,6 +304,8 @@ def add_exception_handlers(app: FastAPI) -> None:
       InvalidInputException, EngineException, ...)
     - SQLAlchemy's pool ``TimeoutError`` (every pooled connection in use
       for the pool timeout) as a ``DATABASE_BUSY`` 503
+    - FastAPI's ``RequestValidationError``, as its usual 422 body without the
+      value that was refused
     - plain Exception as a last-resort fallback, returning the same
       structured 500 JSON shape and logging the traceback with the
       request id.
@@ -327,6 +331,7 @@ def add_exception_handlers(app: FastAPI) -> None:
     """
     app.add_exception_handler(AppBaseException, app_base_exception_handler)
     app.add_exception_handler(SQLAlchemyPoolTimeout, database_pool_timeout_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
 

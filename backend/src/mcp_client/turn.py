@@ -35,6 +35,9 @@ SCHEMA_TOKENS = {"tiny": 500, "small": 1000, "medium": 2000, "large": 4000, "xla
 WINDOW_SHARE = 5
 INSTRUCTIONS_CHARS = {"tiny": 200, "small": 200, "medium": 600, "large": 600, "xlarge": 600}
 MAX_IMAGES = 4
+#: A larger one is not decoded (a 6K screen has 20 million pixels): a file of a few hundred
+#: kilobytes may hold enough of them to take gigabytes of memory.
+MAX_IMAGE_PIXELS = 24_000_000
 
 INTRODUCTION = (
     "External tools: the tools whose name starts with one of the names below come from servers "
@@ -166,12 +169,15 @@ class McpOffer:
         tried = images[: 1 if self.one_image else MAX_IMAGES] if self.vision else []
         # One that cannot be read never reaches the engine, which would refuse
         # this request and every later one of the conversation.
-        shown = [url for image in tried if (url := reduced_image_url(image)) is not None]
+        reduced = [reduced_image_url(image, MAX_IMAGE_PIXELS) for image in tried]
+        shown = [url for url in reduced if url is not None]
         if len(tried) < len(images):
             why = "" if self.vision else ": this model cannot see images"
             texts.append(f"({len(images) - len(tried)} image(s) not shown{why})")
         if len(shown) < len(tried):
-            texts.append(f"({len(tried) - len(shown)} image(s) that cannot be read)")
+            texts.append(
+                f"({len(tried) - len(shown)} image(s) that cannot be read or are too large)"
+            )
         said = without_markers(cap_output("\n".join(texts).strip()))
         text = f"{RESULT_OF.format(server=one_line(server, 60))}\n{said or '(nothing)'}"
         if not shown:

@@ -4,6 +4,7 @@ real processes and a loopback server, no store but one in memory."""
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import shlex
 import sys
@@ -17,7 +18,7 @@ import pytest
 from src.core import secret_store
 from src.mcp_client import connection as connections
 from src.mcp_client import hub as hubs
-from src.mcp_client import answers, oauth, stdio
+from src.mcp_client import answers, definitions, oauth, session, stdio
 from src.mcp_client.connection import (
     ServerConfig,
     ServerLost,
@@ -138,10 +139,15 @@ class TestLocal:
         self, started, monkeypatch, tmp_path
     ):
         monkeypatch.setattr(connections, "RELIST_AFTER_S", 0.2)
+        asked, list_tools = [], session.Session.list_tools
+        monkeypatch.setattr(
+            session.Session, "list_tools", lambda *args: asked.append(1) or list_tools(*args)
+        )
         state = tmp_path / "state"
         hub, store = await started(local("--state", str(state), "--announce-changes"))
         await reach(hub, "ready")
         await asyncio.sleep(1)
+        assert 2 <= len(asked) <= 6  # The first one, then one every 0.2 s.
         assert len(store.listings) == 1  # Nothing changed: nothing is written.
         state.write_text(json.dumps({"extra": 1}))
         await asyncio.sleep(0.6)
@@ -293,6 +299,33 @@ async def test_a_try_that_ignores_its_end_holds_nothing(started, monkeypatch):
     assert not connections._ABANDONED
 
 
+async def test_a_reading_nobody_waits_for_any_more_stops(started, monkeypatch):
+    read = []
+
+    def slow(_self, tool):
+        read.append(tool.name)
+        time.sleep(0.03)
+        raise definitions.UnreadableTool("name")
+
+    monkeypatch.setattr(definitions.Listing, "_readable", slow)
+    monkeypatch.setattr(connections, "LOCAL_CONNECT_TIMEOUT_S", 1.5)
+    hub, _store = await started(local("--extra", "180"))
+    await reach(hub, "failed", reason="timeout")
+    await hub.stop()
+    await asyncio.sleep(0.1)
+    seen = len(read)
+    await asyncio.sleep(0.3)
+    assert 0 < len(read) == seen
+
+
+async def test_a_local_server_that_never_lists_its_tools_is_tried_again(started, monkeypatch):
+    monkeypatch.setattr(connections, "LOCAL_CONNECT_TIMEOUT_S", 0.5)
+    hub, _store = await started(local("--silent-list"))
+    for _ in range(2):
+        await reach(hub, "failed", reason="timeout")
+        await reach(hub, "connecting")
+
+
 class TestASessionThatEndsDuringACall:
     """What the user changes takes effect, and the call learns it, whatever the server does."""
 
@@ -359,6 +392,26 @@ class TestOnline:
             assert await bounded(hub.apply(2)) < connections.GOODBYE_TIMEOUT_S
             await bounded(first)
 
+    async def test_a_server_that_hangs_is_tried_again(self, started, monkeypatch):
+        """It answers neither the listing nor the goodbye."""
+        monkeypatch.setattr(connections, "ONLINE_CONNECT_TIMEOUT_S", 0.4)
+        monkeypatch.setattr(connections, "GOODBYE_TIMEOUT_S", 0.2)
+        with online("--silent-list", "--silent-delete") as url:
+            hub, _store = await started(remote(url))
+            for _ in range(2):
+                await reach(hub, "failed", reason="timeout")
+                await reach(hub, "connecting")
+
+    async def test_a_session_ended_from_inside_waits_for_no_goodbye(self, started, monkeypatch):
+        monkeypatch.setattr(answers, "MAX_MESSAGE_BYTES", 20_000)
+        with online("--silent-delete") as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "long", {"n": 30_000}), 2)
+            await reach(hub, "ready")
+            assert text_of(await hub.call(1, "get_item", {"id": "1"})) == "item 1"
+
     async def test_an_answer_larger_than_a_message_ends_the_session(self, started, monkeypatch):
         monkeypatch.setattr(answers, "MAX_MESSAGE_BYTES", 20_000)
         with online() as url:
@@ -376,6 +429,27 @@ class TestOnline:
             with pytest.raises(ServerLost):
                 await asyncio.wait_for(hub.call(1, "crash", {}), 2)
             await reach(hub, "ready")
+
+    async def test_an_answer_that_is_no_message_ends_the_session(self, started):
+        with online() as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            with pytest.raises(ServerLost):
+                await asyncio.wait_for(hub.call(1, "nonsense", {}), 2)
+            await reach(hub, "ready")
+
+    async def test_a_call_that_learns_late_of_a_forgotten_session_ends_no_other(self, started):
+        with online("--forget-sessions") as url:
+            hub, _store = await started(remote(url))
+            await reach(hub, "ready")
+            connection = hub._connections[1]
+            forgotten = connection._open
+            await hub.call(1, "get_item", {"id": "1"})
+            reopened = connection._open
+            assert reopened is not forgotten
+            await connection._reopen(forgotten)
+            await asyncio.sleep(0.05)
+            assert connection._usable is reopened
 
     async def test_two_calls_on_a_forgotten_session_are_both_made(self, started, tmp_path):
         calls = tmp_path / "calls"
@@ -415,6 +489,23 @@ class TestOnline:
             await reach(hub, "key_refused")
         assert "hunter" not in repr(config)
         assert "hunter" not in caplog.text
+
+
+async def test_a_compressed_answer_is_refused():
+    import httpx
+
+    asked = []
+
+    def answer(request):
+        asked.append(request.headers["Accept-Encoding"])
+        packed = gzip.compress(b"{}")
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=packed)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        answers.bound_answers(client, lambda: None)
+        with pytest.raises(httpx.DecodingError):
+            await client.get("https://mcp.example/mcp")
+    assert asked == ["identity"]
 
 
 def _browse(address: str) -> str:
@@ -457,6 +548,7 @@ class TestSignIn:
     async def test_a_token_the_server_no_longer_takes_asks_the_user(self, started):
         with online("--oauth") as url:
             stale = {
+                "address": url,
                 "tokens": {"access_token": "at-gone", "refresh_token": "rt-gone"},
                 "expires_at": time.time() + 3000,
                 "client": {"client_id": "c", "redirect_uris": ["http://127.0.0.1/callback"]},
@@ -548,6 +640,32 @@ class TestSignIn:
         assert raised.value.status.reason == "unreachable"
 
 
+class TestSavedTokens:
+    ADDRESS = "https://mcp.example/mcp"
+
+    async def _saved(self, *tokens: dict) -> oauth.SavedSignIn:
+        saved = oauth.SavedSignIn(oauth_secret(1), self.ADDRESS)
+        oauth.ServerSignIn(self.ADDRESS, saved, None)
+        for given in tokens:
+            await saved.set_tokens(oauth.OAuthToken(token_type="Bearer", **given))
+        return saved
+
+    async def test_a_refresh_token_that_is_not_repeated_is_kept(self):
+        saved = await self._saved(
+            {"access_token": "one", "refresh_token": "again"}, {"access_token": "two"}
+        )
+        assert saved.provider.context.current_tokens.refresh_token == "again"
+        stored = json.loads(await secret_store.get(oauth_secret(1)))["tokens"]
+        assert (stored["access_token"], stored["refresh_token"]) == ("two", "again")
+
+    async def test_they_go_to_no_other_address(self):
+        await self._saved({"access_token": "one"})
+        for address, found in ((self.ADDRESS, True), ("https://other.example/mcp", False)):
+            saved = oauth.SavedSignIn(oauth_secret(1), address)
+            await saved.load()
+            assert (await saved.get_tokens() is not None) is found
+
+
 class TestTheListener:
     async def _get(self, base: str, path: str) -> int:
         def get() -> int:
@@ -599,7 +717,7 @@ class TestTheListener:
 def test_where_a_sign_in_may_send_its_requests(server, asked, refused):
     import httpx
 
-    provider = oauth.ServerSignIn(server, oauth.SavedSignIn("mcp/1/oauth"), None)
+    provider = oauth.ServerSignIn(server, oauth.SavedSignIn("mcp/1/oauth", server), None)
     if refused:
         with pytest.raises(oauth.UnsafeAddress):
             provider._refuse_unsafe(httpx.URL(asked))

@@ -76,16 +76,19 @@ def _origin(url: Any) -> tuple:
 
 
 class SavedSignIn(TokenStorage):
-    """The tokens of a server in the credential store."""
+    """The tokens of the server at ``address`` in the credential store: those of another
+    address are not its own."""
 
-    def __init__(self, secret: str):
+    def __init__(self, secret: str, address: str):
         self._secret = secret
+        self._address = address
         self._saved: dict = {}
         self.provider: Optional[OAuthClientProvider] = None
 
     async def load(self) -> None:
         raw = await secret_store.get(self._secret)
-        self._saved = json.loads(raw) if raw else {}
+        saved = json.loads(raw) if raw else {}
+        self._saved = saved if saved.get("address") == self._address else {}
 
     def restore(self, provider: OAuthClientProvider) -> None:
         """Give ``provider`` back what it knew when the tokens were saved."""
@@ -122,6 +125,7 @@ class SavedSignIn(TokenStorage):
             tokens = tokens.model_copy(update={"refresh_token": kept})
             context.current_tokens = tokens
         self._saved = {
+            "address": self._address,
             "tokens": dump(tokens),
             "expires_at": context.token_expiry_time,
             "client": dump(context.client_info),

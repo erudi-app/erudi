@@ -54,7 +54,8 @@ class DbServerStore:
         if found is None:
             return None
         holds_secrets, fields = found
-        secrets = await read_secrets(server_id) if holds_secrets else {}
+        address = fields["url"] or fields["command"]
+        secrets = await read_secrets(server_id, address) if holds_secrets else {}
         return ServerConfig(
             **fields,
             key=secrets.get("key"),
@@ -68,15 +69,18 @@ class DbServerStore:
         )
 
 
-async def read_secrets(server_id: int) -> dict:
-    """``{"key", "query", "env"}``, each only when there is one."""
+async def read_secrets(server_id: int, address: str) -> dict:
+    """``{"key", "query", "env"}``, each only when there is one. ``address`` is the server's, or
+    its command: secrets written for another one are not its own, whatever left them there."""
     raw = await secret_store.get(config_secret(server_id))
-    return json.loads(raw) if raw else {}
+    secrets = json.loads(raw) if raw else {}
+    return secrets if secrets.pop("address", None) == address else {}
 
 
-async def write_secrets(server_id: int, secrets: dict) -> None:
+async def write_secrets(server_id: int, address: str, secrets: dict) -> None:
     kept = {name: value for name, value in secrets.items() if value}
     if kept:
+        kept["address"] = address
         await secret_store.set(config_secret(server_id), json.dumps(kept))
     else:
         await secret_store.delete(config_secret(server_id))
