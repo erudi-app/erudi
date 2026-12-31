@@ -78,7 +78,7 @@ def _pdf(monkeypatch, path: Path, pages, delay=0.0):
             time.sleep(delay)
             return pages[number - 1]
 
-    path.write_bytes(b"%PDF-1.4")
+    path.write_bytes(PDF_BYTES)
     monkeypatch.setattr(pdf, "PdfPages", Pages)
 
 
@@ -507,8 +507,11 @@ async def test_a_file_that_cannot_be_opened_is_passed_over(shell, monkeypatch):
         (b"a,b\n1,\x002\n3,4\n", "3,4"),
         (b"10%\x08\x08\x0820%\x08\x08\x0830%\n", "30%"),
         ("caf\u00e9 \x08 fini\n".encode() * 9_000, "caf\u00e9"),
+        ("d\xe9j\xe0 vu\r\n\x1a".encode("cp1252"), "vu"),
+        ("\xe9tape 10%\x08\x08\x0820%\n".encode("latin-1") * 200, "tape 10%20%"),
+        ("Zo\u00e9\x01Dupr\u00e9\n".encode(), "Zo\u00e9 Dupr\u00e9"),
     ],
-    ids=["dos", "nul", "progress", "accents"],
+    ids=["dos", "nul", "progress", "accents", "cp1252", "latin", "fields"],
 )
 async def test_a_text_with_a_few_control_characters_is_shown(shell, data, shown):
     s = shell()
@@ -526,6 +529,8 @@ async def test_a_result_that_is_not_the_bytes_of_the_file_is_shown(shell):
     assert listed.stdout.strip() == "./report.pdf"
     counted = await s.run(at + "grep -c obj report.pdf; printf 'a\\0b\\n'")
     assert counted.stdout.splitlines()[0].isdigit() and "a b" in counted.stdout
+    first = await s.run(at + "head -1 report.pdf; wc -c < report.pdf")
+    assert first.stdout.split() == ["%PDF-1.3", str(len(PDF_BYTES))]
     dumped = await s.run(at + "xxd report.pdf | head -1")
     assert dumped.stdout.startswith("00000000")
 

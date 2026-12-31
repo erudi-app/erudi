@@ -100,7 +100,9 @@ _BYTES_IN_FILE = re.compile(rb"[\x00-\x08\x0e-\x1a]")
 # backspaces (a log with a progress bar). More of the others than this share, and
 # a file (the first) or an output (the second) is no text.
 _FEW, _MANY = 0.05, 0.3
-_SHOWN_BYTES = re.compile("^" + PDF_MARK, re.MULTILINE)
+# The beginning of a PDF, not its first line alone (its version, asked for).
+_SHOWN_BYTES = re.compile(rf"^{PDF_MARK}[^\n]*\n[^\n]*(?:\ufffd|\bobj\b|<<)", re.MULTILINE)
+_TO_SPACES = {code: " " for code in (*range(8), *range(0x0E, 0x1B))} | {8: None}
 MAX_NAMED = 3
 NOT_SHOWN = "[{name} is {kind}. Its bytes are not shown, nor is the rest of this output.{how}]\n"
 LINES_LEFT_OUT = "\n[{count} line(s) left out: bytes of a file that is no text.{how}]\n"
@@ -221,7 +223,7 @@ class Documents:
         fails on a file: the command has run, and its result stands."""
         if not _shows_bytes(output):
             return _plain(output)
-        said: dict = {}
+        said, texts = {}, False
         for path, real in _named(words, stands, self._run.places):
             if len(said) == MAX_NAMED:
                 break
@@ -229,14 +231,18 @@ class Documents:
                 nature = _nature(real, shlex.quote(path), self.vision)
             except OSError:  # it cannot be read: the command said so itself
                 continue
-            if nature is not None:
+            if nature is None:
+                texts = True
+            else:
                 kind, how = nature
                 said[path] = NOT_SHOWN.format(name=path, kind=kind, how=how)
         if said:
             return "".join(said.values())
-        # A file the command does not name: its lines alone go.
+        # A file the command does not name: its lines alone go. A text it names, in
+        # another encoding, has such lines too: only what is mostly bytes goes.
         lines = output.split("\n")
-        kept = [line for line in lines if not ("\ufffd" in line and _BYTES.search(line))]
+        most = _MANY if texts else 0
+        kept = [line for line in lines if not _is_noise(line, most)]
         if len(kept) == len(lines):
             return _plain(output)
         how = " doc <file> reads a PDF, Word or Excel file"
@@ -421,14 +427,23 @@ def _shows_bytes(output: str) -> bool:
     return found - output.count("\b") > _MANY * len(output)
 
 
+def _is_noise(line: str, most: float) -> bool:
+    """Whether over ``most`` of ``line`` is bytes that are no text."""
+    odd = len(_BYTES.findall(line))
+    unread = line.count("\ufffd")
+    return bool(odd and unread) and odd + unread > most * len(line)
+
+
 def _plain(output: str) -> str:
-    """A text without its control characters; the names of ``-print0`` stay apart."""
-    return _BYTES.sub("", output.replace("\0", " "))
+    """A text without its control characters, what they separate kept apart (the
+    names of ``-print0``); a backspace goes alone."""
+    return output.translate(_TO_SPACES)
 
 
 def _is_text(head: bytes) -> bool:
     """Whether the beginning of a file that has no known signature is a text."""
-    return len(_BYTES_IN_FILE.findall(head)) - head.count(b"\b") <= _FEW * len(head)
+    odd = len(_BYTES_IN_FILE.findall(head)) - head.count(b"\b")
+    return odd <= max(2, _FEW * len(head))
 
 
 def _head(path: Path) -> bytes:
