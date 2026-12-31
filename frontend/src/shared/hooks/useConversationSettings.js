@@ -110,7 +110,9 @@ const newBook = () => ({ saved: {}, latest: {}, inFlight: {}, changes: 0 });
  * mode (`draftPermissionMode`, null until the user picks one with
  * `setDraftPermissionMode`) joins it as `permission_mode` once picked; left
  * out, the conversation follows the global mode. It is the conversation's,
- * never the model's: `saveAsDefaults()` leaves it out. So is the use of the
+ * never the model's: `saveAsDefaults()` leaves it out. So are the switches of
+ * the MCP servers the draft changed (`draftMcpChoices`, sent as `mcp_choices`),
+ * and the use of the
  * global memory (`global_memory_enabled`, a value like the others; null on a
  * draft, which starts with it on, until the user sets it).
  *
@@ -127,6 +129,8 @@ export default function useConversationSettings(conversationId) {
   const [saveFailed, setSaveFailed] = useState(false);
   const [draftPermissionMode, setDraftPermissionModeState] = useState(null);
   const draftPermissionModeRef = useRef(null);
+  const [draftMcpChoices, setDraftMcpChoicesState] = useState([]);
+  const draftMcpChoicesRef = useRef([]);
 
   // Synchronous mirrors: the send path reads the values right after adopt().
   const valuesRef = useRef(EMPTY);
@@ -476,12 +480,20 @@ export default function useConversationSettings(conversationId) {
     setDraftPermissionModeState(mode);
   }, []);
 
+  const setDraftMcpChoices = useCallback((choices) => {
+    draftMcpChoicesRef.current = choices;
+    setDraftMcpChoicesState(choices);
+  }, []);
+
   const createPayload = useCallback(() => {
     const current = valuesRef.current;
     const payload = { llm_id: current.llm_id };
     for (const field of touchedRef.current.keys()) payload[field] = current[field];
     if (draftPermissionModeRef.current !== null) {
       payload.permission_mode = draftPermissionModeRef.current;
+    }
+    if (draftMcpChoicesRef.current.length > 0) {
+      payload.mcp_choices = draftMcpChoicesRef.current;
     }
     return payload;
   }, []);
@@ -532,6 +544,8 @@ export default function useConversationSettings(conversationId) {
       saveAsDefaults,
       draftPermissionMode,
       setDraftPermissionMode,
+      draftMcpChoices,
+      setDraftMcpChoices,
     }),
     [
       isDraft,
@@ -550,6 +564,8 @@ export default function useConversationSettings(conversationId) {
       saveAsDefaults,
       draftPermissionMode,
       setDraftPermissionMode,
+      draftMcpChoices,
+      setDraftMcpChoices,
     ]
   );
 }

@@ -12,7 +12,7 @@ MAX_NAME_CHARS = 64
 # win, so no skill may have their name. ``tests/fixtures/slash_commands.json``
 # holds both lists together.
 BUILT_IN_COMMANDS = frozenset(
-    {"compact", "config", "context", "effort", "export", "memory", "model", "permissions"}
+    {"compact", "config", "context", "effort", "export", "mcp", "memory", "model", "permissions"}
 )
 _NAME = re.compile(rf"\w[\w.-]{{0,{MAX_NAME_CHARS - 1}}}")
 _BETWEEN = re.compile(r"[^\w.]+")

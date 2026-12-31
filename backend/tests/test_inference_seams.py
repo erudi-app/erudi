@@ -717,7 +717,7 @@ def _seam_rule_violations(
 def test_the_source_tree_keeps_the_seam_rules():
     # A release leaves src.seams out: an import reached with the lock closed
     # would fail there, and the lock is what keeps a seam from ever arming.
-    # The variables are read by src.seams alone, imported at four call sites.
+    # The variables are read by src.seams alone, imported at five call sites.
     violations = []
     sites = set()
     for path in _python_sources():
@@ -731,6 +731,7 @@ def test_the_source_tree_keeps_the_seam_rules():
             sites.add(rel)
     assert violations == []
     assert sorted(sites) == [
+        str(Path("src/core/secret_store.py")),
         str(Path("src/database/catalog_refresh.py")),
         str(Path("src/engines/_mlx_vlm_server_runner.py")),
         str(Path("src/engines/base_llama_cpp_engine.py")),
@@ -872,19 +873,20 @@ class TestStartupRecord:
             "ERUDI_MOCK_MLX_EMBEDDER",
             "ERUDI_MOCK_EMBEDDER_ARGV",
             "ERUDI_MOCK_CATALOG_URL",
+            "ERUDI_MOCK_KEYRING",
         )
 
 
 def test_a_real_child_process_never_imports_the_seams_with_the_lock_closed(tmp_path):
     """End to end in a fresh interpreter: lock closed, every variable set,
-    the four call sites take the real path and ``src.seams`` stays unimported."""
+    the call sites take the real path and ``src.seams`` stays unimported."""
     script = textwrap.dedent(
         """
         import json, sys
         from src.core import build_flags
         build_flags.smoke_build_enabled = lambda: False
         from src.engines import _mlx_vlm_server_runner as runner, base_llama_cpp_engine
-        from src.core import catalog_trust
+        from src.core import catalog_trust, secret_store
         from src.database import catalog_refresh
         from src.ingestion import llama_embedder
         committed = catalog_trust.CATALOG_PUBLIC_KEYS
@@ -893,6 +895,9 @@ def test_a_real_child_process_never_imports_the_seams_with_the_lock_closed(tmp_p
         runner.smoke_build_enabled = build_flags.smoke_build_enabled
         base_llama_cpp_engine.smoke_build_enabled = build_flags.smoke_build_enabled
         llama_embedder.smoke_build_enabled = build_flags.smoke_build_enabled
+        secret_store.smoke_build_enabled = build_flags.smoke_build_enabled
+        # The computer's own store is not asked: only which one was chosen.
+        secret_store._system_backend = lambda: "the system's store"
         from src.engines.cpu_engine import CPU_Engine
         results = {"catalog": repr(catalog_refresh._state.mock_url)}
         results["same_keys"] = catalog_trust.CATALOG_PUBLIC_KEYS == committed
@@ -900,6 +905,7 @@ def test_a_real_child_process_never_imports_the_seams_with_the_lock_closed(tmp_p
             ("llama", lambda: CPU_Engine._spawn_program()),
             ("embedder", llama_embedder._server_command),
             ("mlx", runner._import_mlx_vlm_server_main),
+            ("keyring", lambda: secret_store._choose()[1]),
         ):
             try:
                 results[name] = repr(call())
@@ -926,5 +932,6 @@ def test_a_real_child_process_never_imports_the_seams_with_the_lock_closed(tmp_p
     results = json.loads(result.stdout.strip().splitlines()[-1])
     assert results["seams_imported"] == []
     assert results["catalog"] == "None" and results["same_keys"] is True
+    assert results["keyring"] == repr("the system's store")
     for name in ("llama", "embedder", "mlx"):
         assert "erudi-must-be-ignored" not in results[name], (name, results[name])

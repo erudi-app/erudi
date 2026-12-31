@@ -36,6 +36,9 @@
     "model": {
       "description": "Donner le même modèle à tous les panneaux"
     },
+    "mcp": {
+      "description": "Activer ou non les serveurs MCP pour tous les panneaux"
+    },
     "permissions": {
       "description": "Régler les autorisations de tous les panneaux"
     },

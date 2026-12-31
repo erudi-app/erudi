@@ -85,6 +85,7 @@
     "knowledge_base": "在助手的文档中搜索“{{query}}”。",
     "calculator": "计算 {{expression}}。",
     "generic": "使用工具“{{tool}}”及上方的参数。",
+    "mcp": "使用 {{server}} 服务器的“{{tool}}”工具，参数如上。",
     "shell": {
       "where": {
         "conversation": "此对话的文件夹中",

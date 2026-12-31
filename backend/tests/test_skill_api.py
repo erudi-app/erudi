@@ -163,7 +163,8 @@ def _plan(test_db_session, client, llm, **body):
         question="q",
         retrieve=list,
         shell=shell,
-        shell_section=service._shell_section_of(row.id, shell),
+        skills_section=service._skills_section_of(shell),
+        memory_section=service._memory_section_of(row.id, shell),
     )
     return shell, plan.system_prompt
 

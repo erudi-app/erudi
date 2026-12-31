@@ -67,8 +67,9 @@ test("the Models page shows no model installed and the shipped catalog", async (
 // The seams the launcher arms for the engine of the run, in the order the
 // startup check names them (SEAM_VARIABLES, backend/src/core/build_flags.py).
 const ARMED_SEAMS = {
-  llama: "ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV, ERUDI_MOCK_CATALOG_URL",
-  mlx: "ERUDI_MOCK_MLX_SERVER, ERUDI_MOCK_MLX_EMBEDDER, ERUDI_MOCK_CATALOG_URL",
+  llama:
+    "ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV, ERUDI_MOCK_CATALOG_URL, ERUDI_MOCK_KEYRING",
+  mlx: "ERUDI_MOCK_MLX_SERVER, ERUDI_MOCK_MLX_EMBEDDER, ERUDI_MOCK_CATALOG_URL, ERUDI_MOCK_KEYRING",
 };
 
 test("the smoke build runs with its seams armed and no updater", async ({ appPage, e2e }) => {

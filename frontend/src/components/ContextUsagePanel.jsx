@@ -72,6 +72,12 @@ function windowNotes(usage, view, t, number) {
   if (usage.kb_excerpts_excluded) {
     notes.push(t("chat:context.notes.kbExcluded"));
   }
+  const leftOut = usage.mcp_tools_left_out ?? [];
+  if (leftOut.length > 0) {
+    notes.push(
+      t("chat:context.notes.mcpLeftOut", { count: leftOut.length, tools: leftOut.join(", ") })
+    );
+  }
   if (usage.over_window) {
     notes.push(t("chat:context.notes.overWindow"));
   } else if (view.pastThreshold) {
@@ -181,6 +187,7 @@ ContextUsagePanel.propTypes = {
     }).isRequired,
     kb_excerpts_excluded: PropTypes.bool,
     over_window: PropTypes.bool,
+    mcp_tools_left_out: PropTypes.arrayOf(PropTypes.string),
   }).isRequired,
   onDismiss: PropTypes.func.isRequired,
 };

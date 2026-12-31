@@ -299,6 +299,7 @@ describe("the composer's commands", () => {
       "context",
       "compact",
       "effort",
+      "mcp",
       "model",
       "permissions",
     ]);

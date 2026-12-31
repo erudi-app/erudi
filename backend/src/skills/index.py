@@ -19,8 +19,8 @@ from __future__ import annotations
 
 from typing import Iterable, Optional
 
+from src.agents.plain_text import one_line
 from src.agents.token_accounting import counter_head, counter_text_tokens
-from src.memory.index import harmless_line
 from src.skills.library import Skill
 from src.skills.package import MANIFEST
 
@@ -49,7 +49,7 @@ def path_of(skill: Skill) -> str:
 
 
 def _line(skill: Skill, tokens: int) -> str:
-    said = harmless_line(skill.description, DESCRIPTION_CHARS)
+    said = one_line(skill.description, DESCRIPTION_CHARS)
     if counter_text_tokens(said) > tokens:
         said = counter_head(said, tokens - 2)
         said += "..." if said else ""

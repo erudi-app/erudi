@@ -13,12 +13,12 @@
  * `/<name> <arg>` with an accepted argument (surrounding whitespace aside).
  * Anything else is an ordinary message for the model: an unknown name, an
  * argument the command does not take, or text before the command. On the
- * new-conversation page `/compact`, `/context`, `/export`, `/memory` and `/permissions`
+ * new-conversation page `/compact`, `/context`, `/export`, `/mcp`, `/memory` and `/permissions`
  * (which need a conversation) are not offered; typed exactly there, they send
  * nothing either.
  *
  * The registry order is the composer's drop-up (/config, /context, /compact,
- * /effort, /export, /memory, /model, /permissions). The composer's "+" menu offers, after adding
+ * /effort, /export, /mcp, /memory, /model, /permissions). The composer's "+" menu offers, after adding
  * files, the commands of `PLUS_MENU_COMMANDS` the page offers, in that order.
  */
 
@@ -39,6 +39,7 @@ export const SLASH_COMMANDS = Object.freeze([
   Object.freeze({ name: "compact", args: [], scopes: CONVERSATION_AND_ARENA }),
   Object.freeze({ name: "effort", args: [], scopes: EVERYWHERE }),
   Object.freeze({ name: "export", args: [], scopes: CONVERSATION_ONLY }),
+  Object.freeze({ name: "mcp", args: [], scopes: CONVERSATION_AND_ARENA }),
   Object.freeze({ name: "memory", args: [], scopes: CONVERSATION_ONLY }),
   Object.freeze({ name: "model", args: [], scopes: EVERYWHERE }),
   Object.freeze({ name: "permissions", args: [], scopes: CONVERSATION_AND_ARENA }),

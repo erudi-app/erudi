@@ -134,6 +134,12 @@ def test_all_specs_pin_lazy_langchain_stacks():
         '"langchain_core.tools"',
         '"langchain_openai"',
         '"langchain_text_splitters"',
+        '"langchain_mcp_adapters.tools"',
+        '"mcp.client.auth"',
+        '"mcp.client.session"',
+        '"mcp.client.streamable_http"',
+        '"jsonschema"',
+        'copy_metadata("mcp")',
         '"src.agents.middleware"',
         '"src.agents.kb_mode"',
         '"src.agents.tools"',
@@ -470,6 +476,7 @@ _SEAM_VARIABLES = (
     "ERUDI_MOCK_MLX_EMBEDDER",
     "ERUDI_MOCK_EMBEDDER_ARGV",
     "ERUDI_MOCK_CATALOG_URL",
+    "ERUDI_MOCK_KEYRING",
 )
 
 _FLAGS_FILE = "_erudi_build_flags.py"
@@ -502,6 +509,7 @@ def _exec_spec(name, tmp_path, monkeypatch, *, smoke, resolve=_resolve_by_pathex
     hooks.collect_all = lambda *a, **k: ([], [], [])
     hooks.collect_data_files = lambda *a, **k: []
     hooks.collect_submodules = lambda *a, **k: []
+    hooks.copy_metadata = lambda *a, **k: []
     for module_name, module in (
         ("PyInstaller", types.ModuleType("PyInstaller")),
         ("PyInstaller.utils", types.ModuleType("PyInstaller.utils")),
@@ -943,3 +951,33 @@ def test_specs_collect_the_shell_tool_dependencies(name):
     assert '"send2trash.mac.legacy"' in spec
     assert '_bashkit_optional = ("bashkit.deepagents", "bashkit.pydantic_ai")' in spec
     assert "*_bashkit_optional," in spec
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("name", "platform", "modules"),
+    [
+        ("backend-mac-silicon.spec", "darwin", {"keyring.backends.macOS"}),
+        (
+            "backend.spec",
+            "win32",
+            {
+                "keyring.backends.Windows",
+                "win32ctypes.pywin32.pywintypes",
+                "win32ctypes.pywin32.win32cred",
+            },
+        ),
+        (
+            "backend-cpu.spec",
+            "linux",
+            {"keyring.backends.SecretService", "secretstorage", "jeepney"},
+        ),
+    ],
+)
+def test_specs_collect_the_credential_store_of_their_system(
+    name, platform, modules, tmp_path, monkeypatch
+):
+    monkeypatch.setattr("sys.platform", platform)
+    analysis = _exec_spec(name, tmp_path, monkeypatch, smoke=False)
+    collected = {m for m in analysis.kwargs["hiddenimports"] if "keyring" in m or m in modules}
+    assert collected == modules

@@ -1,11 +1,12 @@
 """The inference-mock seams: test code, never shipped in a release.
 
 A smoke build (``app-build-smoke.yml``) drives the packaged app end to end
-with its inference and embedding children, and the published model catalog,
-replaced by test doubles, the way a pytest mock replaces a database. The doubles are tools of the test; a release
-build carries none of this package: its spec excludes ``src.seams`` from the
-analysis (``backend/pyi_build_flags.py``) and ``release.yml`` checks the PYZ
-holds no module of it.
+with its inference and embedding children, the published model catalog and the
+system's credential store replaced by test doubles, the way a pytest mock
+replaces a database. The doubles are tools of the test; a release build carries
+none of this package: its spec excludes ``src.seams`` from the analysis
+(``backend/pyi_build_flags.py``) and ``release.yml`` checks the PYZ holds no
+module of it.
 
 Each call site imports a module of this package only inside ``if
 smoke_build_enabled():`` (``src/core/build_flags.py``, the lock compiled into
@@ -15,7 +16,8 @@ reads its variable:
 * ``llama.mock_inference_prefix``: ``BaseLlamaCppEngine._spawn_program``;
 * ``llama.mock_embedder_command``: ``llama_embedder._server_command``;
 * ``mlx.mock_server_main``: ``_mlx_vlm_server_runner._import_mlx_vlm_server_main``;
-* ``catalog.arm_catalog_double``: ``catalog_refresh.arm_catalog_seam``.
+* ``catalog.arm_catalog_double``: ``catalog_refresh.arm_catalog_seam``;
+* ``keyring.mock_keyring``: ``secret_store._choose``.
 
 An armed seam (lock open, its variable set) also needs ``ERUDI_DATA_ROOT``:
 without it the seam refuses, says why, and the real path runs.

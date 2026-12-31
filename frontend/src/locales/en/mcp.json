@@ -1,0 +1,114 @@
+{
+  "card": {
+    "title": "External tools (MCP)",
+    "description": "Connect MCP servers to give the agent new tools: your repositories, your notes, your databases. The tools that are on are offered in every conversation of the models that handle tools.",
+    "add": "Add a server",
+    "manyTools_one": "{{count}} tool is on.",
+    "manyTools_other": "{{count}} tools are on. Past about twenty, a small model gets lost among them and may pick the wrong one. Turn off those you do not use."
+  },
+  "kinds": {
+    "online": "Online",
+    "local": "On this computer"
+  },
+  "keyStored": "key stored",
+  "state": {
+    "off": "Off",
+    "connecting": "Connecting…",
+    "ready_one": "Connected · {{on}} tool of {{total}}",
+    "ready_other": "Connected · {{on}} tools of {{total}}",
+    "failed": "Not connected",
+    "sign_in": "Sign-in needed",
+    "key_refused": "Key refused",
+    "missing_program": "{{program}} not found"
+  },
+  "reasons": {
+    "missing_program": "This server needs {{program}}, which is not on this computer. Install it, then try again: Erudi does not install it for you.",
+    "sign_in": "This server asks you to sign in. Your browser opens on its page, then comes back here.",
+    "sign_in_refused": "The access was refused in the browser. You can sign in again.",
+    "sign_in_failed": "The sign-in did not finish. You can try again.",
+    "registration_refused": "This server does not accept a sign-in from Erudi. Create a key on its website and add it with Change.",
+    "key_refused": "The server refused the key. Check it, then replace it with Change.",
+    "unreachable": "The server does not answer at this address. Erudi tries again by itself.",
+    "timeout": "The server took too long to answer. Erudi tries again by itself.",
+    "server_error": "The server answered with an error. Erudi tries again by itself.",
+    "not_mcp": "Something answers at this address, but it is not an MCP server. Check the address: it often ends in /mcp.",
+    "protocol": "The server and Erudi did not understand each other. Erudi tries again by itself.",
+    "not_started": "The program could not be started. Check the command.",
+    "bad_command": "This command cannot be started: a quote is never closed, or there is no program.",
+    "stopped": "The program stopped by itself. Its last words:",
+    "not_saved": "The list of its tools could not be saved. Erudi tries again by itself.",
+    "secrets": "Its keys could not be read from the credential store of this computer. Unlock it, then try again.",
+    "off": "This server is off. Turn it on first."
+  },
+  "server": {
+    "switch": "Offer its tools",
+    "switchLabel": "Offer the tools of {{name}}",
+    "signIn": "Sign in",
+    "install": "Install {{program}}",
+    "retry": "Try again",
+    "edit": "Change",
+    "delete": "Delete",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteBody": "Its tools, their rules and its keys are deleted from this computer. What you did on the server itself stays there. To keep the setup, turn the server off instead."
+  },
+  "tools": {
+    "label": "Tools",
+    "hint": "Turn on only the tools you need: a small model gets lost when it has too many. A tool the server declares destructive, or says nothing about, asks for your approval in Ask mode.",
+    "asks": "asks for your approval",
+    "changed": "changed: check it",
+    "changedHint": "The server changed this tool since you turned it on, so it asks for your approval again. Click once you have read its description.",
+    "onFirst": "On first",
+    "none": "This server offers no tool."
+  },
+  "form": {
+    "title": "Add an MCP server",
+    "editTitle": "Change this server",
+    "kind": "Kind of server",
+    "online": "Online (address)",
+    "local": "On this computer (command)",
+    "onlineHint": "An online server starts nothing on your computer. What the agent sends to its tools leaves your computer.",
+    "localHint": "A local server is a program that Erudi starts: it can reach your files, outside the conversation's folder. Add only the ones you trust.",
+    "name": "Name",
+    "address": "Address",
+    "key": "Key or token (optional)",
+    "keyKept": "Kept as it is",
+    "removeKey": "Remove the stored key",
+    "command": "Command",
+    "variables": "Variables (optional)",
+    "variablesHint": "One per line, NAME=value. Put your keys here rather than in the command, which is shown on screen.",
+    "variablesKept": "One per line, NAME=value. A name alone keeps the value it has; a line you delete removes it.",
+    "keptInSystem": "Keys are kept in the credential store of this computer, never in Erudi's database.",
+    "keptInFile": "This computer has no credential store: keys are kept in a file that only your account can read.",
+    "connect": "Connect",
+    "save": "Save"
+  },
+  "conversation": {
+    "help": "The MCP servers and tools this conversation uses. A switch here wins over the Settings, for this conversation only.",
+    "onHere": "off in Settings, on here",
+    "offHere": "on in Settings, off here",
+    "none": "No server is connected.",
+    "all": "Show all {{count}} tools",
+    "onlyOn": "Show only the tools that are on",
+    "manage": "Manage the servers in Settings"
+  },
+  "window": {
+    "title": "External tools"
+  },
+  "trace": {
+    "unavailable": "Answered without the tools of {{server}}: the server was not connected."
+  },
+  "errors": {
+    "load": "The servers could not be read.",
+    "failed": "Your change could not be made. Try again.",
+    "name_taken": "Another server already has this name.",
+    "invalid": "This is not a web address. It starts with https://.",
+    "insecure": "Use https: with http, your key would cross the internet in clear. http works only on this computer and your local network.",
+    "credentials": "Take the name and password out of the address, and put the key in its field.",
+    "command": "This command cannot be started: a quote is never closed, or there is no program.",
+    "variables": "Write one variable per line, as NAME=value.",
+    "MCP_SERVER_NOT_FOUND": "This server is not there any more.",
+    "SECRET_STORE_LOCKED": "The credential store of this computer is locked, or you refused the access. Nothing was changed.",
+    "SECRET_STORE_UNAVAILABLE": "The credential store that holds your keys is not running. Start it, then try again.",
+    "SECRET_STORE_ERROR": "The credential store of this computer could not be written. Nothing was changed."
+  }
+}

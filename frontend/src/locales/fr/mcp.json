@@ -1,0 +1,114 @@
+{
+  "card": {
+    "title": "Outils externes (MCP)",
+    "description": "Branchez des serveurs MCP pour donner à l'agent de nouveaux outils : vos repositories, vos notes, vos bases de données. Les outils activés sont proposés dans toutes les conversations des modèles qui gèrent les outils.",
+    "add": "Ajouter un serveur",
+    "manyTools_one": "{{count}} outil est activé.",
+    "manyTools_other": "{{count}} outils sont activés. Au-delà d'une vingtaine, un petit modèle s'y perd et peut choisir le mauvais. Désactivez ceux dont vous ne vous servez pas."
+  },
+  "kinds": {
+    "online": "En ligne",
+    "local": "Sur cet ordinateur"
+  },
+  "keyStored": "clé enregistrée",
+  "state": {
+    "off": "Désactivé",
+    "connecting": "Connexion…",
+    "ready_one": "Connecté · {{on}} outil sur {{total}}",
+    "ready_other": "Connecté · {{on}} outils sur {{total}}",
+    "failed": "Non connecté",
+    "sign_in": "Connexion à autoriser",
+    "key_refused": "Clé refusée",
+    "missing_program": "{{program}} introuvable"
+  },
+  "reasons": {
+    "missing_program": "Ce serveur a besoin de {{program}}, qui n'est pas sur cet ordinateur. Installez-le, puis réessayez : Erudi ne l'installe pas à votre place.",
+    "sign_in": "Ce serveur vous demande de vous connecter. Votre navigateur s'ouvre sur sa page, puis revient ici.",
+    "sign_in_refused": "L'accès a été refusé dans le navigateur. Vous pouvez recommencer.",
+    "sign_in_failed": "La connexion n'est pas allée au bout. Vous pouvez recommencer.",
+    "registration_refused": "Ce serveur n'accepte pas de connexion depuis Erudi. Créez une clé sur son site et ajoutez-la avec Modifier.",
+    "key_refused": "Le serveur a refusé la clé. Vérifiez-la, puis remplacez-la avec Modifier.",
+    "unreachable": "Le serveur ne répond pas à cette adresse. Erudi réessaie de lui-même.",
+    "timeout": "Le serveur a mis trop de temps à répondre. Erudi réessaie de lui-même.",
+    "server_error": "Le serveur a répondu par une erreur. Erudi réessaie de lui-même.",
+    "not_mcp": "Quelque chose répond à cette adresse, mais ce n'est pas un serveur MCP. Vérifiez l'adresse : elle finit souvent par /mcp.",
+    "protocol": "Le serveur et Erudi ne se sont pas compris. Erudi réessaie de lui-même.",
+    "not_started": "Le programme n'a pas pu démarrer. Vérifiez la commande.",
+    "bad_command": "Cette commande ne peut pas démarrer : un guillemet n'est jamais fermé, ou il n'y a pas de programme.",
+    "stopped": "Le programme s'est arrêté de lui-même. Ses derniers mots :",
+    "not_saved": "La liste de ses outils n'a pas pu être enregistrée. Erudi réessaie de lui-même.",
+    "secrets": "Ses clés n'ont pas pu être lues dans le coffre de cet ordinateur. Déverrouillez-le, puis réessayez.",
+    "off": "Ce serveur est désactivé. Activez-le d'abord."
+  },
+  "server": {
+    "switch": "Proposer ses outils",
+    "switchLabel": "Proposer les outils de {{name}}",
+    "signIn": "Se connecter",
+    "install": "Installer {{program}}",
+    "retry": "Réessayer",
+    "edit": "Modifier",
+    "delete": "Supprimer",
+    "deleteTitle": "Supprimer {{name}} ?",
+    "deleteBody": "Ses outils, leurs règles et ses clés sont supprimés de cet ordinateur. Ce que vous avez fait sur le serveur lui-même y reste. Pour garder la configuration, désactivez plutôt le serveur."
+  },
+  "tools": {
+    "label": "Outils",
+    "hint": "Activez seulement les outils utiles : un petit modèle se perd quand il en a trop. Un outil que le serveur déclare destructeur, ou dont il ne dit rien, demande votre accord en mode « Demander ».",
+    "asks": "demande votre accord",
+    "changed": "modifié : à vérifier",
+    "changedHint": "Le serveur a modifié cet outil depuis que vous l'avez activé : il demande de nouveau votre accord. Cliquez une fois sa description lue.",
+    "onFirst": "Activés d'abord",
+    "none": "Ce serveur ne propose aucun outil."
+  },
+  "form": {
+    "title": "Ajouter un serveur MCP",
+    "editTitle": "Modifier ce serveur",
+    "kind": "Type de serveur",
+    "online": "En ligne (adresse)",
+    "local": "Sur cet ordinateur (commande)",
+    "onlineHint": "Un serveur en ligne ne lance rien sur votre ordinateur. Ce que l'agent envoie à ses outils quitte votre ordinateur.",
+    "localHint": "Un serveur local est un programme qu'Erudi démarre : il peut accéder à vos fichiers, hors du dossier de la conversation. N'ajoutez que ceux auxquels vous faites confiance.",
+    "name": "Nom",
+    "address": "Adresse",
+    "key": "Clé ou token (facultatif)",
+    "keyKept": "Gardée telle quelle",
+    "removeKey": "Retirer la clé enregistrée",
+    "command": "Commande",
+    "variables": "Variables (facultatif)",
+    "variablesHint": "Une par ligne, NOM=valeur. Mettez vos clés ici plutôt que dans la commande, qui s'affiche à l'écran.",
+    "variablesKept": "Une par ligne, NOM=valeur. Un nom seul garde la valeur qu'il a ; une ligne effacée la retire.",
+    "keptInSystem": "Les clés sont rangées dans le coffre du système, jamais dans la base de données d'Erudi.",
+    "keptInFile": "Cet ordinateur n'a pas de coffre : les clés sont rangées dans un fichier que seul votre compte peut lire.",
+    "connect": "Se connecter",
+    "save": "Enregistrer"
+  },
+  "conversation": {
+    "help": "Les serveurs et les outils MCP dont cette conversation se sert. Un interrupteur d'ici l'emporte sur les Paramètres, pour cette conversation seulement.",
+    "onHere": "désactivé dans les Paramètres, activé ici",
+    "offHere": "activé dans les Paramètres, désactivé ici",
+    "none": "Aucun serveur n'est branché.",
+    "all": "Afficher les {{count}} outils",
+    "onlyOn": "Afficher seulement les outils activés",
+    "manage": "Gérer les serveurs dans les Paramètres"
+  },
+  "window": {
+    "title": "Outils externes"
+  },
+  "trace": {
+    "unavailable": "Réponse sans les outils de {{server}} : le serveur n'était pas connecté."
+  },
+  "errors": {
+    "load": "Les serveurs n'ont pas pu être lus.",
+    "failed": "Votre changement n'a pas pu être fait. Réessayez.",
+    "name_taken": "Un autre serveur porte déjà ce nom.",
+    "invalid": "Ce n'est pas une adresse web. Elle commence par https://.",
+    "insecure": "Utilisez https : avec http, votre clé traverserait internet en clair. http ne marche que sur cet ordinateur et votre réseau local.",
+    "credentials": "Retirez le nom et le mot de passe de l'adresse, et mettez la clé dans son champ.",
+    "command": "Cette commande ne peut pas démarrer : un guillemet n'est jamais fermé, ou il n'y a pas de programme.",
+    "variables": "Écrivez une variable par ligne, sous la forme NOM=valeur.",
+    "MCP_SERVER_NOT_FOUND": "Ce serveur n'est plus là.",
+    "SECRET_STORE_LOCKED": "Le coffre de cet ordinateur est verrouillé, ou vous avez refusé l'accès. Rien n'a été changé.",
+    "SECRET_STORE_UNAVAILABLE": "Le coffre qui garde vos clés ne tourne pas. Démarrez-le, puis réessayez.",
+    "SECRET_STORE_ERROR": "Le coffre de cet ordinateur n'a pas pu être écrit. Rien n'a été changé."
+  }
+}

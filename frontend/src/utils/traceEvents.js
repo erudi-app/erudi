@@ -13,7 +13,8 @@
 // translated from (utils/curatedTurns.js). The notes that open an answer (an
 // image or an attachment the model did not get in full) each hold
 // {"t":"notice","kind","params","text"} (#764), what they are translated from
-// (utils/answerNotices.js).
+// (utils/answerNotices.js). A turn whose MCP servers were not all connected
+// holds {"t":"mcp_unavailable","servers"} (#543), one quiet line above the answer.
 // A turn that asked for the user's approval holds
 // {"t":"approval_request","approval_id","mode","calls"} and, once answered,
 // {"t":"approval_decision","approval_id","decision","by","scope","reason"};
@@ -103,6 +104,15 @@ export function permissionItemsOf(trace) {
     }
   }
   return items;
+}
+
+/** The names of the MCP servers the answer went without (#543):
+ * {"t":"mcp_unavailable","servers":[{"server","state"}]}. */
+export function serversMissedBy(trace) {
+  const missed = Array.isArray(trace)
+    ? trace.filter((e) => isEvent(e) && e.t === "mcp_unavailable" && Array.isArray(e.servers))
+    : [];
+  return [...new Set(missed.flatMap((e) => e.servers.map(({ server }) => server)))];
 }
 
 /** The last request of the trace no decision answers yet, or null. */

@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import DiffersMark from "../DiffersMark";
 import SegmentedControl from "../SegmentedControl";
 import apiClient from "../../services/api/client";
-import { PERMISSION_MODES, toolLabel } from "../../utils/permissions";
+import { PERMISSION_MODES, ruleWords } from "../../utils/permissions";
 import { SETTINGS_PATH } from "../../utils/routes";
 
 // What the Settings page reads to scroll to its permissions card.
@@ -88,7 +88,8 @@ function RulesList({ rules, none, saving, onRemove }) {
   return (
     <ul className="flex flex-col">
       {rules.map((rule) => {
-        const label = toolLabel(rule.tool_key);
+        const words = ruleWords(rule);
+        const label = rule.origin ? `${words.hint} · ${words.label}` : words.label;
         return (
           <li
             key={rule.tool_key}

@@ -11,12 +11,21 @@ RuleDecision = Literal["allow", "ask", "refuse"]
 ToolKey = str
 
 
+class PermissionRuleOrigin(BaseModel):
+    """What a rule on an MCP tool is named by: its server and its own name."""
+
+    server: str
+    tool: str
+
+
 class PermissionRuleItem(BaseModel):
-    """A rule as a screen lists it."""
+    """A rule as a screen lists it. ``origin``: an MCP tool's; any other key
+    has a name of the interface's own."""
 
     tool_key: ToolKey
     group: str
     decision: RuleDecision
+    origin: Optional[PermissionRuleOrigin] = None
 
 
 class PermissionRuleUpdate(BaseModel):

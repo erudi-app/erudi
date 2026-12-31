@@ -51,8 +51,8 @@ installed, and an installed skill that is not listed can still be replaced.
 ## What the model reads
 
 The model is given the **names and descriptions** of the skills switched on, never their content: one
-line each, in the system prompt, before the [memory](memory.md)'s section. When a task matches one, it
-reads the method with `cat /erudi/skills/<name>/SKILL.md`. A `SKILL.md` longer than what the model reads
+line each, in the system prompt, before the sections of the [MCP servers](mcp.md) and of the
+[memory](memory.md), which change more often. When a task matches one, it reads the method with `cat /erudi/skills/<name>/SKILL.md`. A `SKILL.md` longer than what the model reads
 of an output says so on its line, and is read by parts with `doc`.
 
 | Model size | Tiny | Small | Medium | Large | Very large |

@@ -612,6 +612,29 @@ Methods the agent follows, as folders of `~/.erudi/skills` (`docs/guides/skills.
 - [ ] When I have used, imported and forced skills, then no line of the logs holds their text or their description, one the agent wrote included.
 - [ ] In French, Spanish and Chinese, the Skills card, the install card and the reasons of a refusal read naturally, and the French never says "machine".
 
+## External tools (MCP)
+
+MCP servers, whose tools the agent uses. Use a model whose tool calls are verified (`docs/guides/mcp.md`). A local server that needs nothing: the double, `python tools/inference-mock/mcp_server.py`, on a computer with Python; a real one: `uvx mcp-server-sqlite --db-path <file>` with uv installed.
+
+- [ ] When I open **Settings → External tools (MCP) → Add a server** and pick **On this computer**, then the form says that such a server is a program that can reach my files outside the conversation's folder; once added it shows *Connecting…*, then *Connected* with the number of its tools that are on: only those that only read (CH-M1).
+- [ ] When I ask something one of them answers, then the tool runs without a card and the answer uses its result (CH-M2).
+- [ ] When I turn on a tool marked **asks for your approval** and ask for what it does, then a card names the tool and its server and shows the exact arguments; **Refuse** runs nothing; **Allow once** runs it once; **Always allow** then shows in Settings → Agent permissions, under MCP, with the server's name (CH-M3).
+- [ ] When I turn a server off with `/mcp`, then this conversation no longer uses it and another one does; when I turn it off in Settings, then no conversation does, and its tools' switches are as I left them when I turn it on again. A server off in Settings and turned on in one conversation works in that one only, and its line says so (CH-M4).
+- [ ] When I add a local server whose program is not installed, then its line says *uv not found* (or Node.js), with a link to install it; once installed, **Try again** connects it without restarting Erudi (CH-M5).
+- [ ] When a server I use stops or cannot start, then Settings says why, with its last words; a question still gets its answer, with one line saying it was written without that server's tools (CH-M5).
+- [ ] When I add an online server with a wrong key, then it says *Key refused*; **Change** never shows the key, and the right one connects it. No line of `backend.log` nor `erudi-backend.log` holds either key, and the Keychain (Credential Manager, GNOME Keyring) has an entry that starts with *Erudi* (CH-M6).
+- [ ] When I add `https://mcp.notion.com/mcp` or `https://mcp.linear.app/mcp` without a key, then **Sign in** opens my browser on the service's page; once I agree, the page tells me to go back to Erudi and the server is connected; after a restart of Erudi it still is, without a browser. When I refuse in the browser, Settings says so and offers to sign in again.
+- [ ] When I add an `http://` address on the internet, then it is refused and says why; `http://` to my local network works.
+- [ ] When I unplug the network with an online server connected, then a question still gets its answer; plugged in again, the server comes back by itself within five minutes, or at once with **Try again**.
+- [ ] When more than 20 tools are on, then the card warns that a small model gets lost; `/context` names the tools that have no room.
+- [ ] When I start a new conversation after changing the switches in its settings window, then it has them, and the general ones did not move.
+- [ ] In the **Arena**, both panels use the tools, `/mcp` changes every panel, and each pauses on its own card.
+- [ ] When a call is running and I press **Stop**, then the answer ends at once and the server still answers the next question.
+- [ ] When I quit Erudi with a local server running (`npx` or `uvx`), then no process of it is left: Activity Monitor, Task Manager or `ps` shows none. The same after a restart of the engine and after closing the window.
+- [ ] When I delete a server, then its tools, their rules and its entries in the credential store are gone. **Help → Clear All Data** removes every entry that starts with *Erudi*.
+- [ ] On **Linux without a Secret Service**, the form says that keys go to a file only my account can read; `secrets.json` in the data folder has the rights `-rw-------`.
+- [ ] In French, Spanish and Chinese, the card, the form, `/mcp`, the settings section and the card's sentence read naturally, and the French never says "machine".
+
 ## Session controls & slash commands — the chat composer
 
 **Header**

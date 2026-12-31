@@ -353,6 +353,51 @@ def _must_not_retrieve_when_counting():
     raise AssertionError("the /context count never retrieves")
 
 
+class _Servers:
+    """The MCP servers of a conversation, without a tool that fits."""
+
+    def turn(self, size_category, window):
+        return SimpleNamespace(tools=[], section=f"SERVERS {size_category}", left_out=[])
+
+
+class TestClosingSections:
+    """What can change during a conversation ends the prompt, what changes least
+    first: the engines read again what follows the first change."""
+
+    @pytest.mark.parametrize("knowledge_base", [False, True])
+    def test_the_skills_then_the_servers_then_the_memory(self, knowledge_base):
+        plan = plan_turn(
+            _llm(
+                supports_tools=True,
+                supports_tools_wire=True,
+                is_attached_to_kb=knowledge_base,
+                kb_id=5 if knowledge_base else None,
+            ),
+            question="q",
+            retrieve=list,
+            custom_prompt="Be brief.",
+            starred_messages=["star"],
+            shell=object(),
+            skills_section="SKILLS {}".format,
+            memory_section="MEMORY {}".format,
+            mcp=_Servers(),
+        )
+        assert plan.system_prompt.endswith("\n\nSKILLS medium\n\nSERVERS medium\n\nMEMORY medium")
+
+    def test_without_the_shell_the_servers_alone(self):
+        plan = plan_turn(
+            _llm(supports_tools=True, supports_tools_wire=True),
+            question="q",
+            retrieve=list,
+            web_search_enabled=True,
+            skills_section="SKILLS {}".format,
+            memory_section="MEMORY {}".format,
+            mcp=_Servers(),
+        )
+        assert plan.system_prompt.endswith("\n\nSERVERS medium")
+        assert "SKILLS" not in plan.system_prompt and "MEMORY" not in plan.system_prompt
+
+
 class TestContextCount:
     def test_a_systematic_assistant_is_counted_in_kb_mode_with_no_excerpt_block(self):
         llm = _llm(is_attached_to_kb=True, kb_id=5, supports_tools=False)

@@ -42,7 +42,7 @@ database, ingestion, launcher) live outside the domains.
 
 Routers are mounted under the `/erudi` prefix in `register_routers`
 (`backend/src/core/api.py`): `llms`, `hardware`, `knowledge_base`,
-`conversations`, `health`, `startup`, `user_settings`, `permissions`.
+`conversations`, `health`, `startup`, `user_settings`, `permissions`, `memory`, `mcp`, `secrets`.
 
 ### 1. Conversations
 
@@ -140,6 +140,10 @@ Routers are mounted under the `/erudi` prefix in `register_routers`
   the default reasoning effort, the default compaction threshold, the idle
   unload delay and the system notifications switch (`UserSettings`).
   See [Internationalization](i18n.md).
+- `/erudi/mcp/servers` and `/erudi/mcp/conversations/{id}` hold the MCP servers, their tools and
+  their switches ([External tools](guides/mcp.md)); no answer carries a key.
+- `DELETE /erudi/secrets/` deletes every key of this data folder: what Clear All Data asks before
+  it stops the backend.
 - Connectivity for the status pill is read in the renderer from `navigator.onLine`
   and the `online` / `offline` events, corrected by requests that fail on the wire
   (`frontend/src/utils/networkStatus.js`). No request is made to answer it.
@@ -455,7 +459,8 @@ requested, save their answers like a Stop; a model load in progress is told to s
 after them (a turn stopped mid-load has left it running in the background, and a new
 conversation's title is what loads its model, which would otherwise hold the drain); the prune
 of older checkpoints running and the catalog refresh are cancelled, without waiting; and every
-piece of conversation work is awaited (at most 15 s). Then it reverses the order: interrupt
+piece of conversation work is awaited (at most 15 s), the MCP servers stopping beside it (at most
+4 s, `MCP_STOP_SECONDS`). Then it reverses the order: interrupt
 the downloads, wait for a catalog being written to the database (at most 2 s from its cancel),
 cancel the backfill task, stop the watchdog, stop the cleanup task, wait for
 the stopped model load (at most 5 s from the stop request, so the wait overlaps the earlier
@@ -695,6 +700,38 @@ One database, three tenants:
 | Business tables | `public` | SQLAlchemy ORM |
 | Conversation state | `public` (LangGraph tables) | `AsyncPostgresSaver` |
 | KB chunks | `rag.kb_chunks` | langchain-postgres `PGVectorStore` |
+
+### Secrets
+
+API keys and OAuth tokens live in the system's credential store: the macOS Keychain, the
+Windows Credential Manager, the Secret Service on Linux (GNOME Keyring, KWallet, KeePassXC).
+`src/core/secret_store.py` is the only module that reaches it (`get`, `set`, `delete`,
+`delete_all`, `location`, all `async`); the database keeps at most the name of a secret, and no
+secret reaches a log line or a command line.
+
+- An entry belongs to one data folder: its service name carries a digest of the folder's path,
+  so an installed app and a dev backend on the same session never share a secret. A data folder
+  moved to another path starts without its secrets.
+- `secret_names.json`, in the data folder, lists the names of the entries written (no store
+  can list them) and says where they are, which `delete_all` reads.
+- A value longer than 600 characters is split over several entries: Windows refuses more than
+  2560 bytes in one.
+- Linux without a Secret Service: the secrets go to `secrets.json` in the data folder
+  (`src/core/secret_file.py`), in plain text, readable by the user's account alone (created
+  `0600`, replaced atomically; a symlink or another account's file is refused). `location()`
+  says `system` or `file`, and the screens that take a key say it.
+- The place is chosen when the first secret is written and kept until the last one is deleted.
+  A Secret Service installed later leaves the file in use, so no key in it is lost; deleting
+  the keys and entering them again moves them. One that disappears raises
+  `SECRET_STORE_UNAVAILABLE` (409).
+- A locked store, or an access the user refuses, is `SECRET_STORE_LOCKED` (409), any other
+  failure `SECRET_STORE_ERROR` (500): neither ever falls back to the file.
+- The calls run one at a time on a thread of their own, because the system may ask the user to
+  unlock the store.
+
+A smoke build keeps the secrets in a file named by `ERUDI_MOCK_KEYRING`
+([Inference-mock seams](dev/architecture/engines.md#inference-mock-seams)), and the test suite in
+memory: a test that reaches the real store fails (`tests/conftest.py`).
 
 ### Main entities
 

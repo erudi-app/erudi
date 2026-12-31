@@ -1244,6 +1244,9 @@ def test_the_e2e_environment_arms_the_seams_with_the_checkout_doubles(tmp_path):
     assert launch.MOCK_MLX_SERVER == build_flags.MOCK_MLX_SERVER
     assert launch.MOCK_MLX_EMBEDDER == build_flags.MOCK_MLX_EMBEDDER
     assert launch.MOCK_CATALOG_URL == build_flags.MOCK_CATALOG_URL
+    assert launch.MOCK_KEYRING == build_flags.MOCK_KEYRING
+    # The secrets go to a file of the data root, which a relaunch finds again.
+    assert env[build_flags.MOCK_KEYRING] == str(tmp_path.resolve() / "mock-keyring.json")
     # Nor does the catalog refresh reach GitHub.
     assert env[build_flags.MOCK_CATALOG_URL] == "http://127.0.0.1:4242/catalog"
     inference = json.loads(env[build_flags.MOCK_INFERENCE_ARGV])
@@ -1252,6 +1255,12 @@ def test_the_e2e_environment_arms_the_seams_with_the_checkout_doubles(tmp_path):
     assert embedder == ["/venv/bin/python", str(launch.REPO_ROOT / launch.EMBEDDING_DOUBLE)]
     assert (launch.REPO_ROOT / launch.MOCK_SERVER).is_file()
     assert (launch.REPO_ROOT / launch.EMBEDDING_DOUBLE).is_file()
+    # The MCP server double, for the suite to type into the form.
+    assert json.loads(env["ERUDI_E2E_MCP_SERVER"]) == [
+        "/venv/bin/python",
+        str(launch.REPO_ROOT / launch.MCP_SERVER),
+    ]
+    assert (launch.REPO_ROOT / launch.MCP_SERVER).is_file()
     # The MLX seams belong to the macOS run (below).
     assert build_flags.MOCK_MLX_SERVER not in env
     assert build_flags.MOCK_MLX_EMBEDDER not in env
@@ -1281,6 +1290,7 @@ def test_the_macos_e2e_environment_runs_the_mlx_engine_on_the_mlx_seams(tmp_path
     assert build_flags.MOCK_INFERENCE_ARGV not in env
     assert build_flags.MOCK_EMBEDDER_ARGV not in env
     assert env[build_flags.MOCK_CATALOG_URL] == "http://127.0.0.1:4242/catalog"
+    assert env[build_flags.MOCK_KEYRING] == str(tmp_path.resolve() / "mock-keyring.json")
     assert env["ERUDI_FORCE_CPU"] == ""
     assert env["ERUDI_E2E_ENGINE"] == "mlx"
     assert env["HF_ENDPOINT"] == "http://127.0.0.1:4242"

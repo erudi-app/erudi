@@ -18,7 +18,7 @@ Erudi is a desktop app that downloads open-source language models, runs them on 
 
 - **Nothing you type.** Prompts, answers and documents are processed by a model running in a child process on this computer, started from a local file and bound to `127.0.0.1`, and stored in an embedded database in your user folder.
 - **No account, no telemetry, no crash reporter.** The backend listens on `127.0.0.1` only; nothing on your network can reach it.
-- **Two requests you did not ask for, neither carrying your data**: an update check against this repository's releases, which you can turn off in Settings, and a fetch of a model's generation defaults after you download it. Everything else — model downloads, Hugging Face search, the optional web search (off by default) — happens when you press the button.
+- **Two requests you did not ask for, neither carrying your data**: an update check against this repository's releases, which you can turn off in Settings, and a fetch of a model's generation defaults after you download it. Everything else — model downloads, Hugging Face search, the optional web search (off by default), the online tools you connect yourself (none by default) — happens when you press the button.
 
 Every request, when it happens and the code behind it: **[What leaves your computer →](https://www.erudi.app/open-source/desktop/docs/privacy)**
 
@@ -29,6 +29,7 @@ Every request, when it happens and the code behind it: **[What leaves your compu
 - **Documents attached to a single question.** Drop a `.pdf`, `.docx`, `.xlsx`, `.csv`, `.txt`, `.md` file - or a whole folder of them - on the message box and ask about it right there, no knowledge base to build first. The files are read on your machine and never leave it; the conversation keeps its own copy, which the agent can read again later.
 - **Inference that fits the hardware.** [MLX](https://github.com/ml-explore/mlx) on Apple Silicon, [llama.cpp](https://github.com/ggerganov/llama.cpp) with CUDA on NVIDIA GPUs, llama.cpp on CPU otherwise — picked automatically at launch.
 - **Reasoning and tool calls you can see.** Thinking models stream their reasoning into a strip above the answer; when a model searches your documents or the web, the call and its result are shown there, never mixed into the answer.
+- **Your own tools, over MCP.** Connect servers, online or on your computer, and the agent uses them: each tool has its switch and its permission, and the keys stay in the credential store of your system.
 - **Conversations kept on your machine**, restored across restarts, summarized as they grow.
 - **Fully offline** once a model is downloaded.
 

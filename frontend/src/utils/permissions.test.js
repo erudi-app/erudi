@@ -10,6 +10,7 @@ import {
   groupRules,
   isWaitingForApproval,
   requestSummary,
+  ruleWords,
   withoutApprovalMarker,
   toolHint,
   toolLabel,
@@ -74,6 +75,25 @@ describe("tool permissions copy", () => {
     expect(callSummary({ tool: "x", args: {} })).toBe("x");
     expect(requestSummary([search, search])).toBe("Web search · llama.cpp releases (+1)");
     expect(requestSummary([])).toBe("");
+  });
+
+  it("names an MCP tool by its server and its own name, never by its key", () => {
+    const origin = { server: "GitHub", tool: "create_issue" };
+    expect(ruleWords({ tool_key: "mcp:4/create_issue", origin })).toEqual({
+      label: "create_issue",
+      hint: "GitHub",
+    });
+    expect(ruleWords({ tool_key: "calculator" }).label).toBe("Calculator");
+    const call = {
+      tool: "github_create_issue",
+      tool_key: "mcp:4/create_issue",
+      args: { title: "Bug" },
+      explanation: { key: "mcp", params: origin },
+    };
+    expect(callSummary(call)).toBe("github_create_issue · Bug");
+    expect(explanationText(call)).toBe(
+      "Uses the “create_issue” tool of the GitHub server, with the arguments above."
+    );
   });
 
   it("recognises the stored line of a paused answer", () => {

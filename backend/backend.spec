@@ -20,7 +20,12 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_submodules,
+    copy_metadata,
+)
 
 IS_MAC = sys.platform == "darwin"
 IS_WIN = sys.platform == "win32"
@@ -176,6 +181,7 @@ hiddenimports += [
     # run.py imports it in a function (the --bashkit-probe mode).
     "src.core.bashkit_probe",
     "src.shell.probe",
+    "src.mcp_client.probe",
     "bashkit._bashkit",
     "send2trash",
 ]
@@ -185,6 +191,25 @@ elif IS_MAC:
     hiddenimports += ["send2trash.mac.legacy"]
 else:
     hiddenimports += ["send2trash.plat_other"]
+
+# ── The system's credential store ─────────────────────────────────────────────
+# src/core/secret_store.py imports the backend of its own system in a function,
+# and never through keyring's discovery, which reads package metadata.
+if IS_WIN:
+    hiddenimports += [
+        "keyring.backends.Windows",
+        "win32ctypes.pywin32.pywintypes",
+        "win32ctypes.pywin32.win32cred",
+    ]
+elif IS_MAC:
+    hiddenimports += ["keyring.backends.macOS"]
+else:
+    hiddenimports += ["keyring.backends.SecretService", "secretstorage", "jeepney"]
+
+# ── MCP client ────────────────────────────────────────────────────────────────
+# mcp.server.fastmcp, which the adapters import, reads mcp's version from its
+# metadata when it is imported.
+datas += copy_metadata("mcp")
 
 # ── Build flags: a smoke (test) build or a release ────────────────────────────
 # pyi_build_flags compiles `_erudi_build_flags` (SMOKE_BUILD) into the PYZ:
@@ -289,6 +314,12 @@ _hidden_common = [
     "langchain_core.messages",
     "langchain_core.tools",
     "langchain_openai",
+    # The MCP client, imported at FUNCTION scope only (src/mcp_client).
+    "langchain_mcp_adapters.tools",
+    "mcp.client.auth",
+    "mcp.client.session",
+    "mcp.client.streamable_http",
+    "jsonschema",
     # Ingestion splitters: imported at FUNCTION scope only (#160 lazy
     # imports, src/ingestion/chunking.py) — pinned for the same reason.
     "langchain_text_splitters",

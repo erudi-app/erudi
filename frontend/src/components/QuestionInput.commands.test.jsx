@@ -76,6 +76,7 @@ describe("the drop-up", () => {
       "compact",
       "effort",
       "export",
+      "mcp",
       "memory",
       "model",
       "permissions",
@@ -91,8 +92,8 @@ describe("the drop-up", () => {
     expect(options()[1].getAttribute("aria-selected")).toBe("true");
     key("ArrowUp");
     key("ArrowUp");
-    expect(options()[7].getAttribute("aria-selected")).toBe("true");
-    expect(textarea().getAttribute("aria-activedescendant")).toBe(options()[7].id);
+    expect(options()[8].getAttribute("aria-selected")).toBe("true");
+    expect(textarea().getAttribute("aria-activedescendant")).toBe(options()[8].id);
   });
 
   it("runs the highlighted command on Enter for a partial name, and clears the composer", () => {
@@ -156,7 +157,7 @@ describe("the drop-up", () => {
   it("runs a clicked command", () => {
     renderComposer();
     type("/");
-    fireEvent.click(options()[6]);
+    fireEvent.click(options()[7]);
     expect(onCommand).toHaveBeenCalledWith({ name: "model", arg: null });
   });
 
