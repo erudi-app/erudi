@@ -13,7 +13,7 @@
     "left_one": "{{count}} souvenir n'a pas pu aller dans la Corbeille et reste ici.",
     "left_other": "{{count}} souvenirs n'ont pas pu aller dans la Corbeille et restent ici.",
     "cloudSwitch": "Utiliser la mémoire globale avec les modèles cloud",
-    "cloudSwitchHint": "Désactivé, un modèle cloud ne lit ni n'écrit ces souvenirs. Les notes d'une conversation, elles, partent chez son fournisseur dans tous les cas."
+    "cloudSwitchHint": "Désactivé, un modèle cloud ne lit ni n'écrit ces souvenirs. Ce qui a déjà été lu dans une conversation y reste, et part avec elle si vous la passez à un modèle cloud. Les notes d'une conversation, elles, partent chez son fournisseur dans tous les cas."
   },
   "list": {
     "search": "Rechercher dans les souvenirs…",

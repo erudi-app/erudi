@@ -383,6 +383,7 @@
     "loop_limit": "No pude llegar a una respuesta final para esta solicitud (el modelo siguió reintentando sin avanzar). Intenta reformular tu pregunta.",
     "metal_out_of_memory": "La memoria gráfica de este ordenador se agotó mientras el modelo respondía: este modelo probablemente es demasiado grande para él en este momento. Cierra otras aplicaciones que consuman mucha memoria o cambia a un modelo más pequeño, y vuelve a intentarlo.",
     "empty_answer_length": "La generación se detuvo durante el razonamiento, antes de escribir una respuesta. Envía un mensaje pidiendo directamente la respuesta final, o baja el esfuerzo de razonamiento.",
+    "answer_too_long": "La respuesta se detiene aquí: no quedaba espacio para escribir más de una vez. Pide el resto para continuar.",
     "empty_answer_stop": "El modelo terminó su turno sin escribir una respuesta. Envía un mensaje pidiéndole que continúe.",
     "empty_answer_after_tools": "El modelo llamó a sus herramientas y luego terminó su turno sin escribir una respuesta. Lo que hayan modificado se conserva. Envía un mensaje preguntándole qué hizo o encontró.",
     "tool_call_cut": "La última llamada a una herramienta del modelo se cortó antes de terminar o no se pudo leer, así que no se ejecutó. Lo hecho antes se conserva. Pide el resto en pasos más pequeños.",
@@ -393,10 +394,15 @@
     "cloud_rate_limited": "{{provider}} recibe demasiadas solicitudes de tu cuenta. Espera un momento y vuelve a intentarlo.",
     "cloud_overloaded": "{{provider}} está sobrecargado o tiene un problema propio. Vuelve a intentarlo en unos minutos o cambia de modelo.",
     "cloud_unreachable": "No se ha podido contactar con {{provider}}. Comprueba tu conexión y la dirección del proveedor en Ajustes, o cambia a un modelo de este ordenador.",
+    "cloud_cut": "La conexión con {{provider}} terminó antes que la respuesta. Lo que llegó está arriba: pide que siga o vuelve a enviar tu mensaje.",
     "cloud_model_gone": "{{provider}} ya no ofrece este modelo a tu cuenta. Elige otro.",
+    "cloud_wrong_address": "Lo que responde en la dirección de {{provider}} no sirve este modelo con este tipo de API. Comprueba la dirección en Ajustes, en Proveedores en la nube: la de un servicio compatible con OpenAI suele terminar en /v1.",
     "cloud_images_refused": "Este modelo de {{provider}} no lee imágenes. Tus próximos mensajes se enviarán sin ellas: vuelve a hacer tu pregunta o cambia de modelo.",
+    "cloud_image_rejected": "{{provider}} rechazó una imagen de esta conversación, por su tamaño o su formato: los detalles dicen cuál. Retira el mensaje que la lleva y envía una más pequeña o un PNG, o cambia de modelo.",
     "cloud_tools_refused": "Este modelo de {{provider}} no usa herramientas. Tus próximos mensajes se enviarán sin ellas: vuelve a hacer tu pregunta o cambia de modelo.",
-    "cloud_declined": "El sistema de seguridad del proveedor se ha negado a responder. Reformula tu pregunta o cambia de modelo."
+    "cloud_declined": "El sistema de seguridad del proveedor se ha negado a responder. Reformula tu pregunta o cambia de modelo.",
+    "cloud_effort_changed": "Este modelo no ofrece el esfuerzo de razonamiento elegido aquí, así que {{provider}} usó otro.",
+    "cloud_stopped": "El sistema de seguridad del proveedor detuvo la respuesta aquí. Reformula tu pregunta o cambia de modelo."
   },
   "notices": {
     "images_ignored": "Este modelo no admite imágenes: se ignoró tu imagen.",

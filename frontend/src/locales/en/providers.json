@@ -43,7 +43,7 @@
     "testing": "Testing…",
     "testOk_one": "Connected: {{count}} chat model",
     "testOk_other": "Connected: {{count}} chat models",
-    "testNoList": "It answers, without a list of models: add them by their identifier.",
+    "testNoList": "It answers, without a list of models. Check the address (an OpenAI-compatible one usually ends with /v1), or add the models by their identifier.",
     "saving": "Saving…"
   },
   "models": {
@@ -93,6 +93,7 @@
     "cloud_rate_limited": "Too many requests. Wait a moment, then try again.",
     "cloud_overloaded": "The provider has a problem of its own. Try again in a few minutes.",
     "cloud_unreachable": "No answer at this address. Check it, and your connection.",
+    "cloud_wrong_address": "What answers at this address does not speak this type of API. Check the address: an OpenAI-compatible one usually ends with /v1.",
     "cloud_request_refused": "The server answers, but not as this type of API does.",
     "failed": "This could not be done. Try again.",
     "secret_store": "The credential store of this computer refused. Unlock it, then try again."

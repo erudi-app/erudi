@@ -43,7 +43,7 @@
     "testing": "正在测试…",
     "testOk_one": "连接成功：{{count}} 个聊天模型",
     "testOk_other": "连接成功：{{count}} 个聊天模型",
-    "testNoList": "它有响应，但没有模型列表：请通过标识符添加。",
+    "testNoList": "它有响应，但没有模型列表。请检查地址（与 OpenAI 兼容的地址通常以 /v1 结尾），或通过标识符添加模型。",
     "saving": "正在保存…"
   },
   "models": {
@@ -93,6 +93,7 @@
     "cloud_rate_limited": "请求过多。请稍候再试。",
     "cloud_overloaded": "服务商自身出现问题。请几分钟后重试。",
     "cloud_unreachable": "此地址没有响应。请检查地址和网络连接。",
+    "cloud_wrong_address": "此地址上的服务不使用此类 API。请检查地址：与 OpenAI 兼容的地址通常以 /v1 结尾。",
     "cloud_request_refused": "服务器有响应，但不符合此类 API 的格式。",
     "failed": "操作未能完成。请重试。",
     "secret_store": "这台电脑的凭据库拒绝了访问。请解锁后重试。"

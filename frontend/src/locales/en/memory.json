@@ -13,7 +13,7 @@
     "left_one": "{{count}} memory could not go to the Trash and is still here.",
     "left_other": "{{count}} memories could not go to the Trash and are still here.",
     "cloudSwitch": "Use the global memory with cloud models",
-    "cloudSwitchHint": "Off, a cloud model neither reads nor writes these memories. A conversation's own notes go to its provider either way."
+    "cloudSwitchHint": "Off, a cloud model neither reads nor writes these memories. What was already read in a conversation stays in it, and goes with it if you move it to a cloud model. A conversation's own notes go to its provider either way."
   },
   "list": {
     "search": "Search the memories…",

@@ -13,7 +13,7 @@
     "left_one": "{{count}} recuerdo no pudo ir a la Papelera y sigue aquí.",
     "left_other": "{{count}} recuerdos no pudieron ir a la Papelera y siguen aquí.",
     "cloudSwitch": "Usar la memoria global con los modelos en la nube",
-    "cloudSwitchHint": "Desactivado, un modelo en la nube no lee ni escribe estos recuerdos. Las notas de una conversación van a su proveedor en cualquier caso."
+    "cloudSwitchHint": "Desactivado, un modelo en la nube no lee ni escribe estos recuerdos. Lo que ya se leyó en una conversación se queda en ella y va con ella si la pasas a un modelo en la nube. Las notas de una conversación van a su proveedor en cualquier caso."
   },
   "list": {
     "search": "Buscar en los recuerdos…",

@@ -898,7 +898,8 @@ async function probeConversation(record, signal) {
       record.probeSettled = true;
     }
     // The hint is about a model being loaded: a cloud one is not.
-    return { first: first && !conversation?.provider, title };
+    const cloud = Boolean(conversation?.provider);
+    return { first: first && !cloud, title, cloud };
   } catch (error) {
     if (signal?.aborted) {
       throw error;
@@ -915,6 +916,8 @@ async function probeConversation(record, signal) {
 // the backend's generation lock, so awaiting adds only the title's own time
 // before the chat request starts its attachment and Knowledge Base
 // preparation. The sidebar reads the title as it streams (`titleDraft`).
+// A cloud provider answers requests side by side and has no such slot: there
+// the title starts once the answer does (`titleBesideAnswer`).
 async function streamTitle(record, question, signal) {
   try {
     const res = await request(`${API_BASE_URL}/conversations/${record.id}/generate_title`, {
@@ -947,6 +950,17 @@ async function streamTitle(record, question, signal) {
     }
     log.error("Title generation failed", error);
   }
+}
+
+// The title of a cloud conversation, asked for while its first answer is being
+// written and never waited for: it may end after it, and a Stop leaves it. What
+// takes its message away (a take-back, a delete) ends it.
+function titleBesideAnswer(record, question) {
+  const title = new AbortController();
+  record.titleAbort = title;
+  streamTitle(record, question, title.signal).catch(() => {
+    log.info(`Title of conversation ${record.id} abandoned: its message is gone`);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1091,7 +1105,9 @@ async function runTurn(record, item) {
         const probe = await probeConversation(record, live.prep.signal);
         live.firstReply = probe.first;
         publish(id);
-        if (probe.title) {
+        if (probe.title && probe.cloud) {
+          live.titleQuestion = item.question;
+        } else if (probe.title) {
           await streamTitle(record, item.question, live.prep.signal);
         }
       } catch (error) {
@@ -1211,6 +1227,10 @@ async function runTurn(record, item) {
             injectQueued(record, live, evt.items);
             paint.now();
             return undefined;
+          }
+          if (live.titleQuestion && evt.t !== "turn") {
+            titleBesideAnswer(record, live.titleQuestion);
+            live.titleQuestion = null;
           }
           // Per line: one O(1) reduction, no accumulator read (the snapshot
           // is computed once per coalesced publish).
@@ -1704,6 +1724,8 @@ async function dispatch(record, item) {
     refusal: null,
     prep: new AbortController(),
     eventSeen: false,
+    // The question a title is still to be asked for (a cloud conversation).
+    titleQuestion: null,
     stopRequested: false,
     queueItemGone: false,
     // The stream error of an answer a backend restart cut after its
@@ -2273,6 +2295,7 @@ export async function retract(id, turnId) {
     );
     live.retracted = true;
     live.controller.abort();
+    record.titleAbort?.abort();
     record.titleDraft = null;
     publish(record.id);
     try {
@@ -2407,6 +2430,7 @@ export async function takeBackLast(id, { clientTurnId, fromRowId } = {}) {
     }),
   };
   record.takingBack = { fromRowId };
+  record.titleAbort?.abort();
   publish(record.id);
   let removed = false;
   let refused = null;
@@ -2706,6 +2730,7 @@ export function dropConversation(id) {
   record.queue.forEach(withdraw);
   record.queue = [];
   record.live?.controller.abort();
+  record.titleAbort?.abort();
   // A dispatch parked on the delete gate wakes up, sees the drop and
   // releases the slot.
   record.deleteGate?.open();

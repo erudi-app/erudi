@@ -383,6 +383,7 @@
     "loop_limit": "I couldn't reach a final answer for this request (the model kept retrying without making progress). Please try rephrasing your question.",
     "metal_out_of_memory": "The graphics memory of this computer ran out while the model was answering: this model is probably too large for it right now. Close other apps that use a lot of memory, or switch to a smaller model, then try again.",
     "empty_answer_length": "Generation stopped during reasoning, before an answer was written. Send a follow-up asking for the final answer directly, or lower the reasoning effort.",
+    "answer_too_long": "The answer stops here: there was no room to write more at once. Ask for the rest to go on.",
     "empty_answer_stop": "The model finished its turn without writing an answer. Send a follow-up asking it to continue.",
     "empty_answer_after_tools": "The model called its tools, then finished its turn without writing an answer. Anything they changed is kept. Send a follow-up asking what it did or found.",
     "tool_call_cut": "The model's last tool call was cut before its end or could not be read, so it was not run. Anything done before it is kept. Ask for the rest in smaller steps.",
@@ -393,10 +394,15 @@
     "cloud_rate_limited": "{{provider}} is receiving too many requests from your account. Wait a moment, then try again.",
     "cloud_overloaded": "{{provider}} is overloaded or has a problem of its own. Try again in a few minutes, or switch to another model.",
     "cloud_unreachable": "{{provider}} could not be reached. Check your connection and the address of the provider in Settings, or switch to a model of this computer.",
+    "cloud_cut": "The connection to {{provider}} ended before the answer did. What came is above: ask it to go on, or send your message again.",
     "cloud_model_gone": "{{provider}} no longer offers this model to your account. Pick another one.",
+    "cloud_wrong_address": "What answers at the address of {{provider}} does not serve this model through this type of API. Check the address in Settings, under Cloud providers: an OpenAI-compatible one usually ends with /v1.",
     "cloud_images_refused": "This model of {{provider}} does not read images. Your next messages will be sent without them: ask your question again, or switch to another model.",
+    "cloud_image_rejected": "{{provider}} refused an image of this conversation, for its size or its format: Details says which. Take back the message that carries it and send a smaller one or a PNG, or switch to another model.",
     "cloud_tools_refused": "This model of {{provider}} does not use tools. Your next messages will be sent without them: ask your question again, or switch to another model.",
-    "cloud_declined": "The provider's safety system declined to answer. Rephrase your question, or switch to another model."
+    "cloud_declined": "The provider's safety system declined to answer. Rephrase your question, or switch to another model.",
+    "cloud_effort_changed": "This model does not offer the reasoning effort chosen here, so {{provider}} used another one.",
+    "cloud_stopped": "The provider's safety system stopped the answer here. Rephrase your question, or switch to another model."
   },
   "notices": {
     "images_ignored": "This model doesn't support images — your image was ignored.",

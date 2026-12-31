@@ -43,7 +43,7 @@
     "testing": "Probando…",
     "testOk_one": "Conexión correcta: {{count}} modelo de chat",
     "testOk_other": "Conexión correcta: {{count}} modelos de chat",
-    "testNoList": "Responde, sin lista de modelos: añádelos por su identificador.",
+    "testNoList": "Responde, sin lista de modelos. Comprueba la dirección (la de un servicio compatible con OpenAI suele terminar en /v1) o añade los modelos por su identificador.",
     "saving": "Guardando…"
   },
   "models": {
@@ -93,6 +93,7 @@
     "cloud_rate_limited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.",
     "cloud_overloaded": "El proveedor tiene un problema propio. Vuelve a intentarlo en unos minutos.",
     "cloud_unreachable": "Sin respuesta en esta dirección. Compruébala, así como tu conexión.",
+    "cloud_wrong_address": "Lo que responde en esta dirección no habla este tipo de API. Comprueba la dirección: la de un servicio compatible con OpenAI suele terminar en /v1.",
     "cloud_request_refused": "El servidor responde, pero no como este tipo de API.",
     "failed": "No se ha podido hacer. Vuelve a intentarlo.",
     "secret_store": "El almacén de credenciales de este ordenador ha rechazado el acceso. Desbloquéalo y vuelve a intentarlo."

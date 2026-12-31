@@ -43,7 +43,7 @@
     "testing": "Test en cours…",
     "testOk_one": "Connexion réussie : {{count}} modèle de chat",
     "testOk_other": "Connexion réussie : {{count}} modèles de chat",
-    "testNoList": "Il répond, sans liste de modèles : ajoutez-les par leur identifiant.",
+    "testNoList": "Il répond, sans liste de modèles. Vérifiez l'adresse (celle d'un service compatible OpenAI finit d'habitude par /v1), ou ajoutez les modèles par leur identifiant.",
     "saving": "Enregistrement…"
   },
   "models": {
@@ -93,6 +93,7 @@
     "cloud_rate_limited": "Trop de requêtes. Patientez un instant, puis réessayez.",
     "cloud_overloaded": "Le fournisseur rencontre un problème de son côté. Réessayez dans quelques minutes.",
     "cloud_unreachable": "Aucune réponse à cette adresse. Vérifiez-la, ainsi que votre connexion.",
+    "cloud_wrong_address": "Ce qui répond à cette adresse ne parle pas ce type d'API. Vérifiez l'adresse : celle d'un service compatible OpenAI finit d'habitude par /v1.",
     "cloud_request_refused": "Le serveur répond, mais pas comme ce type d'API.",
     "failed": "L'opération n'a pas abouti. Réessayez.",
     "secret_store": "Le coffre de mots de passe de cet ordinateur a refusé l'accès. Déverrouillez-le, puis réessayez."

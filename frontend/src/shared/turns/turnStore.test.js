@@ -272,6 +272,35 @@ describe("turnStore.send", () => {
     await vi.waitFor(() => expect(getSnapshot("9").endedSeq).toBe(1));
   });
 
+  it("asks for the title of a cloud conversation once its answer has begun, and waits for neither", async () => {
+    const title = controlledStream();
+    const ctrl = controlledStream();
+    const provider = { name: "Mock", reach: "internet" };
+    const detail = { id: 70, name: "New Conversation", ephemeral: false, messages: [], provider };
+    const fetcher = makeFetcher({
+      conversations: { 70: { detail } },
+      onQuery: () => ctrl.response,
+      onTitle: () => title.response,
+    });
+    configureTurnStore({ fetcher });
+    const asked = () => fetcher.urls().filter((u) => u.includes("generate_title")).length;
+
+    send("70", { question: "hi" });
+    await vi.waitFor(() => expect(fetcher.urls().some((u) => u.includes("/70/query"))).toBe(true));
+    expect(asked()).toBe(0);
+    ctrl.push('{"t":"answer","text":"yes"}\n');
+    await vi.waitFor(() => expect(asked()).toBe(1));
+    ctrl.push('{"t":"done"}\n');
+    ctrl.end();
+    // The answer ends first; the title names the conversation all the same.
+    await vi.waitFor(() => expect(getSnapshot("70").endedSeq).toBe(1));
+    title.push("A good title");
+    title.end();
+    await vi.waitFor(() => expect(getSnapshot("70").titleDraft).toBe("A good title"));
+    expect(getStatuses().get("70")?.titleDraft).toBe("A good title");
+    expect(asked()).toBe(1);
+  });
+
   it("runs no title for a conversation that has rows or a name", async () => {
     const ctrl = controlledStream();
     const fetcher = makeFetcher({ conversations: { 7: NOT_FIRST }, onQuery: () => ctrl.response });
