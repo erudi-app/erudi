@@ -90,6 +90,13 @@ describe("APIClient request tracing", () => {
     expect(fetchMock.mock.calls[0][1].body).toContain("Private title");
   });
 
+  it.each(["/mcp/servers", "/providers/"])("logs no key sent to %s", async (route) => {
+    await apiClient.post(route, { name: "X", key: "sk-secret", env: { TOKEN: "sk-secret" } });
+    await apiClient.patch(`${route}/1`, { url: "https://x.test/mcp?token=sk-secret" });
+    expect(JSON.stringify(sendSpy.mock.calls)).not.toContain("sk-secret");
+    expect(fetchMock.mock.calls[0][1].body).toContain("sk-secret");
+  });
+
   it("logs a failure entry with rid, error, and duration on HTTP errors", async () => {
     fetchMock.mockResolvedValueOnce({
       ok: false,
