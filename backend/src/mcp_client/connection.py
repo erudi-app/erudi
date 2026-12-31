@@ -425,7 +425,7 @@ class Connection:
             if config.key:
                 access: dict = {"headers": {"Authorization": f"Bearer {config.key}"}}
             else:
-                saved = SavedSignIn(oauth_secret(config.id))
+                saved = SavedSignIn(oauth_secret(config.id), config.url or "")
                 await saved.load()
                 access = {"auth": ServerSignIn(config.url or "", saved, sign_in)}
             # The read of a response may wait for a slow tool; the call has its own bound.

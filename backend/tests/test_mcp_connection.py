@@ -505,6 +505,7 @@ class TestSignIn:
     async def test_a_token_the_server_no_longer_takes_asks_the_user(self, started):
         with online("--oauth") as url:
             stale = {
+                "address": url,
                 "tokens": {"access_token": "at-gone", "refresh_token": "rt-gone"},
                 "expires_at": time.time() + 3000,
                 "client": {"client_id": "c", "redirect_uris": ["http://127.0.0.1/callback"]},
@@ -596,6 +597,32 @@ class TestSignIn:
         assert raised.value.status.reason == "unreachable"
 
 
+class TestSavedTokens:
+    ADDRESS = "https://mcp.example/mcp"
+
+    async def _saved(self, *tokens: dict) -> oauth.SavedSignIn:
+        saved = oauth.SavedSignIn(oauth_secret(1), self.ADDRESS)
+        oauth.ServerSignIn(self.ADDRESS, saved, None)
+        for given in tokens:
+            await saved.set_tokens(oauth.OAuthToken(token_type="Bearer", **given))
+        return saved
+
+    async def test_a_refresh_token_that_is_not_repeated_is_kept(self):
+        saved = await self._saved(
+            {"access_token": "one", "refresh_token": "again"}, {"access_token": "two"}
+        )
+        assert saved.provider.context.current_tokens.refresh_token == "again"
+        stored = json.loads(await secret_store.get(oauth_secret(1)))["tokens"]
+        assert (stored["access_token"], stored["refresh_token"]) == ("two", "again")
+
+    async def test_they_go_to_no_other_address(self):
+        await self._saved({"access_token": "one"})
+        for address, found in ((self.ADDRESS, True), ("https://other.example/mcp", False)):
+            saved = oauth.SavedSignIn(oauth_secret(1), address)
+            await saved.load()
+            assert (await saved.get_tokens() is not None) is found
+
+
 class TestTheListener:
     async def _get(self, base: str, path: str) -> int:
         def get() -> int:
@@ -647,7 +674,7 @@ class TestTheListener:
 def test_where_a_sign_in_may_send_its_requests(server, asked, refused):
     import httpx
 
-    provider = oauth.ServerSignIn(server, oauth.SavedSignIn("mcp/1/oauth"), None)
+    provider = oauth.ServerSignIn(server, oauth.SavedSignIn("mcp/1/oauth", server), None)
     if refused:
         with pytest.raises(oauth.UnsafeAddress):
             provider._refuse_unsafe(httpx.URL(asked))

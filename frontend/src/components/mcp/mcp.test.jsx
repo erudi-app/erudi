@@ -431,6 +431,39 @@ describe("the form", () => {
     expect(screen.getByTestId("mcp-moved").textContent).toContain("another server");
   });
 
+  it.each(["?token=new", "#top"])("knows the same address followed by %s", async (more) => {
+    render(<McpSettingsCard />);
+    const github = await openRow("GitHub");
+    fireEvent.click(github.getByTestId("mcp-edit"));
+    type("mcp-url", `https://mcp.example/mcp${more}`);
+    expect(screen.queryByTestId("mcp-moved")).toBeNull();
+    expect(screen.getByTestId("mcp-key").placeholder).toBe("Kept as it is");
+  });
+
+  it("asks for the variables again when the command changes", async () => {
+    render(<McpSettingsCard />);
+    const sqlite = await openRow("SQLite");
+    fireEvent.click(sqlite.getByTestId("mcp-edit"));
+    expect(screen.getByTestId("mcp-form").textContent).toContain("A name alone keeps");
+    type("mcp-command", " uvx mcp-server-sqlite ");
+    expect(screen.queryByTestId("mcp-moved")).toBeNull();
+    type("mcp-command", "uvx other");
+    expect(screen.getByTestId("mcp-moved").textContent).toContain("another program");
+    expect(screen.getByTestId("mcp-form").textContent).not.toContain("A name alone keeps");
+    fireEvent.click(screen.getByTestId("mcp-save"));
+    expect((await screen.findByRole("alert")).textContent).toContain("NAME=value");
+    expect(api.patch).not.toHaveBeenCalled();
+    type("mcp-variables", "DB_KEY=2");
+    fireEvent.click(screen.getByTestId("mcp-save"));
+    await waitFor(() =>
+      expect(api.patch.mock.calls[0]?.[1]).toEqual({
+        name: "SQLite",
+        command: "uvx other",
+        env: { DB_KEY: "2" },
+      })
+    );
+  });
+
   it("removes a key when asked", async () => {
     render(<McpSettingsCard />);
     const github = await openRow("GitHub");

@@ -21,8 +21,12 @@ are refused. Its query string, where some services want their key, is kept with 
 database, which the form says. Servers that speak only the older SSE transport are not supported.
 
 **Another address is another server**: when you change it, give the key again; the sign-in and what
-you *always allowed* its tools are forgotten. A rule that asks or refuses stays, and so do the switches. A
-change that is refused, for a name already taken or a locked credential store, changes nothing.
+you *always allowed* its tools are forgotten. **Another command is another program**, whatever changed in
+the line, an argument included: its variables and what you always allowed are forgotten too. The form says
+so before you save. A rule that asks or refuses stays, and so do the switches. A
+change that is refused, for a name already taken or a locked credential store, changes nothing. The
+secrets are stored with the address or the command they are for: whatever stops a change half-way, a key
+never goes to another address.
 
 **A command** is split into words and started as it is, without a shell: `;`, `|` and `$` are
 ordinary characters. On Windows there is one exception, the system's own: a `.cmd` file (`npx` is one)

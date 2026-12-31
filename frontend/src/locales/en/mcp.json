@@ -75,6 +75,7 @@
     "keyKept": "Kept as it is",
     "removeKey": "Remove the stored key",
     "moved": "Another address is another server: give it its key. What you always allowed the tools at the former one is forgotten.",
+    "movedCommand": "Another command is another program: give its variables their values again. What you always allowed the tools of the former one is forgotten.",
     "keyInAddress": "A key that follows ? in the address is kept with the keys. One written in its path stays in the address, which is shown on screen and kept in Erudi's database.",
     "command": "Command",
     "variables": "Variables (optional)",
