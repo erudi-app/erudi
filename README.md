@@ -266,6 +266,10 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines
 
 ---
 
+## Also from Erudi
+
+[Erudi Phone](https://github.com/erudi-app/erudi-phone) lets your coding agent text and call your iPhone, over iMessage and FaceTime Audio. macOS, MIT.
+
 ## License
 
 Erudi is licensed under the [MIT License](LICENSE).
