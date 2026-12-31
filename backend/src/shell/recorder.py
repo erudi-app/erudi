@@ -29,6 +29,16 @@ def keys_of(changes: Iterable) -> dict:
     return {key: sorted(prints) for key, prints in keys.items()}
 
 
+def operands(argv: Iterable[str]) -> Optional[list]:
+    """The texts a command is given; None when one looks like an option: these
+    commands have none, and a text that starts with a dash goes after ``--``."""
+    argv = list(argv)
+    end = argv.index("--") if "--" in argv else len(argv)
+    if any(arg.startswith("-") for arg in argv[:end]):
+        return None
+    return argv[:end] + argv[end + 1 :]
+
+
 def failed(message: str):
     from bashkit import BuiltinResult
 

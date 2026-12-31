@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.core.logging import logger
 from src.shell.places import on_disk
 from src.shell.readonly import Shown
-from src.shell.recorder import ALONE, Recorder, failed
+from src.shell.recorder import ALONE, Recorder, failed, operands
 from src.skills import library
 from src.skills.package import InvalidPackage, Package, is_manifest, read_path
 
@@ -131,11 +131,12 @@ class SkillShelf(Recorder):
         changes = self._changes
         if changes is None:
             return failed(ALONE.format(name=INSTALL))
-        if len(context.argv) != 1 or context.argv[0].startswith("--"):
+        folders = operands(context.argv)
+        if folders is None or len(folders) != 1:
             return failed(USAGE)
         if len(changes) >= MAX_INSTALLS:
             return failed(TOO_MANY)
-        asked = context.argv[0]
+        asked = folders[0]
         _mounted, source = on_disk(asked, context.cwd, self.places)
         if source is not None and is_manifest(source.name):
             source = source.parent

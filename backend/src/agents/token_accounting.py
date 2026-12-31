@@ -718,11 +718,12 @@ def alone_share(
     tools: Optional[Iterable[Any]] = None,
     digit_tokens: float = DIGIT_TOKENS,
     pricer: Optional[ImagePricer] = None,
+    tool_rounds: bool = True,
 ) -> Optional[float]:
     """The share of a request that is not its history: the system messages,
     the tool schemas, the last user message and everything after it (the
     current turn's tool calls and results, which a new conversation would
-    bring back too), over the whole request. Every part is weighed by ONE
+    bring back too; left out with ``tool_rounds`` False), over the whole request. Every part is weighed by ONE
     estimator -- chars/4 times its own script weight, with the output
     budget's settings and no measured ratio nor exact ``output_tokens`` --
     so the estimator's error on this kind of text is about the same on both
@@ -730,7 +731,8 @@ def alone_share(
     with the message it rides. ``None`` without a user message or a
     size. Read on an engine's overflow to tell a message too long on its own
     from a conversation that outgrew the window
-    (``ContextOverflow.alone_share``)."""
+    (``ContextOverflow.alone_share``), and, without the tool rounds, from a
+    turn whose own steps filled it (``ContextOverflow.message_share``)."""
     messages = list(messages)
     last = last_human_index(messages)
     if last is None:
@@ -753,6 +755,6 @@ def alone_share(
     kept = tools_cost + sum(
         c
         for i, (message, c) in enumerate(zip(messages, costs))
-        if i >= last or getattr(message, "type", None) == "system"
+        if i == last or (i > last and tool_rounds) or getattr(message, "type", None) == "system"
     )
     return kept / total

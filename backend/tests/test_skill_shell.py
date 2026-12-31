@@ -300,6 +300,8 @@ async def test_the_card_says_it_stands_for_the_built_in_one(monkeypatch, home):
     "command, words",
     [
         ("install-skill", "usage"),
+        ("install-skill -l", "usage"),
+        ("install-skill -- -report", "no such folder"),
         ("install-skill nowhere", "no such folder"),
         ("mkdir a && install-skill a", "SKILL.md"),
         ("mkdir a && echo '# T' > a/SKILL.md && install-skill a", "description"),

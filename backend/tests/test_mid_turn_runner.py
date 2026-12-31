@@ -610,14 +610,14 @@ async def test_a_refusal_after_the_slip_still_writes_the_slipped_message_once(mo
     await _seed(cp, "x2", history)
 
     # The history plus this message does not fit the window, and no summary
-    # makes room: the standard red turn.
+    # makes room. A tool already ran: what the steps did is kept.
     events = await _turn(cp, "x2", _Source([(G1, _text(1900, "g"))]))
 
     (curated,) = [e["curated_error"] for e in events if e.get("curated_error")]
-    assert curated["kind"] == "summary_failed"
+    assert curated["kind"] == "summary_failed_after_steps"
     thread = await _state(cp, "x2")
     assert _ids(thread).count(G1) == 1
-    assert thread[-2].id == G1 and thread[-1].content == ERROR_MESSAGE
+    assert thread[-2].id == G1 and thread[-1].content == curated["text"]
 
 
 async def test_a_transient_summary_failure_still_writes_the_slipped_message_once(monkeypatch):

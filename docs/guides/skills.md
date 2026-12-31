@@ -121,7 +121,8 @@ skill asks too, with the sentence of the agent's card: it would be followed inst
 ## The agent writes one
 
 Ask for a skill, or say "make a skill of what we just did". The agent follows **skill-creator**, writes the
-skill in its work folder, where you can open it, then runs `install-skill <folder>`.
+skill in its work folder, where you can open it, then runs `install-skill <folder>`. The command has no
+option: a folder whose name starts with a dash goes after `--`.
 
 **Installing always asks**, in every permission mode, and no rule can allow it for good: a skill is an
 instruction that lasts, in every conversation, and may carry scripts. The card, "Install this skill?", shows

@@ -165,10 +165,7 @@ async def test_recursion_limit_loop_no_result_yields_loop_message(monkeypatch, c
             )
         ]
     answers = [e for e in out if e["t"] == "answer"]
-    assert [e.get("curated") for e in answers] == [True]
-    joined = "".join(e["text"] for e in answers)
-    assert ERROR_SENTINEL in joined
-    assert "rephrasing" in joined
+    assert [e["text"] for e in answers] == [curated_text("loop_limit")]
     assert any("recursion limit" in r.message for r in caplog.records)
 
 

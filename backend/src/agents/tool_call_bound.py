@@ -51,6 +51,12 @@ held back only while it may still be such a call: once the value of its
 ``"name"`` cannot be an offered tool's, it streams. A JSON answer naming an
 offered tool (``{"name": "web_search", "description": ...}``) is held to its end
 or to that tool's bound, and a Stop during that hold loses it.
+
+And a call that names a command of the shell (``remember {"title": ...}``) is
+released as the ``bash`` call it means (``src.shell.called_as_tool``), when the
+request offers ``bash`` and no tool of that name: its own name never goes out,
+unless its arguments make no command (the model is then told how to write one,
+``src.agents.permission_middleware``).
 """
 
 from __future__ import annotations
@@ -60,7 +66,9 @@ import re
 import uuid
 from typing import Any, Iterable, Optional
 
+from src.agents.permissions import SHELL_TOOL
 from src.core.json_escapes import loads_with_shell_escapes
+from src.shell.called_as_tool import CALLED_AS_TOOLS, command_of
 
 MAX_CALLS_PER_COMPLETION = 5
 #: Most tools take a query or an expression; about a thousand tokens is far past
@@ -68,7 +76,7 @@ MAX_CALLS_PER_COMPLETION = 5
 MAX_ARGUMENT_CHARS = 4000
 #: The shell's command holds the file it writes (``cat > file <<EOF``): about
 #: 5,000 tokens, some 400 lines, two to four minutes of decoding.
-TOOL_ARGUMENT_CHARS = {"bash": 20_000}
+TOOL_ARGUMENT_CHARS = {SHELL_TOOL: 20_000}
 #: Of a window known to be smaller, a third, in characters (four a token): the
 #: call stays in the turn's history, beside the instructions, the question and
 #: the results before it, and the answer still has to be written.
@@ -174,7 +182,8 @@ class _Call:
         self.name = ""
         self.id: Optional[str] = None
         self.args = ""
-        self.announced = False  # its name went out, its arguments did not
+        self.announced = False  # it is said begun, its arguments did not go out
+        self.named = True  # said begun by its name (else its name goes with them)
         self.settled = False  # released whole, or dropped
 
     def signature(self) -> str:
@@ -202,7 +211,11 @@ class ToolCallBound:
         self._window = window
         # A call written as text was read as one.
         self.recovered = False
-        self._names = tool_names
+        # The shell's commands, which are no tools of this request.
+        self._commands = CALLED_AS_TOOLS - tool_names if SHELL_TOOL in tool_names else frozenset()
+        # How many calls of one were read as the ``bash`` call they mean.
+        self.commands_read = 0
+        self._names = tool_names | self._commands
         self._calls: dict = {}
         self._current: Optional[_Call] = None
         self._last_key: Any = None
@@ -251,7 +264,10 @@ class ToolCallBound:
         """How long an answer that opens like a call may be held back."""
         named = _NAME_VALUE.match(self._opening_text)
         name = named.group(1) if named and named.group(2) else ""
-        return argument_bound(name, self._window)
+        return self._bound_of(name)
+
+    def _bound_of(self, name: str) -> int:
+        return argument_bound(SHELL_TOOL if name in self._commands else name, self._window)
 
     def _text_call_not_whole(self) -> bool:
         """The answer opens with a call written as text that did not get to
@@ -342,7 +358,7 @@ class ToolCallBound:
             and (_json_object(call.args) is not None)
         ):
             return out + self._settle(call, generating)
-        if generating and len(call.args) > argument_bound(call.name, self._window):
+        if generating and len(call.args) > self._bound_of(call.name):
             self._drop(call, CUT_ARGUMENTS, generating)
         elif (
             not call.settled
@@ -352,7 +368,9 @@ class ToolCallBound:
             and call.index is not None
         ):
             # The first call is named at once: what the model wrote before it
-            # is then known to be narration, not the answer.
+            # is then known to be narration, not the answer. A command of the
+            # shell is said begun without its name, not known yet (``bash``).
+            call.named = call.name not in self._commands
             out.append(self._chunk(call))
             call.announced = True
         return out
@@ -369,6 +387,12 @@ class ToolCallBound:
             self.not_whole = True
             self._void = self._void or call.announced
             return []
+        if call.name in self._commands:
+            command = command_of(call.name, _json_object(call.args) or {})
+            if command is not None:
+                call.name = SHELL_TOOL
+                call.args = json.dumps({"command": command}, ensure_ascii=False)
+                self.commands_read += 1
         signature = call.signature()
         if signature in self._seen:
             self._drop(call, CUT_DUPLICATE, generating)
@@ -407,11 +431,12 @@ class ToolCallBound:
 
         fragments = []
         if call is not None:
+            # LangChain concatenates what it merges: named once.
+            naming = call.named != call.announced
             fragments = [
                 tool_call_chunk(
-                    # LangChain concatenates what it merges: named once.
-                    name=None if call.announced else call.name,
-                    id=None if call.announced else call.id,
+                    name=call.name if naming else None,
+                    id=call.id if naming else None,
                     args=args,
                     index=call.index,
                 )

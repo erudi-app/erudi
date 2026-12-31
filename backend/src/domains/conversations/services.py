@@ -324,8 +324,8 @@ def build_stream_error_event(answer_event: dict) -> dict:
         if value:
             error_event[key] = value
     if answer_event.get("curated"):
-        # Words the app chose (a prompt that does not fit, a timeout, the loop
-        # limit): the renderer does not count the turn as a bug.
+        # Words the app chose (a prompt that does not fit, a timeout):
+        # the renderer does not count the turn as a bug.
         error_event["curated"] = True
     return error_event
 

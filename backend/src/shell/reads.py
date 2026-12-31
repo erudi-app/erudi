@@ -25,6 +25,8 @@ from src.skills.shelf import SKILL_COMMANDS
 # What the shell reads that is no plain text (``src.shell.documents``).
 DOC, LOOK = "doc", "look"
 DOCUMENT_COMMANDS = frozenset({DOC, LOOK})
+# What ``doc`` prints of a file: ``5``, ``5-9``, ``5-``.
+DOC_RANGE = re.compile(r"(\d{1,9})(?:(-)(\d{0,9}))?")
 # What asks for a change and writes none (``src.shell.recorder``).
 RECORDING_COMMANDS = MEMORY_COMMANDS | SKILL_COMMANDS
 # Commands that read files or compute on their input.

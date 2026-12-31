@@ -137,7 +137,10 @@ def test_every_kind_is_english_ascii_and_formats_with_its_params():
         "memory_overflow": {"prompt_tokens": 13531, "context_tokens": 8584},
         "message_too_long": {"prompt_tokens": 13531, "context_tokens": 8584},
         "message_too_long_memory": {"prompt_tokens": 13531, "context_tokens": 8584},
+        "steps_too_long": {"prompt_tokens": 13531, "context_tokens": 8584},
+        "steps_too_long_memory": {"prompt_tokens": 13531, "context_tokens": 8584},
         "summary_failed": {"prompt_tokens": 9030, "context_tokens": 8192},
+        "summary_failed_after_steps": {"prompt_tokens": 9030, "context_tokens": 8192},
         "prefill_timeout": {"minutes": 5},
         "decode_timeout": {"seconds": 120},
         "loop_limit": {},
@@ -299,7 +302,10 @@ async def test_the_tool_loop_limit_has_its_kind(monkeypatch):
 
     (event,) = _curated_events(events)
     assert event["curated_error"] == {"kind": "loop_limit", "params": {}}
-    assert event["curated"] is True
+    # No failed turn, which would lose its trace: the steps ran, and the model
+    # reads why it stopped when it is asked to go on.
+    assert "curated" not in event
+    assert _last_thread_message(saver, "c-loop").text == event["text"]
 
 
 @pytest.mark.parametrize(

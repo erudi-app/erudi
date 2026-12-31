@@ -424,3 +424,4 @@ def test_the_alone_share_counts_the_current_turns_tool_round():
     ]
 
     assert alone_share(messages) > 0.9
+    assert alone_share(messages, tool_rounds=False) < 0.1

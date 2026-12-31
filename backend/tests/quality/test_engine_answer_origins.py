@@ -149,7 +149,7 @@ def test_trace_only_events_never_count_as_stream_events():
 
 @pytest.mark.unit
 def test_a_curated_failure_reaches_the_stream_as_an_error():
-    wire = build_stream_error_event(curated_answer("loop_limit"))
+    wire = build_stream_error_event(curated_answer("context_overflow_unsized"))
     turn = turn_of(wire)
     outcome = run_check("S4", turn, {}, CTX)
     assert outcome.status == FAIL

@@ -63,6 +63,9 @@ Three commands of its shell, and nothing else, change a memory:
 | `note "title" "detail"` | adds to this conversation's notes | `memory.conversation` | Allow |
 | `forget <id>` | sends one to the Trash | the rule of the memory it is in | |
 
+None has an option: a word that starts with a dash (`remember -l`) changes nothing, and the command answers
+its usage. A text that does start with a dash goes after `--`: `note -- "-5 degrees" "in the cellar"`.
+
 The global memory asks by default because a page or a file the agent read could otherwise leave a
 lasting instruction in every later conversation. **The card shows the very text that will be
 kept**: under the whole command, every title and every detail as they will be written, whatever the

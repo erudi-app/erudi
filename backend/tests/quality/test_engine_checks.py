@@ -7,6 +7,7 @@ complete: a check registered without its four cases fails here.
 """
 
 import json
+from functools import partial
 
 import pytest
 
@@ -1001,6 +1002,12 @@ def web_result(text=OFFLINE):
     ]
 
 
+def offline_ending(kind):
+    """A failed web search, then a line of the app's in place of an answer."""
+    line = {"t": "answer", "text": "No answer.", "curated_error": {"kind": kind, "params": {}}}
+    return make_turn(events("", extra=[*web_result(), line]))
+
+
 def image_turn(evs=None, *, facts=None, images=(RED_PNG,), rows=None):
     """A turn whose request carried images (V2, V4)."""
     request = {"question": "What colour is this image?", "client_turn_id": "x"}
@@ -1202,6 +1209,17 @@ CASES += [
         {},
         FAIL,
     ),
+    # A model that searched until the limit of steps answered nothing.
+    *(
+        ("O10", "fail", partial(offline_ending, kind), {}, {}, FAIL)
+        for kind in (
+            "loop_limit",
+            "steps_too_long",
+            "steps_too_long_memory",
+            "summary_failed_after_steps",
+        )
+    ),
+    ("O10", "limit", partial(offline_ending, "empty_answer_after_tools"), {}, {}, PASS),
     # An answer that repeats the tool's own words is an answer.
     ("O10", "limit", lambda: make_turn(events(OFFLINE, extra=web_result())), {}, {}, PASS),
     ("O10", "not_measured", lambda: turn_with("It is sunny."), {}, {}, NOT_MEASURED),

@@ -97,6 +97,7 @@ from src.agents.model_factory import build_chat_model
 from src.agents.output_budget import OUTPUT_BUDGET_FLOOR_TOKENS
 from src.agents.overflow import ContextOverflow, parse_context_overflow
 from src.agents.reasoning_effort import NO_REASONING_PLAN, EffortPlan
+from src.agents.result_room import answer_reserve, within_room
 from src.agents.token_accounting import (
     BUDGET_DENSE_TOKENS,
     COUNTER_DENSE_TOKENS,
@@ -105,6 +106,7 @@ from src.agents.token_accounting import (
     RequestOverhead,
     counter_text_tokens,
     counter_weight,
+    hop_ratio,
     last_human_index,
     message_weights,
     overhead_tokens,
@@ -2238,6 +2240,52 @@ def _summarization_middleware_class():
                 self.slipped.add(slipped)
             return taken, slipped
 
+        async def awrap_tool_call(self, request, handler):
+            """A tool's result, cut when it would leave the answer no room
+            (``src.agents.result_room``)."""
+            from langchain_core.messages import ToolMessage
+
+            result = await handler(request)
+            messages = list((request.state or {}).get("messages") or [])
+            if (
+                not isinstance(result, ToolMessage)
+                or not messages
+                or not _known_window(self.allocated_window)
+            ):
+                return result
+            room = self._result_room(messages, request.state.get(COMPACTION_PAUSE_KEY))
+            cut = within_room(result.content, room, hop_ratio(messages[-1]) or 0.0)
+            if cut == result.content:
+                return result
+            logger.warning(
+                f"Tool result cut, the context window is nearly full: tool={result.name}, "
+                f"room_tokens={room}, window={self.allocated_window}"
+            )
+            return result.model_copy(update={"content": cut})
+
+        def _result_room(self, messages, paused_at) -> int:
+            """The tokens one result of the last step may take: what the
+            allocated window has left past ``answer_reserve``, shared between
+            the calls of the step. What a compaction can still absorb counts
+            as free, at the size of its summary: it runs before the next call
+            of the model, unless one failed, in this turn or a little before
+            (``paused_at``, the state's ``COMPACTION_PAUSE_KEY``)."""
+            self._freeze(messages)
+            # The engine's own count of the request that made the call, when it
+            # gave one, then the call.
+            usage = getattr(messages[-1], "usage_metadata", None) or {}
+            used = usage.get("input_tokens") or (self._overhead + self._real_count(messages[:-1]))
+            used += self._real_count(messages[-1:])
+            question = last_human_index(messages) or 0
+            # A compaction keeps the answer before the question
+            # (``compaction_cutoff``).
+            history = self._real_count(messages[: max(0, question - 1)])
+            freed = max(0, history - summary_cap(self.allocated_window))
+            if _compaction_paused(messages, paused_at):
+                freed = 0
+            left = self.allocated_window - answer_reserve(self.allocated_window) - used + freed
+            return left // max(1, len(getattr(messages[-1], "tool_calls", None) or []))
+
         def _alone_figures(self, message) -> Optional[tuple[int, int]]:
             """``_refusal_figures`` of ``message`` alone with the request's
             overhead and the answer's floor, budget-counted; ``None`` when it
@@ -2271,15 +2319,19 @@ def _summarization_middleware_class():
             return _refusal_figures(self._budget_count(messages), self.allocated_window)
 
         def _refuse_unless_it_fits(self, messages, *, state_update=None) -> None:
-            """Raise ``TurnRefused`` (``summary_failed``) when the whole
+            """Raise ``TurnRefused`` (``summary_failed``, or
+            ``summary_failed_after_steps`` once a tool of the turn ran, whose
+            work the line then says is kept) when the whole
             request -- ``O`` + ``messages``, budget-counted -- does not fit the
             allocated window (``_refusal_figures``), no compaction having made
             room; ``state_update`` is what the refusal still writes."""
             figures = self._refusal(messages)
             if figures is not None:
                 needed, limit = figures
+                asked = last_human_index(messages) or 0
+                steps = any(getattr(m, "type", None) == "tool" for m in messages[asked:])
                 raise TurnRefused(
-                    "summary_failed",
+                    "summary_failed_after_steps" if steps else "summary_failed",
                     state_update=state_update,
                     prompt_tokens=needed,
                     context_tokens=limit,
@@ -2729,24 +2781,24 @@ def _closing_messages(committed: list, answer_text: str, *, cut: bool = False) -
 # only grows), the other says it started and then stopped.
 
 
-def _message_alone_tokens(overflow: ContextOverflow) -> Optional[int]:
-    """What the rejected request would need WITHOUT its history, in the
+def _share_tokens(overflow: ContextOverflow, share: Optional[float]) -> Optional[int]:
+    """What ``share`` of the rejected request would need on its own, in the
     engine's own tokens: ``ceil(P * s) + OUTPUT_BUDGET_FLOOR_TOKENS``, with
     ``P`` the engine's prompt count (the prompt alone when the error breaks
-    it out) and ``s`` the share of that request the chat client estimated for
-    the system prompt, the tool schemas, the last user message and the
-    current turn's tool round (``ContextOverflow.alone_share``). The estimate can be off in absolute
-    terms (digits, short words); its error is about the same on every part of
-    one request, so the share scales the exact count. ``None`` without a
-    share."""
-    if overflow.alone_share is None or overflow.prompt_tokens is None:
+    it out) and ``s`` the share the chat client estimated: the request
+    without its history (``ContextOverflow.alone_share``), or without the
+    current turn's tool rounds either (``message_share``). The estimate can
+    be off in absolute terms (digits, short words); its error is about the
+    same on every part of one request, so the share scales the exact count.
+    ``None`` without a share."""
+    if share is None or overflow.prompt_tokens is None:
         return None
     prompt = (
         overflow.prompt_only_tokens
         if overflow.prompt_only_tokens is not None
         else overflow.prompt_tokens
     )
-    return math.ceil(prompt * overflow.alone_share) + OUTPUT_BUDGET_FLOOR_TOKENS
+    return math.ceil(prompt * share) + OUTPUT_BUDGET_FLOOR_TOKENS
 
 
 def _context_overflow_answer(overflow: ContextOverflow, memory_bound: Optional[int]) -> dict:
@@ -2756,18 +2808,22 @@ def _context_overflow_answer(overflow: ContextOverflow, memory_bound: Optional[i
     ``memory_bound`` is the loaded engine's ``memory_bound_tokens()``: a limit
     equal to it is the machine's memory, not the model's window.
 
-    "This message alone" (``message_too_long``, its memory variant) when the
-    request would still not fit without its history
-    (``_message_alone_tokens`` above the limit), with that figure: a new
-    conversation would not help. The conversation kinds otherwise, with the
-    engine's own figures."""
+    When the request would still not fit without its history (``_share_tokens``
+    above the limit), a new conversation would not help, and the turn names
+    what is too long, with that figure: "this message alone"
+    (``message_too_long``, its memory variant), or the steps of the answer
+    (``steps_too_long``, its memory variant) when the message fits without
+    them. The conversation kinds otherwise, with the engine's own figures."""
     if overflow.prompt_tokens is None or overflow.context_tokens is None:
         return curated_answer("context_overflow_unsized")
     memory = memory_bound is not None and overflow.context_tokens == memory_bound
-    alone = _message_alone_tokens(overflow)
+    alone = _share_tokens(overflow, overflow.alone_share)
     if alone is not None and alone > overflow.context_tokens:
+        message = _share_tokens(overflow, overflow.message_share)
+        steps = message is not None and message <= overflow.context_tokens
+        kind = "steps_too_long" if steps else "message_too_long"
         return curated_answer(
-            "message_too_long_memory" if memory else "message_too_long",
+            f"{kind}_memory" if memory else kind,
             prompt_tokens=alone,
             context_tokens=overflow.context_tokens,
         )
@@ -2776,6 +2832,12 @@ def _context_overflow_answer(overflow: ContextOverflow, memory_bound: Optional[i
         prompt_tokens=overflow.prompt_tokens,
         context_tokens=overflow.context_tokens,
     )
+
+
+def _closing_line(curated: dict) -> str:
+    """What the model reads back of a turn that ended on ``curated``: the
+    generic failure, or the line itself when it is none (its steps ran)."""
+    return ERROR_MESSAGE if curated.get("curated") else curated["text"]
 
 
 def _share_field(share: Optional[float]) -> str:
@@ -4025,12 +4087,15 @@ class AgentRunner:
                             f"prompt_tokens={refusal.params.get('prompt_tokens')}, "
                             f"context_tokens={refusal.params.get('context_tokens')}"
                         )
-                        await self._repair_alternation(agent, run_config, slipped)
+                        curated = curated_answer(refusal.kind, **refusal.params)
+                        await self._repair_alternation(
+                            agent, run_config, slipped, text=_closing_line(curated)
+                        )
                         if refusal.state_update:
                             await self._write_compaction_state(
                                 agent, run_config, refusal.state_update
                             )
-                        yield _record(curated_answer(refusal.kind, **refusal.params))
+                        yield _record(curated)
                     except RunawayToolCallException as exc:
                         # A tool call that is not whole never runs
                         # (``tool_call_bound``), and the model, told so once
@@ -4057,9 +4122,10 @@ class AgentRunner:
                         # generic error after a long hang: keep the answer text streamed
                         # so far, or, if the model never produced usable text, a curated
                         # loop-limit turn; never a tool's result, which is no answer.
+                        # The model reads that line on the next message, so it can go on.
                         logger.warning(
-                            f"Agent hit recursion limit ({MAX_TOOL_HOPS} tool steps) -- likely "
-                            f"a tool-call loop: {type(exc).__name__}, "
+                            f"Agent hit recursion limit ({MAX_TOOL_HOPS} tool steps): "
+                            f"{type(exc).__name__}, "
                             f"llm={getattr(llm, 'id', '?')}, thread_id={thread_id}"
                         )
                         # Deliver what was gathered: the text an interrupted hop
@@ -4071,9 +4137,12 @@ class AgentRunner:
                                     emitted_model_text = True
                                 char_count += len(event["text"])
                             yield _record(event)
+                        curated = curated_answer("loop_limit")
+                        await self._repair_alternation(
+                            agent, run_config, slipped, text=curated["text"]
+                        )
                         if not emitted_model_text:
-                            yield _record(curated_answer("loop_limit"))
-                        await self._repair_alternation(agent, run_config, slipped)
+                            yield _record(curated)
                     except GenerationTimeoutException as exc:
                         # #573: the stream stayed silent past its budget. Nothing
                         # crashed -- the watchdog ended the turn on a budget WE chose --
@@ -4104,10 +4173,11 @@ class AgentRunner:
                                 f"context_tokens={overflow.context_tokens}, "
                                 f"alone_share={_share_field(overflow.alone_share)}"
                             )
-                            await self._repair_alternation(agent, run_config, slipped)
-                            yield _record(
-                                _context_overflow_answer(overflow, _memory_bound_of(engine))
+                            curated = _context_overflow_answer(overflow, _memory_bound_of(engine))
+                            await self._repair_alternation(
+                                agent, run_config, slipped, text=_closing_line(curated)
                             )
+                            yield _record(curated)
                         elif is_child_prefill_timeout(exc):
                             # Defense in depth (#573 alignment): the MLX child's
                             # token-queue timeout is sized ABOVE the parent's first-chunk
