@@ -610,6 +610,8 @@ Models that run elsewhere, with a key of mine (`docs/guides/providers.md`). Type
 - [ ] When I send an image larger than the provider takes, then the answer says so, and the model is not taken for one without images.
 - [ ] When I type a provider's address without its `/v1`, then the test or the first answer says to check the address.
 - [ ] When I press **Stop** in a cloud answer, then it stops at once and what was written stays.
+- [ ] When I cut the network in the middle of a cloud answer, then what came stays with a line that says why it stops; with the network back, "go on" continues that text.
+- [ ] When I delete a new cloud conversation while its title is not there yet, then it goes at once; when I rename one meanwhile, then my name stays.
 - [ ] When I compare a local model and a cloud one in the **Arena**, then both answer at the same time; two local ones still answer one after the other.
 - [ ] When I open the page that creates a knowledge-base assistant, then the cloud models are offered under their provider's heading and a line says that the excerpts found for a question go to that provider; when I make one, then its document is indexed here, it answers from it, its row in **Your models** reads "Uses <model> at <provider>", and when I delete the provider, then the row says the model is no longer available and **Re-bind** gives it a local or a cloud model, its conversations and documents kept (CH-V7).
 - [ ] When I make an assistant on a cloud model that calls no tool, then it receives the excerpts beside the question and answers from them.

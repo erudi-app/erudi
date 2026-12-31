@@ -68,7 +68,7 @@ its `OLLAMA_CONTEXT_LENGTH` says otherwise). When a provider refuses a message f
 names its limit, Erudi keeps that limit, and the next message is summarized to fit.
 
 **What a refusal teaches** (this model reads no image, calls no tool) is kept with the model.
-**Refresh the list** forgets it, should it be wrong.
+**Refresh the list** forgets it, should it be wrong, and leaves what the list itself says.
 
 ## In a conversation
 
@@ -83,8 +83,8 @@ to another; its history follows it. What differs:
 - **It takes nothing of this computer's engine.** No model is loaded or unloaded for it, and it
   answers while a local model answers another conversation. In the [Arena](conversations.md#the-arena),
   a cloud panel starts at once, beside anything.
-- **Titles and summaries** are written by the same cloud model; the title comes once the first answer
-  has begun.
+- **Titles and summaries** are written by the same cloud model. The title is asked for as soon as your
+  first message is written, and nothing waits for it: neither the answer, nor your next message.
 - **The whole conversation goes.** One that began on a local model takes with it what the agent had
   read there: excerpts, files, memories, results of tools.
 - **The global [memory](memory.md) is not used**, unless **Use the global memory with cloud models** is
@@ -99,7 +99,9 @@ to another; its history follows it. What differs:
 - **Effort** Medium sends nothing. The other levels go to the provider in its own terms; None is
   the lowest level on an Anthropic model, whose recent versions always reason. When the model does
   not offer the level you chose, a line under the answer says that another one was used.
-- **[External tools](mcp.md)** work as with a local model: their results go to the provider too.
+- **[External tools](mcp.md)** and **[skills](skills.md)** work as with a local model. The names and
+  descriptions of those switched on go to the provider with each message, then the results of a tool
+  and the text of a skill the agent reads.
 - **Images** go as [the same reduced copies](conversations.md#what-the-model-reads-of-an-image). A
   model that refuses them is remembered, and the next messages go without.
 
@@ -111,7 +113,8 @@ The answer says what happened and what to do, with the provider's own sentence u
 is refused or cannot be read, the account has no credit left, too many requests, the provider is
 overloaded or cannot be reached, the model is gone, an image is too large or of a format it does not
 take, the address does not serve this type of API. An answer the provider cut (its connection, its
-longest answer, its safety system) keeps its text, and a line under it says why it stops. A request that got no answer yet is tried again
+longest answer, its safety system) keeps its text, and a line under it says why it stops. The model
+reads that text on the next message, and that it was cut: "go on" continues it. A request that got no answer yet is tried again
 twice, waiting as long as the provider asks; nothing is sent again once text has appeared. A provider
 that stays silent for ten minutes ends the answer. **Stop** closes the connection at once; what the
 provider had already written may be billed.
@@ -146,15 +149,21 @@ services:
   `reasoning_content` comes back. It goes back to the provider that wrote it, and to no other.
 - OpenAI's own chat completions refuse tools to a recent model that reasons. **OpenAI itself is asked
   through its Responses API**, with `store: false`: nothing is kept there for a later request. Which
-  hosts are is data (`RESPONSES_HOSTS`, `src/cloud/model.py`); every other one speaks chat
-  completions. What the model thought comes back encrypted and is returned to that same model with the
+  hosts are is data (`RESPONSES_HOSTS`, `src/cloud/model.py`: `api.openai.com` and those under it,
+  such as `eu.api.openai.com`); every other one speaks chat completions. What the model thought comes back encrypted and is returned to that same model with the
   results of the tools it called, within the answer under way; it is dropped after it.
-- Chat completions take no image in the result of a tool: the image follows, in a message of its own.
+- Chat completions take no image in the result of a tool: the image follows, in a message of its own,
+  as for a local model (`_ShownImagesMiddleware`).
 
 Compatible services disagree on the optional fields of a request. When one refuses a field by name
 (`stream_options`, `reasoning_effort`, `temperature`, `cache_control`...), the request goes again
-without it, and that value of that field is left out for that model until the app quits. A title
-teaches nothing: its request is unlike a conversation's.
+without it. If that one is answered, that value of that field is left out for that model until the app
+quits. A title teaches nothing: its request is unlike a conversation's.
+
+**A provider is changed by one request at a time.** Changing it, refreshing its list and deleting it
+each hold its lock from the read of its row to the last write (`_alone_on`,
+`src/domains/providers/services.py`), so a key never ends beside an address it was not given for, nor
+in the credential store without a provider.
 
 The tests run both protocols, and the Responses API, against a strict double,
 `tools/inference-mock/provider_mock_server.py`. It follows the public documentation: no test runs
