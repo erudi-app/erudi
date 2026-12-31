@@ -21,6 +21,7 @@
  * /effort, /export, /mcp, /memory, /model, /permissions). The composer's "+" menu offers, after adding
  * files, the commands of `PLUS_MENU_COMMANDS` the page offers, in that order.
  */
+import { skillDescription } from "./skills";
 
 export const COMMAND_SCOPES = Object.freeze({
   CONVERSATION: "conversation",
@@ -113,7 +114,7 @@ export function parseSlashCommand(text, commands) {
 export function skillCommands(skills) {
   return (Array.isArray(skills) ? skills : [])
     .filter((skill) => skill.enabled && !skill.problem)
-    .map(({ name, description }) => ({ name, description, skill: true }));
+    .map((skill) => ({ name: skill.name, description: skillDescription(skill), skill: true }));
 }
 
 /**

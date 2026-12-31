@@ -11,7 +11,7 @@ import Pager from "../Pager";
 import ToggleSwitch from "../ToggleSwitch";
 
 const SEARCH_DELAY_MS = 200;
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_9.5rem_7rem] items-center gap-4 px-4";
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_9.75rem_9.5rem] items-center gap-4 px-4";
 
 /**
  * The models of `provider` (#901): a page of its list, the ones the picker

@@ -354,7 +354,6 @@ export default function LandingPage() {
     // so MachineReadout only renders the VRAM stat on NVIDIA machines (#202).
     vramGb: machineDetail?.vram_total_gb ? Math.round(machineDetail.vram_total_gb) : null,
     inferenceLabel: hardwareInfo?.global_inference_label,
-    inferenceScore: hardwareInfo?.global_inference_score,
     range,
   };
 

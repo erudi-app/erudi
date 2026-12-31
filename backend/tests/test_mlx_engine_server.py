@@ -1421,6 +1421,81 @@ class TestUnreadToolCallsPatch:
 
 
 @pytest.mark.unit
+class TestSilentToolCallsPatch:
+    """A model that writes a long file in one tool call is not a hung model."""
+
+    def _patched(self, monkeypatch, original):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        names = {"suppress_tool_call_content": original}
+        _install_fake_module(monkeypatch, "mlx_vlm.server.responses_state", **names)
+        module = _install_fake_module(monkeypatch, "mlx_vlm.server.openai", **names)
+        clock = [100.0]
+        monkeypatch.setattr(runner.time, "monotonic", lambda: clock[0])
+        assert runner._patch_silent_tool_calls() is True
+        assert runner._patch_silent_tool_calls() is True
+        return module.suppress_tool_call_content, clock
+
+    @staticmethod
+    def _upstream(full_output, in_tool_call, tc_start, delta_content):
+        if in_tool_call or tc_start in full_output:
+            return True, None
+        return False, delta_content
+
+    def test_a_call_being_written_gives_a_sign_of_life(self, monkeypatch):
+        suppress, clock = self._patched(monkeypatch, self._upstream)
+        assert suppress("Hello", False, "<tool_call>", "Hello") == (False, "Hello")
+        clock[0] += 60  # a long answer before the call does not count
+        assert suppress("Hello<tool_call>", False, "<tool_call>", "x") == (True, None)
+        beats = []
+        for _token in range(130):
+            clock[0] += 1
+            inside, shown = suppress("...", True, "<tool_call>", "x")
+            assert inside is True
+            beats.append(bool(shown))
+            assert not shown or shown == ""
+        assert sum(beats) == 26 and beats[4] and not any(beats[:4])
+
+    def test_a_call_that_never_closes_goes_silent(self, monkeypatch):
+        """The parent then stops it, as any silence."""
+        from src.agents.tool_call_bound import MAX_CALLS_PER_COMPLETION, TOOL_ARGUMENT_CHARS
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        assert runner.TOOL_CALL_BEAT_CHARS > max(TOOL_ARGUMENT_CHARS.values())
+        assert runner.TOOL_CALL_BEAT_CALLS >= MAX_CALLS_PER_COMPLETION
+        suppress, clock = self._patched(monkeypatch, self._upstream)
+
+        def beats(written):
+            clock[0] += 10
+            return bool(suppress(written, True, "<tool_call>", "x")[1])
+
+        answer = "a" * 50_000 + "<tool_call>"  # what is before the call does not count
+        assert beats(answer + "x" * runner.TOOL_CALL_BEAT_CHARS)
+        assert not beats(answer + "x" * (runner.TOOL_CALL_BEAT_CHARS + 1))
+        assert beats("<tool_call>x" * runner.TOOL_CALL_BEAT_CALLS)
+        assert not beats("<tool_call>x" * (runner.TOOL_CALL_BEAT_CALLS + 1))
+
+    def test_reported_when_upstream_moved(self, monkeypatch):
+        from src.engines import _mlx_vlm_server_runner as runner
+
+        _install_fake_module(monkeypatch, "mlx_vlm.server.responses_state")
+        _install_fake_module(monkeypatch, "mlx_vlm.server.openai")
+        assert runner._patch_silent_tool_calls() is False
+
+    def test_the_real_server_sends_it_as_an_empty_text(self):
+        """Its ``has_payload`` test takes it, its schema writes it empty."""
+        schemas = pytest.importorskip("mlx_vlm.server.schemas")
+        from src.engines._mlx_vlm_server_runner import _Beat
+
+        beat = _Beat()
+        assert bool(beat)
+        delta = schemas.ChatMessage(role="assistant", content=beat, reasoning=None)
+        choice = schemas.ChatStreamChoice(delta=delta)
+        written = json.loads(schemas.ChatStreamChunk(choices=[choice]).model_dump_json())
+        assert written["choices"][0]["delta"]["content"] == ""
+
+
+@pytest.mark.unit
 class TestGemma3TiedLmHeadQuantPatch:
     """`_patch_gemma3_tied_lm_head_quant` completes mlx-vlm 0.6.13's tied-head
     sanitize for quantized Gemma3 checkpoints (#273).

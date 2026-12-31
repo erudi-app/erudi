@@ -453,8 +453,12 @@ async def test_a_link_in_the_folder_leads_nowhere(monkeypatch, home, tmp_path):
         ("note", "usage"),
         ("note a b c", "usage"),
         ("note --help", "usage"),
+        ("note -l", "usage"),
+        ("note title -v", "usage"),
+        ("remember -l | tail -n 20", "ls /erudi/memory"),
         ("note ''", "title is empty"),
         ("forget", "usage"),
+        ("forget -l", "usage"),
         ("forget nothere", "no memory"),
         ("forget ../../etc/passwd", "no memory"),
         ("for i in $(seq 30); do note $i x; done", "at most 20"),
@@ -463,6 +467,40 @@ async def test_a_link_in_the_folder_leads_nowhere(monkeypatch, home, tmp_path):
 async def test_what_a_command_answers_when_it_cannot(monkeypatch, home, command, expected):
     _events, said = await _run(monkeypatch, MemoryShell(home, _Store()), command)
     assert expected in said[0]
+
+
+async def test_an_unknown_option_keeps_nothing_and_asks_nothing(monkeypatch, home):
+    """A model that looks for a way to list writes ``remember -l``."""
+    shell = MemoryShell(home, _Store())
+    events, _said = await _run(monkeypatch, shell, "remember -l", "note -l", "note '-l'")
+    assert not _cards(events)
+    assert shell.kept() == {"shared": [], "notes": []}
+
+
+@pytest.mark.parametrize(
+    "command, title, detail",
+    [
+        ('note -- "-5 degrees" "in the cellar"', "-5 degrees", "in the cellar"),
+        ('note "Groceries" -- "- milk\n- eggs"', "Groceries", "- milk\n- eggs"),
+        ("note -- --", "--", ""),
+    ],
+)
+async def test_a_text_that_starts_with_a_dash_goes_after_two_dashes(
+    monkeypatch, home, command, title, detail
+):
+    shell = MemoryShell(home, _Store())
+    await _run(monkeypatch, shell, command)
+    (note,) = files.entries(shell.notes)
+    memory = files.read(shell.notes, note.id)
+    assert (memory.title, memory.detail) == (title, detail)
+
+
+async def test_a_memory_whose_file_starts_with_a_dash_is_forgotten(monkeypatch, home):
+    shell = MemoryShell(home, _Store())
+    shell.notes.mkdir(parents=True)
+    (shell.notes / "-old.md").write_text("Old")
+    await _run(monkeypatch, shell, "forget -- -old")
+    assert shell.kept()["notes"] == []
 
 
 async def test_a_title_alone_is_enough(monkeypatch, home):
@@ -633,3 +671,12 @@ async def test_without_a_copy_a_text_that_speaks_of_notes_is_written(monkeypatch
     shell.user_file("mine.txt")
     await _run(monkeypatch, shell, "echo 'Notes of the meeting' > sub-Notes.txt")
     assert (shell.folder / "sub-Notes.txt").exists()
+
+
+async def test_a_write_among_the_memories_says_the_command_that_keeps_one(monkeypatch, home):
+    shell = MemoryShell(home, _Store())
+    _, said = await _run(
+        monkeypatch, shell, "echo x > /erudi/memory/a.md", "echo x > /erudi/notes/a.md"
+    )
+    assert 'remember "title" "detail"' in said[0] and "note" not in said[0]
+    assert 'note "title" "detail"' in said[1] and "remember" not in said[1]

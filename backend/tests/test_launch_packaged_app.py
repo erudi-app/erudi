@@ -781,10 +781,23 @@ def test_a_message_that_is_not_an_object_is_a_failed_read(tmp_path, monkeypatch)
     monkeypatch.setenv("FAKE_WINDOW", "garbage")
     proc, root = _fake_app(tmp_path, "close")
     try:
-        result = launch.wait_for_render(_published_port(root), 1)
+        result = launch.wait_for_render(_published_port(root), 3)
     finally:
         _reap(proc)
     assert not result.ok
+    assert result.detail == "no page answered (CdpError: not a DevTools message: [1, 2])"
+
+
+def test_a_last_read_cut_short_does_not_hide_what_was_wrong(monkeypatch):
+    errors = [launch.CdpError("not a DevTools message: [1, 2]")]
+
+    def window_state(port, timeout):
+        time.sleep(0.01)
+        raise errors.pop() if errors else launch.CdpError(launch._OUT_OF_TIME)
+
+    monkeypatch.setattr(launch, "window_state", window_state)
+    monkeypatch.setattr(launch, "RENDER_POLL_SECONDS", 0.05)
+    result = launch.wait_for_render(1, 0.3)
     assert result.detail == "no page answered (CdpError: not a DevTools message: [1, 2])"
 
 

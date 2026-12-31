@@ -588,6 +588,7 @@ class TestRunnerRedirectsBeforeStarting:
             "_patch_json_tool_call_tolerance",
             "_patch_tool_call_escapes",
             "_patch_unread_tool_calls",
+            "_patch_silent_tool_calls",
             "_patch_granite_decode_embedding_multiplier",
             "_patch_internlm2_output_head_sanitize",
         )

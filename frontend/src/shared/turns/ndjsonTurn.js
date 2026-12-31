@@ -180,9 +180,9 @@ export function createTurnAccumulator({ conversationId } = {}) {
         }
         // The backend has the traceback; this side records that the turn
         // failed, on which conversation, and the engine's reason. A curated
-        // turn (a prompt that does not fit, a timeout, the loop limit) is
-        // the app's own answer, not a defect: WARNING, so it does not badge
-        // the bug counter. A generic one is ERROR.
+        // turn (a prompt that does not fit, a timeout) is the app's own
+        // answer, not a defect: WARNING, so it does not badge the bug
+        // counter. A generic one is ERROR.
         (evt.curated ? log.warn : log.error)(
           `Generation failed for conversation ${conversationId}`,
           { code: evt.code || null, raw: evt.raw || null }

@@ -186,6 +186,12 @@ def interrupt_active_downloads() -> int:
     return len(trackers)
 
 
+def downloads_closed() -> bool:
+    """Whether the backend began stopping (``interrupt_active_downloads``)."""
+    with _trackers_lock:
+        return _downloads_closed
+
+
 async def stop_active_downloads(timeout: float) -> None:
     """Interrupt every download and wait, at most ``timeout`` seconds, for their tasks.
 

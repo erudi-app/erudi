@@ -21,7 +21,7 @@ unit tests that run on Linux CI where `mlx-vlm` is not installed.
 
 In-child patches (pinned mlx-vlm 0.6.17)
 ----------------------------------------
-Seven monkeypatches are applied before the server starts (`_IN_CHILD_PATCHES`),
+Eight monkeypatches are applied before the server starts (`_IN_CHILD_PATCHES`),
 each with the upstream version that makes it unnecessary:
 
   - `_patch_gemma3_tied_lm_head_quant`: quantized tied-embedding Gemma3
@@ -36,6 +36,8 @@ each with the upstream version that makes it unnecessary:
     does not know (a shell command's `\\(` or `\\$`) parses. Not checked on 0.8.0.
   - `_patch_unread_tool_calls`: a tool call cut before its end, or not readable,
     reaches the client as one it refuses, never as nothing. Not checked on 0.8.0.
+  - `_patch_silent_tool_calls`: a tool call being written sends an empty chunk
+    every few seconds, so a long one is not taken for a hang. Not checked on 0.8.0.
   - `_patch_granite_decode_embedding_multiplier`: Granite (dense and MoE)
     multiplies its embeddings while decoding too (#721). Still needed on 0.8.0.
   - `_patch_internlm2_output_head_sanitize`: InternLM2 checkpoints load their
@@ -573,6 +575,74 @@ def _patch_unread_tool_calls() -> bool:
     return True
 
 
+#: Seconds between two signs of life of a tool call being written: far under the
+#: silence the parent takes for a hang (``src.agents.chat_model.INTER_CHUNK_BUDGET_S``).
+TOOL_CALL_BEAT_S = 5.0
+#: The longest call that gets them, in characters, and how many in one answer:
+#: past what the parent runs (``src.agents.tool_call_bound``, which sees nothing
+#: of a call before its end), so one that never closes ends as a silence does.
+TOOL_CALL_BEAT_CHARS = 24_000
+TOOL_CALL_BEAT_CALLS = 5
+
+
+class _Beat(str):
+    """An empty text that counts as one: mlx-vlm sends a chunk for a delta that
+    is true, and this one reaches the client as ``"content": ""``."""
+
+    def __bool__(self) -> bool:
+        return True
+
+
+def _patch_silent_tool_calls() -> bool:
+    """Send a sign of life while the model writes a tool call.
+
+    mlx-vlm 0.6.17 keeps the text of a tool call out of the stream
+    (``suppress_tool_call_content``) and sends the call once it is whole. A
+    model that writes a file in one is silent for as long as it takes: 1,500
+    tokens at 13 tokens a second passed the parent's 120 seconds, and a healthy
+    turn was stopped as a hang. The wrapper turns the suppressed text into an
+    empty delta every ``TOOL_CALL_BEAT_S``, up to ``TOOL_CALL_BEAT_CHARS``. A
+    model that stopped decoding calls nothing here and stays silent. One request runs at a time in this child, so
+    one clock is enough. Idempotent.
+
+    Returns:
+        True if the patch was applied (or already present), False if the
+        function is not where 0.6.17 has it, or the chat route's import of it.
+    """
+    try:
+        from mlx_vlm.server import openai as _openai
+        from mlx_vlm.server import responses_state as _state
+    except Exception:
+        return False
+    original = getattr(_state, "suppress_tool_call_content", None)
+    if original is None or not hasattr(_openai, "suppress_tool_call_content"):
+        return False
+    if getattr(_state, "_erudi_silent_calls_patch", False):
+        return True
+    last = [time.monotonic()]
+
+    @functools.wraps(original)
+    def suppress_tool_call_content(full_output, in_tool_call, tc_start, delta_content):
+        inside, shown = original(full_output, in_tool_call, tc_start, delta_content)
+        now = time.monotonic()
+        if not inside or not in_tool_call:
+            last[0] = now
+        elif not shown and now - last[0] >= TOOL_CALL_BEAT_S:
+            last[0] = now
+            call = full_output.rpartition(tc_start)[2]
+            if (
+                len(call) <= TOOL_CALL_BEAT_CHARS
+                and full_output.count(tc_start) <= TOOL_CALL_BEAT_CALLS
+            ):
+                return inside, _Beat()
+        return inside, shown
+
+    _state.suppress_tool_call_content = suppress_tool_call_content
+    _openai.suppress_tool_call_content = suppress_tool_call_content
+    _state._erudi_silent_calls_patch = True
+    return True
+
+
 #: The Granite decoder classes whose ``__call__`` multiplies the embeddings on
 #: the ``inputs_embeds`` path only (mlx-vlm 0.6.17, unchanged in 0.8.0).
 _GRANITE_DECODE_TARGETS = (
@@ -690,6 +760,8 @@ _IN_CHILD_PATCHES = (
     "_patch_tool_call_escapes",
     # A tool call left unread is reported, so the model can be told.
     "_patch_unread_tool_calls",
+    # A long tool call being written is not taken for a hang.
+    "_patch_silent_tool_calls",
     # Granite keeps its embedding multiplier while decoding (#721).
     "_patch_granite_decode_embedding_multiplier",
     # InternLM2 checkpoints load their `output.*` head (#721).

@@ -70,6 +70,11 @@ describe("the Skills card", () => {
     expect(row("report").textContent).toContain("3 files");
     expect(row("report").textContent).toContain("1 script");
     expect(within(row("report")).getByRole("switch").getAttribute("aria-checked")).toBe("true");
+    // The built-in one says what it does in the interface language, not its
+    // SKILL.md's words for the model; the others say it in their own.
+    expect(row("skill-creator").textContent).toContain(en.builtIn["skill-creator"]);
+    expect(row("skill-creator").textContent).not.toContain("Does skill-creator");
+    expect(row("report").textContent).toContain("Does report");
     // The built-in one is switched off, never deleted.
     expect(within(row("skill-creator")).queryByTestId("skill-delete")).toBeNull();
   });

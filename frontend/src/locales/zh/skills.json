@@ -14,6 +14,9 @@
     "conversation": "在对话中创建",
     "added": "已添加到文件夹"
   },
+  "builtIn": {
+    "skill-creator": "按照最佳实践创建或改进 skill。"
+  },
   "files_one": "{{count}} 个文件",
   "files_other": "{{count}} 个文件",
   "scripts_one": "{{count}} 个脚本",

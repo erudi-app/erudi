@@ -24,7 +24,9 @@ Two consumers, both reading the same parse:
 
 - the runner, which turns an overflow into the curated, numbers-carrying turn,
   "this message alone" when the request would still not fit without its
-  history (``alone_share``, which the chat client attaches to the error);
+  history (``alone_share``, which the chat client attaches to the error), or
+  "the steps of this answer" when only the turn's tool rounds make it so
+  (``message_share``);
 - ``chat_model.preflight_retry_budget``, which reads the MLX shape's
   ``prompt_only_tokens`` to retry a call the engine rejected only because the
   output budget was sized from an estimate that under-counted the prompt.
@@ -50,6 +52,9 @@ _MLX_MARKER = "MAX_KV_SIZE"
 # (``token_accounting.alone_share``), read back into
 # ``ContextOverflow.alone_share``.
 ALONE_SHARE_ATTR = "erudi_alone_share"
+# The same share without the current turn's tool rounds
+# (``ContextOverflow.message_share``).
+MESSAGE_SHARE_ATTR = "erudi_message_share"
 _MLX_NEEDS_PATTERN = re.compile(r"Request needs (\d+) context tokens")
 _MLX_LIMIT_PATTERN = re.compile(r"MAX_KV_SIZE is (\d+)")
 _MLX_PROMPT_PATTERN = re.compile(r"\((\d+) prompt")
@@ -83,6 +88,9 @@ class ContextOverflow:
     # error did not come through that client or the request had no user
     # message.
     alone_share: Optional[float] = None
+    # The same share without that tool round: what the message itself takes
+    # with the instructions. Equal to ``alone_share`` before any tool ran.
+    message_share: Optional[float] = None
 
 
 def parse_context_overflow(exc: object) -> Optional[ContextOverflow]:
@@ -105,10 +113,16 @@ def parse_context_overflow(exc: object) -> Optional[ContextOverflow]:
         overflow = _parse_mlx_detail(str(exc))
     if overflow is None:
         return None
-    share = getattr(exc, ALONE_SHARE_ATTR, None)
-    if isinstance(share, float) and 0.0 < share <= 1.0:
-        return replace(overflow, alone_share=share)
-    return overflow
+    return replace(
+        overflow,
+        alone_share=_share_on(exc, ALONE_SHARE_ATTR),
+        message_share=_share_on(exc, MESSAGE_SHARE_ATTR),
+    )
+
+
+def _share_on(exc: object, attribute: str) -> Optional[float]:
+    share = getattr(exc, attribute, None)
+    return share if isinstance(share, float) and 0.0 < share <= 1.0 else None
 
 
 def _parse_llama_body(body: dict) -> Optional[ContextOverflow]:

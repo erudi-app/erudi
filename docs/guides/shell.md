@@ -366,6 +366,23 @@ run in place on a folder of yours, and reach nothing `cat` does not.
   The image counts in `/context` and stays until a summary absorbs it, like one you attach. With a
   model that sees no image the command says so, and the tool's description does not name it.
 
+Given a bare name that is not where the shell stands, both look among the attachments
+(`doc report.pdf`); given another path that does not exist, they name the attached file of that name.
+
+**Bytes never reach the model.** An output that shows the bytes of a file that is no text (`cat`,
+`head` or `sed` on a PDF, a Word file, an image, an archive) is replaced by one line that says what
+the file is and which command reads it, or that none does: `[/erudi/attachments/r.pdf is a PDF. Its
+bytes are not shown, nor is the rest of this output. To read it: doc /erudi/attachments/r.pdf, or
+some of its pages: doc /erudi/attachments/r.pdf 5-9]`. The file is told by its content
+(`documents.readable`), whatever its extension, and the output is looked at once the command
+returned, on every way it runs: a pipe or a redirection still carries every byte. When the command
+does not name the file (a loop, `find -exec`), the lines that hold such bytes are left out and
+counted. A text in another encoding than UTF-8 is shown, and so is one that holds a few control
+characters (an old DOS end of file, the backspaces of a progress bar), without them. An output that
+is not the file's bytes (`find -print0`, `xxd`, a count) is shown the same way. Telling what a file is
+never fails a command that ran: a word that is no path, or a file that cannot be opened, is passed
+over.
+
 A hostile or huge file is bounded: 100 MB for a document, 20 MB for an image, 20 seconds, and
 [what its reading may take of the memory](knowledge_base.md#supported-formats). A PDF stops between two pages at that time and says
 where; any other reader is interrupted 4 seconds later. Each one works in a thread of its own, two at
@@ -384,9 +401,23 @@ replaced something says that it is in the Trash, that you can put it back, and t
 cannot. A command that ran without a copy (the fallback mode) and is no pure read says nothing
 of its changes: they are not known. An
 output longer than 8 000 characters keeps its first 6 000 and its last 2 000 with the number
-left out between them. On a later turn, a past command's result is sent as its light copy:
+left out between them, and loses more of its middle when the window is nearly full
+([When the prompt no longer fits](conversations.md#when-the-prompt-no-longer-fits-the-context-window)).
+On a later turn, a past command's result is sent as its light copy:
 its first 800 and last 400 characters (`past_result_text`). When a command is refused or not
 applied, the model reads why, in one sentence.
+
+### A command called as a tool
+
+`remember`, `note`, `forget`, `doc`, `look` and `install-skill` are commands of `bash`, and a small model
+calls them as tools all the same: `remember {"title": "Sister", "detail": "Ines"}`. Such a call goes on
+as the `bash` call it means, `remember Sister Ines`, its texts quoted
+(`src/shell/called_as_tool.py`): the card, the rules, the step in the thread and the history hold
+that call and no other. The order of the arguments does not matter, and each may have a few usual names
+(`title` or `name`, `detail` or `content`, `page` or `range`). Any other name, two titles, or a memory that
+is only an option (`-l`) makes no command: nothing runs, and the model reads which command to write, and
+how to list what is kept. It is done only when the turn offers `bash` and no tool of that name: a tool another
+server offers as `remember` stays that server's.
 
 ## Implementation
 
@@ -402,6 +433,7 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/documents.py` | `doc` and `look`, their bounds, the threads they read in |
 | `backend/src/shell/readonly.py` | the read-only `/erudi`: the memory's folders, the skills and the attachments |
 | `backend/src/shell/recorder.py` | the commands that ask for a change beside the files: the memory's, `install-skill` |
+| `backend/src/shell/called_as_tool.py` | the `bash` command that a call of `remember`, `doc`… as a tool means |
 | `backend/src/shell/places.py` | where a path of the shell is on the disk, for `doc`, `look` and `install-skill` |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
 | `backend/src/shell/effects.py` | effects to rule keys, the card's sentences, Auto mode's paths |

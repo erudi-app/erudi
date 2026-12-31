@@ -69,6 +69,13 @@ def should_use_kb(llm) -> bool:
     return get_prompting_strategy(prompting_size(llm)).get("use_kb_context", False)
 
 
+def calls_tools(llm) -> bool:
+    """Whether the engine is known to read the tool calls of ``llm``: what the
+    web search, the shell and the MCP tools are offered on."""
+    wire = getattr(llm, "supports_tools_wire", None)
+    return bool(getattr(llm, "supports_tools", False)) and wire is True
+
+
 def plan_turn(
     llm,
     *,
@@ -80,8 +87,8 @@ def plan_turn(
     effort_section: Optional[str] = None,
     context_count: bool = False,
     shell: Optional[Any] = None,
-    skills_section: Optional[Callable[[str], Optional[str]]] = None,
-    memory_section: Optional[Callable[[str], Optional[str]]] = None,
+    skills_section: Optional[Callable[[str, Optional[int]], Optional[str]]] = None,
+    memory_section: Optional[Callable[[str, Optional[int]], Optional[str]]] = None,
     mcp: Optional[Any] = None,
     window: Optional[int] = None,
 ) -> TurnPlan:
@@ -125,7 +132,7 @@ def plan_turn(
 
     ``skills_section`` and ``memory_section`` build what the system prompt says
     of the skills (``src.skills.index``) and of the memory
-    (``src.memory.index``) for a size of model. They go with the shell, whose
+    (``src.memory.index``) for a size of model and its window. They go with the shell, whose
     commands read them: a turn without it has neither.
 
     ``mcp`` is what the conversation may use of the MCP servers
@@ -165,7 +172,7 @@ def plan_turn(
     # #310 web gate: strictly the verified wire capability — the KB tri-state
     # flag never bypasses it (a forced-agentic debug run on an unverified wire
     # still gets no web tool).
-    wire_capable = supports_tools and wire is True
+    wire_capable = calls_tools(llm)
     web = web_search_enabled and wire_capable
     shell_tools = []
     if shell is not None and wire_capable:
@@ -178,7 +185,7 @@ def plan_turn(
     mcp_tools = external.tools if external is not None else []
 
     def beside_shell(section):
-        return section(size_category) if shell_tools and section is not None else None
+        return section(size_category, window) if shell_tools and section is not None else None
 
     closing_sections = [
         section

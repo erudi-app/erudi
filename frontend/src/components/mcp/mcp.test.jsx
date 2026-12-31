@@ -580,6 +580,11 @@ describe("the mcp command's window", () => {
     await waitFor(() => expect(window.open).toHaveBeenCalled());
   });
 
+  it("opens with the focus on its close button, not on the way out to the Settings", async () => {
+    render(<McpWindow isOpen onClose={() => {}} conversations={[{ id: 7 }]} />);
+    await waitFor(() => expect(document.activeElement.getAttribute("aria-label")).toBe("Close"));
+  });
+
   it("says when there is none", async () => {
     servers = [];
     render(<McpWindow isOpen onClose={() => {}} conversations={[{ id: 7 }]} />);

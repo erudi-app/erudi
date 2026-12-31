@@ -354,11 +354,25 @@ class TestBudget:
         assert body.startswith(kept)
         assert 0.9 * ATTACHMENT_TOKEN_BUDGET <= _counter_tokens(kept) <= ATTACHMENT_TOKEN_BUDGET
 
-    def test_the_budget_does_not_depend_on_the_loaded_model(self, tmp_path, monkeypatch):
-        """A fixed cap: the shortened text stays in the conversation, so the
-        same file gives the same text whatever model is loaded -- a small
-        window on a tokenizer that splits digits, or a large one that groups
-        them."""
+    def test_the_text_can_be_shortened_again_without_reading_the_files(self, tmp_path, monkeypatch):
+        first = _write_txt(tmp_path, "first.txt", "one\n" * 300)
+        second = _write_txt(tmp_path, "second.txt", "two\n" * 300)
+        resolved = resolve_attachments([str(first), str(second)])
+        assert resolved.truncated_names == []
+        first.unlink()
+
+        shorter = resolved.within(500)
+        # The header of the second file included.
+        assert 450 < _counter_tokens(_kept_text(shorter.block)) < 550
+        assert "one" in shorter.block and shorter.truncated_names == ["second.txt"]
+        assert shorter.paths == resolved.paths
+        assert resolved.within(ATTACHMENT_TOKEN_BUDGET) == resolved
+        nothing = resolved.within(0)
+        assert "one" not in nothing.block and nothing.block.count(TRUNCATION_MARKER) == 2
+
+    def test_reading_the_files_does_not_depend_on_the_loaded_model(self, tmp_path, monkeypatch):
+        """Which model is loaded is known later: the turn then shortens the
+        text to its window (``within``)."""
         from src.core import config
         from src.engines import memory_budget
         from src.engines.base_engine import BaseEngine

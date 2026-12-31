@@ -56,6 +56,10 @@ export function showsInferenceEngineSetting(backendType, inferenceBackend) {
   return backendType === "cuda" || (backendType === "cpu" && inferenceBackend === "cpu");
 }
 
+// Room on the right for the arrow the browser draws in the menu.
+const selectClass =
+  "text-[13px] rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-[var(--ink)] py-1.5 pl-3 pr-9 focus:outline-none focus:border-[var(--fit-good)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
+
 /**
  * App-wide settings page (gear icon in the sidebar rail).
  *
@@ -251,7 +255,7 @@ export default function SettingsPage() {
                 value={reasoningEffort}
                 onChange={handleReasoningEffortChange}
                 disabled={loading}
-                className="text-[13px] rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-[var(--ink)] px-3 py-1.5 focus:outline-none focus:border-[var(--fit-good)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className={selectClass}
               >
                 {REASONING_EFFORT_LEVELS.map((level) => (
                   <option key={level} value={level}>
@@ -273,7 +277,7 @@ export default function SettingsPage() {
                 value={compactionThreshold}
                 onChange={handleCompactionThresholdChange}
                 disabled={loading}
-                className="text-[13px] rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-[var(--ink)] px-3 py-1.5 focus:outline-none focus:border-[var(--fit-good)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className={selectClass}
               >
                 {COMPACTION_THRESHOLDS.map((value) => (
                   <option key={value} value={value}>
@@ -296,7 +300,7 @@ export default function SettingsPage() {
                 value={idleUnloadMinutes}
                 onChange={handleIdleUnloadChange}
                 disabled={loading}
-                className="text-[13px] rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-[var(--ink)] px-3 py-1.5 focus:outline-none focus:border-[var(--fit-good)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className={selectClass}
               >
                 {IDLE_UNLOAD_MINUTES.map((minutes) => (
                   <option key={minutes} value={minutes}>
@@ -347,7 +351,7 @@ export default function SettingsPage() {
                   value={inferenceBackend}
                   onChange={handleInferenceBackendChange}
                   disabled={loading || engineSwitch.pending}
-                  className="text-[13px] rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-[var(--ink)] px-3 py-1.5 focus:outline-none focus:border-[var(--fit-good)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className={selectClass}
                 >
                   <option value="auto">{t("settings:inferenceBackend.auto")}</option>
                   <option value="cpu">{t("settings:inferenceBackend.cpu")}</option>
@@ -380,7 +384,7 @@ export default function SettingsPage() {
                 value={i18n.language}
                 onChange={handleLanguageChange}
                 disabled={loading}
-                className="text-[13px] rounded-lg border border-[var(--line)] bg-[var(--canvas)] text-[var(--ink)] px-3 py-1.5 focus:outline-none focus:border-[var(--fit-good)] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                className={selectClass}
               >
                 {SUPPORTED_LANGUAGES.map((code) => (
                   <option key={code} value={code} lang={code}>

@@ -41,7 +41,6 @@
     "itsBaseModel": "其基础模型",
     "size": "大小：{{size}}",
     "parameters": "参数量：{{parameters}}",
-    "lastUpdate": "最近更新：{{date}}",
     "published": "发布于 {{date}}",
     "info": "详情",
     "chatBlocked": "模型权重缺失 - 重新绑定后即可聊天",
@@ -76,13 +75,6 @@
     "readingHardware": "正在读取硬件…",
     "yourMachine": "您的电脑",
     "runtime": "{{backend}} 运行时",
-    "catchphrase": {
-      "excellent": "顶级配置，尽情发挥。",
-      "good": "配置扎实，大多数模型都能飞速运行。",
-      "fair": "够用，但要留意大模型。",
-      "poor": "在这里小模型是您最好的朋友。",
-      "weak": "轻量级选手，请坚持使用小模型。"
-    },
     "tier": {
       "excellent": "优秀",
       "good": "良好",

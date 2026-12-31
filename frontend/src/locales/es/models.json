@@ -41,7 +41,6 @@
     "itsBaseModel": "su modelo base",
     "size": "Tamaño: {{size}}",
     "parameters": "Parámetros: {{parameters}}",
-    "lastUpdate": "Última actualización: {{date}}",
     "published": "Publicado en {{date}}",
     "info": "Información",
     "chatBlocked": "Faltan los pesos del modelo - vuelve a vincularlo para chatear",
@@ -75,14 +74,7 @@
   "machine": {
     "readingHardware": "leyendo el hardware…",
     "yourMachine": "Tu ordenador",
-    "runtime": "Motor {{backend}}",
-    "catchphrase": {
-      "excellent": "Una auténtica bestia. Sin límites.",
-      "good": "Configuración sólida, la mayoría de los modelos volarán.",
-      "fair": "Cumple con su trabajo, cuidado con los grandes.",
-      "poor": "Los modelos pequeños son tus mejores aliados aquí.",
-      "weak": "Peso pluma. Quédate con los modelos diminutos."
-    },
+    "runtime": "motor {{backend}}",
     "tier": {
       "excellent": "Excelente",
       "good": "Bueno",

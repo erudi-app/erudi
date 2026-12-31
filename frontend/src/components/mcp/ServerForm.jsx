@@ -105,7 +105,7 @@ export default function ServerForm({ server = null, secretsLocation, onSave, onC
     <form
       data-testid="mcp-form"
       onSubmit={submit}
-      className="flex flex-col gap-4 rounded-xl border border-[var(--fit-good)]/40 p-5"
+      className="flex flex-col gap-4 rounded-xl border border-[color-mix(in_srgb,var(--fit-good)_40%,transparent)] p-5"
     >
       <h3 className="text-[14px] font-medium text-[var(--ink)]">
         {t(server ? "mcp:form.editTitle" : "mcp:form.title")}

@@ -45,6 +45,8 @@ the conversation when one does. It counts in the context like the rest of the pr
 |---|---|---|---|---|---|
 | Tokens for the titles | 200 | 300 | 500 | 800 | 1 200 |
 
+and never over 1/32 of the model's context window (128 tokens of a window of 4,096).
+
 The two memories share that room, neither taking more than half when both would fill it; what does
 not fit is counted in one line ("+12 more"), and the model can list the folder. A title is cut to
 one line of 120 characters, invisible characters are left out, and the characters chat templates build
@@ -61,6 +63,9 @@ Three commands of its shell, and nothing else, change a memory:
 | `note "title" "detail"` | adds to this conversation's notes | `memory.conversation` | Allow |
 | `forget <id>` | sends one to the Trash | the rule of the memory it is in | |
 
+None has an option: a word that starts with a dash (`remember -l`) changes nothing, and the command answers
+its usage. A text that does start with a dash goes after `--`: `note -- "-5 degrees" "in the cellar"`.
+
 The global memory asks by default because a page or a file the agent read could otherwise leave a
 lasting instruction in every later conversation. **The card shows the very text that will be
 kept**: under the whole command, every title and every detail as they will be written, whatever the
@@ -70,7 +75,8 @@ the agent writes, so nothing is kept that the card does not show. One command ch
 and keeps 16 KB of text at most. Auto mode always asks where the rule says Ask:
 what it measures is files. A **Refuse** rule also takes the command out of what the model is told.
 
-`/erudi` is mounted read-only: a redirection, `mv`, `sed -i` or `python3` changes nothing there. A
+`/erudi` is mounted read-only: a redirection, `mv`, `sed -i` or `python3` changes nothing there,
+and its error names the command that does (`remember`, `note`, `forget`). A
 free conversation's notes are in its work folder and hidden from it: the agent does not see
 `notes` in `/workspace`, and a command that would create it is refused, told to use another name.
 

@@ -21,7 +21,7 @@ from src.memory import files
 from src.memory.access import MemoryAccess
 from src.memory.index import NOTES_MOUNT, SHARED_MOUNT
 from src.shell.readonly import Shown
-from src.shell.recorder import ALONE, Recorder, failed
+from src.shell.recorder import ALONE, Recorder, failed, operands
 
 MEMORY_GLOBAL = "memory.global"
 MEMORY_CONVERSATION = "memory.conversation"
@@ -34,8 +34,11 @@ MAX_CHANGES = 20
 # whole, and its row and the answer's trace store it.
 MAX_COMMAND_BYTES = 16 * 1024
 
-USAGE = '{name}: usage: {name} "title" "detail"\n'
-FORGET_USAGE = "forget: usage: forget <id>\n"
+USAGE = (
+    '{name}: usage: {name} "title" "detail" (before a text that starts with a dash, write --). '
+    "What is kept: ls {mount}\n"
+)
+FORGET_USAGE = "forget: usage: forget <id> (before an id that starts with a dash, write --)\n"
 NO_GLOBAL = (
     'remember: the global memory is off in this conversation; note "title" "detail" keeps it '
     "for this conversation\n"
@@ -112,6 +115,10 @@ class Shelf(Recorder):
     """The memory of one conversation, in its shell."""
 
     keys = frozenset({MEMORY_GLOBAL, MEMORY_CONVERSATION})
+    instead = tuple(
+        (mount, f'To keep something there: {name} "title" "detail"; to delete one: {FORGET} <id>')
+        for mount, name in ((SHARED_MOUNT, REMEMBER), (NOTES_MOUNT, NOTE))
+    )
 
     def __init__(self, access: MemoryAccess):
         super().__init__()
@@ -127,21 +134,22 @@ class Shelf(Recorder):
         return {REMEMBER: self._add, NOTE: self._add, FORGET: self._forget}
 
     def _add(self, context):
-        name, argv = context.name, list(context.argv)
+        name, texts = context.name, operands(context.argv)
         changes = self._changes
         if changes is None:
             return failed(ALONE.format(name=name))
-        if not 1 <= len(argv) <= 2 or argv[0].startswith("--"):
-            return failed(USAGE.format(name=name))
+        if texts is None or not 1 <= len(texts) <= 2:
+            mount = SHARED_MOUNT if name == REMEMBER else NOTES_MOUNT
+            return failed(USAGE.format(name=name, mount=mount))
         if name == REMEMBER and self.access.shared is None:
             return failed(NO_GLOBAL)
         if len(changes) >= MAX_CHANGES:
             return failed(TOO_MANY.format(name=name))
         try:
-            title = files.checked_title(files.visible(argv[0]))
+            title = files.checked_title(files.visible(texts[0]))
         except files.InvalidMemory as exc:
             return failed(f"{name}: {exc}\n")
-        detail = files.visible(argv[1].replace("\r\n", "\n")).strip("\n") if argv[1:] else ""
+        detail = files.visible(texts[1].replace("\r\n", "\n")).strip("\n") if texts[1:] else ""
         kept = sum(len(f"{c.title}{c.detail}".encode()) for c in changes)
         if kept + len(f"{title}{detail}".encode()) > MAX_COMMAND_BYTES:
             return failed(TOO_LONG.format(name=name))
@@ -153,9 +161,10 @@ class Shelf(Recorder):
         changes = self._changes
         if changes is None:
             return failed(ALONE.format(name=FORGET))
-        if len(context.argv) != 1:
+        ids = operands(context.argv)
+        if ids is None or len(ids) != 1:
             return failed(FORGET_USAGE)
-        asked = context.argv[0]
+        asked = ids[0]
         name = asked.rsplit("/", 1)[-1].removesuffix(files.SUFFIX)
         found = [
             (key, folder, entry)

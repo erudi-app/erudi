@@ -42,7 +42,7 @@ function ModeCards({ mode, onPick, disabled }) {
               pressed
                 ? danger
                   ? "border-red-400/50 bg-red-500/10"
-                  : "border-[var(--fit-good)]/60 bg-emerald-500/10"
+                  : "border-[color-mix(in_srgb,var(--fit-good)_60%,transparent)] bg-emerald-500/10"
                 : "border-[var(--line)] hover:border-[var(--line-strong)]"
             }`}
           >

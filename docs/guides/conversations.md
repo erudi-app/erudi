@@ -274,12 +274,24 @@ token), never under 1.2. That is about 20 000 characters of Latin prose and abou
 lines dense in numbers. The counter is an estimate, not the model's tokenizer: on digit-dense
 French lines it reads about 30 % under what a digit-splitting tokenizer such as Qwen's spends, on
 English prose about 50 % over. A file that overflows the remaining budget keeps its longest head
-within it and ends with `[truncated: file too large to include fully]`. The cap is fixed, whatever
-the loaded model's window: the shortened text stays in the conversation the model reads back on
-later turns, so the same file gives the same text with any model. On a small window the shortened
-message can still not fit; the turn is then refused with the "this message alone" wording (see
-[When the prompt no longer fits](#when-the-prompt-no-longer-fits-the-context-window)), never
-"this conversation".
+within it and ends with `[truncated: file too large to include fully]`.
+
+The files then **follow the window of the loaded model**, which is known only once the model is up: the
+[memory brake](../dev/architecture/engines.md#the-memory-brake-mlx) may have shrunk it since the last turn. Right after the load the runner asks for
+the turn's request in that window (`fit`, `services._fitted_message`): when what the question carries,
+beside the system prompt, the tools, the images and what a compaction always keeps (a summary and the
+last answer, `result_room.history_kept`, read from the thread), leaves less than an eighth of the window (1,024
+tokens at least) for the answer, its files are shortened to what is left. A file that is cut anyway
+also leaves a model with the shell the room to read one part more (`result_room.attachments_room`), up
+to half of what is left. A file that was whole until then is named in a notice of its own. The turn is
+refused with the "this message alone" wording (see
+[When the prompt no longer fits](#when-the-prompt-no-longer-fits-the-context-window)) only when the
+words themselves do not fit.
+
+What the prompt sizes on the window — the [MCP servers' tools](mcp.md), the lists of skills and memories —
+is planned again at the same moment when the window is not the one it was planned for (a model that was
+not loaded). So is a turn resumed after a card, whose paused step keeps the tools it calls
+(`services._with_paused_tools`): a smaller window may leave out the one just allowed.
 
 On a turn that carries the [shell](shell.md), a block cut short also says how long the file is and
 the command that reads on, from the page (a PDF) or the line where it stopped, and the block of a
@@ -321,9 +333,10 @@ after a restart, without an answer, names the originals until it is regenerated.
 
 When a summary absorbs the messages that carried them, the names of the conversation's attachments (20 at most,
 then their count) are written after it, in the thread's summary message: only those a message still
-names, never those of one taken back. The line says no more, since a model without the shell may
-read it; where the files are and how to read them is in the shell's own description, on the turns
-that have it. They are not part of the summary the interface shows, and the next
+names, never those of one taken back. For a turn whose model has the shell, each stands as the exact
+command that reads it again (`doc /erudi/attachments/report.pdf`, `look` for an image when the model
+sees them; `documents.reading_command`), since nothing else of the thread says where it is; without
+the shell, by its name alone. They are not part of the summary the interface shows, and the next
 summary does not read them: it gets the ones of its own time.
 
 A file that cannot be read never fails the turn: its block says so in the model's view, and the
@@ -339,7 +352,7 @@ Each notice (`src/agents/answer_notices.py`) is one `answer` event carrying
 |------|----------|--------|
 | `images_ignored` | — | The turn carries images and the model is not positively vision-capable |
 | `attachments_unreadable` | `files`: `[{"name", "reason"}]`, `reason` a key of `attachment_utils.REASON_TEXT`: `missing`, `unsupported`, `pending_vision`, `empty`, `unreadable`, `failed`, `empty_folder`, `too_large` (see [the reader's bounds](knowledge_base.md#supported-formats)), `too_many` (no `name`, with `limit`, the file cap); optional `more` | Files the reader could not turn into text |
-| `attachments_truncated` | `files`: the names; optional `more` | Files shortened to fit the budget |
+| `attachments_truncated` | `files`: the names; optional `more` | Files shortened to fit the budget, or the window of the loaded model |
 | `attachments_not_kept` | `files`: `[{"name", "reason"}]`, `reason` one of `too_large`, `conversation_full`, `disk_full`, `no_access`, `not_saved`; optional `more` | Files and images the conversation keeps no copy of |
 
 `files` names at most the first 20 files (`NOTICE_FILES_SHOWN`); `more` counts the others, said
@@ -537,7 +550,7 @@ the answers that described it are what the summary keeps of it.
 | `user_injected` | `items`: `[{queue_id, user_message_id, content, notices}]` | Messages sent while this answer is written slipped into it at a tool boundary (see [Messages that slip into the answer](#messages-that-slip-into-the-answer)): each one is a user row already committed (`user_message_id`, `content` its stored content, markers included), with the `{kind, params}` of what the model did not get from it (`notices`, stored in its row's trace too). One event per boundary that took some. Not the model speaking. Never persisted: the rows are the record |
 | `memory_reload` | `reason` (`"memory"`, `"idle"` or `"manual"`) | Why this turn reloads the model, which picks the renderer's copy. `reason: "memory"`: the memory brake unloaded the model (or, on the llama.cpp engines, restarted it with a smaller window) while the computer's memory was under pressure, and this turn reloads it or re-reads the conversation (see below). `reason: "idle"` (any engine): the model was unloaded after the Settings idle delay without use, and this turn reloads it; the copy names no duration. `reason: "manual"` (any engine): the user unloaded it with the settings window's Unload button ("You unloaded the model; reloading it…"). The idle and manual reasons only reach a conversation that already has messages (a new one shows its first-reply hint); a model switch never sends the event, and a turn announces at most one reload. Sent before anything else the model produces; never persisted |
 | `memory_warning` | `reason`, `footprint_bytes` (`bound` only) | At the end of a turn, at most one, by precedence (and `gpu_contention` also at the start of a turn, see below): a brake notice, then `gpu_contention`, then `bound`. `reason: "pressure"`: the computer's memory is under pressure and the memory brake shrank the window, so the conversation will be summarized sooner. `reason: "pressure_external"`: the computer's memory is under pressure from other apps and this conversation uses little of it. `reason: "gpu_contention"` (the CUDA engine on Windows): another app is taking the graphics card's memory from the model, so answers are slower; sent at the start of a turn when the contention is already detected (then not again at that turn's end) and otherwise at the turn end, at every turn while it lasts; the notice offers **Free the graphics card**, which unloads the model, and the renderer polls `GET /hardware/gpu_contention/status` to drop the notice once it ends (see below). `reason: "bound"`: the computer's memory bounds the model's window and, even after compacting, the next request would fill 85 % of the working window (see below); `footprint_bytes` = the loaded model and the projected conversation together, the size the notice quotes |
-| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer, the tool-loop limit). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `refused: "nothing_to_edit"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: an [edit](#edit-a-message) was refused and wrote nothing; `refused: "approval_not_pending"`: the stream of a card's answer found the card already answered by another gesture and changed nothing (see [Permissions of the tools](permissions.md)); `refused: "turn_in_progress"` on a new message: an approval card or an open step waits while earlier work still runs on the conversation, and nothing was written; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
+| `error` | `text`; optional `code`, `raw`, `detail`, `request_id`, `curated`, `curated_error`, `refused` | The turn failed. `text` is the red message: the generic apology, or a curated sentence in English (a prompt that does not fit, a model that did not start answering in time or went silent mid-answer). A generic failure carries `detail` (the cleaned cause, see [Errors](#when-a-turn-fails)) and `request_id`; a curated one carries `curated: true`, `curated_error` (`{"kind", "params", "text"}`, what the renderer translates it from) and no detail, except `metal_out_of_memory`, which keeps its `detail` and `request_id`. `code`/`raw` are the engine's typed cause (CUDA remedies). `refused: "turn_id_reused"`: the turn was refused before anything was written, its `client_turn_id` already naming a turn of the conversation (see [Persistence of a turn](#persistence-of-a-turn)); `refused: "queue_item_gone"`: likewise, its `queue_id` naming no message queued in the conversation any more (see [Queued messages](#queued-messages)); `refused: "nothing_to_regenerate"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: a [regenerate](#regenerate-the-answer) was refused and wrote nothing; `refused: "nothing_to_edit"`, `"summarized_zone"`, `"turn_in_progress"` or `"history_unclear"`: an [edit](#edit-a-message) was refused and wrote nothing; `refused: "approval_not_pending"`: the stream of a card's answer found the card already answered by another gesture and changed nothing (see [Permissions of the tools](permissions.md)); `refused: "turn_in_progress"` on a new message: an approval card or an open step waits while earlier work still runs on the conversation, and nothing was written; `done` follows with both ids `null`. Text streamed before the failure stays in the answer; the error event follows it |
 | `done` | `user_message_id`, `assistant_message_id` | Terminal event, always sent, including after an `error`: the ids of the turn's question and answer rows, each `null` when that row was not written (a turn refused while its conversation is deleted, a question that could not be saved) |
 
 `done` is also the refetch signal: the assistant message is committed to the database *before* it is
@@ -619,7 +632,10 @@ waits to see which it is, and only until the value of `"name"` can no longer be 
 tool's (`{"name": "web_search", "description": ...}`) is held to its end, or to that tool's bound, and
 a Stop during that hold loses it; any other text, JSON included, streams as it comes and is the
 answer, untouched. One that got to its `"arguments"` and stops there is a call that is not whole: it
-neither runs nor shows.
+neither runs nor shows. A command of the shell called as a tool (`remember`, `doc`) counts as one the
+turn offers when it carries the shell, and goes on as the `bash` call it means
+([The agent's shell](shell.md#a-command-called-as-a-tool)). What the model wrote before it leaves the
+answer as soon as the call begins, like before any call, though its name is only known once it is whole.
 
 ### How much the model may think: reasoning effort
 
@@ -733,9 +749,23 @@ given kind of text cancels in the share. The runner scales the engine's exact co
 breaks it out), 512 the output budget's floor. The estimate can be off in absolute terms (digits,
 short words), but by about the same factor on every part of one request, so the share stays
 right. When `needed` exceeds the limit, the turn quotes `needed`; otherwise it is the conversation
-kind with the engine's figures. The `Agent stream hit a context-window overflow` warning in
+kind with the engine's figures. When it exceeds the limit but the same request without the turn's tool
+calls and results would fit (`message_share`), the message is not what is too long: the steps of the
+answer are, and the turn says so (`steps_too_long`, `steps_too_long_memory`). The `Agent stream hit a context-window overflow` warning in
 `backend.log` carries `alone_share`, and the `Model call: ... failed` line before it the request's
 two estimates (`est_prompt_tokens`, chars/4, and `est_budget_tokens`, the output budget's).
+
+A turn seldom gets there by its own steps: a tool's result is cut to what the window has left
+(`src/agents/result_room.py`, the compaction middleware's `awrap_tool_call`). The room is the allocated
+window, less what the call that asked for the tool already occupied (the engine's own count when it gave
+one), less an eighth of the window (1,024 tokens at least) kept for the answer; what a compaction can
+still absorb counts as free, unless one failed in this turn or the automatic one is paused, and the calls of
+one step share the room, as do the texts of one result. A result past it loses its middle, never
+its end, about 1,300 characters (what a command changed and how it ended, how to read on, the instruction
+lines of a search), and says
+how much was left out and that the model must answer from what it has. `backend.log` has one
+`Tool result cut, the context window is nearly full` warning per result. An image a command shows is
+not cut.
 
 When the wire error matched but its numbers didn't parse, the turn drops the figures but keeps the
 same honest wording. There is no silent truncation or shifting of the conversation to make it fit --
@@ -767,7 +797,8 @@ would turn away requests the engine serves.
   allocated window with the 512-token floor, the turn is refused (`summary_failed`): `This
   conversation no longer fits the model's context window, and its earlier messages could not be
   summarized to make room (...). Start a new conversation, or use Compact in this conversation's
-  settings to summarize it now.`
+  settings to summarize it now.` Once a tool of the turn ran, the refusal is a normal line that says
+  what the steps did is kept (`summary_failed_after_steps`): its trace stays, and the model reads it back.
 
 `backend.log` carries one `Agent turn refused before generation: kind=...` warning per refusal,
 with both figures.
@@ -785,10 +816,13 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `memory_overflow` | `prompt_tokens`, `context_tokens` | The prompt does not fit what memory allows |
 | `message_too_long` | `prompt_tokens`, `context_tokens` | The new message alone does not fit the window; refused before any compaction |
 | `message_too_long_memory` | `prompt_tokens`, `context_tokens` | The same, the window being the memory bound |
+| `steps_too_long` | `prompt_tokens`, `context_tokens` | The message fits, the tool calls and results of its own turn do not; what the steps did stays (a normal answer, not red) |
+| `steps_too_long_memory` | `prompt_tokens`, `context_tokens` | The same, the window being the memory bound |
 | `summary_failed` | `prompt_tokens`, `context_tokens` | The summary that would make room failed or was rejected, and the request does not fit; suggests a new conversation or Compact in the conversation's settings |
+| `summary_failed_after_steps` | `prompt_tokens`, `context_tokens` | The same once a tool of the turn ran; what the steps did stays (a normal answer, not red) |
 | `prefill_timeout` | `minutes` | No first token within the budget |
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
-| `loop_limit` | — | The tool-loop limit, with no answer written |
+| `loop_limit` | — | The limit of tool steps, with no answer written; what the steps did stays (a normal answer, not red) |
 | `metal_out_of_memory` | — | The MLX child's GPU ran out of memory (Metal); keeps its Details |
 | `answer_too_long` | — | Under an answer the model had no room to finish (`finish_reason` `length`), on every engine; the model reads on its next request that this answer was cut |
 | `empty_answer_length` | — | Cut during reasoning, no answer written (a normal answer, not red) |
@@ -797,7 +831,7 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `tool_call_cut` | — | A tool call cut before its end or not readable, twice; it did not run (a normal answer, not red) |
 
 The English line is what the database stores as the message content and what an older interface
-shows. The model reads back an English line too: the empty-answer or cut-call line itself, and, for a red
+shows. The model reads back an English line too: the empty-answer, step-limit, filled-by-its-steps or cut-call line itself, and, for a red
 curated turn, the generic apology the runner closes the thread state with. The answer event (and
 the wire `error` event of a red one) carries `curated_error: {"kind", "params", "text"}` beside
 the line, `text` being the English line itself without the sentinel, and the message's trace keeps
@@ -1171,7 +1205,7 @@ A turn that ends in error shows a red bubble. Two kinds exist:
   follows the interface language live, after a reload and after a language switch. Under it a
   discreet **Details** control shows the cleaned cause and the request id.
 - **Curated turn** (the prompt does not fit the window or the computer's memory, the model did not
-  start answering in time or went silent mid-answer, the tool-loop limit): the app's own sentence,
+  start answering in time or went silent mid-answer): the app's own sentence,
   in the interface language with its numbers in that language's format (see
   [Curated turns](#curated-turns)), without Details (`metal_out_of_memory` is the exception, see
   below). The runner sets `curated: true` on these
@@ -1396,7 +1430,7 @@ has no boundary: its queued messages wait for its end and run as their own turns
 - **The context window.** The answer goes on with them as if they had been sent: when they make
   the request overflow the window, the compaction runs on this very call, with no notice, exactly
   as for a message sent normally; a summary that fails takes the same paths (a pause, or the
-  red `summary_failed` turn when the request no longer fits).
+  `summary_failed_after_steps` line when the request no longer fits, since a tool ran before them).
 - **Inside the turn.** A slipped message is not where the turn starts: its own bounds stay the
   question's (its tool results are sent whole, the compaction never summarizes past the question,
   a pause anchors on the question). Every bound of the turn finds the question through

@@ -13,19 +13,23 @@ import base64
 import io
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from PIL import Image
 
+import src.agents.runner as agent_runner
 import src.domains.conversations.services as conversation_services
+from src.agents.runner import summary_cap
+from src.agents.token_accounting import counter_text_tokens
 from src.domains.conversations import attachments, workdirs
 from src.domains.conversations.attachments import attachments_folder
 from src.domains.conversations.queue import ConversationQueueService
 from src.domains.conversations.schemas import ConversationQuery
 from src.domains.conversations.services import ConversationService
-from tests.test_approval_cards import _engine  # noqa: F401
+from tests.test_approval_cards import _engine, _WindowEngine  # noqa: F401
 from tests.test_regenerate_turn import TURN_4, _regenerate, _spy_user_message
 from tests.test_shell_conversations import _call, _model
 from tests.test_shell_turns import home  # noqa: F401
@@ -306,4 +310,149 @@ async def test_a_summary_names_only_what_the_messages_carry(
 
     monkeypatch.setattr(service.runner, "acompact", compact)
     await service._compact(cid)
-    assert "kept.txt" in seen["attachments"] and "taken.txt" not in seen["attachments"]
+    assert "\n- doc /erudi/attachments/kept.txt]" in seen["attachments"]
+    assert "taken.txt" not in seen["attachments"]
+    # A model without the shell is given no command.
+    llm.supports_tools_wire = False
+    await service._compact(cid)
+    assert '\n- "kept.txt"]' in seen["attachments"]
+
+
+# ------------------------------------------------------------ the window of the loaded model
+
+
+def _loads_in(monkeypatch, window, replies):
+    """The window known only once the model is loaded, as after a brake."""
+    _model(monkeypatch, replies)
+    build = agent_runner.build_chat_model
+
+    def load(llm, **kwargs):
+        _WindowEngine.window = window
+        return build(llm, **kwargs)
+
+    monkeypatch.setattr(agent_runner, "build_chat_model", load)
+
+
+async def _sent(service, conversation_id):
+    (question,) = [
+        m for m in await _thread(service.checkpointer, conversation_id) if m.type == "human"
+    ]
+    return question.content
+
+
+@pytest.mark.parametrize("window", [4_096, 6_730, 8_192])
+async def test_a_long_file_is_shortened_to_the_window_the_brake_left(
+    test_db_session, llm, monkeypatch, tmp_path, window
+):
+    service, cid, _folder = _service(test_db_session, llm)
+    _loads_in(monkeypatch, window, [AIMessage("A report.")])
+    events = await _ask(
+        service, cid, "Translate it", TURN_1, attachments=[str(_long_text(tmp_path))]
+    )
+
+    assert not [e for e in events if e.get("curated_error")]
+    sent = await _sent(service, cid)
+    assert sent.startswith("[Attached file: report.txt]\nline 1\n") and "line 40\n" in sent
+    # It goes on where the text really stops, and one part fits beside it.
+    shown = [line for line in sent.splitlines() if line.startswith("line ")]
+    start = int(sent.split('report.txt" ', 1)[1].split("-]", 1)[0])
+    assert start in (len(shown), len(shown) + 1)
+    assert counter_text_tokens(sent) < window * 0.55
+    # The shortening was said once, before the model was loaded.
+    assert [e["notice"]["kind"] for e in events if e.get("notice")] == ["attachments_truncated"]
+
+
+async def test_the_last_answer_and_a_summary_keep_their_place_beside_a_file(
+    test_db_session, llm, monkeypatch, tmp_path
+):
+    """The first file is in the thread alone: the message rows do not hold it."""
+    service, cid, _folder = _service(test_db_session, llm)
+    before = "The house is near the river and the old mill was closed. " * 50
+    _loads_in(monkeypatch, 32_768, [AIMessage(before)])
+    await _ask(service, cid, "Tell me", TURN_1, attachments=[str(_long_text(tmp_path))])
+
+    rooms = []
+    room = conversation_services.attachments_room
+    monkeypatch.setattr(
+        conversation_services,
+        "attachments_room",
+        lambda window, used, **kw: rooms.append(used) or room(window, used, **kw),
+    )
+    _loads_in(monkeypatch, 8_192, [AIMessage("A report.")] * 3)
+    await _ask(service, cid, "Translate it", TURN_2, attachments=[str(_long_text(tmp_path))])
+    kept = counter_text_tokens(before) + summary_cap(8_192)
+    assert len(rooms) == 1 and rooms[0] > kept
+
+
+def test_a_resumed_turn_keeps_the_tool_its_step_waits_on():
+    bash, look_up, other = (SimpleNamespace(name=n) for n in ("bash", "look_up", "other"))
+    step = AIMessage("", tool_calls=[{"name": "look_up", "args": {}, "id": "1"}])
+    kept = conversation_services._with_paused_tools([bash], [bash, look_up, other], [step])
+    assert kept == [bash, look_up]
+    assert conversation_services._with_paused_tools(None, None, []) == []
+
+
+async def test_a_file_that_was_whole_until_the_window_is_known_is_said_shortened(
+    test_db_session, llm, monkeypatch, tmp_path
+):
+    service, cid, _folder = _service(test_db_session, llm)
+    _loads_in(monkeypatch, 4_096, [AIMessage("A report.")])
+    path = _long_text(tmp_path, lines=800)
+    events = await _ask(service, cid, "What is it?", TURN_1, attachments=[str(path)])
+
+    (notice,) = [e["notice"] for e in events if e.get("notice")]
+    assert (notice["kind"], notice["params"]["files"]) == ("attachments_truncated", ["report.txt"])
+    assert "[truncated: file too large" in await _sent(service, cid)
+    answer = service.message_repo.get_last_message(cid)
+    assert [e["kind"] for e in answer.trace if e["t"] == "notice"] == ["attachments_truncated"]
+    assert answer.content.endswith("A report.")
+
+
+async def test_a_file_that_fits_the_window_is_sent_whole(
+    test_db_session, llm, monkeypatch, tmp_path
+):
+    service, cid, _folder = _service(test_db_session, llm)
+    captured = _spy_user_message(monkeypatch, service)
+    _loads_in(monkeypatch, 11_080, [AIMessage("A report.")])
+    await _ask(service, cid, "What is it?", TURN_1, attachments=[str(_long_text(tmp_path))])
+    assert await _sent(service, cid) == captured["user_message"]
+
+
+async def test_the_images_and_the_words_of_the_question_stay(
+    test_db_session, llm, monkeypatch, tmp_path
+):
+    service, cid, _folder = _service(test_db_session, llm)
+    _loads_in(monkeypatch, 6_730, [AIMessage("Both.")])
+    await _ask(
+        service,
+        cid,
+        "Compare them",
+        TURN_1,
+        attachments=[str(_long_text(tmp_path))],
+        images=[_png()[1]],
+    )
+    text, image = await _sent(service, cid)
+    assert text["text"].endswith("\n\nCompare them") and image["type"] == "image_url"
+
+
+async def test_a_cold_turn_is_planned_again_in_the_window_of_the_loaded_model(
+    test_db_session, llm, monkeypatch
+):
+    service, cid, _folder = _service(test_db_session, llm)
+    windows = []
+    plan_turn = conversation_services.plan_turn
+
+    def plan(*args, **kwargs):
+        windows.append(kwargs["window"])
+        return plan_turn(*args, **kwargs)
+
+    monkeypatch.setattr(conversation_services, "plan_turn", plan)
+    monkeypatch.setattr(conversation_services, "_known_window_of", lambda llm: 262_144)
+    _loads_in(monkeypatch, 6_730, [AIMessage("a"), AIMessage("b")])
+    await _ask(service, cid, "Hello", TURN_1)
+    assert windows == [262_144, 6_730]
+
+    # Loaded, it is planned once.
+    monkeypatch.setattr(conversation_services, "_known_window_of", lambda llm: 6_730)
+    await _ask(service, cid, "Again", TURN_2)
+    assert windows == [262_144, 6_730, 6_730]

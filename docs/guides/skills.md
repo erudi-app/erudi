@@ -53,11 +53,14 @@ installed, and an installed skill that is not listed can still be replaced.
 The model is given the **names and descriptions** of the skills switched on, never their content: one
 line each, in the system prompt, before the sections of the [MCP servers](mcp.md) and of the
 [memory](memory.md), which change more often. When a task matches one, it reads the method with `cat /erudi/skills/<name>/SKILL.md`. A `SKILL.md` longer than what the model reads
-of an output says so on its line, and is read by parts with `doc`.
+of an output says so on its line, and is read by parts with `doc`. The section also says in a few words how
+a new skill is made: its folder in `/workspace`, then `install-skill`.
 
 | Model size | Tiny | Small | Medium | Large | Very large |
 |---|---|---|---|---|---|
 | Tokens for the lines | 150 | 300 | 500 | 800 | 1 000 |
+
+and never over 1/32 of the model's context window (128 tokens of a window of 4,096).
 
 A description takes 60 tokens at most (about 200 characters of English, fewer in Chinese). When the lines
 do not fit, every description over a common length is cut to it, down to the names alone, so that a long one
@@ -119,7 +122,8 @@ skill asks too, with the sentence of the agent's card: it would be followed inst
 ## The agent writes one
 
 Ask for a skill, or say "make a skill of what we just did". The agent follows **skill-creator**, writes the
-skill in its work folder, where you can open it, then runs `install-skill <folder>`.
+skill in its work folder, where you can open it, then runs `install-skill <folder>`. The command has no
+option: a folder whose name starts with a dash goes after `--`.
 
 **Installing always asks**, in every permission mode, and no rule can allow it for good: a skill is an
 instruction that lasts, in every conversation, and may carry scripts. The card, "Install this skill?", shows
@@ -130,7 +134,7 @@ for the built-in one. Its rule (`skill.install`) is **Ask** or **Refuse**.
 under the bounds of an import, and what is installed once you allow it is what it read, byte for byte. A
 file changed since the card was shown is not installed: the model is told to run it again, and you
 are asked again. The new skill is offered from your next message on. `/erudi/skills` is read-only, so no
-other command can change a skill.
+other command can change a skill; a write there answers how to install one.
 
 In the shell's fallback mode the command must be run on its own, as those of the memory.
 

@@ -639,7 +639,10 @@ function QuestionInputBody({
                     active ? "bg-emerald-500/15" : "hover:bg-white/5",
                   ].join(" ")}
                 >
-                  <span className="font-mono text-sm text-emerald-300">{`/${command.name}`}</span>
+                  <span
+                    className="max-w-[60%] shrink-0 truncate font-mono text-sm text-emerald-300"
+                    title={`/${command.name}`}
+                  >{`/${command.name}`}</span>
                   <span className="text-xs text-gray-300/80 truncate">
                     {command.skill
                       ? command.description

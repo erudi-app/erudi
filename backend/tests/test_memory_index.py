@@ -42,6 +42,15 @@ def test_nothing_kept_yet_says_only_how_to_keep(access):
     assert text.isascii()
 
 
+def test_one_title_too_long_does_not_hide_the_others(access):
+    _put(access.shared, "long", "\u8bb0" * 119)
+    for i in range(4):
+        _put(access.shared, f"s{i}", f"Short one {i}", age=i + 1)
+    text = index.memory_section(access, "tiny", 2_048)
+    assert "- s0: Short one 0" in text and "- long:" not in text
+    assert "(+" in text and "more: ls /erudi/memory)" in text
+
+
 def test_titles_only_newest_first_and_the_same_bytes_every_time(access):
     _put(access.shared, "old", "Old one\nsecret detail", age=5)
     _put(access.shared, "new", "Répondre en français\nsecret detail")
@@ -95,6 +104,19 @@ def test_the_lists_stay_within_the_budget_of_the_model(access, tier):
     assert shared and notes
     assert f"(+{150 - len(shared)} more: ls /erudi/memory)" in text
     assert f"(+{150 - len(notes)} more: ls /erudi/notes)" in text
+
+
+def test_a_small_window_shortens_the_lists(access):
+    for i in range(50):
+        _put(access.shared, f"g{i:03}", f"A preference of the user, number {i}", age=i)
+
+    def used(window):
+        text = index.memory_section(access, "large", window)
+        return sum(
+            counter_text_tokens(ln + "\n") for ln in text.splitlines() if ln.startswith("- g")
+        )
+
+    assert 0 < used(4096) <= 4096 // 32 < used(32768) == used(None)
 
 
 def test_a_short_list_leaves_its_room_to_the_other(access):

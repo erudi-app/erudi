@@ -405,6 +405,9 @@ def is_electron(body: str) -> bool:
         return False
 
 
+_OUT_OF_TIME = "the DevTools request ran out of time"
+
+
 class CdpError(Exception):
     """A DevTools call that did not give an answer."""
 
@@ -417,7 +420,7 @@ def _remaining(deadline: float) -> float:
     """Seconds left before `deadline`; CdpError once it has passed."""
     left = deadline - time.monotonic()
     if left <= 0:
-        raise CdpError("the DevTools request ran out of time")
+        raise CdpError(_OUT_OF_TIME)
     return left
 
 
@@ -646,6 +649,7 @@ def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
     exception = None
     last_error = None
     detail = "no time left to read the window"
+    answered_wrong = False
     while True:
         if alive is not None and not alive():
             return RenderResult(False, time.monotonic() - start, "app exited while waiting")
@@ -677,8 +681,12 @@ def wait_for_render(cdp_port: int, timeout: float, alive=None) -> RenderResult:
             # what is left of it and can run out of time on a loaded runner,
             # and the failure must still say what the window showed. Its own
             # error follows (`last_error`), so a page that stopped answering
-            # does not read as a live one; without an earlier read, it is all.
-            detail = f"{type(error).__name__}: {error}"
+            # does not read as a live one; without an earlier read, it is all,
+            # but for a read cut short after one that said what is wrong.
+            cut_short = isinstance(error, TimeoutError) or str(error) == _OUT_OF_TIME
+            if not (cut_short and answered_wrong):
+                detail = f"{type(error).__name__}: {error}"
+            answered_wrong = answered_wrong or not cut_short
             last_error = detail if (state is not None or exception is not None) else None
         time.sleep(max(0.0, min(RENDER_POLL_SECONDS, deadline - time.monotonic())))
 

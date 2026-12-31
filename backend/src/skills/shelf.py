@@ -21,8 +21,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from src.core.logging import logger
 from src.shell.places import on_disk
 from src.shell.readonly import Shown
-from src.shell.recorder import ALONE, Recorder, failed
+from src.shell.recorder import ALONE, Recorder, failed, operands
 from src.skills import library
+from src.skills.index import SKILLS_MOUNT
 from src.skills.package import InvalidPackage, Package, is_manifest, read_path
 
 SKILL_INSTALL = "skill.install"
@@ -113,6 +114,13 @@ class SkillShelf(Recorder):
     an installed skill comes from."""
 
     keys = frozenset({SKILL_INSTALL})
+    instead = (
+        (
+            SKILLS_MOUNT,
+            f"To make or change a skill: write its folder (SKILL.md and its files) in /workspace, "
+            f"then {INSTALL} <folder>",
+        ),
+    )
 
     def __init__(self, skills: Iterable[library.Skill], *, on_installed: Callable[[str], None]):
         super().__init__()
@@ -131,11 +139,12 @@ class SkillShelf(Recorder):
         changes = self._changes
         if changes is None:
             return failed(ALONE.format(name=INSTALL))
-        if len(context.argv) != 1 or context.argv[0].startswith("--"):
+        folders = operands(context.argv)
+        if folders is None or len(folders) != 1:
             return failed(USAGE)
         if len(changes) >= MAX_INSTALLS:
             return failed(TOO_MANY)
-        asked = context.argv[0]
+        asked = folders[0]
         _mounted, source = on_disk(asked, context.cwd, self.places)
         if source is not None and is_manifest(source.name):
             source = source.parent

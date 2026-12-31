@@ -300,6 +300,8 @@ async def test_the_card_says_it_stands_for_the_built_in_one(monkeypatch, home):
     "command, words",
     [
         ("install-skill", "usage"),
+        ("install-skill -l", "usage"),
+        ("install-skill -- -report", "no such folder"),
         ("install-skill nowhere", "no such folder"),
         ("mkdir a && install-skill a", "SKILL.md"),
         ("mkdir a && echo '# T' > a/SKILL.md && install-skill a", "description"),
@@ -451,3 +453,22 @@ def test_every_refusal_has_its_words_for_the_model_and_for_the_user():
     assert raised <= set(skill_shelf._REASONS)
     english = Path(__file__).parents[2] / "frontend/src/locales/en/skills.json"
     assert raised <= set(json.loads(english.read_text("utf-8"))["refused"])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat > /erudi/skills/report/run.sh << 'EOF'\nhi\nEOF",
+        "mkdir /erudi/skills/new",
+        "cp a.md /erudi/skills/report/",
+        "cd /erudi/skills/report && echo x > SKILL.md",
+        "python3 -c \"open('/erudi/skills/report/a.txt', 'w').write('x')\"",
+    ],
+    ids=["redirection", "mkdir", "cp", "cd", "python"],
+)
+async def test_a_write_among_the_skills_says_how_to_install_one(monkeypatch, home, command):
+    _installed()
+    shell = SkillShell(home, _Store())
+    _, said = await _run(monkeypatch, shell, f"echo a > a.md; {command}")
+    assert "read-only" in said[0] and said[0].count("install-skill <folder>") == 1
+    assert "install-skill" not in (await _run(monkeypatch, shell, "echo x > /none/a"))[1][0]

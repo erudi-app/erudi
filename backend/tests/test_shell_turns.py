@@ -1597,3 +1597,24 @@ async def test_a_file_put_in_the_folder_since_its_card_is_not_deleted_with_it(
     (result,) = await _tool_results(checkpointer)
     assert (result.content == NOT_APPLIED_CHANGED) is not applied
     assert since.exists() is not applied and (fake_trash.items == []) is not applied
+
+
+async def test_at_the_limit_of_steps_the_answer_says_what_was_done_stays(monkeypatch, home):
+    """Each step moved a file: the line must not say nothing came of it, and
+    the model reads the same when it is asked to go on."""
+    steps = [
+        AIMessage(content="", tool_calls=[_bash(f"echo {i} > {i}.txt", f"c{i}")])
+        for i in range(runner_module.MAX_TOOL_HOPS + 1)
+    ]
+    _model(monkeypatch, *steps)
+    checkpointer = InMemorySaver()
+    shell = Shell(home, _Store())
+
+    events = await _turn(AgentRunner(checkpointer=checkpointer), shell)
+
+    assert events[-1]["curated_error"]["kind"] == "loop_limit"
+    assert "kept" in events[-1]["text"]
+    made = sorted(int(p.stem) for p in shell.folder.glob("*.txt"))
+    assert made == list(range(runner_module.MAX_TOOL_HOPS))
+    state = await checkpointer.aget({"configurable": {"thread_id": "5"}})
+    assert state["channel_values"]["messages"][-1].text == events[-1]["text"]

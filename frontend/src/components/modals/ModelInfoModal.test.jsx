@@ -16,7 +16,7 @@ const richModel = {
   library: "transformers",
   downloads: "1,234,567",
   likes: "890",
-  lastUpdate: "2026-01-01",
+  lastUpdate: "2026-01-01 12:20:53+00:00",
   pipeline: "text-generation",
   rawMetadata: '{"license": "apache-2.0"}',
 };
@@ -53,7 +53,7 @@ describe("ModelInfoModal", () => {
     expect(screen.getByText("transformers")).toBeTruthy();
     expect(screen.getByText("1,234,567")).toBeTruthy();
     expect(screen.getByText("890")).toBeTruthy();
-    expect(screen.getByText("2026-01-01")).toBeTruthy();
+    expect(screen.getByText("Jan 1, 2026")).toBeTruthy();
     expect(screen.getByText("text-generation")).toBeTruthy();
   });
 

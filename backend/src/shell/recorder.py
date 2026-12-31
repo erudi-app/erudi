@@ -29,6 +29,16 @@ def keys_of(changes: Iterable) -> dict:
     return {key: sorted(prints) for key, prints in keys.items()}
 
 
+def operands(argv: Iterable[str]) -> Optional[list]:
+    """The texts a command is given; None when one looks like an option: these
+    commands have none, and a text that starts with a dash goes after ``--``."""
+    argv = list(argv)
+    end = argv.index("--") if "--" in argv else len(argv)
+    if any(arg.startswith("-") for arg in argv[:end]):
+        return None
+    return argv[:end] + argv[end + 1 :]
+
+
 def failed(message: str):
     from bashkit import BuiltinResult
 
@@ -43,6 +53,9 @@ class Recorder:
 
     # The rule keys of its changes.
     keys: frozenset = frozenset()
+    # ``(folder it shows read-only, how to change what is there)``: what a write
+    # refused there answers (``refusal_of``).
+    instead: tuple = ()
 
     def __init__(self):
         self._changes: Optional[list] = None
@@ -52,6 +65,11 @@ class Recorder:
     def folders(self) -> tuple:
         """What the shell shows of it (``src.shell.readonly``)."""
         return ()
+
+    def refusal_of(self, attempt: str) -> str:
+        """How to do what a write in one of its read-only folders meant;
+        ``attempt``: the command, where it ran and its errors."""
+        return "".join(f"{how}\n" for folder, how in self.instead if folder in attempt)
 
     def builtins(self) -> dict:
         raise NotImplementedError
