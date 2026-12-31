@@ -23,6 +23,7 @@ from src.shell.places import on_disk
 from src.shell.readonly import Shown
 from src.shell.recorder import ALONE, Recorder, failed, operands
 from src.skills import library
+from src.skills.index import SKILLS_MOUNT
 from src.skills.package import InvalidPackage, Package, is_manifest, read_path
 
 SKILL_INSTALL = "skill.install"
@@ -113,6 +114,13 @@ class SkillShelf(Recorder):
     an installed skill comes from."""
 
     keys = frozenset({SKILL_INSTALL})
+    instead = (
+        (
+            SKILLS_MOUNT,
+            f"To make or change a skill: write its folder (SKILL.md and its files) in /workspace, "
+            f"then {INSTALL} <folder>",
+        ),
+    )
 
     def __init__(self, skills: Iterable[library.Skill], *, on_installed: Callable[[str], None]):
         super().__init__()

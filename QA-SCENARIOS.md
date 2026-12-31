@@ -643,6 +643,7 @@ Methods the agent follows, as folders of `~/.erudi/skills` (`docs/guides/skills.
 - [ ] When I ask the agent to write directly in `/erudi/skills`, in **Never ask** too, then nothing changes there.
 - [ ] When a skill has a script, then the agent runs it with `bash` or `python3`; one that imports a package fails, and the agent says so instead of making up a result.
 - [ ] When I put a folder of mine in the folder **Open the folder** shows and come back to Erudi, then it is listed as "Added to the folder"; one without a `SKILL.md`, one named with a space and one named `compact` are listed with the reason, and answers work as before.
+- [ ] When I ask a small model to make a skill from what we just did and it first tries to write in `/erudi/skills`, then the error tells it to write the folder in its work folder and run `install-skill`, and the card "Install this skill?" shows — it never tells me to copy files myself.
 - [ ] When I put my own `skill-creator` folder there, then mine is listed and used; when I delete it, the built-in one is back. After an update of Erudi, my folders are as I left them.
 - [ ] When I delete a skill, then a confirmation says it goes to the Trash, and it is there. **Help → Clear All Data** says it deletes the skills, and does.
 - [ ] When I have used, imported and forced skills, then no line of the logs holds their text or their description, one the agent wrote included.

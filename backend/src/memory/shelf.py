@@ -115,6 +115,10 @@ class Shelf(Recorder):
     """The memory of one conversation, in its shell."""
 
     keys = frozenset({MEMORY_GLOBAL, MEMORY_CONVERSATION})
+    instead = tuple(
+        (mount, f'To keep something there: {name} "title" "detail"; to delete one: {FORGET} <id>')
+        for mount, name in ((SHARED_MOUNT, REMEMBER), (NOTES_MOUNT, NOTE))
+    )
 
     def __init__(self, access: MemoryAccess):
         super().__init__()

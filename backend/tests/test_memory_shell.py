@@ -671,3 +671,12 @@ async def test_without_a_copy_a_text_that_speaks_of_notes_is_written(monkeypatch
     shell.user_file("mine.txt")
     await _run(monkeypatch, shell, "echo 'Notes of the meeting' > sub-Notes.txt")
     assert (shell.folder / "sub-Notes.txt").exists()
+
+
+async def test_a_write_among_the_memories_says_the_command_that_keeps_one(monkeypatch, home):
+    shell = MemoryShell(home, _Store())
+    _, said = await _run(
+        monkeypatch, shell, "echo x > /erudi/memory/a.md", "echo x > /erudi/notes/a.md"
+    )
+    assert 'remember "title" "detail"' in said[0] and "note" not in said[0]
+    assert 'note "title" "detail"' in said[1] and "remember" not in said[1]

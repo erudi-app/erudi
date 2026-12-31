@@ -153,6 +153,8 @@ def cap_output(text: str, head: int = OUTPUT_HEAD_CHARS, tail: int = OUTPUT_TAIL
 
 
 WORKSPACE = "/workspace"
+# What bashkit answers to a write under ``/erudi`` (``src.shell.readonly``).
+REFUSED_WRITE = "filesystem is read-only"
 RESERVED_ERROR = (
     "Names starting with "
     + cow.RESERVED_PREFIX
@@ -806,7 +808,11 @@ class ShellSession:
                 words = _words(bash.analyze(command))
                 stands = (bash.shell_state().cwd, stood)
                 stdout = await asyncio.to_thread(self.documents.readable, stdout, words, stands)
-            return _Ran(result.exit_code, stdout, result.stderr or "")
+            stderr = result.stderr or ""
+            if REFUSED_WRITE in stderr:
+                attempt = f"{command}\n{stood}\n{stderr}"
+                stderr += "".join(one.refusal_of(attempt) for one in self.recorders)
+            return _Ran(result.exit_code, stdout, stderr)
         except asyncio.CancelledError:
             bash.cancel()
             bash = None  # this frame outlives the stop, in its traceback
