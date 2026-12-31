@@ -66,7 +66,8 @@ const STOP_EN =
   "The model finished its turn without writing an answer. Send a follow-up asking it to continue.";
 const STOP_FR =
   "Le modèle a terminé son tour sans écrire de réponse. Envoyez un message lui demandant de continuer.";
-const LOOP_ZH = "模型在写出回答之前已达到单次回答的步骤上限。这些步骤已完成的操作会保留。请发送后续消息让它继续，或一次少提一些要求。";
+const LOOP_ZH =
+  "模型在写出回答之前已达到单次回答的步骤上限。这些步骤已完成的操作会保留。请发送后续消息让它继续，或一次少提一些要求。";
 const CHILD_DEATH = "mlx_vlm.server child is dead (pid 61112, port 27300, exit code -9)";
 
 const LOOP_EN = "The model reached the limit of steps for one answer before writing it.";

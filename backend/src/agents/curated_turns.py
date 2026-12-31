@@ -91,6 +91,25 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "{prompt_tokens} tokens; memory allows {context_tokens}). Send a shorter message or "
         "split it into several, or switch to a smaller model."
     ),
+    # The message fits, and what the turn's own steps read and wrote after it
+    # does not, whatever the history. A normal line, its trace kept: the
+    # steps ran.
+    "steps_too_long": CuratedKind(
+        "The steps of this answer filled the model's context window before it was written "
+        "(with your message, the app's instructions and room for an answer they need about "
+        "{prompt_tokens} tokens; the window holds {context_tokens}). Anything they did is kept. "
+        "Ask for less at once, such as a few pages at a time, or switch to a model with a "
+        "larger window.",
+        error=False,
+    ),
+    "steps_too_long_memory": CuratedKind(
+        "The steps of this answer filled what your computer's memory can hold for this model "
+        "before it was written (with your message, the app's instructions and room for an "
+        "answer they need about {prompt_tokens} tokens; memory allows {context_tokens}). "
+        "Anything they did is kept. Ask for less at once, such as a few pages at a time, or "
+        "switch to a smaller model.",
+        error=False,
+    ),
     # The summary that would have made room was rejected or could not be
     # written (#690), and the request does not fit without it; automatic
     # compaction is paused for the next few messages. The copy names the

@@ -733,9 +733,21 @@ given kind of text cancels in the share. The runner scales the engine's exact co
 breaks it out), 512 the output budget's floor. The estimate can be off in absolute terms (digits,
 short words), but by about the same factor on every part of one request, so the share stays
 right. When `needed` exceeds the limit, the turn quotes `needed`; otherwise it is the conversation
-kind with the engine's figures. The `Agent stream hit a context-window overflow` warning in
+kind with the engine's figures. When it exceeds the limit but the same request without the turn's tool
+calls and results would fit (`message_share`), the message is not what is too long: the steps of the
+answer are, and the turn says so (`steps_too_long`, `steps_too_long_memory`). The `Agent stream hit a context-window overflow` warning in
 `backend.log` carries `alone_share`, and the `Model call: ... failed` line before it the request's
 two estimates (`est_prompt_tokens`, chars/4, and `est_budget_tokens`, the output budget's).
+
+A turn seldom gets there by its own steps: a tool's result is cut to what the window has left
+(`src/agents/result_room.py`, the compaction middleware's `awrap_tool_call`). The room is the allocated
+window, less what the call that asked for the tool already occupied (the engine's own count when it gave
+one), less an eighth of the window (1,024 tokens at least) kept for the answer; what a compaction can
+still absorb counts as free, and the calls of one step share the room. A result past it loses its middle, never
+its last 800 characters (how a command ended, how to read on, the instruction lines of a search), and says
+how much was left out and that the model must answer from what it has. `backend.log` has one
+`Tool result cut, the context window is nearly full` warning per result. An image a command shows is
+not cut.
 
 When the wire error matched but its numbers didn't parse, the turn drops the figures but keeps the
 same honest wording. There is no silent truncation or shifting of the conversation to make it fit --

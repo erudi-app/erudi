@@ -281,12 +281,10 @@ async def test_an_engine_overflow_caused_by_the_history_stays_the_conversation_k
     }
 
 
-async def test_a_hop_two_overflow_caused_by_a_big_tool_result_is_the_message_alone_kind(
-    monkeypatch,
-):
-    """The current turn's tool round comes back in a new conversation too:
-    a short question whose tool result fills the window is "this message
-    alone", not "this conversation"."""
+async def test_a_hop_two_overflow_caused_by_a_big_tool_result_names_the_steps(monkeypatch):
+    """The current turn's tool round comes back in a new conversation too, and
+    the message is one sentence: neither "this conversation" nor "this message
+    alone"."""
     from langchain_core.messages import AIMessageChunk
     from langchain_core.tools import tool
     from langchain_openai import ChatOpenAI
@@ -354,8 +352,11 @@ async def test_a_hop_two_overflow_caused_by_a_big_tool_result_is_the_message_alo
 
     assert len(calls) == 2
     (curated,) = _curated(events)
-    assert curated["kind"] == "message_too_long_memory"
+    assert curated["kind"] == "steps_too_long_memory"
     assert curated["params"]["context_tokens"] == 11_886
+    # The steps ran: a line with its trace, that the model reads back.
+    assert not any(e.get("curated") for e in events)
+    assert (await _state(cp, "hop2"))[-1].text == curated["text"]
 
 
 async def test_a_message_that_fits_on_its_own_still_compacts_the_history(monkeypatch):

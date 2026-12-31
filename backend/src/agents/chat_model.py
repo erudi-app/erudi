@@ -124,7 +124,11 @@ from src.agents.output_budget import (
     estimate_prompt,
     output_budget_override,
 )
-from src.agents.overflow import ALONE_SHARE_ATTR, parse_context_overflow
+from src.agents.overflow import (
+    ALONE_SHARE_ATTR,
+    MESSAGE_SHARE_ATTR,
+    parse_context_overflow,
+)
 from src.agents.reasoning_stream import REASONING_KWARG, extract_reasoning_delta
 from src.agents.token_accounting import (
     DEFAULT_PRICER,
@@ -834,17 +838,23 @@ def erudi_chat_openai_class():
 
         def _mark_overflow(self, exc: Exception, messages, tools) -> None:
             """On the engine's context overflow, attach to ``exc`` the share
-            of the request that is not its history (``alone_share``), so the
-            runner can tell a message too long on its own from a conversation
-            that outgrew the window. Any other error is left alone."""
+            of the request that is not its history (``alone_share``), and the
+            same without the turn's tool rounds, so the runner can tell a
+            message too long on its own, or a turn its own steps filled, from
+            a conversation that outgrew the window. Any other error is left
+            alone."""
             if parse_context_overflow(exc) is None:
                 return
             try:
-                share = alone_share(
-                    messages, tools=tools, digit_tokens=self.digit_tokens, pricer=self._images()
-                )
-                if share is not None:
-                    setattr(exc, ALONE_SHARE_ATTR, share)
+                weighed = {
+                    "tools": tools,
+                    "digit_tokens": self.digit_tokens,
+                    "pricer": self._images(),
+                }
+                for attribute, rounds in ((ALONE_SHARE_ATTR, True), (MESSAGE_SHARE_ATTR, False)):
+                    share = alone_share(messages, tool_rounds=rounds, **weighed)
+                    if share is not None:
+                        setattr(exc, attribute, share)
             except Exception:
                 # The share only picks the wording of the overflow turn: without
                 # it the runner names the conversation, as before. The overflow

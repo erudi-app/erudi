@@ -384,7 +384,9 @@ replaced something says that it is in the Trash, that you can put it back, and t
 cannot. A command that ran without a copy (the fallback mode) and is no pure read says nothing
 of its changes: they are not known. An
 output longer than 8 000 characters keeps its first 6 000 and its last 2 000 with the number
-left out between them. On a later turn, a past command's result is sent as its light copy:
+left out between them, and loses more of its middle when the window is nearly full
+([When the prompt no longer fits](conversations.md#when-the-prompt-no-longer-fits-the-context-window)).
+On a later turn, a past command's result is sent as its light copy:
 its first 800 and last 400 characters (`past_result_text`). When a command is refused or not
 applied, the model reads why, in one sentence.
 

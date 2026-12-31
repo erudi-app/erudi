@@ -343,6 +343,7 @@ Other modules in the layer:
 | `model_factory.py` | Builds the chat client pointed at the engine's child server |
 | `chat_model.py` | `Erudi_Chat_OpenAI`: the `ChatOpenAI` subclass carrying the streaming budgets and the servers' dedicated reasoning field |
 | `tool_call_bound.py` | The bound on the tool calls of one completion: cuts a model that keeps calling, recovers a call written as text, reads a shell command called as a tool as the `bash` call it means |
+| `result_room.py` | What a tool's result may take of what the window has left: cut in its middle so the answer keeps room |
 | `isolated_stream.py` | Iterates an async stream (the agent's LangGraph stream) from a child task, so a client disconnect reaches it as one cancellation and it is closed before the guard is released |
 | `reasoning_stream.py` | Pure extraction of `delta.reasoning_content` / `delta.reasoning` from raw chunks |
 | `think_splitter.py` | Fallback splitter: inline `<think>` the server parser missed stays out of the answer |

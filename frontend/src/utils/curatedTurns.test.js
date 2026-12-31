@@ -43,6 +43,8 @@ describe("curatedTurnText", () => {
       context_overflow: { prompt_tokens: 9030, context_tokens: 8192 },
       context_overflow_unsized: {},
       memory_overflow: { prompt_tokens: 13531, context_tokens: 8584 },
+      steps_too_long: { prompt_tokens: 13531, context_tokens: 8584 },
+      steps_too_long_memory: { prompt_tokens: 13531, context_tokens: 8584 },
       prefill_timeout: { minutes: 5 },
       decode_timeout: { seconds: 120 },
       loop_limit: {},
