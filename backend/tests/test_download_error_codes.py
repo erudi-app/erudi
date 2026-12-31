@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from typing import get_args
 from unittest.mock import MagicMock
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
 
@@ -89,8 +89,8 @@ def test_the_interface_knows_every_step_and_refusal_of_a_model_update():
         assert f'"{reason}"' in source + question, reason
 
 
-def _response(status: int) -> httpx.Response:
-    return httpx.Response(status, request=httpx.Request("GET", URL))
+def _response(status: int) -> httpx2.Response:
+    return httpx2.Response(status, request=httpx2.Request("GET", URL))
 
 
 def _api(files, *, tags=("mlx",), repo_info_error=None):
@@ -339,7 +339,7 @@ class TestDownloadErrorCode:
 
     def test_a_network_error_download_llm_did_not_rename_is_offline(self):
         # The predicate hf_http shares with the embedding download (#747).
-        error = httpx.ConnectError("All connection attempts failed")
+        error = httpx2.ConnectError("All connection attempts failed")
         assert download_error_code(error) == "offline"
 
     def test_a_disk_full_error_wrapped_in_another_is_still_disk_full(self):
@@ -359,8 +359,8 @@ class TestDownloadErrorCode:
         # handling a ConnectError is a bug, not the network.
         try:
             try:
-                raise httpx.ConnectError("All connection attempts failed")
-            except httpx.ConnectError:
+                raise httpx2.ConnectError("All connection attempts failed")
+            except httpx2.ConnectError:
                 None.missing  # noqa: B018 - the defect under test
         except AttributeError as defect:
             assert defect.__context__ is not None

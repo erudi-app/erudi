@@ -18,7 +18,7 @@ the live shared client instead; the race tests below pin both halves."""
 
 import threading
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.utils import _http, http_backoff, http_stream_backoff
 
@@ -42,14 +42,14 @@ def flaky_hub(restore_hub_client):
     and the clients the factory handed out."""
     state = {"calls": 0, "clients": []}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         state["calls"] += 1
         if state["calls"] == 1:
-            raise httpx.ConnectError("network unreachable", request=request)
-        return httpx.Response(200, content=b"{}", request=request)
+            raise httpx2.ConnectError("network unreachable", request=request)
+        return httpx2.Response(200, content=b"{}", request=request)
 
-    def factory() -> httpx.Client:
-        client = hf_http.HubClient(transport=httpx.MockTransport(handler))
+    def factory() -> httpx2.Client:
+        client = hf_http.HubClient(transport=httpx2.MockTransport(handler))
         state["clients"].append(client)
         return client
 
@@ -78,13 +78,13 @@ def _race_two_transfers(client_class, *, stream: bool = False):
     b_has_client = threading.Event()
     state = {"a_failed": False}
 
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith("/a") and not state["a_failed"]:
             state["a_failed"] = True
             # A fails only once B holds the client A's retry loop then closes.
             assert b_has_client.wait(5), "thread B never took the shared client"
-            raise httpx.ConnectError("network unreachable", request=request)
-        return httpx.Response(200, content=b"ok", request=request)
+            raise httpx2.ConnectError("network unreachable", request=request)
+        return httpx2.Response(200, content=b"ok", request=request)
 
     class Gated(client_class):
         def build_request(self, *args, **kwargs):
@@ -97,7 +97,7 @@ def _race_two_transfers(client_class, *, stream: bool = False):
             super().close()
             a_closed.set()
 
-    _http.set_client_factory(lambda: Gated(transport=httpx.MockTransport(handler)))
+    _http.set_client_factory(lambda: Gated(transport=httpx2.MockTransport(handler)))
     outcome = {}
 
     def transfer(name: str) -> None:
@@ -125,7 +125,7 @@ def _race_two_transfers(client_class, *, stream: bool = False):
 def test_a_plain_shared_client_closed_by_another_thread_kills_the_transfer(restore_hub_client):
     """The race exists in the installed huggingface_hub. If this ever stops
     failing, upstream fixed it and ``src.core.hf_http``'s rerouting can go."""
-    outcome = _race_two_transfers(httpx.Client)
+    outcome = _race_two_transfers(httpx2.Client)
 
     assert outcome["transfer-a"] == 200  # A retried on a fresh client
     assert isinstance(outcome["transfer-b"], RuntimeError)
@@ -199,7 +199,7 @@ def test_server_wait_is_capped(headers, expected):
     """A server's Retry-After or RateLimit reset never makes huggingface_hub's
     retry loop sleep longer than ``MAX_SERVER_WAIT_SECONDS``, and a reset
     within the Hub's own 300 s window is left as the Hub sent it."""
-    response = httpx.Response(429, headers=headers, request=httpx.Request("GET", URL))
+    response = httpx2.Response(429, headers=headers, request=httpx2.Request("GET", URL))
     hf_http.cap_server_wait(response)
 
     for name, value in expected.items():
@@ -214,11 +214,11 @@ def test_retry_loop_waits_at_most_the_cap(restore_hub_client, monkeypatch):
     monkeypatch.setattr(_http.time, "sleep", sleeps.append)
     answers = iter(
         [
-            httpx.Response(429, headers={"Retry-After": "86400"}),
-            httpx.Response(200, content=b"ok"),
+            httpx2.Response(429, headers={"Retry-After": "86400"}),
+            httpx2.Response(200, content=b"ok"),
         ]
     )
-    transport = httpx.MockTransport(lambda request: next(answers))
+    transport = httpx2.MockTransport(lambda request: next(answers))
     _http.set_client_factory(lambda: hf_http.HubClient(transport=transport))
 
     assert http_backoff("GET", URL, max_retries=3).status_code == 200

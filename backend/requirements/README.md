@@ -37,7 +37,7 @@ requirements/
 │   ├── cuda-specs.txt        # CUDA-only bits (pynvml)
 │   ├── cuda-win-specs.txt    # Windows CUDA build tools (cmake)
 │   ├── linux-specs.txt
-│   ├── mac-silicon-specs.txt # MLX (mlx-vlm + mlx, both pinned), transformers (pinned 5.14.1)
+│   ├── mac-silicon-specs.txt # MLX (mlx-vlm + mlx, both pinned), transformers (pinned 5.25.1)
 │   └── win-specs.txt         # Windows-only (currently none)
 ```
 
@@ -114,8 +114,8 @@ freely, within the locked versions of what they share with it.
   binary (built by `scripts/dev/backend/build-llamacpp-cuda-*`); the CUDA toolkit
   version lives in the **binary build**, not in pip — which is why there is a
   single `cuda` entrypoint per OS.
-- **transformers is macOS-only** (`mac-silicon-specs.txt`, 5.14.1): mlx-vlm
-  needs it (its floor, `transformers>=5.14.0`, comes from mlx-vlm 0.6.17) and the
+- **transformers is macOS-only** (`mac-silicon-specs.txt`, 5.25.1): mlx-vlm
+  needs it (mlx-vlm 0.6.17 asks for `transformers>=5.14.0`) and the
   MLX engine loads a model's tokenizer with it. Without torch it serves
   tokenizers, processors and configs, which is all Erudi asks of it. The Windows
   and Linux locks carry none (`tests/test_requirements_lock.py` checks it), and

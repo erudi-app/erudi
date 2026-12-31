@@ -6,7 +6,7 @@ model's download its own offline message. Both decide through one predicate,
 ``src.core.hf_http.is_offline_error``.
 """
 
-import httpx
+import httpx2
 import pytest
 from huggingface_hub.errors import OfflineModeIsEnabled
 
@@ -27,7 +27,7 @@ class TestOfflineDownloadErrorMapping:
         outer = None
         try:
             try:
-                raise httpx.ConnectError("boom")
+                raise httpx2.ConnectError("boom")
             except Exception as inner:
                 raise RuntimeError("download failed") from inner
         except RuntimeError as e:
@@ -38,14 +38,14 @@ class TestOfflineDownloadErrorMapping:
         "exc",
         [
             OfflineModeIsEnabled("HF_HUB_OFFLINE is set"),
-            httpx.ReadTimeout("The read operation timed out"),
-            httpx.ReadError("[Errno 54] Connection reset by peer"),
-            httpx.RemoteProtocolError("peer closed connection without sending complete message"),
+            httpx2.ReadTimeout("The read operation timed out"),
+            httpx2.ReadError("[Errno 54] Connection reset by peer"),
+            httpx2.RemoteProtocolError("peer closed connection without sending complete message"),
         ],
         ids=["offline-mode", "read-timeout", "read-reset", "cut-mid-body"],
     )
     def test_network_failure_after_the_retries_is_offline(self, exc):
-        # huggingface_hub (httpx) retries these, then raises the last one: a
+        # huggingface_hub (httpx2) retries these, then raises the last one: a
         # download the network let down for good, not an Erudi defect (#747).
         assert is_offline_error(exc) is True
 
