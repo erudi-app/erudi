@@ -372,7 +372,7 @@ def _run_download(
             # (#291).
             llm_obj = session.query(Llm).get(model_id)
             if llm_obj:
-                link = llm_obj.link
+                link, metadata = llm_obj.link, llm_obj.model_metadata
                 session.commit()  # no connection is held while the files are read
                 try:
                     for name, value in read_capabilities(link).items():
@@ -395,7 +395,7 @@ def _run_download(
                     if measured_bytes > 0:
                         llm_obj.artifact_size_bytes = measured_bytes
                         llm_obj.model_metadata = rewrite_size_in_metadata(
-                            llm_obj.model_metadata, measured_bytes / BYTES_PER_GB
+                            metadata, measured_bytes / BYTES_PER_GB
                         )
                 except Exception as e:
                     logger.warning(
