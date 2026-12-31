@@ -1154,6 +1154,7 @@ tool path explicitly — a working chat proves nothing about it.*
 
 **Model sizes & recommendations**
 - [ ] When I look at a model's **Size** before downloading it and again once installed, then the two figures **match** — a model must not appear to shrink (or grow) the moment it finishes downloading.
+- [ ] When a download of a model that calls tools and reads images **ends while I watch it**, then its row says so at once, and a conversation started right then takes an image — no reload is needed.
 - [ ] When I compare a model's displayed size with the figure on its Hugging Face page, then they agree (decimal GB, the unit HF quotes).
 - [ ] When I read the computer readout's recommended size window, then it reflects **both** what fits in memory **and** what my memory bandwidth can stream at a usable speed — on a 16 GB Apple Silicon machine that lands around 5–10B, not the high teens.
 - [ ] When my machine is large (high-VRAM card), then the recommended window still includes the excellent **7–14B** models rather than starting above them.
