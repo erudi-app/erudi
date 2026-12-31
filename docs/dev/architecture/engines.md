@@ -1079,7 +1079,13 @@ lock, before the id-keyed probes: the reload announcements, the `turn_start` bra
 sample, the contention check), by `BaseEngine.unload` with the row's link (so the Unload
 button works under either sibling's name), and by `get_model_and_tokenizer` (so switching
 between a base and its assistant, in a conversation or between Arena panels, never pays a
-respawn). Callers outside the generation lock never re-key; they read
+respawn). The reverse holds too: an id is loaded only while the child runs that row's
+weights. A re-bind or a model update points an assistant at another folder and keeps its id;
+`serves_other_weights(link)` then answers True, the next turn un-keys the child
+(`adopt_loaded_model`) and `get_model_and_tokenizer` replaces it. When the two folders cannot
+be compared (no link, a side missing from the disk) the id is trusted, so a healthy child is
+never reloaded for a path; the comparison is by device and inode, so a symlink or another case
+of the same path is the same folder. Callers outside the generation lock never re-key; they read
 `loaded_child_serves(llm_id, link)` (the `/context` gauge) or
 `chat_template_caps(llm_id, link)` (the reasoning lever), which answer by id or by
 weights — the window and the template capabilities belong to the artifact.
@@ -1223,7 +1229,8 @@ cd backend && pytest tests/ -m mlx_only      # MLX integration, Apple Silicon on
 ### Inference-mock seams
 
 The end-to-end suite drives the packaged app without a model: a smoke build replaces the
-inference and embedding children with test doubles at three call sites, and keeps
+inference and embedding children, and the published model catalog, with test doubles at four call
+sites, and keeps
 everything around them real (port pick, probes, SSE parser, generation lock, persistence).
 Each call site imports `src.seams` only inside `if smoke_build_enabled():`, the lock
 compiled into the PYZ (`src/core/build_flags.py`, fail-closed); a release build keeps the
@@ -1236,6 +1243,7 @@ builds").
 | `ERUDI_MOCK_MLX_SERVER` | `_mlx_vlm_server_runner._import_mlx_vlm_server_main` | the file `runpy` runs in the MLX chat child in place of `mlx_vlm.server`, after the stdio capture, the parent watch, the buffer-cache bound, the runtime environment and the in-child patches |
 | `ERUDI_MOCK_MLX_EMBEDDER` | same, for an argv carrying `--embedding-model` | the file the MLX embedding child runs |
 | `ERUDI_MOCK_EMBEDDER_ARGV` | `llama_embedder._server_command` | a JSON array replacing `[llama-server]` for the embedding child on Windows and Linux |
+| `ERUDI_MOCK_CATALOG_URL` | `catalog_refresh.arm_catalog_seam`, before the boot reads its catalog | the address the [catalog refresh](../catalog-publication.md#how-the-app-reads-it) reads, `http://127.0.0.1:<port>/<path>` only (anything else fails the start); the test key of `src/seams/catalog.py` becomes the only one trusted |
 
 The MLX double gets the real argv (its `argv[0]` is the script's path), then the runner's
 parameters as `--erudi-apc-num-blocks`, `--erudi-token-queue-timeout-s` and

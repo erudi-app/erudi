@@ -16,6 +16,7 @@ Event shapes:
     - {"event": "engine_notice", "code": "...", "gpu_name": "...",
        "compute_capability": "...", "driver_cuda_version": "...",
        "required_cuda_version": "...", "raw": "..."}  (lifespan)
+    - {"event": "catalog_updated", "sequence": N, "generated_at": "..."}  (catalog refresh)
 
 ``engine_notice`` reports a GPU the bundled CUDA build cannot drive. It is NOT a
 startup failure: the backend is healthy and serving, and the frontend holds the

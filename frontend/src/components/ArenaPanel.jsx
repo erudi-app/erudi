@@ -13,6 +13,7 @@ import JumpToBottomButton from "./JumpToBottomButton";
 import RetryNotice from "./RetryNotice";
 import useConversationSettings from "../shared/hooks/useConversationSettings";
 import useFollowBottom from "../shared/hooks/useFollowBottom";
+import { installedModel } from "../shared/modelSuccessors";
 import {
   forgetReplaced,
   forgetSamplingFor,
@@ -55,7 +56,7 @@ export default function ArenaPanel({
   className = "",
 }) {
   const { t } = useTranslation();
-  const model = models.find((m) => m.id === panel.llmId);
+  const model = installedModel(models, panel.llmId);
   const removalLabel = removable || running ? t("arena:panel.delete") : t("arena:panel.deleteLast");
   const removal = (
     <div className="flex-shrink-0">

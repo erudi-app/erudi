@@ -93,10 +93,10 @@ export const ENVIRONMENTAL_DOWNLOAD_CODES = [
   "interrupted",
 ];
 
-// "download job 12 failed (code=offline)" (backend.log, DownloadModalContext)
-// or "download failed for <model> (code=offline)" (ModelCard), lowercased.
+// "download job 12 failed (code=offline)" (backend.log, DownloadModalContext),
+// lowercased.
 const DOWNLOAD_FAILURE_CODE = new RegExp(
-  `download (?:job \\d+ failed|failed for .*) \\(code=(${ENVIRONMENTAL_DOWNLOAD_CODES.join("|")})\\)`
+  `download job \\d+ failed \\(code=(${ENVIRONMENTAL_DOWNLOAD_CODES.join("|")})\\)`
 );
 
 /**
@@ -110,12 +110,10 @@ const ENVIRONMENTAL_PATTERNS = [
     name: "download_failure_environmental_code",
     // A failed model download names its code in every record of it (#780):
     // backend/src/domains/llms/endpoints.py's `_run_download` ("Download job
-    // N failed (code=offline) for LLM ..."), DownloadModalContext's "Download
-    // job N failed (code=offline) ..." and ModelCard's "Download failed for
-    // <model> (code=offline)". The code is Erudi's own text, and the widget's
-    // sentence is translated, so this is the one pattern that holds in every
-    // interface language. A residual risk: ModelCard's line carries the
-    // model's name before the code, which a repository's name could forge.
+    // N failed (code=offline) for LLM ...") and DownloadModalContext's
+    // "Download job N failed (code=offline) ...". The code is Erudi's own
+    // text, and the widget's sentence is translated, so this is the one
+    // pattern that holds in every interface language.
     test: (message) => DOWNLOAD_FAILURE_CODE.test(message),
   },
   {

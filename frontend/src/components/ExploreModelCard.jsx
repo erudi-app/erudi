@@ -17,7 +17,9 @@ import {
   SMALL_MODEL_PARAM_THRESHOLD_B,
 } from "../utils/modelCapabilities";
 import { isTestedModel } from "../utils/testedModels";
-import { publishedLabel } from "../utils/publishedDate";
+import { monthAndYear, publishedLabel } from "../utils/publishedDate";
+import { displayModelSize } from "../utils/modelSize";
+import { capabilityKeys } from "../utils/modelsPage";
 import { paramCountLabel } from "../utils/paramCount";
 
 /**
@@ -25,8 +27,18 @@ import { paramCountLabel } from "../utils/paramCount";
  * had), no decorative icons — the fit gauge is the only graphic, because "will it
  * run on my machine?" is the one thing a local-LLM user needs at a glance. Name and
  * category up top, the gauge in the middle, monospace metrics, one clear action.
+ *
+ * `featured` is the wide card of a recommendation: a larger name, then one line
+ * saying what the model is and that it runs here, and one naming what it does.
  */
-export default function ExploreModelCard({ model, range, onDownload, onInfo, installed = false }) {
+export default function ExploreModelCard({
+  model,
+  range,
+  onDownload,
+  onInfo,
+  installed = false,
+  featured = false,
+}) {
   const { t } = useTranslation();
   const unavailable = model?.runnable === false;
   const isVision = modelSupportsVision(model);
@@ -57,9 +69,26 @@ export default function ExploreModelCard({ model, range, onDownload, onInfo, ins
       // eslint-disable-next-line i18next/no-literal-string -- Tailwind class list, not copy
       contentClassName="relative z-10 flex flex-col h-full p-4"
     >
-      <div className="flex items-start justify-between gap-3 mb-3">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <h4 className="text-[15px] font-semibold text-[var(--ink)] leading-snug">{model.name}</h4>
+      {/* On a grid card the category has a line of its own: beside it, a title
+          of four cards a row has room for no word. */}
+      <div
+        className={
+          featured
+            ? "flex flex-row-reverse flex-wrap items-start justify-between gap-x-3 gap-y-1 mb-3"
+            : "flex flex-col gap-1 mb-3"
+        }
+      >
+        {cat && (
+          <span className="eyebrow !text-[9px] !tracking-[0.12em] pt-1 text-[var(--ink-faint)]">
+            {t(cat.labelKey)}
+          </span>
+        )}
+        <div className="flex items-center gap-1.5 min-w-0 max-w-full">
+          <h3
+            className={`min-w-0 [overflow-wrap:break-word] font-semibold text-[var(--ink)] leading-snug ${featured ? "text-xl" : "text-[15px]"}`}
+          >
+            {model.name}
+          </h3>
           {tested && (
             <span
               className="flex items-center shrink-0 text-[var(--fit-good)]"
@@ -69,20 +98,37 @@ export default function ExploreModelCard({ model, range, onDownload, onInfo, ins
             </span>
           )}
         </div>
-        {cat && (
-          <span className="eyebrow !text-[9px] !tracking-[0.12em] whitespace-nowrap pt-1 text-[var(--ink-faint)]">
-            {t(cat.labelKey)}
-          </span>
-        )}
       </div>
 
-      <FitGauge
-        paramSize={model.param_size}
-        quantized={model.quantized}
-        sizeBytes={model.artifact_size_bytes}
-        range={range}
-        showLabel={!unavailable}
-      />
+      {featured && (
+        <>
+          <p className="text-[15px] text-[var(--ink-dim)]">
+            {[
+              model.catalog_facts?.family,
+              monthAndYear(model.publishedAt),
+              displayModelSize(model),
+              t("models:explore.runsComfortably"),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <p className="mt-1.5 mb-4 text-xs text-[var(--ink-faint)]">
+            {capabilityKeys(model)
+              .map((key) => t(`models:capabilities.${key}`))
+              .join(" · ")}
+          </p>
+        </>
+      )}
+
+      <div className={featured ? "w-full max-w-md" : ""}>
+        <FitGauge
+          paramSize={model.param_size}
+          quantized={model.quantized}
+          sizeBytes={model.artifact_size_bytes}
+          range={range}
+          showLabel={!unavailable}
+        />
+      </div>
 
       {unavailable && (
         <div className="mt-1.5 mono text-[11px] text-[var(--fit-heavy)]">
@@ -104,7 +150,7 @@ export default function ExploreModelCard({ model, range, onDownload, onInfo, ins
       )}
 
       <div className="mt-auto pt-4">
-        <div className="mono text-xs text-[var(--ink-dim)] flex items-center gap-2 mb-2.5">
+        <div className="mono text-xs text-[var(--ink-dim)] flex flex-wrap items-center gap-x-2 gap-y-1 mb-2.5">
           {/* Unmeasured size (#201): say so plainly rather than implying a value. */}
           {params ? (
             <span>{params}</span>
@@ -140,7 +186,7 @@ export default function ExploreModelCard({ model, range, onDownload, onInfo, ins
         <div className="flex items-center justify-end gap-3">
           <button
             onClick={() => onInfo && onInfo(model)}
-            className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)] transition-colors"
+            className="text-sm text-[var(--ink-dim)] hover:text-[var(--ink)] rounded transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
           >
             {t("models:explore.details")}
           </button>
@@ -153,7 +199,7 @@ export default function ExploreModelCard({ model, range, onDownload, onInfo, ins
             onClick={() => !unavailable && !installed && onDownload && onDownload(model)}
             disabled={unavailable || installed}
             title={installed ? t("models:explore.alreadyInstalled") : undefined}
-            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
               unavailable || installed
                 ? "opacity-30 cursor-not-allowed text-[var(--ink-dim)]"
                 : "bg-[var(--fit-good)] text-[#07241d] hover:brightness-110"
@@ -173,4 +219,5 @@ ExploreModelCard.propTypes = {
   onDownload: PropTypes.func,
   onInfo: PropTypes.func,
   installed: PropTypes.bool,
+  featured: PropTypes.bool,
 };

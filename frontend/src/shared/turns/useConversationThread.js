@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { API_BASE_URL } from "../../config/api.js";
 import apiClient, { tracedFetch } from "../../services/api/client";
 import { useConversationList } from "../conversationList";
+import { useDownloadModal } from "../../contexts/DownloadModalContext";
 import { useBackendReadyCount } from "../hooks/useBackendReadyCount";
 import useConversationFolder from "../hooks/useConversationFolder";
 import { responseError } from "../../utils/apiErrors";
@@ -47,7 +48,9 @@ const SETTLED_POLL_GIVE_UP_MS = 120000;
  * page and each panel of the Arena show theirs through it.
  *
  * `settings` is the conversation's `useConversationSettings`: the row read
- * here is handed to its `adopt`, and its `flush` runs before each turn.
+ * here is handed to its `adopt`, and its `flush` runs before each turn. The row
+ * is read again when the installed models change: a model update moves its
+ * conversations by itself.
  *
  * Returns `turnSnapshot` (the store's), `messages` (the rows), what to draw
  * (`displayedMessages`, `movedSeparator`), the stars, `loadFailed` and
@@ -272,6 +275,37 @@ export default function useConversationThread(id, { adopt, loadStamp, flush, cha
       readsInFlightRef.current -= 1;
     }
   }, [id, sessionImageRows, readPendingApproval]);
+
+  // The installed models changed (a download completed, a step of a model
+  // update, #560): an update moves this conversation to the new model, with the
+  // settings that follow it, and refuses the card that waits under the old one.
+  const { completionCount } = useDownloadModal();
+  const completionSeenRef = useRef(completionCount);
+  useEffect(() => {
+    if (completionSeenRef.current === completionCount) return undefined;
+    completionSeenRef.current = completionCount;
+    let cancelled = false;
+    const readModelAgain = async () => {
+      const stamp = loadStamp();
+      try {
+        const conversation = await apiClient.get(`/conversations/${id}`);
+        if (cancelled) return;
+        // A setting saved meanwhile is newer than this row: read it again.
+        if (!adopt(conversation, stamp)) {
+          await readModelAgain();
+          return;
+        }
+        if (getSnapshot(id).pendingApproval) fetchMessages();
+      } catch {
+        // The API client recorded the failure; the next step of the update,
+        // or the next opening, reads again.
+      }
+    };
+    readModelAgain();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, completionCount, adopt, loadStamp, fetchMessages]);
 
   // The history list (the sidebar's) says a card waits here that this window
   // does not hold: read it.

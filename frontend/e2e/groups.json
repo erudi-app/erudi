@@ -12,8 +12,15 @@
       "budget_seconds": 120
     },
     "relaunch": {
-      "description": "Two launches on one data root: a model, a conversation and the settings changed on the first; after the quit, the second finds them all, answers one more turn and restarts its engine from Settings. The first answers approval cards (allowed, refused with a reason, stopped, always allowed), changes the permissions from Settings and /permissions, and quits with a card waiting, which the second finds closed as an interrupted request; it also quits with an answer being written, which leaves no error.",
-      "specs": ["approvals.spec.js", "persistence.spec.js", "settings.spec.js", "shutdown.spec.js"],
+      "description": "Two launches on one data root: a model, a conversation and the settings changed on the first; after the quit, the second finds them all, answers one more turn and restarts its engine from Settings. The first answers approval cards (allowed, refused with a reason, stopped, always allowed), changes the permissions from Settings and /permissions, and quits with a card waiting, which the second finds closed as an interrupted request; it also quits with an answer being written, which leaves no error. A model catalog is published between the two launches: the second picks it up, keeps the installed model, recommends the catalog's ranked model, warns before the download of one too big for any runner, and saves the switch that turns the refresh off; an older release of that catalog is then installed, given a conversation, and updated to the newer one across a reload of the window.",
+      "specs": [
+        "approvals.spec.js",
+        "catalog.spec.js",
+        "model-update.spec.js",
+        "persistence.spec.js",
+        "settings.spec.js",
+        "shutdown.spec.js"
+      ],
       "launches": 2,
       "budget_seconds": 150
     },

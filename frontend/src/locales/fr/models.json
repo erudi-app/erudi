@@ -14,38 +14,30 @@
     "labels": {
       "ideal": "Compatibilité idéale",
       "good": "Tourne sans effort",
-      "tight": "Compatibilité juste",
+      "tight": "Peut être lent",
       "heavy": "Mémoire insuffisante",
       "unknown": "Compatibilité inconnue"
     },
     "footprint": "~{{size}}"
   },
-  "sizeBuckets": {
-    "any": "Toutes tailles",
-    "tiny": "Moins de 2B",
-    "small": "2–8B",
-    "medium": "8–32B",
-    "large": "32B+"
+  "capabilities": {
+    "text": "Texte",
+    "images": "Images",
+    "tools": "Outils",
+    "reasoning": "Raisonnement"
   },
-  "filters": {
-    "sizeLabel": "taille",
-    "fitsMyMachine": "Compatible avec mon ordinateur"
+  "pager": {
+    "previous": "Précédent",
+    "next": "Suivant",
+    "position": "{{page}} / {{count}}"
   },
   "card": {
-    "addTitle": "Ajouter un modèle",
-    "addSubtitle": "Parcourir les modèles disponibles",
     "testedBadge": "Testé par l'équipe Erudi — vérifié pour la discussion et la base de connaissances",
-    "unavailable": "Indisponible sur votre matériel",
-    "weightsMissingBadge": "Poids manquants",
     "deleteModel": "Supprimer le modèle",
     "weightsMissing": "Poids du modèle manquants",
     "usesWeightsOf": "Utilise les poids de {{name}}",
     "itsBaseModel": "son modèle de base",
     "size": "Taille : {{size}}",
-    "downloads": "Téléchargements : {{value}}",
-    "likes": "J'aime : {{value}}",
-    "author": "Auteur : {{author}}",
-    "library": "Bibliothèque : {{library}}",
     "parameters": "Paramètres : {{parameters}}",
     "lastUpdate": "Dernière mise à jour : {{date}}",
     "published": "Publié en {{date}}",
@@ -53,20 +45,19 @@
     "chatBlocked": "Poids du modèle manquants - réassociez-le pour discuter",
     "rebindTitle": "Réassocier à un autre modèle installé",
     "rebind": "Réassocier",
-    "noRebindTarget": "Aucun modèle de base installé disponible"
+    "noRebindTarget": "Aucun modèle de base installé disponible",
+    "actionOn": "{{action}} : {{name}}"
   },
   "explore": {
     "buildingCatalogInline": "construction du catalogue…",
-    "seeAll": "Tout voir",
     "notSupported": "Non pris en charge par votre matériel",
     "sizeUnknown": "Taille inconnue",
     "visionBadge": "Accepte les images en entrée (vision)",
     "gated": "accès restreint",
     "details": "Détails",
     "installed": "Installé",
-    "alreadyInstalled": "Déjà installé — voir la section Installés ci-dessus",
-    "noBaseModelsFor": "Aucun modèle de base trouvé pour « {{query}} »",
-    "noBaseModels": "Aucun modèle de base disponible"
+    "alreadyInstalled": "Déjà installé — voir Vos modèles ci-dessus",
+    "runsComfortably": "tourne confortablement sur votre ordinateur"
   },
   "library": {
     "title": "Bibliothèque de modèles",
@@ -111,18 +102,21 @@
   },
   "search": {
     "title": "Rechercher sur Hugging Face",
-    "description": "Allez au-delà de la liste sélectionnée. Nous cherchons parmi tous les modèles compatibles avec votre moteur et les classons selon leur adéquation à votre ordinateur.",
+    "description": "Cherchez n'importe quel modèle publié sur Hugging Face ; les résultats sont classés selon ce que votre ordinateur peut faire tourner.",
     "placeholder": "Essayez « qwen coder », « un petit modèle », « vision »…",
     "searching": "Recherche…",
-    "tryLabel": "essayez",
+    "byDomain": "par domaine",
     "searchingFor": "recherche sur hugging face pour « {{query}} »…",
     "resultsFor_one": "{{count}} résultat pour « {{term}} »",
-    "resultsFor_other": "{{count}} résultats pour « {{term}} »",
-    "show": "Afficher",
-    "collapse": "Replier",
+    "resultsFor_other": "{{count}} résultats pour « {{term}} », ceux qui tournent sur votre ordinateur d'abord",
+    "domainModels_one": "{{count}} modèle dans « {{domain}} »",
+    "domainModels_other": "{{count}} modèles dans « {{domain}} », ceux qui tournent sur votre ordinateur d'abord",
+    "clear": "Effacer la recherche",
+    "closeDomain": "Fermer ce domaine",
     "noMatch": "Aucun modèle exécutable ne correspond à « {{term}} ». Essayez un terme plus large ou un nom de famille comme « qwen » ou « llama ».",
     "offline": "Pas de connexion internet pour le moment.",
     "unreachable": "La recherche n'a pas pu joindre Hugging Face. Vérifiez votre connexion et réessayez.",
+    "sortLabel": "Trier les résultats",
     "sort": {
       "fit": "Meilleure compatibilité",
       "downloads": "Plus téléchargés",
@@ -131,13 +125,80 @@
       "largest": "Plus grands"
     }
   },
-  "catalogSearch": {
-    "label": "Rechercher dans le catalogue",
-    "placeholder": "Filtrer le catalogue — nom, famille, capacité…",
-    "resultsFor_one": "{{count}} modèle du catalogue pour « {{term}} »",
-    "resultsFor_other": "{{count}} modèles du catalogue pour « {{term}} »",
-    "noMatch": "Rien dans le catalogue ne correspond à « {{term}} ». Essayez un terme plus court ou un nom de famille comme « qwen » ou « llama ».",
-    "searchHuggingFaceInstead": "Chercher « {{term}} » sur Hugging Face à la place"
+  "update": {
+    "available": "Une version plus récente existe : <model>{{name}}</model>",
+    "availableDate": "Une version plus récente existe : <model>{{name}}</model> ({{date}})",
+    "availableSize": "Une version plus récente existe : <model>{{name}}</model> ({{size}})",
+    "availableDateSize": "Une version plus récente existe : <model>{{name}}</model> ({{date}}, {{size}})",
+    "upToDate": "À jour",
+    "noFit": "Pas de version plus récente qui tienne sur cet ordinateur",
+    "action": "Mettre à jour",
+    "waitForDownload": "Un autre modèle est en cours de téléchargement. Attendez la fin du téléchargement, ou annulez-le.",
+    "progress": "Mise à jour… {{percent}}",
+    "starting": "Mise à jour…",
+    "moving": "Déplacement de vos conversations…",
+    "finishing": "Finalisation de la mise à jour…",
+    "deleting": "Suppression de {{name}}…",
+    "deletingHint": "Une réponse en cours avec ce modèle se termine d'abord. Vous pouvez continuer à utiliser Erudi.",
+    "completed": "Mise à jour terminée",
+    "replaced": "{{target}} a remplacé {{name}}.",
+    "installedToo": "{{target}} est installé. {{name}} reste dans vos modèles.",
+    "notApplied": "Mise à jour non appliquée",
+    "notFinished": "Mise à jour non terminée"
+  },
+  "updateDialog": {
+    "title": "Mettre à jour <model>{{name}}</model> ?",
+    "dated": "{{name}} ({{date}})",
+    "replaces": "{{target}} remplace {{name}}.",
+    "replacesSize": "{{target}} remplace {{name}} : {{size}} à télécharger.",
+    "joins": "{{target}} est une version plus récente de {{name}}.",
+    "joinsSize": "{{target}} est une version plus récente de {{name}} : {{size}} à télécharger.",
+    "alreadyInstalled": "{{target}} est déjà installé : il n'y a rien à télécharger. La dernière mise à jour s'est arrêtée avant la fin ; celle-ci la termine.",
+    "conversations_one": "Votre conversation avec {{name}} passera sur {{target}}.",
+    "conversations_other": "Vos {{count}} conversations avec {{name}} passeront sur {{target}}.",
+    "assistants_one": "L'assistant de base de connaissances qui utilise {{name}} utilisera {{target}}.",
+    "assistants_other": "Les {{count}} assistants de base de connaissances qui utilisent {{name}} utiliseront {{target}}.",
+    "deleted": "{{name}} sera supprimé une fois la mise à jour réussie.",
+    "deletedMore": "{{name}} sera supprimé une fois la mise à jour réussie : le nouveau modèle occupe {{size}} de plus que l'ancien.",
+    "deletedLess": "{{name}} sera supprimé une fois la mise à jour réussie : le nouveau modèle occupe {{size}} de moins que l'ancien.",
+    "deletedSame": "{{name}} sera supprimé une fois la mise à jour réussie : le nouveau modèle occupe à peu près autant de place que l'ancien.",
+    "kept": "{{name}} restera dans vos modèles, à côté de {{target}}.",
+    "keepOld": "Garder aussi {{name}}",
+    "noRoom": "Il n'y a pas assez de place sur le disque : la mise à jour demande {{required}} d'espace libre, car les deux modèles sont présents jusqu'à la fin, et il en reste {{free}}. Libérez de l'espace, puis relancez la mise à jour.",
+    "changed": "La mise à jour proposée a changé entre-temps. Voici ce qu'elle fait maintenant.",
+    "start": "Mettre à jour"
+  },
+  "updateRefused": {
+    "downloading": "{{name}} fait partie d'une mise à jour en cours. Attendez qu'elle se termine, ou annulez d'abord son téléchargement.",
+    "finishing": "La mise à jour qui concerne {{name}} est sur le point de se terminer. Réessayez dans un instant.",
+    "noUpdate": "Il n'y a plus de mise à jour pour {{name}}. La liste de vos modèles vient d'être actualisée.",
+    "downloadRunning": "Un autre modèle est en cours de téléchargement. Attendez la fin du téléchargement, ou annulez-le, puis mettez à jour {{name}}.",
+    "failed": "{{name}} n'a pas pu être mis à jour : {{detail}}"
+  },
+  "updateEnded": {
+    "unusable": "{{target}} ne peut pas fonctionner : ses fichiers sont incomplets, ou Erudi ne prend pas encore en charge ce modèle. {{name}} et ses conversations n'ont pas changé. Supprimez {{target}} pour libérer de l'espace ; vous pourrez ensuite retenter la mise à jour.",
+    "losesImages": "{{target}} ne lit pas les images, contrairement à {{name}}. {{name}} et ses conversations n'ont pas changé. {{target}} est dans vos modèles : utilisez-le pour de nouvelles conversations, ou supprimez-le.",
+    "losesTools": "{{target}} ne sait pas utiliser les outils, contrairement à {{name}}. {{name}} et ses conversations n'ont pas changé. {{target}} est dans vos modèles : utilisez-le pour de nouvelles conversations, ou supprimez-le.",
+    "newModelMissing": "{{target}} a été supprimé avant la fin de la mise à jour, donc {{name}} a été gardé. Mettez à jour {{name}} une nouvelle fois pour télécharger {{target}}.",
+    "moveFailed": "Vos conversations n'ont pas pu passer sur {{target}}. {{name}} et ses conversations n'ont pas changé. Mettez à jour {{name}} une nouvelle fois : il n'y a plus rien à télécharger.",
+    "deleteFailed": "Vos conversations et vos assistants utilisent maintenant {{target}}, mais {{name}} n'a pas pu être supprimé. Supprimez-le depuis vos modèles, ou redémarrez Erudi, qui réessaiera."
+  },
+  "tooBig": {
+    "title": "<model>{{name}}</model> est trop gros pour votre ordinateur",
+    "memory": "Ce modèle demande environ <value>{{needed}}</value> de mémoire, et votre ordinateur en a <value>{{available}}</value>. Le lancer risque de ralentir fortement votre ordinateur, voire de faire planter Erudi ou d'autres applications.",
+    "graphicsMemory": "Ce modèle demande environ <value>{{needed}}</value> de mémoire, et votre carte graphique en a <value>{{available}}</value>. Le lancer risque de ralentir fortement votre ordinateur, voire de faire planter Erudi ou d'autres applications.",
+    "memoryUnknown": "Ce modèle demande environ <value>{{needed}}</value> de mémoire, plus que votre ordinateur ne peut lui en donner confortablement. Le lancer risque de ralentir fortement votre ordinateur, voire de faire planter Erudi ou d'autres applications.",
+    "alternative": "Vous pouvez quand même le télécharger. Pour cet ordinateur, nous vous conseillons plutôt <model>{{name}}</model>.",
+    "noAlternative": "Vous pouvez quand même le télécharger.",
+    "confirm": "Télécharger quand même"
+  },
+  "slow": {
+    "title": "<model>{{name}}</model> risque d'être lent sur cet ordinateur",
+    "body": "Il dépasse la taille qui tourne confortablement ici (jusqu'à ~{{max}}B). Les réponses peuvent être lentes, et les autres applications aussi pendant ce temps."
+  },
+  "unrated": {
+    "title": "<model>{{name}}</model> est-il trop gros pour cet ordinateur ?",
+    "body": "Erudi n'a pas pu évaluer cet ordinateur. Ce modèle demande environ <value>{{needed}}</value> de mémoire : avec moins, le lancer risque de ralentir fortement l'ordinateur, voire de faire planter Erudi ou d'autres applications."
   },
   "info": {
     "noDescription": "Aucune description disponible",

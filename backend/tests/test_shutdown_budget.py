@@ -19,6 +19,7 @@ import pytest
 import run
 from src.agents.runner import INTERRUPTED_WRITE_TIMEOUT_S
 from src.core import api
+from src.database.catalog_refresh import CATALOG_REFRESH_STOP_SECONDS
 from src.core.child_stop import CHILD_KILL_TIMEOUT_S, CHILD_STOP_TIMEOUT_S
 from src.domains.conversations.checkpoint_prunes import CHECKPOINT_PRUNE_CANCEL_SECONDS
 from src.domains.conversations.ephemeral import SHUTDOWN_PURGE_SECONDS
@@ -50,6 +51,7 @@ def test_the_backend_values_are_the_table_s():
     assert api.LOAD_STOP_TIMEOUT_SECONDS == _BACKEND["load_stop_seconds"]
     assert CHECKPOINT_PRUNE_CANCEL_SECONDS == _BACKEND["checkpoint_prune_cancel_seconds"]
     assert SHELL_MIRROR_DRAIN_SECONDS == _BACKEND["shell_mirror_drain_seconds"]
+    assert CATALOG_REFRESH_STOP_SECONDS == _BACKEND["catalog_refresh_stop_seconds"]
     assert run.LIFESPAN_START_MARGIN_SECONDS == _BACKEND["lifespan_start_margin_seconds"]
     assert run.SHUTDOWN_HARD_LIMIT_SECONDS == _BACKEND["shutdown_hard_limit_seconds"]
     assert run.EXIT_GRACE_SECONDS == _BACKEND["exit_grace_seconds"]
@@ -104,6 +106,12 @@ def test_the_prune_cancel_never_lengthens_a_clean_shutdown():
     shutdown, which the conversation drain follows: shorter than the drain,
     it adds nothing."""
     assert CHECKPOINT_PRUNE_CANCEL_SECONDS <= api.CONVERSATION_WORK_STOP_SECONDS
+
+
+def test_the_catalog_refresh_stop_never_lengthens_a_clean_shutdown():
+    """Its bound runs from the start of the lifespan shutdown too, beside the
+    conversation drain (#403)."""
+    assert CATALOG_REFRESH_STOP_SECONDS <= api.CONVERSATION_WORK_STOP_SECONDS
 
 
 def test_a_loop_that_never_starts_its_shutdown_is_given_up_well_before_the_hard_limit():

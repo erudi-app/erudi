@@ -23,7 +23,8 @@
       "hoursMinutes": "{{hours}}小时{{minutes}}分钟",
       "minutesSeconds": "{{minutes}}分{{seconds}}秒",
       "seconds": "{{seconds}}秒"
-    }
+    },
+    "more": "+{{count}}"
   },
   "errors": {
     "failedUnexpectedly": "下载意外失败",

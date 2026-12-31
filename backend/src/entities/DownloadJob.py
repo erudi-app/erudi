@@ -14,10 +14,23 @@ Example:
     )
 """
 
-from sqlalchemy import Column, Integer, String, DateTime, Text, Float, ForeignKey
-from sqlalchemy.sql import func
+from sqlalchemy import Boolean, Column, Integer, String, DateTime, Text, Float, ForeignKey
+from sqlalchemy.sql import expression, func
 from sqlalchemy.orm import validates
 from src.database.core import Base
+
+# The state of a download that updates an installed model
+# (``src.domains.llms.model_update``). ``pending``: nothing of the old model
+# changed. ``moved``: its conversations and assistants are on the new model,
+# its deletion is due. ``done``: over. ``not_applied``: the new model is
+# installed but nothing was moved (``update_error_code`` says why; a code on
+# ``moved`` says the deletion failed and nothing retries it before the next
+# start).
+UPDATE_PENDING = "pending"
+UPDATE_MOVED = "moved"
+UPDATE_DONE = "done"
+UPDATE_NOT_APPLIED = "not_applied"
+UPDATE_STATES = (UPDATE_PENDING, UPDATE_MOVED, UPDATE_DONE, UPDATE_NOT_APPLIED)
 
 
 class DownloadJobModel(Base):
@@ -46,6 +59,12 @@ class DownloadJobModel(Base):
         progress: Download progress percentage (0.0-100.0).
         total_time_elapsed: Seconds elapsed since job start.
         time_left: Estimated seconds remaining.
+        update_of_llm_id: The installed model this download updates; None for
+            an ordinary download, and once that model is deleted.
+        update_keep_old: The user asked to keep that model.
+        update_state: One of ``UPDATE_STATES``; None for an ordinary download.
+        update_error_code: Why a ``not_applied`` update moved nothing, or why
+            a ``moved`` one still has its old model.
 
     Constraints:
         - status must be one of: pending, running, completed, failed, cancelled.
@@ -77,6 +96,34 @@ class DownloadJobModel(Base):
     progress = Column(Float, default=0.0, nullable=False)
     total_time_elapsed = Column(Float, default=0.0, nullable=False)
     time_left = Column(Float, default=0.0, nullable=False)
+    update_of_llm_id = Column(Integer, ForeignKey("llms.id", ondelete="SET NULL"), nullable=True)
+    update_keep_old = Column(
+        Boolean, default=False, server_default=expression.false(), nullable=False
+    )
+    update_state = Column(String(16), nullable=True)
+    update_error_code = Column(String, nullable=True)
+
+    @property
+    def update(self):
+        """What the download updates, as the API shows it; None for an
+        ordinary download. A download that failed or was cancelled moved
+        nothing, whatever its row says."""
+        if self.update_state is None:
+            return None
+        ended_without_model = self.status in ("failed", "cancelled")
+        return {
+            "old_llm_id": self.update_of_llm_id,
+            "keep_old": self.update_keep_old,
+            "state": UPDATE_NOT_APPLIED if ended_without_model else self.update_state,
+            "error_code": self.update_error_code,
+        }
+
+    @validates("update_state")
+    def validate_update_state(self, key, value):
+        """None (an ordinary download) or one of ``UPDATE_STATES``."""
+        if value is not None and value not in UPDATE_STATES:
+            raise ValueError(f"Invalid update state: {value}. Must be one of {UPDATE_STATES}")
+        return value
 
     @validates("status")
     def validate_status(self, key, value):

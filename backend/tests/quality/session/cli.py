@@ -224,6 +224,7 @@ def _start_backend(state: SessionState, run: dict[str, Any], index: int, report,
             time.sleep(DATA_DIR_RETRY_PAUSE_S)
             continue
         _check_serving(backend, port, state)
+        _keep_the_bundled_catalog(backend, port, state)
         return backend, port
 
 
@@ -253,6 +254,20 @@ def _check_serving(backend: BackendProcess, port: int, state: SessionState) -> N
         "exited_after_ready", f"{detail} (exit code {backend.proc.returncode})"
     )
     raise _Failed(backend, failure)
+
+
+def _keep_the_bundled_catalog(backend: BackendProcess, port: int, state: SessionState) -> None:
+    """Turn the model catalog's refresh off, before its first check (ten seconds after the
+    start, ``src/database/catalog_refresh.py``): a run is judged on the catalog of its own
+    code, not on what was published that week. A frozen backend older than the setting has no
+    refresh to turn off."""
+    try:
+        api = state.api(f"http://127.0.0.1:{port}", timeout=HEALTH_TIMEOUT_S)
+        if "catalog_refresh_enabled" in api.get_json("/erudi/user_settings/"):
+            api.put_json("/erudi/user_settings/", {"catalog_refresh_enabled": False})
+    except SessionError as exc:
+        detail = f"its catalog refresh cannot be turned off: {exc}"
+        raise _Failed(backend, StartupFailure("not_serving", detail)) from exc
 
 
 def supervise(folder: Path, index: int) -> int:

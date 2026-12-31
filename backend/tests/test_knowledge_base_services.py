@@ -120,7 +120,6 @@ class TestAssistantLifecycle:
         assert specialized.description == "Assistant desc"
         assert specialized.local == 1
         assert specialized.is_attached_to_kb
-        assert specialized.is_base is False
         assert specialized.kb_id != mock_llm.kb_id
 
     def test_update_creates_job_on_same_llm(self, test_db_session, mock_llm_with_kb):

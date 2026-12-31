@@ -810,6 +810,8 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         ``link`` says that model's weights ARE the loaded artifact (a KB
         assistant and its base, #755): same artifact, same capabilities.
         """
+        if cls._model_id == llm_id and cls.serves_other_weights(link):
+            return {}
         if (
             llm_id is not None
             and cls._model_id != llm_id
@@ -956,33 +958,9 @@ class BaseEngine(ABC, metaclass=EngineMeta):
     KNOWN_BROKEN: frozenset = frozenset()
 
     @classmethod
-    def community_search_kwargs(cls, term: str) -> dict:
-        """`HfApi.list_models` kwargs to find models in THIS engine's runnable
-        format across ALL of HF (any author), so community fine-tunes surface and
-        are runnable by construction. Searches by the format TAG, not by org —
-        e.g. ``filter="mlx"`` catches non-mlx-community quants the org never holds.
-        An empty ``term`` is the global pass: filter by format only, ranked by
-        downloads.
-
-        ``expand`` pulls pipeline_tag + tags (alongside the downloads/likes the
-        quality floor needs) in the one call, so the non-chat task filter (#242)
-        can gate ASR/embedding/OCR/media-gen repos out of the derived catalog,
-        plus ``gated`` so a repo the token-less app cannot download is dropped
-        (``model_resolver.is_gated``), and ``createdAt`` so the card can show
-        the repo's publication date (#561).
-        """
-        kwargs = {
-            "filter": cls.FORMAT_TAG,
-            "expand": ["pipeline_tag", "tags", "downloads", "likes", "gated", "createdAt"],
-        }
-        if term:
-            kwargs["search"] = term
-        return kwargs
-
-    @classmethod
     def is_runnable(cls, link: str) -> bool:
-        """Whether a catalog model (already engine-format by construction, since it
-        came from a filter=FORMAT_TAG search) can actually run. The only exclusion
+        """Whether a catalog model (already engine-format by construction, resolved
+        for this format) can actually run. The only exclusion
         is KNOWN_BROKEN — quants that load-crash on this engine. Compared without
         case: Hugging Face resolves repo ids case-insensitively, so a by-link
         download in another case reaches the same quant."""
@@ -1048,6 +1026,13 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         ``compute_supports_tools`` treats any failure here as "not tool-capable".
         """
         raise NotImplementedError
+
+    @classmethod
+    def assert_complete_artifact(cls, local_path: Union[str, Path]) -> None:
+        """Raise ``EngineException`` unless the model on disk has everything a
+        load needs, as far as its files tell: asked before it replaces another
+        model, which is then deleted (``src.domains.llms.update_steps``).
+        Loads nothing. The base accepts everything; the engines override it."""
 
     @classmethod
     def compute_supports_tools(cls, local_path: Union[str, Path]) -> bool:
@@ -1738,6 +1723,29 @@ class BaseEngine(ABC, metaclass=EngineMeta):
         engines override it.
         """
         return False
+
+    @classmethod
+    def serves_other_weights(cls, link: Any) -> bool:
+        """True when the loaded child runs on weights that are not under
+        ``link``: an id it is keyed to then no longer names it (a re-bind or a
+        model update points an assistant at another base and keeps its id).
+
+        False whenever that cannot be told, so a healthy child is never
+        reloaded for a path: nothing loaded, no ``link``, or a side that is
+        not on the disk any more (a folder renamed under the child). The
+        folders are compared as the file system sees them (device and inode),
+        so a symlink or another case of the same path is the same folder."""
+        handle = cls._model
+        model_path = handle.get("model_path") if isinstance(handle, dict) else None
+        if not model_path or not link:
+            return False
+        try:
+            folder = os.stat(link)
+            path = Path(model_path)
+            holders = {path, *path.parents, *path.resolve().parents}
+            return not any(os.path.samestat(os.stat(p), folder) for p in holders)
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     @classmethod
     def loaded_child_serves(cls, llm_id: Any, link: Any = None) -> bool:

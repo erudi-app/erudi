@@ -3,7 +3,7 @@
 Persisted user preferences exposed over the `/erudi/user_settings` routes: the global
 web-search default, the interface language, the three update switches, the
 inference backend, the default reasoning effort, the default compaction threshold, the
-idle unload delay and the system notifications switch.
+idle unload delay, the system notifications switch and the catalog refresh switch.
 
 The three update switches are read by the Electron main process, which owns
 electron-updater; the renderer reads them here and hands them over at launch and on every
@@ -62,6 +62,14 @@ launch and on every change and hands it to the Electron main process, which show
 notifications; off, none shows, and the badges (the sidebar's, the Dock count on macOS, the
 taskbar dot on Windows) keep showing the unseen answers. A value that is not a boolean is a
 422. See [Conversations](../guides/conversations.md#when-an-answer-ends-out-of-sight).
+
+`catalog_refresh_enabled` (`true` by default and `true` after the migration that added it) is the
+**Refresh the model catalog** switch: whether the backend looks for a newer published model catalog
+on its own, shortly after the start, then once a day. The backend reads it before each check, so it
+applies without a relaunch: turned on, the next check comes within a quarter of an hour when the
+day's has not been made, else when it is due. It reads it again before it downloads a catalog. Off, or
+when it cannot be read, nothing is asked and the catalog in use stays. See
+[How the app reads it](../dev/catalog-publication.md#how-the-app-reads-it).
 
 ::: src.domains.user_settings.endpoints
 

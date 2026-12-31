@@ -3,9 +3,9 @@
 The remote catalog — which engine-format quant exists for each foundation model —
 is identical for every user on a given engine, yet the runtime resync re-derives it
 by hammering the anonymous HF API on each boot (hundreds of calls, minutes). Instead
-we resolve it ONCE at build/release time and ship it as JSON per engine format; first
-boot loads it instantly with zero HF calls, and the runtime resync becomes an optional
-background refresh.
+we resolve it ONCE at build/release time and ship it as JSON per engine format; the
+boot loads it instantly with zero HF calls, and the published one replaces it in the
+background (src.database.catalog_refresh).
 
   generate_snapshot(tag)      build (via Database_Seeder.build_fresh_catalog), rank
                               (src.database.catalog_ranking), guard, dump JSON
@@ -55,7 +55,6 @@ _SNAPSHOT_FIELDS = (
     "model_metadata",
     "param_size",
     "supports_tools",
-    "is_base",
     "conversational",
     "category",
     "generation_hints",
@@ -85,8 +84,6 @@ def dict_to_llm(entry: Dict[str, Any]) -> Llm:
         # laundered 7.0 (#201). The column allows None, so pass it through as-is.
         param_size=entry.get("param_size"),
         supports_tools=entry.get("supports_tools"),
-        # Pre-#86 snapshots predate the flag → default to derived/community.
-        is_base=entry.get("is_base", False),
         # Pre-#182 snapshots predate the flag → None (unknown), resolved on resync.
         conversational=entry.get("conversational"),
         # Pre-#122 snapshots carry no category (key absent or null). Keep None —
@@ -150,8 +147,8 @@ def summary_markdown(tag: str, lines: Sequence[str]) -> str:
     return "\n".join([f"### Catalog ranking ({tag})", "", fence, *lines, fence, ""])
 
 
-def _base_facts(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    return [e["catalog_facts"] for e in entries if e.get("is_base") and e.get("catalog_facts")]
+def _ranking_facts(entries: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [e["catalog_facts"] for e in entries if e.get("catalog_facts")]
 
 
 def _check_run(
@@ -174,7 +171,7 @@ def _check_run(
         text = f"the previous snapshot {path.name} is unreadable: {e}"
         run.guard = GuardVerdict([Reason("unreadable-reference", text)])
     else:
-        run.guard = guard(_base_facts(previous), _base_facts(entries))
+        run.guard = guard(_ranking_facts(previous), _ranking_facts(entries))
         run.guard.reasons += missing_rows(previous, entries) + emptied_rows(previous, entries)
     run.guard.accept(accept or {})
     lines = run.summary_lines()
@@ -222,7 +219,7 @@ def generate_snapshot(
     """Resolve the full remote catalog of a format (``mlx`` or ``gguf``) and write its
     snapshot JSON.
 
-    The base rows of the retained families are ranked (``catalog_ranking``) and the
+    The rows of the retained families are ranked (``catalog_ranking``) and the
     result is compared with the snapshot on disk, the previous run: on a regression of the
     ranking (``catalog_ranking.guard``), of the rows or of their content (``catalog_guard``)
     ``CatalogGuardBlocked`` is raised and the snapshot on disk stays as it was. ``accept``
@@ -233,16 +230,14 @@ def generate_snapshot(
 
     config.LLM_Engine = _engine_of(tag)
     seeder = Database_Seeder()
-    model_seeder = Model_Seeder(db=None, hf_api=config.get_hf_api(), offline_mode=False)
-    base, derived = seeder.build_fresh_catalog(model_seeder)
+    model_seeder = Model_Seeder(db=None, hf_api=config.catalog_hf_api(), offline_mode=False)
+    rows = seeder.build_fresh_catalog(model_seeder)
     path = snapshot_path(tag)
-    run = rank_catalog(base, HubCardSource(config.anonymous_hf_api()))
-    entries = [llm_to_dict(m) for m in (base + derived)]
+    run = rank_catalog(rows, HubCardSource(config.anonymous_hf_api()))
+    entries = [llm_to_dict(m) for m in rows]
     _check_run(tag, entries, run, accept, summary)
     _write_entries(path, entries)
-    logger.info(
-        f"Wrote {len(entries)} catalog entries ({len(base)} base + {len(derived)} derived) to {path}"
-    )
+    logger.info(f"Wrote {len(entries)} catalog entries to {path}")
     return path
 
 
@@ -257,17 +252,14 @@ def rerank_snapshot(
 
     path = snapshot_path(tag)
     entries = _read_entries(path)
-    rows = [
-        SimpleNamespace(catalog_facts=e.get("catalog_facts")) for e in entries if e.get("is_base")
-    ]
+    rows = [SimpleNamespace(catalog_facts=e.get("catalog_facts")) for e in entries]
     run = rank_catalog(rows, HubCardSource(config.anonymous_hf_api()))
     ranked = iter(rows)
     for entry in entries:
-        if entry.get("is_base"):
-            entry["catalog_facts"] = next(ranked).catalog_facts
+        entry["catalog_facts"] = next(ranked).catalog_facts
     _check_run(tag, entries, run, accept, summary)
     _write_entries(path, entries)
-    logger.info(f"Ranked the {len(rows)} base rows of {path} again")
+    logger.info(f"Ranked the {len(rows)} rows of {path} again")
     return path
 
 

@@ -128,6 +128,7 @@ logs. The reader must tolerate interleaved non-JSON log lines.
 {"event":"shutdown","ts":"..."}
 {"event":"startup_error","code":"NO_PORT_AVAILABLE","message":"...","ts":"..."}
 {"event":"engine_notice","code":"CUDA_DRIVER_TOO_OLD","gpu_name":"...","ts":"..."}
+{"event":"catalog_updated","sequence":1790000060,"generated_at":"2026-09-21T14:14:20Z","ts":"..."}
 ```
 
 ### Startup phases
@@ -142,11 +143,18 @@ uvicorn they are a no-op.
 | `preparing_database` | starting the embedded PostgreSQL cluster (first run pays a one-time `initdb`) |
 | `recovering_database` | waiting for a PostgreSQL cluster to finish WAL crash recovery after an unclean shutdown |
 | `running_migrations` | the Alembic upgrade to head |
-| `loading_catalog` | seeding and reconciling the model catalog from the bundled snapshot |
+| `loading_catalog` | seeding and reconciling the model catalog from the newest one on this computer, bundled or saved |
 | `waiting_previous_session` | sent by the Electron main process, not the backend: the previous backend still holds the data folder (`DATA_DIR_IN_USE`) and main is waiting for it |
 
 Phases are informational. Readiness is the `ready` event or a confirming health check —
 never a phase.
+
+### Catalog updated
+
+`catalog_updated` is emitted while the backend serves, when the background refresh has applied a
+newer model catalog ([catalog publication](../dev/catalog-publication.md#how-the-app-reads-it)):
+its sequence and its date. An open Models page reads its lists again
+(`frontend/src/shared/hooks/useCatalogUpdate.js`); nothing else depends on it.
 
 ### Engine notice
 

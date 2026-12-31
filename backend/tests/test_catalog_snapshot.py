@@ -40,7 +40,6 @@ def test_llm_dict_roundtrip():
         model_metadata="meta",
         param_size=8.0,
         supports_tools=None,
-        is_base=True,
         conversational=True,
         category="general",
         generation_hints=_HINTS,
@@ -56,7 +55,6 @@ def test_llm_dict_roundtrip():
         "model_metadata": "meta",
         "param_size": 8.0,
         "supports_tools": None,
-        "is_base": True,
         "conversational": True,
         "category": "general",
         "generation_hints": _HINTS,
@@ -71,7 +69,6 @@ def test_llm_dict_roundtrip():
         "qwen",
         8.0,
     )
-    assert back.is_base is True
     assert back.category == "general"
     assert back.generation_hints == _HINTS
     assert back.artifact_size_bytes == 4_620_000_000
@@ -89,8 +86,7 @@ def test_an_old_snapshot_entry_loads_with_its_unknowns_left_unknown():
       Llm column default, ``test_catalog_snapshot_reconcile``);
     * ``generation_hints`` None (pre-#388) = no hints = the fallback sampling;
     * ``artifact_size_bytes`` None = size unknown;
-    * ``catalog_facts`` None = no facts (the reconcile keeps a row's own);
-    * ``is_base`` False: an old entry is a derived/community row.
+    * ``catalog_facts`` None = no facts (the reconcile keeps a row's own).
 
     An explicit null reads the same as an absent key (``entry.get``); the
     absent key is the case a defaulted ``get`` would get wrong.
@@ -100,7 +96,6 @@ def test_an_old_snapshot_entry_loads_with_its_unknowns_left_unknown():
     assert back.generation_hints is None
     assert back.artifact_size_bytes is None
     assert back.catalog_facts is None
-    assert back.is_base is False
     assert back.local == 0
 
 
@@ -150,16 +145,7 @@ def test_build_path_emits_classified_snapshot_entries(monkeypatch):
         None,
     )
 
-    # Derived path: _create_derived_llm classifies from the community slug/tags.
-    model_info = types.SimpleNamespace(
-        id="community/foo-r1-GGUF", tags=[], pipeline_tag="text-generation"
-    )
-    search_config = types.SimpleNamespace(model_type="x", default_param_size=7.0)
-    derived_entry = snap.llm_to_dict(seeder._create_derived_llm(model_info, search_config))
-    assert derived_entry["category"] == "reasoning"
-    assert derived_entry["catalog_facts"] is None  # a community row has no family
-
-    assert calls["n"] >= 2  # the classifier was actually consulted
+    assert calls["n"] >= 1  # the classifier was actually consulted
 
 
 def _seeder_with_capture_spy(monkeypatch):
@@ -209,29 +195,6 @@ def test_base_creators_capture_hints_from_the_base_repo_with_the_quant_as_second
     # The engine side travels with the pair: a GGUF row's window comes from the
     # quant's GGUF metadata, not the base repo's config.json.
     assert captured == [("Qwen/Qwen3-8B", "lmstudio/Qwen3-8B-MLX-4bit", "gguf")] * 2
-
-
-def test_derived_creator_captures_from_the_base_model_tag_else_itself(monkeypatch):
-    seeder, captured = _seeder_with_capture_spy(monkeypatch)
-    search_config = types.SimpleNamespace(model_type="qwen", default_param_size=7.0)
-
-    tagged = types.SimpleNamespace(
-        id="mlx-community/Qwen3-8B-4bit",
-        pipeline_tag="text-generation",
-        tags=["mlx", "base_model:quantized:Qwen/Qwen3-8B"],
-    )
-    entry = snap.llm_to_dict(seeder._create_derived_llm(tagged, search_config))
-    assert entry["generation_hints"]["base_repo"] == "Qwen/Qwen3-8B"
-
-    untagged = types.SimpleNamespace(
-        id="community/foo-GGUF", pipeline_tag="text-generation", tags=[]
-    )
-    entry = snap.llm_to_dict(seeder._create_derived_llm(untagged, search_config))
-    assert entry["generation_hints"]["base_repo"] == "community/foo-GGUF"
-    assert captured == [
-        ("Qwen/Qwen3-8B", "mlx-community/Qwen3-8B-4bit", "gguf"),
-        ("community/foo-GGUF", "community/foo-GGUF", "gguf"),
-    ]
 
 
 def test_capture_failure_leaves_hints_none(monkeypatch):
@@ -302,20 +265,6 @@ def test_base_creators_record_the_real_artifact_size_of_the_resolved_quant(monke
     assert sized == [("mlx-community/Qwen2.5-VL-3B-Instruct-4bit", api)] * 2
 
 
-def test_derived_creator_records_the_real_artifact_size_of_the_community_repo(monkeypatch):
-    """Community rows used to carry a full-precision family guess; they now pay
-    the same one repo_info call as a base row and record the exact bytes."""
-    seeder, sized, api = _seeder_with_size_spy(monkeypatch, _ApiSize())
-    search_config = types.SimpleNamespace(model_type="qwen", default_param_size=7.0)
-    hit = types.SimpleNamespace(
-        id="bartowski/Qwen3-8B-GGUF", pipeline_tag="text-generation", tags=["gguf"]
-    )
-
-    entry = snap.llm_to_dict(seeder._create_derived_llm(hit, search_config))
-    assert entry["artifact_size_bytes"] == 3_090_000_000
-    assert sized == [("bartowski/Qwen3-8B-GGUF", api)]
-
-
 def test_estimated_size_leaves_artifact_size_unknown(monkeypatch):
     """When HF cannot be asked, the Size line falls back to an estimate but the
     bytes column stays None: an estimate must never be stored as a measurement
@@ -323,12 +272,6 @@ def test_estimated_size_leaves_artifact_size_unknown(monkeypatch):
     seeder, _, _ = _seeder_with_size_spy(monkeypatch, _EstimatedSize())
     cfg = seed_mod.Model_Config(name="X", link="org/X", model_type="x")
     assert snap.llm_to_dict(seeder._create_base_llm(cfg, "q/X-GGUF"))["artifact_size_bytes"] is None
-    hit = types.SimpleNamespace(id="community/foo-GGUF", pipeline_tag="text-generation", tags=[])
-    search_config = types.SimpleNamespace(model_type="x", default_param_size=7.0)
-    assert (
-        snap.llm_to_dict(seeder._create_derived_llm(hit, search_config))["artifact_size_bytes"]
-        is None
-    )
 
 
 def test_load_missing_snapshot_returns_empty(tmp_path, monkeypatch):
@@ -361,12 +304,12 @@ def test_seed_initial_catalog_prefers_snapshot(monkeypatch):
 def test_the_catalog_build_leaves_out_an_implausibly_light_download(caplog):
     """A row whose download weighs under 0.15 GB per billion parameters
     (about 1.2 bits a weight) measured an adapter, a draft or a patch, never
-    the model: the build leaves it out and says so, base and derived alike."""
+    the model: the build leaves it out and says so."""
     import logging
 
     from src.database.seed import Database_Seeder
 
-    def row(link, size_gb, params_b, is_base, facts=None):
+    def row(link, size_gb, params_b, facts=None):
         return Llm(
             local=0,
             name=link,
@@ -374,25 +317,19 @@ def test_the_catalog_build_leaves_out_an_implausibly_light_download(caplog):
             type="x",
             param_size=params_b,
             artifact_size_bytes=int(size_gb * 1e9),
-            is_base=is_base,
             catalog_facts=facts,
         )
 
-    base_ok = row("a/base-ok", 5.0, 8.0, True)
-    base_light = row("a/base-light", 9.9, 1.0, True, {"params_total_b": 763.0})
-    derived_ok = row("b/derived-ok", 4.0, 7.0, False)
-    lora = row("b/Muse-30B-LoRA", 0.004, 30.0, False)
-    unknown = Llm(local=0, name="c", link="c/unknown", type="x", is_base=False)
+    ok = row("a/ok", 5.0, 8.0)
+    light = row("a/light", 9.9, 1.0, {"params_total_b": 763.0})
+    lora = row("b/Muse-30B-LoRA", 0.004, 30.0)
+    unknown = Llm(local=0, name="c", link="c/unknown", type="x")
 
     class Seeder:
         def build_base_models(self, _orgs):
-            return [base_ok, base_light]
-
-        def build_derived_models(self, *_args, **_kwargs):
-            return [derived_ok, lora, unknown]
+            return [ok, light, lora, unknown]
 
     with caplog.at_level(logging.INFO):
-        base, derived = Database_Seeder().build_fresh_catalog(Seeder())
-    assert [r.link for r in base] == ["a/base-ok"]
-    assert [r.link for r in derived] == ["b/derived-ok", "c/unknown"]
-    assert "a/base-light" in caplog.text and "b/Muse-30B-LoRA" in caplog.text
+        rows = Database_Seeder().build_fresh_catalog(Seeder())
+    assert [r.link for r in rows] == ["a/ok", "c/unknown"]
+    assert "a/light" in caplog.text and "b/Muse-30B-LoRA" in caplog.text

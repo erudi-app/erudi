@@ -14,7 +14,7 @@ decision below is shared and agnostic: it consumes any object exposing
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 
 # A trivial conversation + one well-formed tool. Tool-aware templates branch on
@@ -37,19 +37,17 @@ _PROBE_TOOL = [
 ]
 
 
-def tokenizer_declares_tools(tokenizer: Any) -> bool:
-    """Return True iff ``tokenizer``'s chat template renders differently with a tool.
-
-    Graceful by design: any failure (no chat template, a template that rejects
-    the ``tools`` kwarg, a render error) yields ``False`` so the model falls back
-    to the systematic KB path and the feature is never lost.
-    """
+def renders_with_and_without_tool(tokenizer: Any) -> Optional[bool]:
+    """Whether ``tokenizer``'s chat template renders differently with a tool,
+    or None when it cannot be rendered at all (no template, one that needs what
+    this computer cannot give it). A template that renders without a tool and
+    fails with one does not support tools."""
     try:
         base = tokenizer.apply_chat_template(
             _PROBE_MESSAGES, add_generation_prompt=True, tokenize=False
         )
     except Exception:
-        return False
+        return None
     try:
         with_tools = tokenizer.apply_chat_template(
             _PROBE_MESSAGES, tools=_PROBE_TOOL, add_generation_prompt=True, tokenize=False
@@ -58,3 +56,13 @@ def tokenizer_declares_tools(tokenizer: Any) -> bool:
         # A template that cannot render with tools does not support them.
         return False
     return with_tools != base
+
+
+def tokenizer_declares_tools(tokenizer: Any) -> bool:
+    """Return True iff ``tokenizer``'s chat template renders differently with a tool.
+
+    Graceful by design: any failure (no chat template, a template that rejects
+    the ``tools`` kwarg, a render error) yields ``False`` so the model falls back
+    to the systematic KB path and the feature is never lost.
+    """
+    return renders_with_and_without_tool(tokenizer) is True

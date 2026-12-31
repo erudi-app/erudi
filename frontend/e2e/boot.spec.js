@@ -55,23 +55,25 @@ test("the Models page shows no model installed and the shipped catalog", async (
   await appPage.getByTestId("home-choose-model").click();
   await expect(appPage).toHaveURL(/#\/erudi\/models$/);
   await expect(appPage.getByTestId("models-page")).toBeVisible();
-  const installed = appPage.getByTestId("installed-models");
-  await expect(installed.getByTestId("installed-models-empty")).toBeVisible();
-  await expect(installed.getByTestId("installed-models-list")).toHaveCount(0);
-  const cards = appPage.getByTestId("catalog-browse").getByTestId("catalog-model-card");
-  await expect(cards.first()).toBeVisible();
+  // The shipped catalog fills the models of the moment, four a page, and the
+  // domains. The recommendations depend on the runner's memory: not asserted.
+  const moment = appPage.getByTestId("models-of-the-moment");
+  await expect(moment.getByTestId("catalog-model-card")).toHaveCount(4);
+  await expect(appPage.getByTestId("domain-chip").first()).toBeVisible();
+  // Nothing installed: no "Your models" section at all.
+  await expect(appPage.getByTestId("installed-models")).toHaveCount(0);
 });
 
 // The seams the launcher arms for the engine of the run, in the order the
 // startup check names them (SEAM_VARIABLES, backend/src/core/build_flags.py).
 const ARMED_SEAMS = {
-  llama: "ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV",
-  mlx: "ERUDI_MOCK_MLX_SERVER, ERUDI_MOCK_MLX_EMBEDDER",
+  llama: "ERUDI_MOCK_INFERENCE_ARGV, ERUDI_MOCK_EMBEDDER_ARGV, ERUDI_MOCK_CATALOG_URL",
+  mlx: "ERUDI_MOCK_MLX_SERVER, ERUDI_MOCK_MLX_EMBEDDER, ERUDI_MOCK_CATALOG_URL",
 };
 
 test("the smoke build runs with its seams armed and no updater", async ({ appPage, e2e }) => {
   // The lifespan's startup check (backend/src/core/build_flags.py): the lock
-  // of a smoke build is open and the launcher set the two seams of this OS.
+  // of a smoke build is open and the launcher set the seams of this OS.
   const active = new RegExp(
     `^\\[WARNING\\] .* - inference mock active: ${ARMED_SEAMS[E2E_ENGINE]}$`,
     "m"

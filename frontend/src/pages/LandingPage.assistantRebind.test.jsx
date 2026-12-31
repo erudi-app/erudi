@@ -26,12 +26,10 @@ vi.mock("../services/api/client", () => ({
 
 vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
 
-// Stub the heavy children; ModelCard (the card under test) stays REAL.
+// Stub the heavy children; the installed row (under test) stays REAL.
 vi.mock("../components/ExploreModelCard", () => ({ default: () => null }));
 vi.mock("../components/MachineReadout", () => ({ default: () => null }));
 vi.mock("../components/HuggingFaceSearchPanel", () => ({ default: () => null }));
-vi.mock("../components/CategorySections", () => ({ default: () => null }));
-vi.mock("../components/CatalogFilters", () => ({ default: () => null }));
 vi.mock("../components/modals/ModelInfoModal", () => ({ default: () => null }));
 vi.mock("../components/modals/DeleteModelModal", () => ({ default: () => null }));
 vi.mock("../components/modals/MessageModal", () => ({ default: () => null }));

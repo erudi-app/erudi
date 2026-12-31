@@ -55,11 +55,14 @@ MOCK_MLX_SERVER = "ERUDI_MOCK_MLX_SERVER"
 MOCK_MLX_EMBEDDER = "ERUDI_MOCK_MLX_EMBEDDER"
 #: ``llama_embedder._server_command``: a JSON array replacing ``[llama-server]``.
 MOCK_EMBEDDER_ARGV = "ERUDI_MOCK_EMBEDDER_ARGV"
+#: ``catalog_refresh.arm_catalog_seam``: the address the published model catalog is read from.
+MOCK_CATALOG_URL = "ERUDI_MOCK_CATALOG_URL"
 SEAM_VARIABLES: tuple[str, ...] = (
     MOCK_INFERENCE_ARGV,
     MOCK_MLX_SERVER,
     MOCK_MLX_EMBEDDER,
     MOCK_EMBEDDER_ARGV,
+    MOCK_CATALOG_URL,
 )
 
 #: An armed seam needs it: a mock never runs against the user's own data.

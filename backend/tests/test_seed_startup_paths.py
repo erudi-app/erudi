@@ -29,7 +29,6 @@ from src.database.seed import (
     Job_Cleanup_Service,
     Model_Config,
     Model_Seeder,
-    Search_Config,
     Startup_Initializer,
     _safetensors_total,
     load_base_models_fallback,
@@ -133,12 +132,6 @@ class TestModuleHelpers:
         with pytest.raises(ValueError, match="Invalid model config"):
             Model_Config(name="", link="a/b", model_type="x")
 
-    def test_search_config_validation(self):
-        with pytest.raises(ValueError, match="Invalid search config"):
-            Search_Config("term", "", 7.0)
-        with pytest.raises(ValueError, match="Invalid param size"):
-            Search_Config("term", "x", 0.0)
-
 
 # =====================================================================
 # UNIT - instruct sibling preference (#122)
@@ -174,7 +167,7 @@ class TestPreferInstructSiblings:
 
 @pytest.mark.unit
 class TestBuildBaseModels:
-    ORGS = [("google", "gemma", "Gemma")]
+    ORGS = [("google", "gemma")]
 
     def _seeder_with_candidates(self, monkeypatch, candidates):
         seeder = Model_Seeder(db=None, hf_api=MagicMock())
@@ -283,7 +276,6 @@ class TestBuildBaseModels:
 
         row = seeder._create_base_llm(mc, "quanter/gemma-gguf")
         assert row.link == "quanter/gemma-gguf"
-        assert row.is_base is True
         assert row.quantized is True
         assert row.param_size == 9.0
         assert row.supports_tools is None
@@ -291,7 +283,6 @@ class TestBuildBaseModels:
         fb = seeder._create_base_llm_fallback(mc, "quanter/gemma-gguf")
         assert fb.link == "quanter/gemma-gguf"
         assert "5.1 GB" in fb.model_metadata
-        assert fb.is_base is True
 
 
 # =====================================================================
@@ -317,7 +308,6 @@ class TestOfflineSeeding:
         seeder = Model_Seeder(test_db_session, offline_mode=True)
         assert seeder.seed_base_models_offline() == 1
         row = test_db_session.query(Llm).filter(Llm.link == "quanter/test-gemma-gguf").one()
-        assert row.is_base is True
         assert row.local == 0
 
     def test_seed_base_models_offline_skips_existing(self, test_db_session, monkeypatch):
@@ -831,15 +821,15 @@ class TestDatabaseSeederFacade:
             "reconcile_catalog_from_snapshot",
             lambda db: {
                 "resynced": True,
-                "base_models_added": 5,
-                "derived_models_added": 7,
+                "models_added": 5,
+                "models_updated": 7,
             },
         )
         with caplog.at_level("INFO"):
             results = await seeder.populate_startup_data(db=test_db_session)
         assert results["models_seeded"] is True
-        assert results["base_models_added"] == 5
-        assert results["derived_models_added"] == 7
+        assert results["models_added"] == 5
+        assert results["models_updated"] == 7
         assert results["startup_vars_initialized"] is True
         assert results["hardware_initialized"] is True
         # A first boot: no models folder yet, nothing to clean, and nothing
@@ -866,7 +856,7 @@ class TestDatabaseSeederFacade:
 
         monkeypatch.setattr(seed_mod, "Model_Seeder", FakeModelSeeder)
         results = await seeder.populate_startup_data(db=test_db_session)
-        assert results["base_models_added"] == 4
+        assert results["models_added"] == 4
         assert results["models_seeded"] is False
 
     async def test_populate_startup_data_rolls_back_and_reraises(
@@ -1009,11 +999,14 @@ class TestCatalogSnapshotHelpers:
         target.mkdir(parents=True)
         monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
         monkeypatch.setattr(config, "LLM_Engine", None)
-        monkeypatch.setattr(config, "get_hf_api", lambda: MagicMock(), raising=False)
-        base = [Llm(name="Base", local=0, link="a/base-gguf", type="x", is_base=True)]
-        derived = [Llm(name="Derived", local=0, link="b/derived-gguf", type="x")]
-        with patch.object(Database_Seeder, "build_fresh_catalog", return_value=(base, derived)):
+        hf_api = MagicMock()
+        monkeypatch.setattr(config, "catalog_hf_api", lambda: hf_api)
+        rows = [Llm(name=n, local=0, link=f"{n}/x-gguf", type="x") for n in ("a", "b")]
+        with patch.object(
+            Database_Seeder, "build_fresh_catalog", autospec=True, return_value=rows
+        ) as build:
             path = snapshot_mod.generate_snapshot("gguf")
+        # The client that sits out a passing failure of the Hub.
+        assert build.call_args.args[1].hf_api is hf_api
         data = json.loads(Path(path).read_text())
-        assert [e["link"] for e in data] == ["a/base-gguf", "b/derived-gguf"]
-        assert data[0]["is_base"] is True
+        assert [e["link"] for e in data] == ["a/x-gguf", "b/x-gguf"]

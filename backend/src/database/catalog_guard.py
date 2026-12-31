@@ -23,9 +23,9 @@ Rows = Sequence[Mapping[str, Any]]
 # The catalog's formats (``BaseEngine.FORMAT_TAG``).
 FORMATS = ("mlx", "gguf")
 
-# Base rows, community rows. Worst: 353 to 318 community rows, 90 %.
+# Rows. Worst: 192 to 187, 97 %.
 MIN_ROWS_KEPT = 0.85
-# Base rows of a publisher that had at least five. Worst: 50 % (SmolLM, 10 to 5 and 8 to 4);
+# Rows of a publisher that had at least five. Worst: 50 % (SmolLM, 10 to 5 and 8 to 4);
 # within a week, 72 % (Nemotron, 18 to 13).
 MIN_PUBLISHER_ROWS_KEPT = 0.40
 MIN_ROWS_OF_A_PUBLISHER = 5
@@ -98,26 +98,16 @@ def slug(name: Any) -> str:
 # ============ The rows ============
 
 
-def _split(rows: Rows) -> Tuple[Tuple[str, Rows], ...]:
-    return (
-        ("base", [r for r in rows if r.get("is_base")]),
-        ("community", [r for r in rows if not r.get("is_base")]),
-    )
-
-
 def missing_rows(previous: Rows, current: Rows) -> List[Reason]:
     """Where ``current`` is too short to replace ``previous``."""
     reasons = []
-    for (kind, before), (_, after) in zip(_split(previous), _split(current)):
-        if len(after) < MIN_ROWS_KEPT * len(before):
-            text = f"the {kind} rows fell from {len(before)} to {len(after)}"
-            reasons.append(Reason(f"{kind}-rows", f"{text} (floor {MIN_ROWS_KEPT:.0%})"))
-    had, has = (
-        Counter(r.get("type") for r in rows if r.get("is_base")) for rows in (previous, current)
-    )
+    if len(current) < MIN_ROWS_KEPT * len(previous):
+        text = f"the rows fell from {len(previous)} to {len(current)}"
+        reasons.append(Reason("rows", f"{text} (floor {MIN_ROWS_KEPT:.0%})"))
+    had, has = (Counter(r.get("type") for r in rows) for rows in (previous, current))
     for publisher, rows in sorted(had.items(), key=lambda item: str(item[0])):
         if rows >= MIN_ROWS_OF_A_PUBLISHER and has[publisher] < MIN_PUBLISHER_ROWS_KEPT * rows:
-            text = f"the base rows of {publisher} fell from {rows} to {has[publisher]}"
+            text = f"the rows of {publisher} fell from {rows} to {has[publisher]}"
             floor = f"(floor {MIN_PUBLISHER_ROWS_KEPT:.0%})"
             reasons.append(Reason(f"publisher-{slug(publisher)}", f"{text} {floor}"))
     return reasons
@@ -127,9 +117,7 @@ def missing_rows(previous: Rows, current: Rows) -> List[Reason]:
 
 
 def _date(row: Mapping[str, Any]) -> Any:
-    if row.get("is_base"):
-        return (row.get("catalog_facts") or {}).get("release_date")
-    return "Created:" in (row.get("model_metadata") or "")
+    return (row.get("catalog_facts") or {}).get("release_date")
 
 
 def _settings(row: Mapping[str, Any]) -> Any:
@@ -139,14 +127,14 @@ def _settings(row: Mapping[str, Any]) -> Any:
 # What a failed read empties: code, name, how to read it, and the least share of the rows
 # that carry it now, over the share that did.
 _CONTENT: Tuple[Tuple[str, str, Callable[[Mapping[str, Any]], Any], float], ...] = (
-    # Worst: 100 % to 99.4 %.
+    # Worst: 100 % to 100 %.
     ("size", "a download size", lambda r: r.get("artifact_size_bytes"), 0.95),
     # Worst: 100 % to 100 %.
     ("date", "a publication date", _date, 0.95),
-    # Worst: 99.4 % to 98.4 %.
+    # Worst: 83.3 % to 82.9 %.
     ("hints", "facts read from the repository", lambda r: r.get("generation_hints"), 0.95),
-    # Worst: 62.6 % to 56.5 % and 43.1 % to 38.7 %, 90 % of what it was: half the publishers
-    # state none, so the share moves with the rows.
+    # Worst: 40.7 % to 39.3 %, 96 % of what it was: half the publishers state none, so the
+    # share moves with the rows.
     ("sampling", "sampling settings", _settings, 0.80),
     # No history, the field is new; as volatile as the settings, it follows the names.
     ("lineup", "a lineup", lambda r: (r.get("catalog_facts") or {}).get("lineup"), 0.80),
@@ -156,15 +144,13 @@ _CONTENT: Tuple[Tuple[str, str, Callable[[Mapping[str, Any]], Any], float], ...]
 def emptied_rows(previous: Rows, current: Rows) -> List[Reason]:
     """Where the rows of ``current`` are there without what they carried, or repeated."""
     reasons = []
-    for (kind, before), (_, after) in zip(_split(previous), _split(current)):
-        if not before or not after:
-            continue
+    if previous and current:
         for code, name, read, floor in _CONTENT:
-            had = sum(1 for r in before if read(r)) / len(before)
-            has = sum(1 for r in after if read(r)) / len(after)
+            had = sum(1 for r in previous if read(r)) / len(previous)
+            has = sum(1 for r in current if read(r)) / len(current)
             if has < floor * had:
-                text = f"{has:.1%} of the {kind} rows carry {name}, {had:.1%} did"
-                reasons.append(Reason(f"{kind}-{code}", f"{text} (floor {floor * had:.1%})"))
+                text = f"{has:.1%} of the rows carry {name}, {had:.1%} did"
+                reasons.append(Reason(code, f"{text} (floor {floor * had:.1%})"))
     # The build keeps one row per repository: none was repeated in any snapshot since July.
     repeated = sorted(k for k, n in Counter(r.get("link") for r in current).items() if n > 1)
     if repeated:

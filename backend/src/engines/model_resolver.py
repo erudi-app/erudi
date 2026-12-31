@@ -13,9 +13,8 @@ as no quant.
 ``<vendor>_`` prefix (how bartowski names repos, e.g. ``google_gemma-3-1b-it``)
 and any trailing pure-format tokens (``4bit``, ``gguf``, ``mxfp4``, ``q8_0`` …),
 so ``mlx-community/gemma-3-1b-it-4bit`` and ``bartowski/google_gemma-3-1b-it-GGUF``
-both normalize to ``gemma-3-1b-it``. The same ``normalize`` is reused to dedupe
-community finetunes against the base set (a base re-quant normalizes onto a base
-slug; a genuine finetune does not).
+both normalize to ``gemma-3-1b-it``. The same ``normalize`` dedupes the hits of
+the Hugging Face search and the repositories the catalog discovers.
 """
 
 from __future__ import annotations
@@ -136,6 +135,14 @@ def base_key(base_id: str) -> str:
     """Normalized key of a base model id, used for resolution + dedup comparison."""
     owner, _, slug = base_id.partition("/")
     return normalize(slug or owner, owner)
+
+
+def without_format(name: str) -> str:
+    """``name`` (a repo id or its last segment) without its trailing format tokens, its case
+    and separators kept: ``Nemotron-3-Nano-4B-BF16`` → ``Nemotron-3-Nano-4B``."""
+    while (m := re.fullmatch(r"(.+)[-_]([^-_/]+)", name)) and m[2].lower() in FORMAT_TOKENS:
+        name = m[1]
+    return name
 
 
 # Quant preference for picking among several EXACT matches, read in the tokens of

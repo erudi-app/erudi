@@ -15,6 +15,7 @@ import logging
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from typing import get_args
 from unittest.mock import MagicMock
 
 import httpx
@@ -24,7 +25,8 @@ from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNot
 from src.core import config
 from src.domains.llms import endpoints as llm_endpoints
 from src.domains.llms import services as llm_services
-from src.domains.llms.schemas import DownloadJobResponse
+from src.domains.llms import model_update
+from src.domains.llms.schemas import DownloadJobResponse, DownloadUpdateResponse
 from src.domains.llms.download_errors import (
     DOWNLOAD_ERROR_CODES,
     ENVIRONMENTAL_DOWNLOAD_CODES,
@@ -62,6 +64,29 @@ def test_the_interface_knows_every_code_and_which_ones_are_environmental():
     errors = FRONTEND / "utils" / "downloadErrors.js"
     assert _js_string_array(errors, "REFUSED_DOWNLOAD_CODES") == list(REFUSED_DOWNLOAD_CODES)
     assert _js_string_array(errors, "HOSTILE_DOWNLOAD_CODES") == list(HOSTILE_DOWNLOAD_CODES)
+
+
+@pytest.mark.unit
+def test_the_interface_knows_every_step_and_refusal_of_a_model_update():
+    """modelUpdate.js reads every state of an update and has a sentence for
+    every error code; every refusal reason has one there, or reopens the
+    confirmation (useModelUpdateQuestion.js)."""
+    source = (FRONTEND / "utils" / "modelUpdate.js").read_text(encoding="utf-8")
+    fields = DownloadUpdateResponse.model_fields
+    codes = get_args(get_args(fields["error_code"].annotation)[0])
+    known = re.search(r"UPDATE_ERROR_KEYS = \{(.*?)\};", source, re.S).group(1)
+    assert set(re.findall(r"^\s+(\w+): ", known, re.M)) == set(codes)
+    for state in get_args(fields["state"].annotation):
+        # "pending" is what is left once the others are read.
+        assert state == "pending" or f'"{state}"' in source, state
+
+    question = (FRONTEND / "shared" / "hooks" / "useModelUpdateQuestion.js").read_text(
+        encoding="utf-8"
+    )
+    reasons = [getattr(model_update, name) for name in vars(model_update) if "REASON_" in name]
+    assert len(reasons) == 5
+    for reason in reasons:
+        assert f'"{reason}"' in source + question, reason
 
 
 def _response(status: int) -> httpx.Response:

@@ -1096,6 +1096,8 @@ NOT_WIRE_DECODERS: Dict[str, str] = {
         "a tool call the model wrote, not a server field"
     ),
     "backend/src/engines/image_tokens.py::_read_json": "a config file of the model on disk",
+    "backend/src/engines/integrity.py::check_every_shard": "the index of the model's weights on disk",
+    "backend/src/engines/mlx_engine.py::MLX_Engine.assert_complete_artifact": "the model's config.json on disk",
     "backend/src/engines/memory_budget.py::_static_facts": "the model's config.json on disk",
     "backend/src/engines/memory_budget.py::_digit_tokens_at": (
         "the model's tokenizer.json on disk"

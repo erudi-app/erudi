@@ -58,8 +58,8 @@ from src.core import config
 PROFILING_LOGIC_VERSION = 3
 
 
-# Recommended model size window (billions of params) — drives the hardware-fit
-# "Models For You" filter in the UI (#86). Two INDEPENDENT physical constraints,
+# Recommended model size window (billions of params) — drives every fit
+# verdict of the Models page (#86). Two INDEPENDENT physical constraints,
 # whichever binds first (#199 Part 2):
 #
 #   capacity  — can the weights fit in memory at all?
@@ -75,6 +75,7 @@ PROFILING_LOGIC_VERSION = 3
 _GB_PER_BILLION_PARAMS_Q4 = 0.6
 # KV cache and runtime overhead for a modest context window.
 _INFERENCE_OVERHEAD_RESERVE_GB = 1.5
+_GIB = 1024**3
 
 # Unified/system memory is shared with the OS and other apps, unlike dedicated
 # VRAM. The share the OS takes is roughly FIXED, not proportional, so a pure
@@ -95,8 +96,8 @@ _COMFORT_FLOOR_TOKENS_PER_SEC = 20.0
 
 _MIN_PARAM_FLOOR = 1.0
 _MAX_PARAM_CEILING = 120.0
-# Keep the excellent 7-14B models in "Models For You" on every machine: an
-# uncapped max/2 floor pushes a 48GB box to a 38B minimum and empties the row.
+# Keep the excellent 7-14B models in the ideal tier on every machine: an
+# uncapped max/2 floor pushes a 48GB box to a 38B minimum.
 _MAX_RECOMMENDED_MIN_PARAMS = 8.0
 
 
@@ -161,6 +162,32 @@ def gpu_contention_status() -> GpuContentionStatus:
     if not state:
         return GpuContentionStatus(active=None)
     return GpuContentionStatus(**state)
+
+
+def largest_model_gb(profile: HardwareProfile) -> float:
+    """The heaviest model weights (decimal GB, the unit of a download) this
+    computer can hold, a modest context included: the memory the active engine
+    plans a model with, less the inference reserve. Not the recommended window,
+    which also asks for speed, nor the total memory, which no model gets.
+
+    MLX: the share of Metal's recommended working set the memory accounting
+    counts against (the window's own estimate when it cannot be read). CUDA:
+    the ceiling the engine sizes its window under, on an otherwise free card.
+    Processor: the engine's share of the RAM."""
+    from src.engines.cuda_memory import vram_ceiling_bytes
+    from src.engines.gguf_memory import LLAMA_RAM_BUDGET_FRACTION
+    from src.engines.memory_budget import total_memory_bytes
+
+    if profile.backend_type == "cuda" and profile.vram_total_gb:
+        vram = int(profile.vram_total_gb * _GIB)
+        budget = vram_ceiling_bytes(total_bytes=vram, free_bytes=vram)
+    elif profile.unified_memory:
+        budget = (
+            total_memory_bytes(config.LLM_Engine) or _usable_inference_memory_gb(profile) * _GIB
+        )
+    else:
+        budget = LLAMA_RAM_BUDGET_FRACTION * (profile.total_memory_gb or 0.0) * _GIB
+    return round(max(0.0, budget / 1e9 - _INFERENCE_OVERHEAD_RESERVE_GB), 1)
 
 
 class Hardware_Service:
@@ -342,11 +369,12 @@ class Hardware_Service:
             "gpu_score": profile.gpu_score if profile.gpu_score is not None else 0.0,
         }
 
-        # Hardware-fit model size window (billions of params) for the UI's
-        # "Models For You" recommendations (#86), derived from real usable memory.
+        # Hardware-fit model size window (billions of params) the Models page
+        # judges every model against (#86), derived from real usable memory.
         param_min, param_max = recommended_param_range(profile)
         result["recommended_param_min"] = param_min
         result["recommended_param_max"] = param_max
+        result["largest_model_gb"] = largest_model_gb(profile)
 
         logger.debug(f"Scores calculated: raw_inf={raw_inf:.1f}, boosted_inf={boosted_inf:.1f}")
         return result

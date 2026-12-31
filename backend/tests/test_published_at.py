@@ -1,8 +1,8 @@
 """Publication date on model cards (#561).
 
 The date a card shows is the ``Created:`` line of the row's stored metadata: for
-a curated base row that is the BASE repo's creation date (the quant is resolved
-afterwards and is always younger), for a derived/community row the repo's own.
+a catalog row that is the BASE repo's creation date (the quant is resolved
+afterwards and is always younger).
 It is read at response time from the stored text -- no new column, no network --
 so an old snapshot or a fallback row without the line yields ``None``.
 """
@@ -14,7 +14,6 @@ import pytest
 
 from src.domains.llms import hf_search
 from src.domains.llms.schemas import LLMResponse
-from src.engines.cpu_engine import CPU_Engine
 from src.utils.hf_model_metadata import published_at_from_metadata
 
 _META = "Model ID: meta-llama/Llama-3.2-1B-Instruct\nAuthor: meta-llama\nCreated: {c}\nDownloads: 5 \nLikes: 1"
@@ -33,7 +32,7 @@ class TestPayloads:
         return SimpleNamespace(
             id=1, name="x", local=0, link="a/b", model_metadata=metadata,
             type=None, description=None, quantized=True, supports_tools=None,
-            param_size=1.0, is_base=True, conversational=True, category="general",
+            param_size=1.0, conversational=True, category="general",
             generation_hints=None, artifact_size_bytes=None,
         )  # fmt: skip
 
@@ -78,13 +77,6 @@ class TestPayloads:
         assert res[0]["published_at"] is None
 
 
-def test_community_search_requests_the_creation_date():
-    # Without it the reduced list serialization leaves ModelInfo.created_at at
-    # None and every derived row says "Created: Unknown". The kwargs are
-    # BaseEngine's, shared by every engine.
-    assert "createdAt" in CPU_Engine.community_search_kwargs("")["expand"]
-
-
 # -- By-link download keeps the date the search hit carried --------------------
 
 
@@ -121,62 +113,6 @@ _BASE = "meta-llama/Llama-3.2-1B-Instruct"
 _QUANT = "bartowski/Llama-3.2-1B-Instruct-GGUF"
 _BASE_DATE = datetime(2024, 9, 18, 15, 12, 47, tzinfo=timezone.utc)
 _QUANT_DATE = datetime(2025, 1, 5, 8, 0, 0, tzinfo=timezone.utc)
-
-
-def _info(model_id, created, tags):
-    from huggingface_hub import ModelInfo
-
-    return ModelInfo(
-        id=model_id,
-        # The Hub serializes the date as a string; ModelInfo parses it.
-        created_at=created.strftime("%Y-%m-%dT%H:%M:%S.000Z") if created else None,
-        tags=tags,
-        pipeline_tag="text-generation",
-        downloads=1000,
-        likes=10,
-    )
-
-
-@pytest.mark.unit
-class TestDerivedRowsUseTheBaseDate:
-    def _build(self, monkeypatch, hit, model_info):
-        from src.database import seed as seed_mod
-        from src.database.seed import Model_Seeder, Search_Config
-
-        monkeypatch.setattr(seed_mod.config, "LLM_Engine", CPU_Engine)
-        calls = []
-
-        def fake_model_info(repo_id, **kw):
-            calls.append(repo_id)
-            return model_info(repo_id)
-
-        api = SimpleNamespace(model_info=fake_model_info, list_models=lambda **kw: [])
-        seeder = Model_Seeder(db=None, hf_api=api)
-        row = seeder._create_derived_llm(hit, Search_Config("", "community", 7.0))
-        return published_at_from_metadata(row.model_metadata), calls
-
-    def test_quant_takes_its_base_repos_date(self, monkeypatch):
-        hit = _info(_QUANT, _QUANT_DATE, ["gguf", f"base_model:quantized:{_BASE}"])
-        date, calls = self._build(
-            monkeypatch, hit, lambda repo: _info(_BASE, _BASE_DATE, ["text-generation"])
-        )
-        assert date == _BASE_DATE.isoformat()
-        assert _BASE in calls
-
-    def test_unresolvable_base_gives_no_date_not_the_quants(self, monkeypatch):
-        hit = _info(_QUANT, _QUANT_DATE, ["gguf", f"base_model:quantized:{_BASE}"])
-
-        def boom(repo):
-            raise RuntimeError("404")
-
-        date, _ = self._build(monkeypatch, hit, boom)
-        assert date is None
-
-    def test_a_repo_without_a_base_tag_is_its_own_publisher(self, monkeypatch):
-        hit = _info("someone/Own-Finetune-GGUF", _QUANT_DATE, ["gguf"])
-        date, calls = self._build(monkeypatch, hit, lambda repo: _info(repo, None, []))
-        assert date == _QUANT_DATE.isoformat()
-        assert _BASE not in calls
 
 
 @pytest.mark.unit

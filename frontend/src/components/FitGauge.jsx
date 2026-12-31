@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { useTranslation } from "react-i18next";
-import { fitForModel, fitForCatalogModel, modelFootprintGb, FIT_META } from "../utils/hardwareFit";
+import { fitForCatalogModel, modelFootprintGb } from "../utils/hardwareFit";
 import { formatGigabytes } from "../i18n/format";
 
 /**
@@ -67,28 +67,10 @@ FitGauge.propTypes = {
   quantized: PropTypes.bool,
   /** Measured download size (`artifact_size_bytes`); null/absent = use the estimate. */
   sizeBytes: PropTypes.number,
-  range: PropTypes.shape({ min: PropTypes.number, max: PropTypes.number }),
+  range: PropTypes.shape({
+    min: PropTypes.number,
+    max: PropTypes.number,
+    heaviestGb: PropTypes.number,
+  }),
   showLabel: PropTypes.bool,
 };
-
-/** Small standalone fit dot for dense lists (category cards). */
-export function FitDot({ paramSize, range }) {
-  const { t } = useTranslation();
-  const fit = fitForModel(paramSize, range);
-  const title = fit.tier === "unknown" ? t("models:fit.labels.unknown") : fit.label;
-  return (
-    <span
-      className="inline-block w-2 h-2 rounded-full flex-shrink-0"
-      style={{ backgroundColor: fit.color, opacity: fit.tier === "unknown" ? 0.4 : 1 }}
-      title={title}
-      aria-label={title}
-    />
-  );
-}
-
-FitDot.propTypes = {
-  paramSize: PropTypes.number,
-  range: PropTypes.shape({ min: PropTypes.number, max: PropTypes.number }),
-};
-
-export { FIT_META };

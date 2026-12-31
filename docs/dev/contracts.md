@@ -109,8 +109,8 @@ is empty: a site that cannot be written statically is listed there
 with a test that runs it and checks that the types it emits are among those.
 
 The launcher's lifecycle events, keyed `"event"` (`starting`, `phase`, `ready`,
-`shutdown`, `startup_error`, `engine_notice`), are outside this registry: they
-are held by `test_events.py`, `test_launcher.py` and the frontend's
+`shutdown`, `startup_error`, `engine_notice`, `catalog_updated`), are outside this
+registry: they are held by `test_events.py`, `test_launcher.py`, `test_catalog_refresh.py` and the frontend's
 `main.*.test.js` suites that parse them.
 
 ## Database schema

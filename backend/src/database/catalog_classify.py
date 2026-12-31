@@ -5,12 +5,12 @@ No I/O, no SQLAlchemy, no huggingface_hub — every function takes plain data
 wires these to live ``ModelInfo`` fields during discovery.
 
 Why this exists: the old discovery marked any top ``text-generation`` repo from a
-foundation org as ``is_base`` and parsed param size from the slug with a 7.0
+foundation org as a base model and parsed param size from the slug with a 7.0
 fallback. That surfaced intermediate artifacts (``-assistant`` distillates,
 ``-qat-unquantized``), quant-of-quant derivatives, and mislabeled sizes as base
 foundation models (#122). These helpers add the missing signals:
 
-  - ``base_model:`` relation tags → authoritative derivative detection
+  - ``base_model:`` relation tags → derivative detection
   - ``pipeline_tag`` + name → capability CATEGORY (general/code/reasoning/…)
   - ``safetensors.total`` (with a slug sanity-check) → real parameter count
 """
@@ -18,7 +18,9 @@ foundation models (#122). These helpers add the missing signals:
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional
+
+from src.engines.model_resolver import base_key
 
 # ============ Capability categories ============
 # Stable string keys persisted on Llm.category and grouped by the frontend.
@@ -79,47 +81,6 @@ NONCHAT_FAMILIES = frozenset(
     }
 )
 
-# HF pipeline tags whose primary task is not text/chat. Used as a denylist on the
-# community-search path, which (unlike org discovery) is not constrained to a
-# text pipeline. Complements NONCHAT_FAMILIES: it catches task models with a
-# clean name (snowflake-arctic-embed -> sentence-similarity), while the name
-# filter catches the ~26% of repos that report pipeline_tag=None. Chat pipelines
-# (text-generation, image-text-to-text, any-to-any, visual-question-answering)
-# and None are intentionally NOT here. 'image-to-text' (OCR/caption) IS non-chat;
-# 'image-text-to-text' (VLM chat, #122) is not — mind the extra '-text-'.
-NONCHAT_PIPELINES = frozenset(
-    {
-        "automatic-speech-recognition",
-        "audio-to-audio",
-        "audio-classification",
-        "audio-text-to-text",
-        "voice-activity-detection",
-        "text-to-speech",
-        "text-to-audio",
-        "text-to-image",
-        "text-to-video",
-        "image-to-video",
-        "video-to-video",
-        "image-to-image",
-        "image-to-text",
-        "image-classification",
-        "object-detection",
-        "image-segmentation",
-        "depth-estimation",
-        "feature-extraction",
-        "sentence-similarity",
-        "text-ranking",
-        "fill-mask",
-        "token-classification",
-        "text-classification",
-        "zero-shot-classification",
-        "zero-shot-image-classification",
-        "text-to-3d",
-        "image-to-3d",
-        "unconditional-image-generation",
-    }
-)
-
 _REL_RE = re.compile(r"^base_model:(quantized|finetune|merge|adapter):(.+)$")
 
 
@@ -138,15 +99,31 @@ def relation_targets(tags: Optional[List[str]]) -> Dict[str, List[str]]:
     return out
 
 
-def is_derivative(tags: Optional[List[str]]) -> bool:
-    """True if the card declares this repo a quant / merge / adapter of something.
+def is_derivative(repo_id: str, tags: Optional[List[str]]) -> bool:
+    """True if the card declares ``repo_id`` a quant / merge / adapter of another model.
 
-    Such repos are NOT foundation/base models — they are produced FROM another
-    model. (``finetune`` is intentionally excluded: an instruct release is itself a
-    finetune of its pretrain, so it would wrongly disqualify real base chat models.)
+    A publisher that ships its own release compressed (FP8, MXFP4) declares it a quant of
+    what it was trained from: such a release is no derivative when every parent it declares
+    is its own source (``_is_own_source``). A quant, a cut or a rebuild of a chat release,
+    and anything made from another publisher's model, is one. (``finetune`` is no sign: an
+    instruct release is itself a finetune of its pretrain.)
     """
-    rel = relation_targets(tags)
-    return any(k in rel for k in ("quantized", "merge", "adapter"))
+    relations = relation_targets(tags)
+    parents = [p for kind in ("quantized", "merge", "adapter") for p in relations.get(kind, [])]
+    return not all(_is_own_source(repo_id, parent) for parent in parents)
+
+
+def _is_own_source(repo_id: str, parent: str) -> bool:
+    """Whether ``parent`` is what the publisher of ``repo_id`` made this release from, and
+    no chat release of its own: the same model, whose name may only add a format
+    (``Ergo-bf16``), or a pretrain, named as one (``-Base``) or as the release without its
+    chat marker (``SmolLM2-1.7B``)."""
+    if repo_id.partition("/")[0].lower() != parent.partition("/")[0].lower():
+        return False
+    own, source = base_key(repo_id), base_key(parent)
+    if own == source or not is_instruct(source):
+        return True
+    return without_chat_markers(own) == source
 
 
 def is_instruct(name: str) -> bool:
@@ -182,18 +159,43 @@ def is_conversational(tags: Optional[List[str]], name: str) -> bool:
     return has_instruct_suffix(name)
 
 
-def is_nonchat_task(name: str, pipeline_tag: Optional[str] = None) -> bool:
-    """True if a repo is a non-chat task model (ASR / embedding / OCR / media-gen).
+def without_chat_markers(key: str) -> str:
+    """A normalized name without its chat markers: the name its pretrain would carry."""
+    return "-".join(t for t in key.split("-") if t not in INSTRUCT_MARKERS)
 
-    Two complementary signals (#242): a NONCHAT_FAMILIES substring in the slug
-    (catches the ~26% of community repos reporting ``pipeline_tag=None``), and a
-    non-chat ``pipeline_tag`` (catches clean-named task models the slug misses,
-    e.g. ``snowflake-arctic-embed`` -> ``sentence-similarity``).
-    """
-    low = name.lower()
-    if any(fam in low for fam in NONCHAT_FAMILIES):
+
+# The files that carry a conversation's format when no chat template is declared: a template
+# kept in a sub-folder (Qwen4), a Python encoder in its place (DeepSeek V3.2 and V4), the
+# system prompt of a release whose template is in Mistral's own tokenizer (Magistral, Devstral).
+_CHAT_FORMAT_FILE = re.compile(
+    r"(^|/)(chat_template\.jinja|encoding(_[a-z0-9]+)?\.py|SYSTEM_PROMPT\.txt)$"
+)
+
+
+def ships_chat_format(config: Optional[Mapping[str, Any]], files: Iterable[str]) -> bool:
+    """Whether a repository ships the format of a conversation, from what a Hub listing
+    says of it: its ``config`` (which quotes the tokenizer's chat template) and its files."""
+    config = config or {}
+    if config.get("chat_template_jinja") or (config.get("tokenizer_config") or {}).get(
+        "chat_template"
+    ):
         return True
-    return pipeline_tag in NONCHAT_PIPELINES
+    return any(_CHAT_FORMAT_FILE.search(name) for name in files)
+
+
+def generates_text(config: Optional[Mapping[str, Any]]) -> bool:
+    """Whether the config names an architecture that generates text (no encoder, draft or
+    speech model); a repository without one says nothing."""
+    names = (config or {}).get("architectures") or []
+    return any(n.endswith(("ForCausalLM", "ForConditionalGeneration")) for n in names)
+
+
+def is_nonchat_task(name: str) -> bool:
+    """True if a repo is a non-chat task model (ASR / embedding / OCR / media-gen), by
+    a NONCHAT_FAMILIES substring in its slug (#242): a publisher lists some under a
+    chat pipeline."""
+    low = name.lower()
+    return any(fam in low for fam in NONCHAT_FAMILIES)
 
 
 def _has_word(name_low: str, *words: str) -> bool:
@@ -227,7 +229,7 @@ def categorize(
         return CAT_SAFETY
     if _has_word(low, "medgemma", "medical", "clinical", "biomed", "biogpt"):
         return CAT_MEDICAL
-    if _has_word(low, "coder", "code", "codegemma", "starcoder", "devstral"):
+    if _has_word(low, "coder", "code", "codegemma", "starcoder", "devstral", "codestral"):
         return CAT_CODE
     if _has_word(low, "math", "prover", "theorem", "mathstral"):
         return CAT_MATH

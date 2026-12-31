@@ -17,9 +17,29 @@ const SWITCHES = [
   { key: "install", field: "auto_install_updates" },
 ];
 
+function SwitchRow({ label, help, checked, onChange, disabled }) {
+  return (
+    <div className="flex items-start justify-between gap-6">
+      <div>
+        <p className="text-[13px] font-medium text-[var(--ink)]">{label}</p>
+        <p className="text-[12px] text-[var(--ink-dim)] mt-1 max-w-md leading-relaxed">{help}</p>
+      </div>
+      <ToggleSwitch checked={checked} onChange={onChange} label={label} disabled={disabled} />
+    </div>
+  );
+}
+
+SwitchRow.propTypes = {
+  label: PropTypes.string.isRequired,
+  help: PropTypes.string.isRequired,
+  checked: PropTypes.bool.isRequired,
+  onChange: PropTypes.func.isRequired,
+  disabled: PropTypes.bool.isRequired,
+};
+
 /**
  * The Settings "Updates" card (#563): what the app does on its own when a new
- * version is published.
+ * version, or a newer model catalog, is published.
  *
  * - Check for updates (on by default): asks the update feed at launch and
  *   every 4 hours, and shows a banner. Notify only.
@@ -31,6 +51,8 @@ const SWITCHES = [
  * handed to the main process, which owns
  * electron-updater (`updaterPolicy.js` decides what it does with it). A
  * change that did not persist is not handed over.
+ * - Refresh the model catalog (on by default, #403) is the backend's alone: it
+ *   reads the setting before each daily check, and main is told nothing.
  *
  * On macOS an update downloaded while install was on is handed to the system
  * installer, which installs it at quit whatever the switches say from then
@@ -76,20 +98,24 @@ export default function UpdatePreferencesCard({ settings, loading, updateSetting
     install: settings?.auto_install_updates ?? false,
   };
 
-  const handleToggle = async (field, next) => {
-    if (saving) return;
+  // The saved settings, or null when they did not persist (already recorded
+  // by `useUserSettings`).
+  const save = async (change) => {
+    if (saving) return null;
     setSaving(true);
-    let saved;
     try {
-      saved = await updateSettings({ [field]: next });
+      return await updateSettings(change);
     } catch {
-      // Already recorded by `useUserSettings`; main must not be told of a
-      // preference that did not persist.
-      return;
+      return null;
     } finally {
       setSaving(false);
     }
-    notifyUpdatePreferences(updatePreferencesFrom(saved));
+  };
+
+  const handleToggle = async (field, next) => {
+    const saved = await save({ [field]: next });
+    // Main must not be told of a preference that did not persist.
+    if (saved) notifyUpdatePreferences(updatePreferencesFrom(saved));
   };
 
   const showHandedOffNote = installMayStillHappen({
@@ -104,25 +130,16 @@ export default function UpdatePreferencesCard({ settings, loading, updateSetting
       description={t("settings:updatePreferences.description")}
     >
       <div className="space-y-4">
-        {SWITCHES.map(({ key, field }) => {
-          const label = t(`settings:updatePreferences.${key}.label`);
-          return (
-            <div key={key} className="flex items-start justify-between gap-6">
-              <div>
-                <p className="text-[13px] font-medium text-[var(--ink)]">{label}</p>
-                <p className="text-[12px] text-[var(--ink-dim)] mt-1 max-w-md leading-relaxed">
-                  {t(`settings:updatePreferences.${key}.help`)}
-                </p>
-              </div>
-              <ToggleSwitch
-                checked={stored[key]}
-                onChange={(next) => handleToggle(field, next)}
-                label={label}
-                disabled={loading || saving || (key !== "check" && !stored.check)}
-              />
-            </div>
-          );
-        })}
+        {SWITCHES.map(({ key, field }) => (
+          <SwitchRow
+            key={key}
+            label={t(`settings:updatePreferences.${key}.label`)}
+            help={t(`settings:updatePreferences.${key}.help`)}
+            checked={stored[key]}
+            onChange={(next) => handleToggle(field, next)}
+            disabled={loading || saving || (key !== "check" && !stored.check)}
+          />
+        ))}
         {!stored.check && (
           <p className="text-[12px] text-[var(--ink-faint)] leading-relaxed">
             {t("settings:updatePreferences.checkOffNote")}
@@ -133,6 +150,13 @@ export default function UpdatePreferencesCard({ settings, loading, updateSetting
             {t("settings:updatePreferences.handedOffNote")}
           </p>
         )}
+        <SwitchRow
+          label={t("settings:updatePreferences.catalog.label")}
+          help={t("settings:updatePreferences.catalog.help")}
+          checked={settings?.catalog_refresh_enabled ?? true}
+          onChange={(next) => save({ catalog_refresh_enabled: next })}
+          disabled={loading || saving}
+        />
       </div>
     </SettingsCard>
   );
@@ -144,6 +168,7 @@ UpdatePreferencesCard.propTypes = {
     auto_update_enabled: PropTypes.bool,
     auto_download_updates: PropTypes.bool,
     auto_install_updates: PropTypes.bool,
+    catalog_refresh_enabled: PropTypes.bool,
   }),
   loading: PropTypes.bool.isRequired,
   /** `useUserSettings().updateSettings`: PUTs a partial payload, resolves to the saved settings. */

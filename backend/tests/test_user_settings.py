@@ -38,6 +38,7 @@ class TestUserSettingsEntity:
             "auto_download_updates",
             "auto_install_updates",
             "system_notifications_enabled",
+            "catalog_refresh_enabled",
         ):
             settings = UserSettings()
             with pytest.raises(ValueError):
@@ -103,6 +104,8 @@ DEFAULTS = {
     "idle_unload_minutes": 5,
     # An answer that ends out of sight is announced unless the user says no.
     "system_notifications_enabled": True,
+    # The catalog follows the weekly publication unless the user says no (#403).
+    "catalog_refresh_enabled": True,
 }
 
 # (earlier PUTs, the PUT under test, what differs from DEFAULTS afterwards):
@@ -148,6 +151,11 @@ PARTIAL_UPDATES = {
         [{"language": "fr"}],
         {"system_notifications_enabled": False},
         {"language": "fr", "system_notifications_enabled": False},
+    ),
+    "catalog_refresh": (
+        [{"auto_update_enabled": False}],
+        {"catalog_refresh_enabled": False},
+        {"auto_update_enabled": False, "catalog_refresh_enabled": False},
     ),
 }
 

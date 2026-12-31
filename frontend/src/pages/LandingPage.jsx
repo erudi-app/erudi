@@ -1,16 +1,16 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import PropTypes from "prop-types";
 import { useNavigate } from "react-router-dom";
-import { Trans, useTranslation } from "react-i18next";
-import ModelCard from "../components/ModelCard";
-import ExploreModelCard from "../components/ExploreModelCard";
+import { useTranslation } from "react-i18next";
+import InstalledModelRow from "../components/InstalledModelRow";
 import MachineReadout from "../components/MachineReadout";
 import HuggingFaceSearchPanel from "../components/HuggingFaceSearchPanel";
-import CategorySections from "../components/CategorySections";
-import CatalogFilters from "../components/CatalogFilters";
-import CatalogSearch from "../components/CatalogSearch";
+import ModelGrid from "../components/ModelGrid";
+import RecommendationCarousel from "../components/RecommendationCarousel";
 import ModelInfoModal from "../components/modals/ModelInfoModal";
 import DeleteModelModal from "../components/modals/DeleteModelModal";
 import MessageModal from "../components/modals/MessageModal";
+import UpdateModelModal from "../components/modals/UpdateModelModal";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { RefreshCcw } from "lucide-react";
 import { API_BASE_URL } from "../config/api";
@@ -18,21 +18,48 @@ import apiClient, { tracedFetch } from "../services/api/client";
 import { transformAppStartupInfo } from "../utils/hardwareTransform";
 import { createLogger } from "../utils/logger";
 import { homeWithModelPath, knowledgeBaseWithModelPath } from "../utils/routes";
-import { splitByBase, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
-import { searchCatalog } from "../utils/catalogSearch";
-import { rankByFit, pickFlagships, applyCatalogFilters } from "../utils/hardwareFit";
-import useDebouncedValue from "../shared/hooks/useDebouncedValue";
-import { isTestedModel } from "../utils/testedModels";
+import { groupByCategory, installedRepoKeys, isInstalledIn } from "../utils/modelCatalog";
+import {
+  downloadWarning,
+  latestReleases,
+  pickRecommendations,
+  runnableFirst,
+} from "../utils/modelsPage";
+import { useCatalogUpdate } from "../shared/hooks/useCatalogUpdate";
+import useModelUpdateQuestion from "../shared/hooks/useModelUpdateQuestion";
+import { isUpdateOver, updateRefusalMessage } from "../utils/modelUpdate";
+import { responseError } from "../utils/apiErrors";
 import { paramCountLabel } from "../utils/paramCount";
 import { isKbAssistant, hasMissingWeights, findBaseModelName } from "../utils/modelWeights";
-import { fetchDeleteDependents, parseConflictDependents } from "../utils/deleteGuard";
-import { formatNumber } from "../i18n/format";
+import { fetchDeleteDependents, readDeleteConflict } from "../utils/deleteGuard";
+
+/** A list the page could not read, in its place, with the way to ask again. */
+function FailedRead({ message, onTryAgain }) {
+  const { t } = useTranslation();
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+      <p className="text-[var(--ink-dim)]">{message}</p>
+      <button
+        type="button"
+        onClick={onTryAgain}
+        className="rounded-lg border border-[var(--line-strong)] px-3 py-1 text-[13px] text-[var(--ink)] hover:border-[var(--fit-good)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+      >
+        {t("landing:messages.tryAgain")}
+      </button>
+    </div>
+  );
+}
+
+FailedRead.propTypes = {
+  message: PropTypes.string.isRequired,
+  onTryAgain: PropTypes.func.isRequired,
+};
 
 export default function LandingPage() {
   const log = createLogger("LandingPage");
   const { t } = useTranslation();
 
-  const { open, completionCount } = useDownloadModal();
+  const { open, completionCount, isDownloading, updates = [] } = useDownloadModal();
   const navigate = useNavigate();
   const [hardwareInfo, setHardwareInfo] = useState(null);
   const [machineDetail, setMachineDetail] = useState(null);
@@ -40,6 +67,9 @@ export default function LandingPage() {
   const [localModels, setLocalModels] = useState([]);
   const [remoteModels, setRemoteModels] = useState([]);
   const [modelsLoading, setModelsLoading] = useState(true);
+  // A list whose last read failed. It is said only while there is nothing older
+  // to show, which would read as "no model".
+  const [failedReads, setFailedReads] = useState({ local: false, remote: false });
   // Only the first read shows the loading state: a later reload keeps the
   // lists on screen until the new data replaces them.
   const modelsShownRef = useRef(false);
@@ -51,33 +81,6 @@ export default function LandingPage() {
     model: null,
     dependents: null,
   });
-  const [communityOpen, setCommunityOpen] = useState(false);
-  const [filters, setFilters] = useState({ size: "any", fitOnly: false });
-  // Offline catalog search (#380): the box is controlled on every keystroke,
-  // the matching runs a beat later on the debounced value. Clearing is
-  // immediate (an empty box never waits for the debounce).
-  const [catalogInput, setCatalogInput] = useState("");
-  const debouncedCatalogQuery = useDebouncedValue(catalogInput.trim(), 150);
-  const catalogQuery = catalogInput.trim() ? debouncedCatalogQuery : "";
-  // Term handed to the Hugging Face panel from an empty catalog result; `seq`
-  // makes handing the same term over twice a new event.
-  const [hfHandoff, setHfHandoff] = useState(null);
-  const [online, setOnline] = useState(
-    () => typeof navigator === "undefined" || navigator.onLine !== false
-  );
-
-  // Same signal the Hugging Face panel uses for its offline guard, kept live so
-  // the "search Hugging Face instead" escalation appears/disappears with it.
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine !== false);
-    window.addEventListener("online", update);
-    window.addEventListener("offline", update);
-    return () => {
-      window.removeEventListener("online", update);
-      window.removeEventListener("offline", update);
-    };
-  }, []);
-
   // Helper function to parse model metadata
   const parseMetadata = (metadataString) => {
     if (!metadataString) {
@@ -121,7 +124,6 @@ export default function LandingPage() {
       publishedAt: model.published_at ?? null,
       description: model.description,
       runnable: model.runnable !== false,
-      is_base: model.is_base === true,
       category: model.category || "general",
       type: model.type,
       param_size: model.param_size,
@@ -133,6 +135,10 @@ export default function LandingPage() {
       // Resolved sampling defaults (#388): the details modal reads `source`
       // to say when the publisher gives no recommendation.
       sampling_defaults: model.sampling_defaults,
+      // What the page's sections and the recommendation's card read.
+      catalog_facts: model.catalog_facts,
+      conversational: model.conversational,
+      generation_hints: model.generation_hints,
       // Context windows: trained (a fact of the model) and allocated (what
       // the engine's loaded child runs with; null unless this model is the
       // currently loaded one).
@@ -170,6 +176,7 @@ export default function LandingPage() {
       kb_id: model.kb_id ?? null,
       is_attached_to_kb: model.is_attached_to_kb === true,
       weights_available: model.weights_available,
+      update: model.update,
       // Resolved sampling defaults (#388), read by the details modal.
       sampling_defaults: model.sampling_defaults,
       // Context windows: trained (a fact of the model) and allocated (what
@@ -184,24 +191,28 @@ export default function LandingPage() {
 
   // Stable fetcher for both models lists, reusable outside the mount effect
   // (e.g. to silently refresh a stale catalog after a failed download start, #167).
+  // Each list is read on its own: one that fails leaves the other shown.
   const loadCatalog = useCallback(async () => {
-    try {
-      const localResponse = await tracedFetch(`${API_BASE_URL}/llms/local`);
-      if (localResponse.ok) {
-        const localData = await localResponse.json();
-        setLocalModels(localData.map(transformLocal));
+    const read = async (path, what, apply) => {
+      try {
+        const response = await tracedFetch(`${API_BASE_URL}${path}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        apply(await response.json());
+        return false;
+      } catch (error) {
+        log.error(`Failed to fetch ${what}`, error);
+        return true;
       }
-      const remoteResponse = await tracedFetch(`${API_BASE_URL}/llms/remote`);
-      if (remoteResponse.ok) {
-        const remoteData = await remoteResponse.json();
-        setRemoteModels(remoteData.map(transformRemote));
-      }
-    } catch (error) {
-      log.error("Error fetching models:", error);
-    } finally {
-      modelsShownRef.current = true;
-      setModelsLoading(false);
-    }
+    };
+    const local = await read("/llms/local", "the installed models", (rows) =>
+      setLocalModels(rows.map(transformLocal))
+    );
+    const remote = await read("/llms/remote", "the model catalog", (rows) =>
+      setRemoteModels(rows.map(transformRemote))
+    );
+    setFailedReads({ local, remote });
+    modelsShownRef.current = true;
+    setModelsLoading(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -211,6 +222,11 @@ export default function LandingPage() {
     if (!modelsShownRef.current) setModelsLoading(true);
     return loadCatalog();
   }, [loadCatalog]);
+  useCatalogUpdate(refreshCatalog);
+  const tryAgain = () => {
+    setModelsLoading(true);
+    loadCatalog();
+  };
 
   useEffect(() => {
     const fetchHardwareEvaluation = async () => {
@@ -259,6 +275,7 @@ export default function LandingPage() {
       if (res.ok) {
         const localData = await res.json();
         setLocalModels(localData.map(transformLocal));
+        setFailedReads((failed) => ({ ...failed, local: false }));
       } else {
         setErrorMessage(t("landing:messages.fetchLocalModelsFailed"));
       }
@@ -286,28 +303,15 @@ export default function LandingPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [completionCount]);
 
-  // Derived: Base vs Community (backend is_base), hardware-fit window, and the
-  // best-fitting base models for the recommendation rail (#122 redesign).
-  const { base: baseModels, community: communityModels } = splitByBase(remoteModels);
-  const range = hardwareInfo
-    ? { min: hardwareInfo.recommended_param_min, max: hardwareInfo.recommended_param_max }
-    : null;
-  // Recommended row leads with team-certified models (the BadgeCheck picks),
-  // then fills with hardware-fit flagships — certified models are pushed to the
-  // front here instead of getting a section of their own (#tested).
-  const flagships = pickFlagships(baseModels, range, 3);
-  const certifiedFit = rankByFit(baseModels.filter(isTestedModel), range);
-  const recommended = [...certifiedFit, ...flagships]
-    .filter((m, i, arr) => arr.findIndex((x) => (x.id ?? x.link) === (m.id ?? m.link)) === i)
-    .slice(0, 3);
-  const filteredBase = applyCatalogFilters(baseModels, filters, range);
-  const filteredCommunity = applyCatalogFilters(communityModels, filters, range);
-  const filtersActive = filters.size !== "any" || filters.fitOnly;
-  // Search hits over the whole bundled catalog (base first, then community),
-  // AND-ed with the size / fit filters above; null while no query is active.
-  const catalogHits = catalogQuery
-    ? searchCatalog([...filteredBase, ...filteredCommunity], catalogQuery)
-    : null;
+  const { recommended_param_min: min, recommended_param_max: max } = hardwareInfo ?? {};
+  // Where models run: the graphics card's memory on the CUDA engine.
+  const onGraphicsCard = machineDetail?.backend_type === "cuda" && machineDetail.vram_total_gb > 0;
+  const totalGb = onGraphicsCard ? machineDetail.vram_total_gb : machineDetail?.total_memory_gb;
+  const memoryGb = totalGb ? Math.round(totalGb) : null;
+  // The heaviest weights that load here: the engine's own budget, else the
+  // whole memory, which nothing exceeds.
+  const heaviestGb = hardwareInfo?.largest_model_gb ?? memoryGb;
+  const range = useMemo(() => (max ? { min, max, heaviestGb } : null), [min, max, heaviestGb]);
 
   // Catalog and search cards for models already on disk (#348). The local row
   // and the card are separate records joined only by the Hugging Face repo id
@@ -315,6 +319,12 @@ export default function LandingPage() {
   // an enabled Download button in every browse section.
   const installedKeys = installedRepoKeys(localModels);
   const isInstalled = (model) => isInstalledIn(model, installedKeys);
+
+  const recommendations = pickRecommendations(remoteModels, range, isInstalled);
+  const moment = runnableFirst(
+    latestReleases(remoteModels).filter((model) => !recommendations.includes(model)),
+    range
+  );
 
   // Installed models an orphaned assistant can be re-bound to: local,
   // non-assistant, weights still on disk (#225).
@@ -340,7 +350,13 @@ export default function LandingPage() {
 
   const handleDownload = (model) => {
     if (open) {
+      const warning = downloadWarning(model, {
+        range,
+        memoryGb,
+        graphicsCard: onGraphicsCard,
+      });
       open(model, {
+        warning: warning && { ...warning, alternative: recommendations[0]?.name },
         onComplete: async () => {
           await reloadLocalModels();
         },
@@ -354,6 +370,16 @@ export default function LandingPage() {
       });
     }
   };
+
+  // A refused update: the row that offered it is out of date.
+  const updateQuestion = useModelUpdateQuestion({
+    onRefused: (sentence) => {
+      setErrorMessage(sentence);
+      reloadLocalModels();
+    },
+  });
+  const updateOf = (model) =>
+    updates.find(({ oldId, stage }) => oldId === model.id && !(stage && isUpdateOver(stage)));
 
   const handleInfo = (model) => setSelectedModelInfo(model);
   const handleChat = (model) => navigate(homeWithModelPath(model.name));
@@ -393,9 +419,14 @@ export default function LandingPage() {
         // Safety net: the pre-check missed dependents (raced or failed). The
         // 409 payload carries the same dependents shape — reopen the dialog
         // with it instead of surfacing an error.
-        const detail = await parseConflictDependents(response);
-        if (detail) {
+        const detail = await readDeleteConflict(response);
+        if (detail?.assistants?.length > 0) {
           setDeleteConfirmation({ show: true, model: modelToDelete, dependents: detail });
+          return;
+        }
+        const updating = updateRefusalMessage(detail, modelToDelete.name);
+        if (updating) {
+          setErrorMessage(updating);
           return;
         }
         throw new Error(`Failed to delete model: ${response.status}`);
@@ -420,7 +451,13 @@ export default function LandingPage() {
         body: JSON.stringify({ new_base_llm_id: target.id }),
       });
       if (!response.ok) {
-        throw new Error(`Failed to rebind assistant: ${response.status}`);
+        const refused = await responseError(response);
+        const updating = updateRefusalMessage(refused.payload, target.name);
+        if (updating) {
+          setErrorMessage(updating);
+          return;
+        }
+        throw refused;
       }
       setSuccessMessage(
         t("landing:messages.assistantRebound", { assistant: assistant.name, target: target.name })
@@ -431,17 +468,27 @@ export default function LandingPage() {
       setErrorMessage(t("landing:messages.rebindFailed"));
     }
   };
-  // Scrolls the main panel to a section.
-  const scrollToSection = (id) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  };
-
-  // Nothing in the bundled catalog matched: escalate the same term to the
-  // Hugging Face panel, which is the "look beyond the curated list" step.
-  const handOffToHuggingFace = (term) => {
-    setHfHandoff((prev) => ({ term, seq: (prev?.seq ?? 0) + 1 }));
-    scrollToSection("explore-search");
-  };
+  let momentSection = null;
+  if (failedReads.remote && remoteModels.length === 0) {
+    momentSection = (
+      <FailedRead message={t("landing:messages.catalogUnavailable")} onTryAgain={tryAgain} />
+    );
+  } else if (moment.length > 0) {
+    momentSection = (
+      <section data-testid="models-of-the-moment">
+        <ModelGrid
+          title={<h2 className="eyebrow">{t("landing:moment.eyebrow")}</h2>}
+          description={t("landing:moment.description")}
+          label={t("landing:moment.eyebrow")}
+          models={moment}
+          range={range}
+          onDownload={handleDownload}
+          onInfo={handleInfo}
+          isInstalled={isInstalled}
+        />
+      </section>
+    );
+  }
 
   return (
     <div className="flex h-full">
@@ -450,223 +497,85 @@ export default function LandingPage() {
         data-testid="models-page"
         className="flex-1 bg-[var(--canvas)] relative custom-scroll overflow-auto"
       >
-        <div className="mx-auto max-w-6xl px-8 py-8 space-y-9">
-          {/* Hero: machine readout — the spine of the panel */}
-          <MachineReadout machine={machine} loading={loading} />
+        <div className="mx-auto max-w-6xl px-8 py-8">
+          <div className="models-column space-y-9">
+            <MachineReadout machine={machine} loading={loading} />
 
-          {/* Local models */}
-          <section data-testid="installed-models">
-            <div className="flex items-center justify-between mb-4">
-              <span className="eyebrow">{t("landing:installed.eyebrow")}</span>
-              <button
-                onClick={() => reloadLocalModels()}
-                title={t("landing:installed.refreshTitle")}
-                className="text-[var(--ink-dim)] hover:text-[var(--ink)] transition-colors"
-              >
-                <RefreshCcw className="w-4 h-4" />
-              </button>
-            </div>
-            {modelsLoading ? (
-              <div
-                data-testid="installed-models-loading"
-                className="flex items-center gap-2 text-[var(--ink-faint)] mono text-xs py-6"
-              >
-                <span className="w-2 h-2 rounded-full bg-[var(--fit-good)] animate-pulse" />
-                {t("landing:installed.loading")}
-              </div>
-            ) : localModels.length > 0 ? (
-              <div
-                data-testid="installed-models-list"
-                className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
-              >
-                {localModels.map((model) => (
-                  <ModelCard
-                    key={model.id}
-                    model={model}
-                    type="local"
-                    onChat={handleChat}
-                    onInfo={handleInfo}
-                    onKnowledgeBase={handleKnowledgeBase}
-                    onDelete={handleDelete}
-                    baseModelName={
-                      isKbAssistant(model) ? findBaseModelName(model, localModels) : null
-                    }
-                    rebindTargets={rebindTargets}
-                    onRebind={handleRebind}
-                  />
-                ))}
-              </div>
-            ) : (
-              <p data-testid="installed-models-empty" className="text-[var(--ink-dim)] text-sm">
-                <Trans
-                  i18nKey="landing:installed.empty"
-                  values={{
-                    range: range
-                      ? t("landing:installed.range", {
-                          min: formatNumber(range.min),
-                          max: formatNumber(range.max),
-                        })
-                      : t("landing:installed.rangeFallback"),
-                  }}
-                  components={{ fit: <span className="mono text-[var(--fit-good)]" /> }}
-                />
-              </p>
-            )}
-          </section>
-
-          {/* Recommended for your computer — flagship, instruct-only picks */}
-          {recommended.length > 0 && (
-            <section id="explore-recommended" className="rise scroll-mt-6">
-              <span className="eyebrow !text-[var(--fit-good)]">
-                {t("landing:recommended.eyebrow")}
-              </span>
-              <p className="text-[13px] text-[var(--ink-dim)] mt-1.5 mb-4">
-                {t("landing:recommended.description", { chip: machine.chip })}
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-                {recommended.map((model) => (
-                  <ExploreModelCard
-                    key={`rec-${model.id ?? model.link}`}
-                    model={model}
-                    range={range}
-                    onDownload={handleDownload}
-                    onInfo={handleInfo}
-                    installed={isInstalled(model)}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Live Hugging Face search — the research tool */}
-          <div id="explore-search" className="scroll-mt-6">
-            <HuggingFaceSearchPanel
-              range={range}
-              onDownload={handleDownload}
-              onInfo={handleInfo}
-              isInstalled={isInstalled}
-              handoff={hfHandoff}
-            />
-          </div>
-
-          {/* Browse by capability — with the offline catalog search (#380) */}
-          <section id="explore-browse" data-testid="catalog-browse" className="scroll-mt-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <span className="eyebrow">{t("landing:browse.eyebrow")}</span>
-              <CatalogFilters value={filters} onChange={setFilters} hasRange={!!range} />
-            </div>
-            <div className="mb-5">
-              <CatalogSearch value={catalogInput} onChange={setCatalogInput} />
-            </div>
-            {catalogHits ? (
-              catalogHits.length > 0 ? (
-                <>
-                  <div className="flex items-center gap-3 mb-3 flex-wrap">
-                    <span className="eyebrow">
-                      {t("models:catalogSearch.resultsFor", {
-                        count: catalogHits.length,
-                        term: catalogQuery,
-                      })}
-                    </span>
-                    <span className="h-px flex-1 bg-white/10" />
-                    <button
-                      onClick={() => setCatalogInput("")}
-                      className="mono text-[11px] text-[var(--ink-dim)] hover:text-[var(--ink)] transition-colors"
-                    >
-                      {t("common:actions.clear")}
-                    </button>
-                  </div>
-                  <div
-                    data-testid="catalog-search-results"
-                    className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3"
-                  >
-                    {catalogHits.map((model) => (
-                      <ExploreModelCard
-                        key={`search-${model.id ?? model.link}`}
-                        model={model}
-                        range={range}
-                        onDownload={handleDownload}
-                        onInfo={handleInfo}
-                        installed={isInstalled(model)}
-                      />
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <div className="py-8 text-center space-y-3">
-                  <p className="text-[var(--ink-dim)] text-sm">
-                    {t("models:catalogSearch.noMatch", { term: catalogQuery })}
-                  </p>
-                  {filtersActive && (
-                    <p className="text-[var(--ink-faint)] text-sm">{t("landing:browse.noMatch")}</p>
-                  )}
-                  {online ? (
-                    <button
-                      onClick={() => handOffToHuggingFace(catalogQuery)}
-                      className="mono text-[11px] rounded-full border border-[var(--fit-good)] text-[var(--fit-good)] bg-[var(--fit-good)]/10 px-3 py-1.5 transition-[filter] hover:brightness-110"
-                    >
-                      {t("models:catalogSearch.searchHuggingFaceInstead", { term: catalogQuery })}
-                    </button>
-                  ) : (
-                    <p className="mono text-[11px] text-[var(--ink-faint)]">
-                      {t("models:search.offline")}
-                    </p>
-                  )}
-                </div>
-              )
-            ) : filtersActive && filteredBase.length === 0 ? (
-              <p className="text-[var(--ink-dim)] text-sm py-8 text-center">
-                {t("landing:browse.noMatch")}
-              </p>
-            ) : (
-              <CategorySections
-                models={filteredBase}
-                range={range}
-                loading={modelsLoading}
-                onDownload={handleDownload}
-                onInfo={handleInfo}
-                isInstalled={isInstalled}
+            {!modelsLoading && failedReads.local && localModels.length === 0 && (
+              <FailedRead
+                message={t("landing:messages.installedUnavailable")}
+                onTryAgain={tryAgain}
               />
             )}
-          </section>
-
-          {/* Community fine-tunes — collapsed by default to keep the panel calm.
-              Hidden while a catalog query is active: the results grid above
-              already covers these rows, so the section would only duplicate
-              them under the results (or under the empty state). */}
-          {!catalogHits && filteredCommunity.length > 0 && (
-            <section id="explore-community" className="scroll-mt-6">
-              <button
-                className="flex items-center gap-3 w-full text-left mb-4 group"
-                onClick={() => setCommunityOpen((o) => !o)}
-              >
-                <span className="eyebrow group-hover:text-[var(--ink)] transition-colors">
-                  {t("landing:community.title")}
-                </span>
-                <span className="mono text-[11px] text-[var(--ink-faint)]">
-                  {formatNumber(filteredCommunity.length)}
-                </span>
-                <span className="h-px flex-1 bg-white/10" />
-                <span className="mono text-[11px] text-[var(--ink-dim)] group-hover:text-[var(--fit-good)] transition-colors">
-                  {communityOpen ? t("landing:community.hide") : t("landing:community.showAll")}
-                </span>
-              </button>
-              {communityOpen && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[640px] overflow-y-auto custom-scroll pr-1">
-                  {rankByFit(filteredCommunity, range).map((model) => (
-                    <ExploreModelCard
-                      key={`com-${model.id ?? model.link}`}
+            {localModels.length > 0 && (
+              <section data-testid="installed-models">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="eyebrow">{t("landing:installed.eyebrow")}</h2>
+                  <button
+                    type="button"
+                    onClick={() => reloadLocalModels()}
+                    title={t("landing:installed.refreshTitle")}
+                    className="rounded text-[var(--ink-dim)] hover:text-[var(--ink)] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
+                  >
+                    <RefreshCcw className="w-4 h-4" />
+                  </button>
+                </div>
+                {/* About six rows, then it scrolls. */}
+                <div
+                  data-testid="installed-models-list"
+                  className="flex flex-col gap-2.5 max-h-[540px] overflow-y-auto custom-scroll rounded-2xl"
+                >
+                  {localModels.map((model) => (
+                    <InstalledModelRow
+                      key={model.id}
                       model={model}
-                      range={range}
-                      onDownload={handleDownload}
+                      onChat={handleChat}
                       onInfo={handleInfo}
-                      installed={isInstalled(model)}
+                      onKnowledgeBase={handleKnowledgeBase}
+                      onDelete={handleDelete}
+                      baseModelName={
+                        isKbAssistant(model) ? findBaseModelName(model, localModels) : null
+                      }
+                      rebindTargets={rebindTargets}
+                      updating={updateOf(model)}
+                      asking={updateQuestion.asking}
+                      downloadRunning={isDownloading}
+                      onUpdate={updateQuestion.ask}
+                      onRebind={handleRebind}
                     />
                   ))}
                 </div>
+              </section>
+            )}
+
+            {!modelsLoading && (
+              <RecommendationCarousel
+                models={recommendations}
+                range={range}
+                onDownload={handleDownload}
+                onInfo={handleInfo}
+              />
+            )}
+
+            <HuggingFaceSearchPanel
+              range={range}
+              domains={groupByCategory(remoteModels)}
+              onDownload={handleDownload}
+              onInfo={handleInfo}
+              isInstalled={isInstalled}
+            >
+              {modelsLoading || loading ? (
+                <p
+                  data-testid="catalog-loading"
+                  className="text-[var(--ink-dim)] text-xs py-10 text-center"
+                >
+                  {t("models:explore.buildingCatalogInline")}
+                </p>
+              ) : (
+                momentSection
               )}
-            </section>
-          )}
+            </HuggingFaceSearchPanel>
+          </div>
         </div>
       </main>
 
@@ -677,6 +586,13 @@ export default function LandingPage() {
         onDownload={handleDownload}
         installed={!!selectedModelInfo && isInstalled(selectedModelInfo)}
       />
+      {updateQuestion.question && (
+        <UpdateModelModal
+          {...updateQuestion.question}
+          onConfirm={updateQuestion.confirm}
+          onCancel={updateQuestion.dismiss}
+        />
+      )}
       <DeleteModelModal
         isOpen={deleteConfirmation.show}
         model={deleteConfirmation.model}

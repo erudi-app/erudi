@@ -12,6 +12,7 @@ import CommandPopups from "../components/CommandPopups";
 import ErrorModal from "../components/modals/ErrorModal";
 import { API_BASE_URL } from "../config/api.js";
 import apiClient, { tracedFetch } from "../services/api/client";
+import { successorIn } from "../shared/modelSuccessors";
 import { useDownloadModal } from "../contexts/DownloadModalContext";
 import { createLogger } from "../utils/logger";
 import { conversationPath, MODELS_PATH } from "../utils/routes";
@@ -60,6 +61,9 @@ export default function ChatPage() {
   // The first answer of /llms/local came: before it, "no model" is not known.
   const [modelsLoaded, setModelsLoaded] = useState(false);
   const [selectedModel, setSelectedModel] = useState("");
+  // The URL parameters whose model is picked, or which a pick of the user's
+  // overrides.
+  const [settledParams, setSettledParams] = useState(null);
   const [errorMessage, setErrorMessage] = useState("");
   // The ephemeral switch (#428, the ghost icon), off by default: set before
   // the first message, it creates a conversation that is deleted when the
@@ -110,7 +114,10 @@ export default function ChatPage() {
     setOpenCommand(command);
   };
   // The header's picker and the Model popup pick through the same path.
-  const pickModel = (model) => setSelectedModel(model.name);
+  const pickModel = (model) => {
+    setSettledParams(searchParams);
+    setSelectedModel(model.name);
+  };
   const explainUnavailable = (command) =>
     setCommandNotice({
       tone: "info",
@@ -130,10 +137,11 @@ export default function ChatPage() {
           // are on disk. An orphaned KB assistant (weights_available === false,
           // #376) is listed but never auto-selected: a turn on it can only
           // fail. With nothing selectable the selection stays empty and the
-          // composer disabled.
+          // composer disabled. A model an update replaced hands its place to
+          // the new one.
           setSelectedModel((prev) => {
-            const current = data.find((m) => m.name === prev);
-            if (current && !hasMissingWeights(current)) return prev;
+            const current = data.find((m) => m.name === prev) ?? successorIn(data, { name: prev });
+            if (current && !hasMissingWeights(current)) return current.name;
             return data.find((m) => !hasMissingWeights(m))?.name ?? "";
           });
         }
@@ -162,23 +170,26 @@ export default function ChatPage() {
   // Preselect the model referenced by the ?model= URL parameter (#223).
   // Producers pass either the numeric id or the exact name; the id from the
   // backend is a number while the URL value is a string, so compare through
-  // String(). Match the id first, then the decoded name. An unknown reference
+  // String(). Match the id first, then the decoded name, then the model an
+  // update replaced it with. An unknown reference
   // keeps the default selection (first local model).
   const modelParam = searchParams.get("model");
   const modelFromParam =
     modelParam && models.length > 0
       ? (models.find((model) => String(model.id) === modelParam) ??
-        models.find((model) => model.name === modelParam))
+        models.find((model) => model.name === modelParam) ??
+        successorIn(models, { id: Number(modelParam) }) ??
+        successorIn(models, { name: modelParam }))
       : undefined;
   const modelFromParamUsable = modelFromParam && !hasMissingWeights(modelFromParam);
 
-  // Applied while rendering each time the parameter or the models list
-  // changes (the models list arriving included, #211 lesson), so the pick
-  // shows without an extra committed render.
-  const [seenParamInputs, setSeenParamInputs] = useState({ searchParams: null, models: null });
-  if (seenParamInputs.searchParams !== searchParams || seenParamInputs.models !== models) {
-    setSeenParamInputs({ searchParams, models });
-    if (modelFromParamUsable) setSelectedModel(modelFromParam.name);
+  // Applied while rendering, so the pick shows without an extra committed
+  // render, and once per reference: as soon as the models list holds it (it may
+  // arrive later, #211), never again on a later list, which would undo the pick
+  // the user made since.
+  if (modelFromParamUsable && settledParams !== searchParams) {
+    setSettledParams(searchParams);
+    setSelectedModel(modelFromParam.name);
   }
 
   const refetchedForParamRef = useRef(null);
@@ -358,7 +369,7 @@ export default function ChatPage() {
               modelName={selectedModel}
               attention={!selectedModel}
               models={models}
-              currentModelId={draft.values.llm_id}
+              currentModelId={llm?.id ?? null}
               onPickModel={pickModel}
               effort={draft.values.reasoning_effort}
               onOpenEffort={() => runCommand(EFFORT_COMMAND)}

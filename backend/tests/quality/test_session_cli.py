@@ -147,6 +147,26 @@ def test_start_reads_ready_and_stop_ends_the_backend_cleanly(folder):
 
 
 @pytest.mark.integration
+def test_every_start_turns_the_catalog_refresh_off(folder):
+    # A run is judged on the catalog of its own code: a weekly publication that
+    # drops a pinned row would otherwise turn a gate red with no change here.
+    assert _start(folder) == 0
+    settings = folder / "root" / "data" / "fake-settings.json"
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"catalog_refresh_enabled": False}
+    settings.unlink()
+    assert main(["profile", "--dir", str(folder), "kb_systematic"]) == 0
+    assert json.loads(settings.read_text(encoding="utf-8")) == {"catalog_refresh_enabled": False}
+
+
+@pytest.mark.integration
+def test_a_release_without_the_refresh_starts_as_before(folder, monkeypatch):
+    # The rehearsal plays the published releases, some older than the setting.
+    monkeypatch.setenv("FAKE_BACKEND_MODE", "no_catalog_refresh")
+    assert _start(folder) == 0
+    assert SessionState.load(folder).current_run()["state"] == "ready"
+
+
+@pytest.mark.integration
 def test_the_backend_never_receives_the_hub_token(folder, monkeypatch):
     monkeypatch.setenv("HF_TOKEN", "hf_not_a_real_token")
     assert _start(folder) == 0

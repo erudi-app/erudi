@@ -1,7 +1,7 @@
 """The inference-mock seams (#739, plan §3.2): where a smoke build swaps the
 inference and embedding children for test doubles.
 
-Three call sites read the four ``SEAM_VARIABLES`` (``src/core/build_flags.py``),
+Four call sites read the ``SEAM_VARIABLES`` (``src/core/build_flags.py``),
 each only behind ``smoke_build_enabled()``, the fail-closed lock E1a compiled
 into the PYZ, and only through ``src.seams``, the package a release build
 leaves out:
@@ -717,7 +717,7 @@ def _seam_rule_violations(
 def test_the_source_tree_keeps_the_seam_rules():
     # A release leaves src.seams out: an import reached with the lock closed
     # would fail there, and the lock is what keeps a seam from ever arming.
-    # The variables are read by src.seams alone, imported at three call sites.
+    # The variables are read by src.seams alone, imported at four call sites.
     violations = []
     sites = set()
     for path in _python_sources():
@@ -731,6 +731,7 @@ def test_the_source_tree_keeps_the_seam_rules():
             sites.add(rel)
     assert violations == []
     assert sorted(sites) == [
+        str(Path("src/database/catalog_refresh.py")),
         str(Path("src/engines/_mlx_vlm_server_runner.py")),
         str(Path("src/engines/base_llama_cpp_engine.py")),
         str(Path("src/ingestion/llama_embedder.py")),
@@ -864,30 +865,37 @@ class TestStartupRecord:
             for b in texts:
                 assert a == b or a not in b
 
-    def test_the_four_backend_variables(self):
+    def test_the_backend_variables(self):
         assert build_flags.SEAM_VARIABLES == (
             "ERUDI_MOCK_INFERENCE_ARGV",
             "ERUDI_MOCK_MLX_SERVER",
             "ERUDI_MOCK_MLX_EMBEDDER",
             "ERUDI_MOCK_EMBEDDER_ARGV",
+            "ERUDI_MOCK_CATALOG_URL",
         )
 
 
 def test_a_real_child_process_never_imports_the_seams_with_the_lock_closed(tmp_path):
     """End to end in a fresh interpreter: lock closed, every variable set,
-    the three call sites take the real path and ``src.seams`` stays unimported."""
+    the four call sites take the real path and ``src.seams`` stays unimported."""
     script = textwrap.dedent(
         """
         import json, sys
         from src.core import build_flags
         build_flags.smoke_build_enabled = lambda: False
         from src.engines import _mlx_vlm_server_runner as runner, base_llama_cpp_engine
+        from src.core import catalog_trust
+        from src.database import catalog_refresh
         from src.ingestion import llama_embedder
+        committed = catalog_trust.CATALOG_PUBLIC_KEYS
+        catalog_refresh.smoke_build_enabled = build_flags.smoke_build_enabled
+        catalog_refresh.arm_catalog_seam()
         runner.smoke_build_enabled = build_flags.smoke_build_enabled
         base_llama_cpp_engine.smoke_build_enabled = build_flags.smoke_build_enabled
         llama_embedder.smoke_build_enabled = build_flags.smoke_build_enabled
         from src.engines.cpu_engine import CPU_Engine
-        results = {}
+        results = {"catalog": repr(catalog_refresh._state.mock_url)}
+        results["same_keys"] = catalog_trust.CATALOG_PUBLIC_KEYS == committed
         for name, call in (
             ("llama", lambda: CPU_Engine._spawn_program()),
             ("embedder", llama_embedder._server_command),
@@ -917,5 +925,6 @@ def test_a_real_child_process_never_imports_the_seams_with_the_lock_closed(tmp_p
     assert result.returncode == 0, result.stderr
     results = json.loads(result.stdout.strip().splitlines()[-1])
     assert results["seams_imported"] == []
+    assert results["catalog"] == "None" and results["same_keys"] is True
     for name in ("llama", "embedder", "mlx"):
         assert "erudi-must-be-ignored" not in results[name], (name, results[name])

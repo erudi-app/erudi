@@ -21,7 +21,6 @@ from src.core.exceptions import AppBaseException
 from src.core.logging import logger
 from src.database.catalog_classify import (
     categorize,
-    is_derivative,
     param_size_billions,
     VISION_PIPELINES,
 )
@@ -303,8 +302,6 @@ def search_huggingface(query: str, limit: int = 30) -> List[Dict[str, Any]]:
         if getattr(m, "pipeline_tag", None) not in _ALLOWED_PIPELINES:
             continue
         tags = list(getattr(m, "tags", None) or [])
-        if is_derivative(tags):  # a quant-of-quant: prefer the real source if it surfaces
-            pass  # keep it anyway — community quants are legitimately downloadable
         key = base_key(m.id)
         if key in seen:
             continue

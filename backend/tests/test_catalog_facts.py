@@ -88,6 +88,24 @@ CASES = [
     ("mistralai/Mistral-7B-Instruct-v0.2", 16, A, "mistralai/Mistral-7B-Instruct-v0.3"),
     # Ministral is another line than Mistral: the last Mistral 7B is up to date.
     ("mistralai/Mistral-7B-Instruct-v0.3", 16, U, None),
+    # Ministral 3 follows the first Ministral, whose name states a date and no version.
+    ("mistralai/Ministral-8B-Instruct-2410", 16, A, "mistralai/Ministral-3-8B-Instruct-2512"),
+    (
+        "mistralai/Mistral-Small-Instruct-2409",
+        32,
+        A,
+        "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+    ),
+    (
+        "mistralai/Mistral-Small-24B-Instruct-2501",
+        32,
+        A,
+        "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+    ),
+    # Mistral Small 4 is a mixture of experts.
+    ("mistralai/Mistral-Small-3.2-24B-Instruct-2506", 512, N, None),
+    ("mistralai/Mistral-Nemo-Instruct-2407", 16, U, None),
+    ("mistralai/Devstral-Small-2-24B-Instruct-2512", 32, U, None),
 ]
 
 
@@ -198,6 +216,39 @@ def test_an_older_dated_checkpoint_is_not_newer():
     )
     assert update_target(winter, [autumn, winter], lambda _c: True).state == U
     assert update_target(autumn, [autumn, winter], lambda _c: True).target == winter
+
+
+def test_the_unlabelled_generations_are_targets_of_their_lines():
+    """DeepSeek V3.2 and V4, Qwen4 and Mistral Small 4 state no chat label on the Hub: once in
+    the catalog, each takes its place in its line."""
+
+    def row(repo, total, created, moe=True):
+        return Candidate(base_repo=repo, moe=moe, params_total_b=total, release_date=created)
+
+    v3 = row("deepseek-ai/DeepSeek-V3", 684.5, "2024-12-25")
+    v32 = row("deepseek-ai/DeepSeek-V3.2", 685.4, "2025-12-01")
+    flash = row("deepseek-ai/DeepSeek-V4-Flash", 290.9, "2026-04-22")
+    pro = row("deepseek-ai/DeepSeek-V4-Pro", 1598.8, "2026-04-22")
+    catalog = [v3, v32, flash, pro]
+
+    def target(installed, among, fits=lambda _c: True):
+        verdict = update_target(installed, among, fits)
+        return verdict.state, verdict.target and verdict.target.base_repo
+
+    # V4 Flash is under three quarters of V3's size, V4 Pro over twice: V3.2 stays the target.
+    assert target(v3, catalog) == (A, v32.base_repo)
+    assert target(v32, catalog) == (N, None)
+    dated = row("deepseek-ai/DeepSeek-V4-Flash-0731", 304.0, "2026-07-31")
+    assert target(flash, [*catalog, dated]) == (A, dated.base_repo)
+
+    qwen4 = row("Qwen/Qwen4-35B-A3B", 57.0, "2026-12-03")
+    assert target(row("Qwen/Qwen3-30B-A3B", 30.5, "2025-04-28"), [qwen4]) == (A, qwen4.base_repo)
+    dense = row("Qwen/Qwen3-32B", 32.8, "2025-04-28", moe=False)
+    assert target(dense, [dense, qwen4]) == (N, None)
+
+    small4 = row("mistralai/Mistral-Small-4-119B-2603", 119.4, "2026-03-16")
+    small32 = row("mistralai/Mistral-Small-3.2-24B-Instruct-2506", 24.0, "2025-06-19", moe=False)
+    assert target(small32, [small32, small4]) == (N, None)
 
 
 def test_outside_the_families_reads_none():
@@ -360,7 +411,7 @@ def test_bundled_snapshot_base_rows_get_a_line_and_kind(fmt):
     only when its name states one (about 84 % of them: gpt-oss, the first
     medgemma, Hunyuan-*-Instruct, Kimi-VL or Muse-Glimmer-30B state none)."""
     rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
-    lineages = [derive_lineage(r["catalog_facts"]["base_repo"]) for r in rows if r["is_base"]]
+    lineages = [derive_lineage(r["catalog_facts"]["base_repo"]) for r in rows]
     in_family = [f for f in lineages if f.family]
     assert in_family and all(f.line and f.kind for f in in_family)
 
@@ -389,6 +440,19 @@ def test_a_version_the_name_does_not_state_is_never_guessed(repo):
     assert f.version is None and f.generation_key is None
     me = Candidate(base_repo=repo, moe=False, params_total_b=8.0)
     assert update_target(me, [me], lambda _c: True).state == X
+
+
+def test_a_lab_release_is_not_of_the_main_lineup():
+    assert derive_lineage("nvidia/Nemotron-Labs-Cascade-3-30B-A3B").kind == "lab"
+    assert derive_lineage("nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16").kind == "general"
+
+
+@pytest.mark.parametrize("fmt", ["mlx", "gguf"])
+def test_bundled_snapshot_kinds_are_the_ones_the_name_rules_give(fmt):
+    """The Models page reads the stored kind: it must be the current rules'."""
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
+    for facts in (r["catalog_facts"] for r in rows):
+        assert facts["kind"] == derive_lineage(facts["base_repo"]).kind, facts["base_repo"]
 
 
 def test_a_target_is_never_released_before_the_installed_model():
@@ -477,13 +541,7 @@ def test_an_implausible_hub_total_is_stored_as_missing():
 
 
 def _snapshot_candidates(fmt):
-    rows = [
-        r
-        for r in json.loads(
-            (SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8")
-        )
-        if r["is_base"]
-    ]
+    rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
     out = []
     for row in rows:
         f = row["catalog_facts"]
@@ -504,7 +562,7 @@ def _snapshot_candidates(fmt):
 
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
 def test_every_update_the_bundled_snapshot_offers_holds_the_invariants(fmt):
-    """Every base row of a shipped snapshot taken as installed, on a computer
+    """Every row of a shipped snapshot taken as installed, on a computer
     where everything fits: no target released before the installed model, in
     another family, line or architecture, a preview, a text-only model for a
     multimodal one, or another kind (but vision to a multimodal general)."""
@@ -530,7 +588,7 @@ def test_every_update_the_bundled_snapshot_offers_holds_the_invariants(fmt):
 
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
 def test_no_bundled_row_shows_a_download_lighter_than_any_quant(fmt):
-    """No row, base or derived, shows a download under 0.15 GB per billion
+    """No row shows a download under 0.15 GB per billion
     parameters (about 1.2 bits per weight): that measures an adapter, a draft
     or a patch (#922), never a real quant, and the build leaves it out."""
     rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))

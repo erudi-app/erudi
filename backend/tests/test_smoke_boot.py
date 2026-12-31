@@ -103,3 +103,24 @@ def test_main_reads_the_log_after_ready(tmp_path, monkeypatch, capsys, log_text,
     assert code == expected
     assert verdict in capsys.readouterr().out
     assert os.path.exists(log)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the fake backend is a shebang script")
+def test_the_backend_is_stopped_at_ready_before_it_asks_for_a_catalog(tmp_path, monkeypatch):
+    """The release's canary boots a real release: its seam is closed, so its
+    catalog refresh would ask GitHub, FIRST_CHECK_DELAY_S after the start. The
+    smoke test stops it at `ready`, seconds earlier."""
+    from src.database.catalog_refresh import FIRST_CHECK_DELAY_S
+
+    assert FIRST_CHECK_DELAY_S >= 10
+    exe, asked = tmp_path / "backend", tmp_path / "asked"
+    ready = json.dumps({"event": "ready", "port": 1})
+    exe.write_text(
+        f"#!{sys.executable}\nimport pathlib, time\nprint({ready!r}, flush=True)\n"
+        f"time.sleep(1)\npathlib.Path({str(asked)!r}).touch()\ntime.sleep(60)\n",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    monkeypatch.setenv("SMOKE_TIMEOUT", "30")
+    assert smoke.main([str(exe)]) == 0
+    assert not asked.exists()

@@ -23,6 +23,8 @@ does (`_cleanup_orphaned_models`): weights provisioned there would vanish.
                  root, then exit (a postmaster pg_ctl left behind)
   die            boot, then exit 4 on its own after three seconds (after the start returned)
   exit_after_ready  boot, then exit 0 at once
+  no_catalog_refresh  serve, as a release from before that setting: it is not
+                 among the settings, and a PUT of it alone is a 422
   dir_in_use_once   the first start emits `startup_error` DATA_DIR_IN_USE, as a
                  backend whose predecessor still holds the folder; then serve
 """
@@ -43,6 +45,7 @@ MODE = os.environ.get("FAKE_BACKEND_MODE", "serve")
 ROOT = Path(os.environ["ERUDI_DATA_ROOT"])
 DATA = ROOT / "data"
 DB = DATA / "fake-db.json"
+SETTINGS = DATA / "fake-settings.json"
 CATALOG = [
     {"id": 1, "name": "Some model", "local": 0, "link": "org/Some-GGUF"},
     {"id": 2, "name": "Qwen3 0.6B", "local": 0, "link": "Qwen/Qwen3-0.6B-GGUF"},
@@ -121,6 +124,13 @@ class Api(BaseHTTPRequestHandler):
             return self._send(200, rows)
         if self.path == "/erudi/health/":
             return self._send(200, {"status": "ok", "db": "ok"})
+        if self.path == "/erudi/user_settings/":
+            settings = {"language": "en"}
+            if MODE != "no_catalog_refresh":
+                settings["catalog_refresh_enabled"] = True
+            if SETTINGS.exists():
+                settings.update(json.loads(SETTINGS.read_text(encoding="utf-8")))
+            return self._send(200, settings)
         if self.path == "/erudi/llms/loaded":
             return self._send(200, "null")
         if self.path.startswith("/erudi/llms/generation/status"):
@@ -137,6 +147,11 @@ class Api(BaseHTTPRequestHandler):
         rows = load_rows()
         wanted = self.path.rsplit("/", 1)[-1]
         body = self._body()
+        if self.path == "/erudi/user_settings/":
+            if MODE == "no_catalog_refresh":
+                return self._send(422, {"detail": "At least one setting must be provided"})
+            SETTINGS.write_text(json.dumps(body), encoding="utf-8")
+            return self._send(200, {"language": "en", **body})
         for row in rows:
             if str(row["id"]) == wanted:
                 row.update({k: body[k] for k in ("name", "local", "link")})

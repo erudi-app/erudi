@@ -2,10 +2,10 @@
 
 Pure and framework-free, like ``catalog_classify``: every function takes plain
 data (repo ids, dicts, numbers), so the rules are unit-tested in isolation.
-``seed.py`` builds a base row's facts when the catalog is built, and
+``seed.py`` builds a row's facts when the catalog is built, and
 ``src.domains.llms.updates`` applies the Update rule on ``GET /llms/local``.
 
-A base catalog row stores two kinds of facts in ``Llm.catalog_facts``:
+A catalog row stores two kinds of facts in ``Llm.catalog_facts``:
 
 * **Hub facts**, read when the catalog is built: the total parameter count
   (``safetensors.total`` of the base repository, never the active count a
@@ -92,7 +92,11 @@ KINDS: Tuple[Tuple[str, str], ...] = (
         r"|ocr|parse|docling",
     ),
     ("diffusion", r"diffusion"),
+    ("lab", r"(^|-)labs(-|$)"),
 )
+
+# The kinds a conversation is held with. The others answer a task (a guard, a translation).
+_CHAT_KINDS = frozenset({KIND_GENERAL, KIND_VISION, "coder", "math"})
 
 # ============ Name parsing ============
 
@@ -285,12 +289,29 @@ def _name_size(n: str) -> Tuple[Optional[float], bool, bool]:
     return size, not active_only, moe
 
 
+def _normalized(name: str) -> str:
+    return re.sub(r"(?<=\d)_(?=\d)", ".", name.lower()).replace("_", "-")
+
+
+def _kind(n: str) -> str:
+    return next((k for k, rx in KINDS if re.search(rx, n)), KIND_GENERAL)
+
+
+def names_a_chat_model(repo: str) -> bool:
+    """Whether ``repo`` is named as a model one talks to: of a chat kind and, from the
+    publisher of a retained family, of that family (NVIDIA's Cosmos are world models)."""
+    org, _, name = repo.partition("/")
+    n = _normalized(name)
+    family = _FAMILY_BY_ORG.get(org)
+    return _kind(n) in _CHAT_KINDS and (family is None or bool(re.search(family[1], n)))
+
+
 @lru_cache(maxsize=8192)
 def derive_lineage(repo: str) -> Lineage:
     """The name facts of ``repo`` (``org/name``)."""
     org, _, name = (repo or "").partition("/")
     # ``v1_5`` and ``3_3`` are versions: an underscore between digits is a dot.
-    n = re.sub(r"(?<=\d)_(?=\d)", ".", name.lower()).replace("_", "-")
+    n = _normalized(name)
     size_b, size_is_total, moe_in_name = _name_size(n)
     rule = _FAMILY_BY_ORG.get(org)
     if not name or rule is None or not re.search(rule[1], n):
@@ -301,7 +322,7 @@ def derive_lineage(repo: str) -> Lineage:
             **_NO_LINEAGE_FIELDS,
         )
     family = rule[0]
-    kind = next((k for k, rx in KINDS if re.search(rx, n)), KIND_GENERAL)
+    kind = _kind(n)
     line, version = _parse_line(family, n)
     # A language variant (gemma-2-2b-jpn-it) is a line of its own: never
     # "updated" to the general model of the family.
@@ -423,7 +444,7 @@ _SAME_SIZE_LOG = 0.14
 
 @dataclass(frozen=True)
 class Candidate:
-    """A catalog base row, or an installed model, as the Update rule sees it."""
+    """A catalog row, or an installed model, as the Update rule sees it."""
 
     base_repo: str
     moe: Optional[bool]
@@ -537,7 +558,7 @@ def update_target(
     fits: Callable[[Candidate], bool],
     prefer_thinking: Optional[bool] = None,
 ) -> UpdateVerdict:
-    """The Update state of ``installed`` against the catalog base rows.
+    """The Update state of ``installed`` against the catalog rows.
 
     A target is a newer release (``is_newer``) of the same family, line, kind
     and architecture (a dense model never moves to a mixture of experts, nor

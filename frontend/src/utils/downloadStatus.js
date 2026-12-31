@@ -32,11 +32,14 @@ export function downloadStalledMessage() {
  * The phases the download widget renders (#292). `stalled` is the client-side
  * "finalization never came back" state (#315); every other phase maps to a
  * backend status, with `running` split at 100% into downloading / finalizing.
+ * `updating` is an update after its download (utils/modelUpdate.js), never
+ * derived here: it comes with its own line (`label`).
  */
 export const DOWNLOAD_PHASES = [
   "queued",
   "downloading",
   "finalizing",
+  "updating",
   "completed",
   "cancelled",
   "failed",

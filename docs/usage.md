@@ -219,7 +219,7 @@ curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" http://127.0.0.1:27182/erudi/llm
 ```
 
 On a first boot the catalog is reconciled from the snapshot bundled with the app, with no
-network calls. Rows with `local = 0` are catalog suggestions; `local = 1` means the model
+network calls; a newer published one is fetched later, in the background. Rows with `local = 0` are catalog suggestions; `local = 1` means the model
 is downloaded.
 
 ### Create a conversation

@@ -181,11 +181,16 @@
         "time_left": "double precision not null",
         "total_bytes": "double precision not null",
         "total_time_elapsed": "double precision not null",
+        "update_error_code": "character varying",
+        "update_keep_old": "boolean not null default false",
+        "update_of_llm_id": "integer",
+        "update_state": "character varying(16)",
         "updated_at": "timestamp with time zone default now()"
       },
       "constraints": {
         "download_jobs_local_model_id_fkey": "FOREIGN KEY (local_model_id) REFERENCES public.llms(id) ON DELETE SET NULL",
-        "download_jobs_pkey": "PRIMARY KEY (id)"
+        "download_jobs_pkey": "PRIMARY KEY (id)",
+        "download_jobs_update_of_llm_id_fkey": "FOREIGN KEY (update_of_llm_id) REFERENCES public.llms(id) ON DELETE SET NULL"
       },
       "indexes": {
         "download_jobs_pkey": "CREATE UNIQUE INDEX download_jobs_pkey ON public.download_jobs USING btree (id)",
@@ -313,7 +318,6 @@
         "generation_hints": "json",
         "id": "integer not null default nextval('public.llms_id_seq'::regclass)",
         "is_attached_to_kb": "boolean not null",
-        "is_base": "boolean not null",
         "kb_id": "integer",
         "link": "character varying",
         "local": "integer not null",
@@ -403,6 +407,7 @@
     "public.startup_variables": {
       "kind": "table",
       "columns": {
+        "catalog_sequence": "bigint not null default '0'::bigint",
         "id": "integer not null default nextval('public.startup_variables_id_seq'::regclass)",
         "last_seeded_at": "timestamp without time zone",
         "models_seeded": "boolean not null",
@@ -461,6 +466,7 @@
         "auto_download_updates": "boolean not null default false",
         "auto_install_updates": "boolean not null default false",
         "auto_update_enabled": "boolean not null default true",
+        "catalog_refresh_enabled": "boolean not null default true",
         "default_compaction_threshold": "smallint not null default '80'::smallint",
         "default_reasoning_effort": "character varying(8) not null default 'medium'::character varying",
         "id": "integer not null default nextval('public.user_settings_id_seq'::regclass)",

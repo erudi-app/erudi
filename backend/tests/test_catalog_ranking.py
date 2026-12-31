@@ -460,13 +460,13 @@ def test_a_maintainer_lifts_the_reasons_named_and_no_other():
     verdict = cr.guard(catalog(20), current)
     assert codes(verdict) == ["card-values", "ranked-gone"]
     assert verdict.lines()[0] == "Publication guard: BLOCKED"
-    verdict.accept({"card-values": "the reader took a base score", "base-rows": "just in case"})
+    verdict.accept({"card-values": "the reader took a base score", "rows": "just in case"})
     assert verdict.blocked and [r.code for r in verdict.blocking] == ["ranked-gone"]
     lines = verdict.lines()
     assert lines[1].startswith("  accepted [card-values] org/m0: unchanged card")
     assert lines[1].endswith("(maintainer: the reader took a base score)")
     assert lines[2].startswith("  blocks [ranked-gone] 5 of 20")
-    assert lines[3:] == ["  note: accepted for nothing, this run does not raise it: base-rows"]
+    assert lines[3:] == ["  note: accepted for nothing, this run does not raise it: rows"]
     verdict.accept({"ranked-gone": "Qwen deleted them"})
     assert not verdict.blocked and verdict.lines()[0] == "Publication guard: passed"
 
@@ -500,7 +500,6 @@ def _base_row(repo, family):
         local=0,
         link=repo + "-GGUF",
         type="x",
-        is_base=True,
         quantized=True,
         catalog_facts={"base_repo": repo, "family": family, "kind": "general"},
     )
@@ -511,13 +510,13 @@ def snapshot_dir(monkeypatch, tmp_path):
     (tmp_path / "src" / "database").mkdir(parents=True)
     monkeypatch.setattr(config, "ROOT_DIR", tmp_path)
     monkeypatch.setattr(config, "LLM_Engine", None)
-    monkeypatch.setattr(config, "get_hf_api", lambda: MagicMock(), raising=False)
+    monkeypatch.setattr(config, "catalog_hf_api", lambda: MagicMock())
     monkeypatch.setattr(cr, "HubCardSource", lambda _api: RecordedCards())
     return tmp_path / "src" / "database" / "catalog_snapshot_gguf.json"
 
 
 def _build(rows):
-    return patch.object(Database_Seeder, "build_fresh_catalog", return_value=(rows, []))
+    return patch.object(Database_Seeder, "build_fresh_catalog", return_value=rows)
 
 
 def test_the_snapshot_build_writes_the_ranking_into_the_base_rows(snapshot_dir):
@@ -610,17 +609,17 @@ def test_an_unreadable_previous_snapshot_blocks(snapshot_dir, content):
 
 def test_ranking_only_reads_the_cards_again_and_keeps_the_rows(snapshot_dir):
     entries = [snap.llm_to_dict(r) for r in _oracle_base_rows()]
-    derived = snap.llm_to_dict(Llm(name="d", local=0, link="c/d", type="x", is_base=False))
-    entries.insert(3, derived)
+    no_facts = snap.llm_to_dict(Llm(name="d", local=0, link="c/d", type="x"))
+    entries.insert(3, no_facts)
     snapshot_dir.write_text(json.dumps(entries), encoding="utf-8")
     with patch.object(Database_Seeder, "build_fresh_catalog") as build:
         snap.main(["--format", "gguf", "--ranking-only"])
     build.assert_not_called()
     written = json.loads(snapshot_dir.read_text(encoding="utf-8"))
     assert [e["link"] for e in written] == [e["link"] for e in entries]
-    assert written[3] == derived
+    assert written[3] == no_facts
     for old, new in zip(entries, written):
-        if new["is_base"]:
+        if new["catalog_facts"]:
             added = {k: new["catalog_facts"].pop(k) for k in ("benchmarks", "ranking")}
             assert added["benchmarks"]["values"]
         assert new == old
@@ -654,10 +653,10 @@ def test_a_build_cut_short_blocks_until_it_is_named(snapshot_dir):
         snap.generate_snapshot("gguf")
     before = snapshot_dir.read_bytes()
     with _build(_oracle_base_rows()[:8]):  # two rows of ten the Hub did not give
-        with pytest.raises(snap.CatalogGuardBlocked, match="base rows fell from 10 to 8"):
+        with pytest.raises(snap.CatalogGuardBlocked, match="the rows fell from 10 to 8"):
             snap.generate_snapshot("gguf")
         assert snapshot_dir.read_bytes() == before
-        snap.generate_snapshot("gguf", {"base-rows": "the publisher deleted them"})
+        snap.generate_snapshot("gguf", {"rows": "the publisher deleted them"})
     assert len(json.loads(snapshot_dir.read_text(encoding="utf-8"))) == 8
 
 
@@ -670,7 +669,7 @@ def test_a_build_whose_rows_lost_their_content_blocks(snapshot_dir):
 
     with _build(sized(5_000_000_000)):
         snap.generate_snapshot("gguf")
-    with _build(sized(None)), pytest.raises(snap.CatalogGuardBlocked, match=r"\[base-size\]"):
+    with _build(sized(None)), pytest.raises(snap.CatalogGuardBlocked, match=r"\[size\]"):
         snap.generate_snapshot("gguf")
 
 
@@ -681,7 +680,7 @@ def test_the_build_takes_the_named_format_whatever_the_machine(snapshot_dir, fmt
 
     def build(*_args):
         seen.append(config.LLM_Engine.FORMAT_TAG)
-        return _oracle_base_rows(), []
+        return _oracle_base_rows()
 
     with (
         patch.object(Database_Seeder, "build_fresh_catalog", side_effect=build),
@@ -767,7 +766,7 @@ def test_a_name_read_from_a_card_cannot_leave_the_summary_s_code_block():
 @pytest.mark.parametrize("fmt", ["mlx", "gguf"])
 def test_the_shipped_snapshots_carry_the_ranking_of_their_base_rows(fmt):
     rows = json.loads((SNAPSHOTS / f"catalog_snapshot_{fmt}.json").read_text(encoding="utf-8"))
-    base = [r["catalog_facts"] for r in rows if r.get("is_base") and r.get("catalog_facts")]
+    base = [r["catalog_facts"] for r in rows if r.get("catalog_facts")]
     assert base and all("benchmarks" in f and "ranking" in f for f in base)
     ranked = [f for f in base if f["ranking"]]
     assert ranked, "no ranked model"

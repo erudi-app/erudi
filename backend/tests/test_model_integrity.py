@@ -17,13 +17,18 @@ No network, no subprocess spawn: every artifact is a handful of bytes on disk.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from src.core import config
 from src.core.exceptions import EngineException
 from src.engines import integrity
+from src.engines.cpu_engine import CPU_Engine
+from src.engines.mlx_engine import MLX_Engine
 from src.utils.hf_model_metadata import measure_dir_size_gb
-from tests._helpers import FakeDownloadQuery
+from tests._helpers import FakeDownloadQuery, is_mlx_platform
+from tests._inference_mock import MAKE_FIXTURE_GGUF, load
 
 pytestmark = pytest.mark.unit
 
@@ -335,3 +340,91 @@ class TestConstructionErrorMessage:
         from src.agents.runner import ERROR_MESSAGE, _construction_error_message
 
         assert _construction_error_message(RuntimeError("boom")) == ERROR_MESSAGE
+
+
+# =====================================================================
+# UNIT -- a model that replaces another (assert_complete_artifact, #560)
+# =====================================================================
+
+
+def _index(folder, *shards):
+    (folder / "model.safetensors.index.json").write_text(
+        json.dumps({"weight_map": {f"w{i}": name for i, name in enumerate(shards)}}),
+        encoding="utf-8",
+    )
+
+
+class TestCompleteSnapshot:
+    """The download gate asks for one weights file; before the old model is
+    deleted, every shard and the architecture count."""
+
+    @pytest.mark.skipif(not is_mlx_platform(), reason="reads the installed mlx-vlm")
+    def test_a_whole_snapshot_passes(self, tmp_path):
+        folder = _write_snapshot(tmp_path)
+        MLX_Engine.assert_complete_artifact(folder)
+        shards = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+        for name in shards:
+            (folder / name).write_bytes(b"x")
+        _index(folder, *shards)
+        MLX_Engine.assert_complete_artifact(folder)
+
+    @pytest.mark.parametrize("content", [None, b""])
+    def test_a_shard_the_index_names_must_hold_something(self, tmp_path, content):
+        folder = _write_snapshot(tmp_path)
+        if content is not None:
+            (folder / "model-00002-of-00002.safetensors").write_bytes(content)
+        _index(folder, "model.safetensors", "model-00002-of-00002.safetensors")
+        with pytest.raises(EngineException, match="model-00002-of-00002.safetensors"):
+            MLX_Engine.assert_complete_artifact(folder)
+
+    def test_a_missing_part_shows_without_an_index(self, tmp_path):
+        folder = _write_snapshot(tmp_path, weights=False)
+        (folder / "model-00001-of-00002.safetensors").write_bytes(b"x")
+        with pytest.raises(EngineException, match="1 of 2 parts"):
+            MLX_Engine.assert_complete_artifact(folder)
+
+    @pytest.mark.parametrize("index", ["{", "[]", '{"weight_map": []}'])
+    def test_an_unreadable_index_is_refused(self, tmp_path, index):
+        folder = _write_snapshot(tmp_path)
+        (folder / "model.safetensors.index.json").write_text(index, encoding="utf-8")
+        with pytest.raises(EngineException, match="index"):
+            MLX_Engine.assert_complete_artifact(folder)
+
+    @pytest.mark.skipif(not is_mlx_platform(), reason="reads the installed mlx-vlm")
+    def test_the_architecture_must_be_one_mlx_vlm_ships(self, tmp_path):
+        folder = _write_snapshot(tmp_path)
+        for known in ("qwen3", "Gemma3", "kimi_k2", "phi-msft"):  # as is, by case, remapped
+            (folder / "config.json").write_text(json.dumps({"model_type": known}))
+            MLX_Engine.assert_complete_artifact(folder)
+        for unknown in ({"model_type": "no_such_arch"}, {"model_type": "../x"}, {}):
+            (folder / "config.json").write_text(json.dumps(unknown))
+            with pytest.raises(EngineException, match="architecture"):
+                MLX_Engine.assert_complete_artifact(folder)
+
+
+class TestCompleteGguf:
+    def _built(self, tmp_path):
+        return load(MAKE_FIXTURE_GGUF).build("template", tmp_path)
+
+    def test_a_whole_gguf_passes(self, tmp_path):
+        CPU_Engine.assert_complete_artifact(self._built(tmp_path))
+
+    def test_every_part_of_a_split_must_hold_something(self, tmp_path):
+        folder = self._built(tmp_path)
+        weights = next(folder.glob("*.gguf"))
+        first = weights.rename(folder / "m-Q4_K_M-00001-of-00002.gguf")
+        second = folder / "m-Q4_K_M-00002-of-00002.gguf"
+        with pytest.raises(EngineException, match="1 of 2 parts"):
+            CPU_Engine.assert_complete_artifact(folder)
+        second.write_bytes(b"")
+        with pytest.raises(EngineException, match="1 of 2 parts"):
+            CPU_Engine.assert_complete_artifact(folder)
+        second.write_bytes(first.read_bytes())
+        CPU_Engine.assert_complete_artifact(folder)
+
+    def test_a_header_that_cannot_be_read_is_refused(self, tmp_path):
+        """The download gate reads four bytes of it."""
+        folder = _write_gguf_dir(tmp_path)
+        CPU_Engine.validate_local_artifact(folder)
+        with pytest.raises(EngineException, match="header"):
+            CPU_Engine.assert_complete_artifact(folder)
