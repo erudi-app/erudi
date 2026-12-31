@@ -669,7 +669,9 @@ async def test_more_folders_than_the_process_may_open_are_all_there(large, user,
         (user / f"d{i:03d}").mkdir()
         (user / f"d{i:03d}" / "n.txt").write_text(f"{i}\n")
     before = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (256, before[1]))
+    # Fewer than the folders, whatever the suite's process has open already.
+    limit = max(256, len(os.listdir("/dev/fd")) + 128)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, before[1]))
     try:
         _events, results = await play(large, "cat d*/n.txt | wc -l", "cat d299/n.txt")
     finally:
