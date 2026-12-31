@@ -191,6 +191,12 @@ async def test_ephemeral_sweeps_run_while_the_checkpointer_is_open(monkeypatch):
     monkeypatch.setattr(api, "open_checkpointer", lambda *_: _RecordingCM())
     monkeypatch.setattr(api, "sweep_at_start", _sweep)
     monkeypatch.setattr(api, "purge_at_shutdown", _purge)
+
+    # The MCP servers (#543) are read from the database too, in the background.
+    async def _no_servers():
+        return None
+
+    monkeypatch.setattr(api.mcp_hub, "start", _no_servers)
     # The approval cards left waiting (#902) are closed from the database;
     # not under test here.
     monkeypatch.setattr(api, "close_interrupted_at_start", _no_sweep)

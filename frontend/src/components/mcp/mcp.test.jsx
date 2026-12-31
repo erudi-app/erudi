@@ -419,6 +419,18 @@ describe("the form", () => {
     });
   });
 
+  it("asks for the key again when the address changes", async () => {
+    render(<McpSettingsCard />);
+    const github = await openRow("GitHub");
+    fireEvent.click(github.getByTestId("mcp-edit"));
+    expect(screen.getByTestId("mcp-key").placeholder).toBe("Kept as it is");
+    expect(screen.queryByTestId("mcp-moved")).toBeNull();
+    type("mcp-url", "https://other.example/mcp");
+    expect(screen.getByTestId("mcp-key").placeholder).toBe("");
+    expect(screen.queryByTestId("mcp-remove-key")).toBeNull();
+    expect(screen.getByTestId("mcp-moved").textContent).toContain("another server");
+  });
+
   it("removes a key when asked", async () => {
     render(<McpSettingsCard />);
     const github = await openRow("GitHub");

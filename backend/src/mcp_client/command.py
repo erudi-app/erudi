@@ -1,8 +1,10 @@
 """The command line of a local MCP server: its words, its program, its environment.
 
 The user types one line (``uvx mcp-server-sqlite --db-path ~/data/sales.db``). It is
-split into words and started as they are, never through a shell: ``;``, ``|`` and ``$``
-are ordinary characters.
+split into words and started as they are, without a shell: ``;``, ``|`` and ``$`` are ordinary
+characters. One exception, which is Windows' own: it runs a ``.cmd`` file (``npx`` is one) with
+``cmd.exe``, whatever starts it, so a line that holds a character ``cmd.exe`` would read as its
+own is refused (``check_batch_file``).
 
 **The program is looked for where the user's own terminal finds it.** An app started from
 the Finder or a desktop menu has the system's bare ``PATH``, without Homebrew, ``~/.local/bin``
@@ -17,18 +19,24 @@ run, the variables the user gave it, and nothing else.
 
 from __future__ import annotations
 
+import contextlib
 import os
+import selectors
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Mapping, Optional
 
 LOGIN_SHELL_TIMEOUT_S = 5.0
 _MARK = "__erudi_path__"
+_MAX_PRINTED = 1024 * 1024
+# What cmd.exe gives a meaning of its own to, quoted or not.
+_READ_BY_CMD = frozenset('&|<>^%!"\r\n')
 
 _PASSED_ON_POSIX = ("HOME", "LOGNAME", "SHELL", "TERM", "USER", "LANG", "LC_ALL", "TMPDIR")
 _PASSED_ON_WINDOWS = (
@@ -89,6 +97,7 @@ def split_command(line: str) -> list[str]:
     words.commenters = ""
     if sys.platform == "win32":
         words.escape = ""
+        words.quotes = '"'  # An apostrophe is a letter of a path there.
     try:
         found = list(words)
     except ValueError as exc:
@@ -96,6 +105,18 @@ def split_command(line: str) -> list[str]:
     if not found or not found[0]:
         raise InvalidCommand("no program")
     return [os.path.expanduser(w) if w == "~" or w.startswith(("~/", "~\\")) else w for w in found]
+
+
+class ReadByCmd(ValueError):
+    """``cmd.exe`` would change the line, or run a part of it."""
+
+
+def check_batch_file(argv: list[str]) -> None:
+    """Raise :class:`ReadByCmd` for a Windows batch file whose line would not reach it as
+    it is written."""
+    if sys.platform == "win32" and argv[0].lower().endswith((".cmd", ".bat")):
+        if any(_READ_BY_CMD & set(word) for word in argv):
+            raise ReadByCmd()
 
 
 def program_label(program: str) -> str:
@@ -163,11 +184,36 @@ def _login_shell_path() -> Optional[str]:
     except OSError:
         return None
     try:
-        output, _ = child.communicate(timeout=LOGIN_SHELL_TIMEOUT_S)
+        path = _printed_path(child.stdout.fileno())
+    finally:
+        child.stdout.close()
+    if path is None:
+        # Hung: with what its start-up files started in its group. Refused by macOS
+        # when nothing but dead processes is left there.
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(child.pid, signal.SIGKILL)
+    try:
+        child.wait(1)
     except subprocess.TimeoutExpired:
-        # Its start-up files may have started something that holds the pipe.
-        os.killpg(child.pid, signal.SIGKILL)
-        child.communicate()
-        return None
-    parts = output.decode("utf-8", "replace").split(_MARK)
-    return parts[1] if len(parts) == 3 else None
+        child.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(1)
+    return path
+
+
+def _printed_path(output: int) -> Optional[str]:
+    """What is printed between the two marks. Read up to the second, not to the
+    end: a program a start-up file left in the background may hold the pipe."""
+    deadline = time.monotonic() + LOGIN_SHELL_TIMEOUT_S
+    printed = b""
+    with selectors.DefaultSelector() as ready:
+        ready.register(output, selectors.EVENT_READ)
+        while printed.count(_MARK.encode()) < 2:
+            left = deadline - time.monotonic()
+            if left <= 0 or len(printed) > _MAX_PRINTED or not ready.select(left):
+                return None
+            chunk = os.read(output, 65536)
+            if not chunk:
+                return None
+            printed += chunk
+    return printed.decode("utf-8", "replace").split(_MARK)[1]

@@ -125,9 +125,8 @@ class ConversationMcpResponse(BaseModel):
 
 
 class ConversationMcpUpdate(BaseModel):
-    """A conversation's own switch of a server, or of its tool ``tool_id``;
-    a null ``enabled`` puts it back on the general one."""
+    """A conversation's own switch of a server, or of its tool ``tool_id``."""
 
     server_id: int
     tool_id: Optional[int] = None
-    enabled: Optional[bool]
+    enabled: bool

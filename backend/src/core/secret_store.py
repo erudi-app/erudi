@@ -32,7 +32,9 @@ backend, a test) never read, replace or delete each other's.
 ``secret_names.json`` in the data folder (names, never values, and where they
 are), which ``delete_all`` reads. A name enters the file before its secret is written and
 leaves it once the secret is gone: whatever interrupts a write, nothing is left
-behind that ``delete_all`` does not know.
+behind that ``delete_all`` does not know. Should the file be damaged from outside, the
+secrets stay readable by their names, and ``delete_all`` fails rather than say it
+deleted them all.
 
 **Long secrets are split.** Windows refuses more than 2560 bytes (1280 UTF-16
 units) in one credential, and an OAuth token is often longer. A secret is one
@@ -63,6 +65,7 @@ import keyring.errors
 
 from src.core.build_flags import smoke_build_enabled
 from src.core.exceptions import SecretStoreException, SecretStoreUnavailableException
+from src.core.logging import logger
 from src.core.secret_file import SecretFile
 from src.launcher.runtime_paths import get_runtime_paths
 
@@ -255,7 +258,10 @@ def _delete(name: str) -> None:
 
 
 def _delete_all() -> None:
-    _place, names = _read_names()
+    try:
+        _place, names = _load_names()
+    except _DamagedNames as exc:
+        raise SecretStoreException(trace="the names of the secrets are lost") from exc
     if names:
         _remove_entries(*_choose(), names, names)
 
@@ -291,14 +297,30 @@ def _names_path() -> Path:
     return get_runtime_paths().data_dir / _NAMES_FILE
 
 
-def _read_names() -> tuple[Optional[str], list[str]]:
+class _DamagedNames(ValueError):
+    pass
+
+
+def _load_names() -> tuple[Optional[str], list[str]]:
     """Where the secrets are and the names of their entries; ``None`` and no name
     while there is no secret."""
     try:
         recorded = json.loads(_names_path().read_text(encoding="utf-8"))
+        return recorded["location"], list(recorded["names"])
     except FileNotFoundError:
         return None, []
-    return recorded["location"], recorded["names"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise _DamagedNames() from exc
+
+
+def _read_names() -> tuple[Optional[str], list[str]]:
+    """The same; a damaged file starts anew, where the secrets are."""
+    try:
+        return _load_names()
+    except _DamagedNames:
+        logger.warning("The list of the secrets' names is damaged: a new one is started")
+        in_file = (get_runtime_paths().data_dir / _SECRETS_FILE).exists()
+        return FILE if in_file else None, []
 
 
 def _write_names(place: str, names: list[str]) -> None:
@@ -307,5 +329,8 @@ def _write_names(place: str, names: list[str]) -> None:
         path.unlink(missing_ok=True)
         return
     draft = path.with_suffix(".tmp")
-    draft.write_text(json.dumps({"location": place, "names": sorted(names)}), encoding="utf-8")
+    with draft.open("w", encoding="utf-8") as file:
+        json.dump({"location": place, "names": sorted(names)}, file)
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(draft, path)

@@ -30,6 +30,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { sendFromComposer, startConversation } from "./helpers/conversation";
+import { offeredIn } from "./helpers/echo";
 import { localeText, windowLanguage } from "./helpers/locales";
 import { pollUntil } from "./helpers/poll";
 import { provisionKnowledgeBaseAssistant, provisionModel } from "./helpers/provision";
@@ -73,14 +74,21 @@ async function lastAnswer(api, id, question) {
   );
 }
 
-/** What the model is given in conversation `id`, or in a new one. */
-async function requestOf(page, api, id = null) {
+/** Whether the model is given the Items server in conversation `id`, or in a new
+ * one: its tools, and its words in the system prompt. */
+async function givenItems(page, api, id = null) {
   const question = `What can you use? ${Math.random()} [MOCK:echo-history]`;
-  if (id === null)
-    return lastAnswer(api, await startConversation(page, assistant.id, question), question);
-  await sendFromComposer(page, question);
-  return lastAnswer(api, id, question);
+  let asked = id;
+  if (asked === null) asked = await startConversation(page, assistant.id, question);
+  else await sendFromComposer(page, question);
+  const { tools, system } = offeredIn(await lastAnswer(api, asked, question));
+  return {
+    tools: tools.some((name) => name.startsWith("items_")),
+    words: system.includes(SAYS),
+  };
 }
+const GIVEN = { tools: true, words: true };
+const NOT_GIVEN = { tools: false, words: false };
 
 async function openSettings(page) {
   await page.evaluate(() => {
@@ -169,7 +177,7 @@ test("a destructive tool asks, in its server's words (CH-M3)", async ({ appPage,
 });
 
 test("a switch takes the server out of what the model reads (CH-M4)", async ({ appPage, api }) => {
-  expect(await requestOf(appPage, api, conversationId)).toContain(SAYS);
+  expect(await givenItems(appPage, api, conversationId)).toEqual(GIVEN);
   await sendFromComposer(appPage, "/mcp");
   const mcp = appPage.getByTestId("mcp-window");
   const here = mcp.getByRole("switch", { name: "Items", exact: true });
@@ -177,14 +185,14 @@ test("a switch takes the server out of what the model reads (CH-M4)", async ({ a
   await expect(here).toHaveAttribute("aria-checked", "false");
   await appPage.keyboard.press("Escape");
   await expect(mcp).toHaveCount(0);
-  expect(await requestOf(appPage, api, conversationId)).not.toContain(SAYS);
-  expect(await requestOf(appPage, api)).toContain(SAYS);
+  expect(await givenItems(appPage, api, conversationId)).toEqual(NOT_GIVEN);
+  expect(await givenItems(appPage, api)).toEqual(GIVEN);
 
   const row = serverRow(await openSettings(appPage), "Items");
   await row.getByTestId("mcp-server-toggle").click();
   await row.getByRole("switch").first().click();
   await expect(row).toHaveAttribute("data-state", "off");
-  expect(await requestOf(appPage, api)).not.toContain(SAYS);
+  expect(await givenItems(appPage, api)).toEqual(NOT_GIVEN);
 });
 
 test("a server that fails is explained, and never holds an answer (CH-M5)", async ({

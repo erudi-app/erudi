@@ -194,34 +194,37 @@ def downscale_image(data: bytes) -> Optional[ModelImage]:
         # Whatever a decoder raises on a file it cannot read (OSError for an
         # unidentified or truncated image or a missing codec, Pillow's own
         # error past its decompression-bomb limit, ValueError, EOFError, ...)
-        # must not fail the turn: the caller sends the image as it came, and
-        # this line names what happened.
+        # must not fail the turn: the caller goes on, and this line names what
+        # happened.
         # Pillow's messages are ASCII and carry no user data.
-        logger.warning(
-            f"Image sent as it came: it could not be reduced ({type(exc).__name__}: {exc})"
-        )
+        logger.warning(f"Image not reduced ({type(exc).__name__}: {exc})")
         return None
     if reduced is None:
-        logger.warning("Image sent as it came: Pillow read it as another format")
+        logger.warning("Image not reduced: Pillow read it as another format")
     return reduced
 
 
 def model_image_url(data_url: str) -> str:
     """The data URL of the copy a model reads of the image in ``data_url``.
-    What cannot be reduced (not a base64 data URL, or nothing Pillow reads)
-    is returned as it came, with one WARNING."""
+    What cannot be reduced is returned as it came: the user chose it."""
+    return reduced_image_url(data_url) or data_url
+
+
+def reduced_image_url(data_url: str) -> Optional[str]:
+    """The same, or None, with one WARNING, for what cannot be reduced (not a
+    base64 data URL, or nothing Pillow reads)."""
     header, sep, payload = data_url.partition(",")
     if not sep or not header.startswith("data:") or not header.endswith(";base64"):
-        logger.warning("Image sent as it came: not a base64 data URL")
-        return data_url
+        logger.warning("Image not reduced: not a base64 data URL")
+        return None
     try:
         data = base64.b64decode(payload, validate=True)
     except binascii.Error:
-        logger.warning("Image sent as it came: its data URL is not valid base64")
-        return data_url
+        logger.warning("Image not reduced: its data URL is not valid base64")
+        return None
     reduced = downscale_image(data)
     if reduced is None:
-        return data_url
+        return None
     return f"data:{reduced.mime};base64,{base64.b64encode(reduced.data).decode('ascii')}"
 
 

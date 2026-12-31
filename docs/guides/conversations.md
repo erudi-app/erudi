@@ -418,7 +418,7 @@ first send sent, and llama.cpp's image cache, keyed on those bytes, still holds.
 backend decodes the whole image in memory — a JPEG straight at half its size, any other format at
 full size, so a very large PNG costs about a gigabyte of memory for that moment. What Pillow cannot
 read — a broken or truncated file, more pixels than its decompression-bomb limit (about 179
-megapixels) — goes to the model as it came, with one `WARNING` (`Image sent as it came: ...`, with
+megapixels) — goes to the model as it came, with one `WARNING` (`Image not reduced ...`, with
 Pillow's reason) in `backend.log`. Gemma 3 reads every image at 896 × 896 whatever its size, so the copy saves it no token
 and costs it detail; a 48-megapixel photo is still about 12 megapixels after the copy, and a 5K
 screenshot (5120 × 2880, 14.7 megapixels) about 3.7.

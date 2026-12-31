@@ -8,6 +8,7 @@ off: it is kept with the secrets.
 from __future__ import annotations
 
 import ipaddress
+import socket
 import urllib.parse
 from typing import Optional
 
@@ -41,7 +42,11 @@ def _is_nearby(host: str) -> bool:
     """This computer or the local network, by its address or by a name only a
     local network has."""
     try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            # The other ways to write an IPv4 address (134744072 is 8.8.8.8).
+            address = ipaddress.IPv4Address(socket.inet_aton(host))
+    except (OSError, UnicodeError):
         return "." not in host or host.endswith((".local", ".localhost", ".lan", ".home.arpa"))
     return address.is_private or address.is_loopback or address.is_link_local

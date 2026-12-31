@@ -1,17 +1,23 @@
-"""The connection to one MCP server, held by one task.
+"""The connection to one MCP server.
 
-The task enters the transport and the session, lists the tools, and stays there: the
-library's scopes must be left by the task that entered them. The turns only borrow the
-session (:meth:`Connection.call`). A lost connection is opened again by itself, later and
-later (``RETRY_DELAYS_S``); a state only the user can change (a sign-in, a missing program, a
-refused key) waits for them.
+**Two tasks.** The owner (``_live``) decides: when to try, when to try again, when to stop. It
+runs nothing of the library, so nothing holds it. Each try is a task of its own (``_hold``),
+which enters the transport and the session, lists the tools, and stays there until the session
+is over. The library may raise something else than the cancellation it was given, or wait for a
+server that never answers: the owner reads neither, it gives a try a bounded time to end
+(``_end``) and goes on.
+
+**The turns borrow the session** (:meth:`Connection.call`), and each session says when it is over
+(``_Open.over``): a call never outlives the session it was made on.
+
+A lost connection is opened again by itself, later and later (``RETRY_DELAYS_S``); a state only
+the user can change (a sign-in, a missing program, a refused key) waits for them.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Awaitable, Callable, Mapping, Optional
@@ -20,7 +26,14 @@ from src.core.exceptions import AppBaseException
 from src.core.logging import logger
 from src.launcher.log_version import app_version_from_env
 from src.mcp_client import command
+from src.mcp_client.definitions import (
+    INSTRUCTIONS_CHARS,
+    MAX_TOOLS,
+    readable_tools,
+    short_line,
+)
 
+STATE_OFF = "off"
 STATE_CONNECTING = "connecting"
 STATE_READY = "ready"
 STATE_FAILED = "failed"
@@ -38,10 +51,12 @@ ONLINE_CONNECT_TIMEOUT_S = 30.0
 LOCAL_CONNECT_TIMEOUT_S = 180.0
 CALL_TIMEOUT_S = 60.0
 REOPEN_TIMEOUT_S = 10.0
-#: What a listing may hold: a server is somebody else's program.
-MAX_TOOLS = 200
-MAX_SCHEMA_CHARS = 64 * 1024
-MAX_NAME_CHARS = 128
+#: The waits of a stop: for an online server to be told, then for the try to end once cancelled
+#: (the process of a local one included, ``stdio``). Together under ``hub.MCP_STOP_SECONDS``.
+GOODBYE_TIMEOUT_S = 1.0
+END_TIMEOUT_S = 2.8
+#: The tools of a server that says they changed are listed again this long after.
+RELIST_AFTER_S = 2.0
 
 ONLINE = "online"
 LOCAL = "local"
@@ -78,17 +93,6 @@ class ServerConfig:
 
 
 @dataclass(frozen=True)
-class ListedTool:
-    """A tool as its server describes it."""
-
-    name: str
-    description: str
-    input_schema: dict
-    read_only: Optional[bool]
-    destructive: Optional[bool]
-
-
-@dataclass(frozen=True)
 class Status:
     """Where a connection stands. ``reason`` is a code the interface has words
     for; ``detail`` completes it: the missing program, or what a local server
@@ -101,6 +105,10 @@ class Status:
 
 class ServerUnavailable(Exception):
     """The server has no session to call it on."""
+
+
+class ServerLost(Exception):
+    """The session ended before the call was answered."""
 
 
 class SignInNotStarted(Exception):
@@ -118,6 +126,20 @@ class _Failed(Exception):
         self.status = status
 
 
+class _Open:
+    """A session the turns may call on, until it is ``over``."""
+
+    def __init__(self, session: Any):
+        self.session = session
+        self.over = asyncio.Event()
+        self.calls: set = set()
+        # The server does not know it any more (404): each call in flight is told so.
+        self.forgotten = False
+
+
+#: Tries that did not end when they were told to: asyncio only keeps a weak reference.
+_ABANDONED: set = set()
+
 Listed = Callable[[int, Optional[str], list], Awaitable[None]]
 
 
@@ -129,23 +151,32 @@ class Connection:
         self.config = config
         self._status = Status(STATE_CONNECTING)
         self._listed = listed
-        self._session: Any = None
+        self._open: Optional[_Open] = None
+        # What the server last said of itself and its tools.
+        self._saved: Optional[tuple] = None
         self._task: Optional[asyncio.Task] = None
-        # Set to leave the session, or the wait before the next try.
+        self.stopping = False
+        # Set when an answer of the session was no message, or too large for one.
+        self._broken = asyncio.Event()
+        # Set to end the try in progress, or the wait before the next one.
         self._again = asyncio.Event()
-        self._relist = asyncio.Event()
         self._changed = asyncio.Condition()
         # The sign-in the next try runs, and the one the current try does.
         self._asked_sign_in: Any = None
         self._sign_in: Any = None
-        # The bound of the try in progress, which ``retry`` brings forward.
-        self._opening: Optional[asyncio.Timeout] = None
 
     @property
     def status(self) -> Status:
-        if self._status.state == STATE_READY and self._session is None:
-            return Status(STATE_CONNECTING)  # Just lost: the task is on its way to say it.
+        if self.stopping:
+            return Status(STATE_OFF)
+        if self._status.state == STATE_READY and self._usable is None:
+            return Status(STATE_CONNECTING)  # Just lost: the owner is on its way to say it.
         return self._status
+
+    @property
+    def _usable(self) -> Optional[_Open]:
+        live = self._open
+        return live if live is not None and not live.over.is_set() and not live.forgotten else None
 
     # ------------------------------------------------------------- its life
 
@@ -153,38 +184,28 @@ class Connection:
         self._task = asyncio.create_task(self._live(), name=f"mcp-{self.config.id}")
 
     async def stop(self) -> None:
-        """End the task, and with it the session and the process."""
+        """End the session, and the process with it, within the bounds above."""
+        self.stopping = True
         self._drop_asked_sign_in()
-        if self._task is None:
-            return
-        self._task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.gather(self._task, return_exceptions=True)
+        self._again.set()
+        if self._task is not None:
+            await asyncio.wait({self._task})
 
     def retry(self) -> None:
         """Try again now, whatever is being waited for."""
         self._again.set()
-        if self._opening is not None:
-            self._opening.reschedule(0)
 
     async def _live(self) -> None:
         loop = asyncio.get_running_loop()
         failures = 0
         refresh_path = False
-        while True:
+        while not self.stopping:
             self._again.clear()
             self._sign_in, self._asked_sign_in = self._asked_sign_in, None
             opened = loop.time()
             await self._set(Status(STATE_CONNECTING))
-            try:
-                await self._hold(refresh_path)
-                status = Status(STATE_CONNECTING)  # Asked to open it again.
-            except Exception as exc:
-                status = self._status_of(exc)
-                self._end_sign_in(status)
-            finally:
-                self._session = None
-                self._end_sign_in(self.status)
+            status = await self._try(refresh_path)
+            self._end_sign_in(status)
             if self._again.is_set():
                 continue
             if loop.time() - opened > SETTLED_AFTER_S:
@@ -203,6 +224,38 @@ class Connection:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._again.wait(), delay)
 
+    async def _try(self, refresh_path: bool) -> Status:
+        """One try, until its session is over or ``_again`` is set: how it ended."""
+        attempt = asyncio.create_task(self._hold(refresh_path))
+        again = asyncio.create_task(self._again.wait())
+        await asyncio.wait({attempt, again}, return_when=asyncio.FIRST_COMPLETED)
+        again.cancel()
+        if not attempt.done():
+            await self._end(attempt)
+            return self.status
+        if attempt.cancelled() or attempt.exception() is None:
+            return Status(STATE_FAILED, "protocol")
+        return self._status_of(attempt.exception())
+
+    async def _end(self, attempt: asyncio.Task) -> None:
+        """End a try, whatever it is doing."""
+        live = self._open
+        if live is not None:
+            if live.forgotten and live.calls and not self.stopping:
+                await asyncio.wait(live.calls, timeout=GOODBYE_TIMEOUT_S)
+            live.over.set()
+            if self.config.kind == ONLINE:
+                # Leaving by itself, the library tells the server.
+                await asyncio.wait({attempt}, timeout=GOODBYE_TIMEOUT_S)
+        attempt.cancel()
+        _done, late = await asyncio.wait({attempt}, timeout=END_TIMEOUT_S)
+        if late:
+            logger.warning(f"MCP server {self.config.id}: its connection does not end")
+            _ABANDONED.add(attempt)
+            attempt.add_done_callback(_ABANDONED.discard)
+        # Read, or asyncio reports it as never retrieved.
+        attempt.add_done_callback(lambda task: task.cancelled() or task.exception())
+
     def _end_sign_in(self, status: Status) -> None:
         """The try is over: whoever still waits for an address is told."""
         sign_in, self._sign_in = self._sign_in, None
@@ -217,8 +270,8 @@ class Connection:
     # ----------------------------------------------------------- one session
 
     async def _hold(self, refresh_path: bool) -> None:
-        """Open a session and keep it until it is lost (raises) or ``_again``
-        is set (returns)."""
+        """Open a session and keep it until it is over."""
+        self._broken = asyncio.Event()
         if self.config.kind == LOCAL:
             async with self._local(refresh_path) as (read, write, ended, server):
                 try:
@@ -233,57 +286,63 @@ class Connection:
                 await self._session_over(read, write, asyncio.Event(), timeout)
 
     async def _session_over(self, read, write, ended: asyncio.Event, timeout: float) -> None:
-        from mcp import ClientSession
         from mcp.types import Implementation, ServerNotification, ToolListChangedNotification
 
-        class Session(ClientSession):
-            async def _validate_tool_result(self, name, result) -> None:
-                """The model reads the text of a result: one whose structured
-                half does not match what the server declared loses nothing."""
+        from src.mcp_client.session import Session
+
+        relist, broken = asyncio.Event(), self._broken
 
         async def heard(message) -> None:
-            if isinstance(message, ServerNotification) and isinstance(
+            if isinstance(message, Exception):
+                broken.set()  # An answer that is no message: whoever waits for it waits in vain.
+            elif isinstance(message, ServerNotification) and isinstance(
                 message.root, ToolListChangedNotification
             ):
-                self._relist.set()
+                relist.set()
 
         client = Implementation(name="Erudi", version=app_version_from_env() or "dev")
         async with Session(read, write, client_info=client, message_handler=heard) as session:
-            async with self._bounded(timeout):
+            async with asyncio.timeout(timeout):
                 hello = await session.initialize()
                 await self._list(session, hello.instructions)
-            if self._sign_in is not None and not self._sign_in.address.done():
-                self._sign_in.address.set_result(None)
-            self._session = session
-            await self._set(Status(STATE_READY))
-            logger.info(f"MCP server {self.config.id} connected")
-            while await _first_of(ended, self._again, self._relist) is self._relist:
-                self._relist.clear()
-                async with self._bounded(ONLINE_CONNECT_TIMEOUT_S):
-                    await self._list(session, hello.instructions)
-            self._session = None
-
-    @contextlib.asynccontextmanager
-    async def _bounded(self, timeout: float):
-        async with asyncio.timeout(timeout) as self._opening:
+            if self._sign_in is not None:
+                self._sign_in.finish()
+                if not self._sign_in.address.done():
+                    self._sign_in.address.set_result(None)
+            live = self._open = _Open(session)
             try:
-                yield
+                await self._set(Status(STATE_READY))
+                logger.info(f"MCP server {self.config.id} connected")
+                ends = (live.over, ended, broken)
+                while await _first_of(*ends, relist) is relist:
+                    # Once for all the changes of a moment, however many it announces.
+                    if await _first_of(*ends, timeout=RELIST_AFTER_S) is not None:
+                        break
+                    relist.clear()
+                    async with asyncio.timeout(ONLINE_CONNECT_TIMEOUT_S):
+                        await self._list(session, hello.instructions)
             finally:
-                self._opening = None
+                # Before the library closes anything: a call in flight learns it now.
+                live.over.set()
 
     async def _list(self, session, instructions: Optional[str]) -> None:
         tools, cursor = [], None
         while len(tools) < MAX_TOOLS:
             page = await session.list_tools(cursor)
-            tools += [listed for tool in page.tools if (listed := _listed_tool(tool)) is not None]
+            tools += page.tools
             cursor = page.nextCursor
             if not cursor:
                 break
+        kept = await asyncio.to_thread(readable_tools, tools[:MAX_TOOLS])
+        listing = short_line(instructions or "", INSTRUCTIONS_CHARS), kept
+        if listing == self._saved:
+            return
         try:
-            await self._listed(self.config.id, instructions, tools[:MAX_TOOLS])
+            await self._listed(self.config.id, *listing)
         except Exception as exc:
             logger.exception(f"The tools of MCP server {self.config.id} could not be saved")
             raise _Failed(Status(STATE_FAILED, "not_saved")) from exc
+        self._saved = listing
 
     @contextlib.asynccontextmanager
     async def _local(self, refresh_path: bool):
@@ -298,6 +357,10 @@ class Connection:
         if found is None:
             label = command.program_label(program)
             raise _Failed(Status(STATE_MISSING_PROGRAM, "missing_program", label))
+        try:
+            command.check_batch_file([found, *arguments])
+        except command.ReadByCmd as exc:
+            raise _Failed(Status(STATE_FAILED, "read_by_cmd")) from exc
         env = command.child_environment(self.config.env, path)
         server = LocalServer([found, *arguments], env)
         async with messages_of(server) as (read, write, ended):
@@ -324,6 +387,7 @@ class Connection:
         import httpx
         from mcp.client.streamable_http import streamable_http_client
 
+        from src.mcp_client.answers import bound_answers
         from src.mcp_client.oauth import SIGN_IN_TIMEOUT_S, SavedSignIn, ServerSignIn
 
         config, sign_in = self.config, self._sign_in
@@ -340,6 +404,7 @@ class Connection:
             # The read of a response may wait for a slow tool; the call has its own bound.
             limits = httpx.Timeout(ONLINE_CONNECT_TIMEOUT_S, read=None)
             async with httpx.AsyncClient(timeout=limits, **access) as client:
+                bound_answers(client, self._broken.set)
                 async with streamable_http_client(config.address, http_client=client) as streams:
                     yield streams[0], streams[1], timeout
 
@@ -371,6 +436,8 @@ class Connection:
         :class:`SignInNotStarted` when the server gives no address."""
         from src.mcp_client.oauth import SignIn
 
+        if self.stopping:
+            raise ServerUnavailable()
         self._drop_asked_sign_in()
         request = self._asked_sign_in = SignIn(self.config.language)
         self.retry()
@@ -388,48 +455,48 @@ class Connection:
         """Call ``tool``: the library's result. Raises what goes wrong."""
         from mcp import McpError
 
-        limit = timedelta(seconds=CALL_TIMEOUT_S)
-        for reopened in (False, True):
-            session = self._session
-            if session is None:
+        for last in (False, True):
+            live = self._usable
+            if live is None:
                 raise ServerUnavailable()
             try:
-                return await asyncio.wait_for(
-                    session.call_tool(tool, dict(arguments), read_timeout_seconds=limit),
-                    # The library's own bound comes first, with its error.
-                    CALL_TIMEOUT_S + 5,
-                )
+                return await self._answer(live, tool, arguments)
             except McpError as exc:
-                if reopened or exc.error.message != "Session terminated":
+                if last or exc.error.message != "Session terminated":
                     raise
                 # The server forgot the session (404): the call never reached the
                 # tool, so it is the one that may be made again.
-                await self._reopen()
+                await self._reopen(live)
 
-    async def _reopen(self) -> None:
-        self._session = None
-        self._again.set()
+    async def _answer(self, live: _Open, tool: str, arguments: Mapping[str, Any]):
+        """What ``live`` answers to a call, or :class:`ServerLost` as soon as it is over."""
+        limit = timedelta(seconds=CALL_TIMEOUT_S)
+        call = asyncio.ensure_future(
+            live.session.call_tool(tool, dict(arguments), read_timeout_seconds=limit)
+        )
+        over = asyncio.ensure_future(live.over.wait())
+        live.calls.add(call)
+        try:
+            # The library's own bound comes first, with its error.
+            await asyncio.wait(
+                {call, over}, timeout=CALL_TIMEOUT_S + 5, return_when="FIRST_COMPLETED"
+            )
+            if call.done():
+                return call.result()
+            raise ServerLost() if live.over.is_set() else TimeoutError()
+        finally:
+            over.cancel()
+            call.cancel()
+            live.calls.discard(call)
+
+    async def _reopen(self, lost: _Open) -> None:
+        """Replace ``lost``, unless another call did, and wait for the next session."""
+        if self._usable is lost:
+            lost.forgotten = True
+            self._again.set()
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(REOPEN_TIMEOUT_S), self._changed:
-                await self._changed.wait_for(lambda: self.status.state == STATE_CONNECTING)
                 await self._changed.wait_for(lambda: self.status.state != STATE_CONNECTING)
-
-
-def _listed_tool(tool: Any) -> Optional[ListedTool]:
-    """What Erudi keeps of a tool, None for one past the bounds."""
-    if not tool.name or len(tool.name) > MAX_NAME_CHARS:
-        return None
-    if len(json.dumps(tool.inputSchema)) > MAX_SCHEMA_CHARS:
-        logger.warning("An MCP tool was left out: its schema is larger than the limit")
-        return None
-    hints = tool.annotations
-    return ListedTool(
-        name=tool.name,
-        description=tool.description or "",
-        input_schema=tool.inputSchema,
-        read_only=hints.readOnlyHint if hints else None,
-        destructive=hints.destructiveHint if hints else None,
-    )
 
 
 def _leaves(exc: BaseException) -> list[BaseException]:
@@ -473,12 +540,14 @@ def _online_status(causes: list, *, has_key: bool, signing_in: bool) -> Status:
     return Status(STATE_FAILED, "protocol")
 
 
-async def _first_of(*events: asyncio.Event) -> asyncio.Event:
-    """The first of ``events`` that is set."""
+async def _first_of(
+    *events: asyncio.Event, timeout: Optional[float] = None
+) -> Optional[asyncio.Event]:
+    """The first of ``events`` that is set, None after ``timeout``."""
     waits = [asyncio.create_task(event.wait()) for event in events]
     try:
-        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(waits, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
     finally:
         for wait in waits:
             wait.cancel()
-    return next(event for event in events if event.is_set())
+    return next((event for event in events if event.is_set()), None)

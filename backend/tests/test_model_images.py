@@ -297,10 +297,10 @@ class TestTheDataUrl:
         with caplog.at_level(logging.WARNING):
             assert model_image_url(url) == url
 
-        [record] = [r for r in caplog.records if "Image sent as it came" in r.getMessage()]
+        [record] = [r for r in caplog.records if "Image not reduced" in r.getMessage()]
         assert record.levelno == logging.WARNING
         message = record.getMessage()
-        assert "could not be reduced (UnidentifiedImageError: " in message
+        assert "Image not reduced (UnidentifiedImageError: " in message
         assert message.isascii()
         assert "base64" not in message
 
