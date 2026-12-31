@@ -113,7 +113,6 @@ class TestSearchHuggingface:
         results = hf_search.search_huggingface("model")
         assert [r["link"] for r in results] == ["org/model-gguf"]
 
-
     async def test_an_unreachable_hub_is_a_failure_not_an_empty_answer(self, monkeypatch, caplog):
         class Down:
             def list_models(self, **kwargs):

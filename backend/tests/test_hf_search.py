@@ -12,7 +12,7 @@ from unittest.mock import patch, AsyncMock
 import pytest
 from fastapi import status
 
-from src.core.exceptions import InvalidInputException
+from src.core.exceptions import HuggingFaceAPIException, InvalidInputException
 from src.domains.llms import hf_search
 from src.entities.Llm import Llm
 
@@ -59,7 +59,7 @@ class TestSearchHuggingface:
         assert r["quantized"] is True
         assert r["link"].endswith("Qwen2.5-Coder-7B-Instruct-4bit")
 
-    def test_search_failure_returns_empty(self, monkeypatch):
+    def test_search_failure_is_said(self, monkeypatch):
         monkeypatch.setattr(hf_search.config, "LLM_Engine", _Engine, raising=False)
 
         def boom(**k):
@@ -68,7 +68,8 @@ class TestSearchHuggingface:
         monkeypatch.setattr(
             hf_search.config, "get_hf_api", lambda: SimpleNamespace(list_models=boom)
         )
-        assert hf_search.search_huggingface("qwen") == []
+        with pytest.raises(HuggingFaceAPIException, match="HF down"):
+            hf_search.search_huggingface("qwen")
 
     def test_passes_short_retry_budget_to_list_models(self, monkeypatch):
         """Interactive search must fail fast, not run the bulk-resync ladder (#210)."""

@@ -48,7 +48,6 @@ from langchain_core.tools import tool
 from src.agents.permission_middleware import (
     NOT_AUTHORIZED,
     PERMISSION_REFUSED_BY_RULE,
-    REFUSED_BY_RULE,
     CallVerdict,
     _refusal_text,
 )
@@ -128,6 +127,29 @@ DOCUMENTS_LINE = (
     "Excel file (pages of a PDF, lines of the others)."
 )
 LOOK_LINE = " Command of this shell: look <image> shows you an image again."
+
+# What a rule refuses, by its key: the shell itself stays usable.
+_REFUSED_ACTIONS = {
+    "files.read": "reading files",
+    "files.create": "creating files",
+    "files.move": "moving or renaming files",
+    "files.overwrite": "overwriting files",
+    "files.delete": "deleting files",
+    "memory.global": "changing the global memory",
+    "memory.conversation": "changing this conversation's notes",
+    "skill.install": "installing a skill",
+}
+
+
+def refused_by_rule(keys) -> str:
+    """What the model reads when rules of the user's refuse a command: the
+    actions they refuse, so that it does not try them another way."""
+    actions = ", ".join(_REFUSED_ACTIONS[key] for key in keys)
+    return (
+        f"Refused: the user's permission settings do not allow {actions} here. "
+        "Do not try it another way: tell the user."
+    )
+
 
 NOT_RUN_AFTER_CARD = (
     "Not run: an earlier shell command of this step waits for the user's approval. "
@@ -351,11 +373,12 @@ class ShellTurn:
             for key in keys
         }
         if RULE_REFUSE in rules.values():
+            refused = refused_by_rule(key for key, rule in rules.items() if rule == RULE_REFUSE)
             self.verdicts[call_id] = CallVerdict(
-                VERDICT_REFUSE, PERMISSION_REFUSED_BY_RULE, REFUSED_BY_RULE
+                VERDICT_REFUSE, PERMISSION_REFUSED_BY_RULE, refused
             )
             self._log(measured, "refused by a rule")
-            return REFUSED_BY_RULE
+            return refused
         asking = [key for key, rule in rules.items() if rule == RULE_ASK]
         permission = None
         if approved is not None:

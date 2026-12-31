@@ -9,7 +9,7 @@ import {
   askedKeys,
   callText,
   explanationText,
-  toolLabel,
+  askedLabels,
 } from "../../utils/permissions";
 
 const secondaryButton =

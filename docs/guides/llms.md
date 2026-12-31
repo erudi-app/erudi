@@ -583,7 +583,9 @@ curl -H "X-Erudi-Session: $ERUDI_SESSION_TOKEN" 'http://127.0.0.1:27182/erudi/ll
 
 Hugging Face hits (`HFSearchResult`: `link`, `name`, `param_size`, `category`, `downloads`, `likes`,
 `gated`, `pipeline_tag`, `quantized`, `published_at`, `artifact_size_bytes`) are ephemeral. Download
-a chosen one through `POST /llms/download/huggingface`.
+a chosen one through `POST /llms/download/huggingface`. When Hugging Face cannot be asked (no
+connection, an outage, too many requests), the answer is a 503 `HUGGINGFACE_API_ERROR` and the page says
+that Hugging Face could not be reached, never that nothing matches.
 
 `artifact_size_bytes` is the size a download of the hit installs, measured the way a catalog row's
 is: after the hits are filtered, the search asks Hugging Face for each one's file listing

@@ -17,7 +17,7 @@ from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional
 
 from src.core import config
-from src.core.exceptions import AppBaseException
+from src.core.exceptions import AppBaseException, HuggingFaceAPIException
 from src.core.logging import logger
 from src.database.catalog_classify import (
     categorize,
@@ -259,8 +259,8 @@ def search_huggingface(query: str, limit: int = 30) -> List[Dict[str, Any]]:
 
     Returns lightweight result dicts (link, name, param_size, category, downloads,
     likes, gated, pipeline_tag, quantized, published_at, artifact_size_bytes) — enough for the UI to render and to POST
-    back to the by-link download endpoint. Returns [] on any failure (never raises
-    into the request).
+    back to the by-link download endpoint. A listing that fails raises
+    ``HuggingFaceAPIException``: "nothing matches" would be a false answer.
     """
     query = (query or "").strip()
     if not query:
@@ -291,8 +291,7 @@ def search_huggingface(query: str, limit: int = 30) -> List[Dict[str, Any]]:
             )
         )
     except Exception as e:
-        logger.warning(f"HF search '{query}' failed: {e}")
-        return []
+        raise HuggingFaceAPIException(f"HF search '{query}' failed: {e}") from e
 
     results: List[Dict[str, Any]] = []
     seen: set = set()
