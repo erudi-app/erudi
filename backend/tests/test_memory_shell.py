@@ -476,7 +476,7 @@ async def test_a_memory_folder_that_is_a_link_reads_the_same_everywhere(
 ):
     real = tmp_path / "Sync"
     real.mkdir()
-    (real / "a.md").write_text("Synced\ndetail")
+    (real / "a.md").write_bytes(b"Synced\ndetail")
     home.mkdir(exist_ok=True)
     os.symlink(real, home / "memory")
     shell = MemoryShell(home, _Store(MODE_NEVER_ASK))
@@ -484,7 +484,7 @@ async def test_a_memory_folder_that_is_a_link_reads_the_same_everywhere(
         monkeypatch, shell, "cat /erudi/memory/a.md; echo x > /erudi/memory/a.md"
     )
     assert "Synced\ndetail" in said[0]
-    assert (real / "a.md").read_text() == "Synced\ndetail"
+    assert (real / "a.md").read_bytes() == b"Synced\ndetail"
 
 
 async def test_an_id_in_both_memories_is_asked_whole(monkeypatch, home):
