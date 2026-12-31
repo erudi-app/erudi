@@ -669,15 +669,31 @@ async def test_more_folders_than_the_process_may_open_are_all_there(large, user,
         (user / f"d{i:03d}").mkdir()
         (user / f"d{i:03d}" / "n.txt").write_text(f"{i}\n")
     before = resource.getrlimit(resource.RLIMIT_NOFILE)
-    # Room for the command's own files, never for 300 folders, whatever the
-    # tests before this one left open.
-    low = max(256, len(os.listdir("/dev/fd")) + 100)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (low, before[1]))
+    # Fewer than the folders, whatever the suite's process has open already.
+    limit = max(256, len(os.listdir("/dev/fd")) + 128)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, before[1]))
     try:
         _events, results = await play(large, "cat d*/n.txt | wc -l", "cat d299/n.txt")
     finally:
         resource.setrlimit(resource.RLIMIT_NOFILE, before)
     assert results[0].split()[0] == "300" and results[1].startswith("299")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such limit")
+def test_a_process_already_at_its_limit_is_given_room():
+    import resource
+
+    from src.shell.compose import make_room
+
+    before = resource.getrlimit(resource.RLIMIT_NOFILE)
+    resource.setrlimit(resource.RLIMIT_NOFILE, (3, before[1]))
+    try:
+        with pytest.raises(OSError):
+            os.listdir("/dev/fd")
+        make_room(10)
+        assert resource.getrlimit(resource.RLIMIT_NOFILE)[0] > 3 + 10
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, before)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no such limit")
