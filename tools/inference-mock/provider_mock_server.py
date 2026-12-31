@@ -666,6 +666,7 @@ class Provider_Mock(http.server.ThreadingHTTPServer):
         self.lists = True
         self.redirect_to: Optional[str] = None
 
+    @property
     def openai_url(self) -> str:
         return f"http://127.0.0.1:{self.server_port}/v1"
 
