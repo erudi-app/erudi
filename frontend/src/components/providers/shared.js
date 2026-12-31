@@ -2,10 +2,10 @@
 import PropTypes from "prop-types";
 
 const BUTTON =
-  "inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-[13px] transition-colors " +
+  "inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-[13px] transition-colors " +
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 " +
   "disabled:cursor-not-allowed disabled:opacity-50";
-export const PRIMARY_BUTTON = `${BUTTON} bg-emerald-500/80 font-semibold text-white enabled:hover:bg-emerald-500`;
+export const PRIMARY_BUTTON = `${BUTTON} bg-[var(--fit-good)] font-medium text-[#0f2f25] enabled:hover:brightness-110`;
 export const QUIET_BUTTON = `${BUTTON} text-[var(--ink-dim)] enabled:hover:text-[var(--ink)]`;
 export const TEXT_FIELD =
   "w-full rounded-xl border border-[var(--line-strong)] bg-[var(--canvas)] px-3.5 py-2.5 text-[14px] " +
