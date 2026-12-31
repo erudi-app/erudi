@@ -22,7 +22,9 @@ def folder(tmp_path):
 
 def _put(folder, name, description="What it does.", body="Do it.", file="SKILL.md"):
     (folder / name).mkdir(parents=True, exist_ok=True)
-    (folder / name / file).write_text(f"---\ndescription: |\n  {description}\n---\n{body}\n")
+    (folder / name / file).write_text(
+        f"---\ndescription: |\n  {description}\n---\n{body}\n", encoding="utf-8"
+    )
 
 
 def _all(folder, **states):
