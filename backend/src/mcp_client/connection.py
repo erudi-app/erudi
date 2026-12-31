@@ -29,7 +29,7 @@ from src.mcp_client import command
 from src.mcp_client.definitions import (
     INSTRUCTIONS_CHARS,
     MAX_TOOLS,
-    readable_tools,
+    Listing,
     short_line,
 )
 
@@ -326,14 +326,18 @@ class Connection:
                 live.over.set()
 
     async def _list(self, session, instructions: Optional[str]) -> None:
-        tools, cursor = [], None
-        while len(tools) < MAX_TOOLS:
-            page = await session.list_tools(cursor)
-            tools += page.tools
-            cursor = page.nextCursor
-            if not cursor:
-                break
-        kept = await asyncio.to_thread(readable_tools, tools[:MAX_TOOLS])
+        reading, kept, seen, cursor = Listing(), [], 0, None
+        try:
+            while seen < MAX_TOOLS:
+                page = await session.list_tools(cursor)
+                kept += await asyncio.to_thread(reading.read, page.tools[: MAX_TOOLS - seen])
+                seen += len(page.tools)
+                cursor = page.nextCursor
+                if not cursor:
+                    break
+        finally:
+            # A cancelled wait does not end its thread.
+            reading.given_up = True
         listing = short_line(instructions or "", INSTRUCTIONS_CHARS), kept
         if listing == self._saved:
             return

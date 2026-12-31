@@ -95,11 +95,16 @@ descriptions. None of that makes a server's text safe: a model may still be sway
 what the permissions are for.
 
 **A definition is read once, when the server lists it**, within bounds: 200 tools, 64 KB of schema
-each, and a reading that stops whatever the schema refers to. What the model gets of the arguments is
+each, about 32 000 characters kept of each and 640 000 of the whole listing, whatever the schemas refer to.
+A schema past its bound is cut there; the tools that come after the listing's are left out. What the model gets of the arguments is
 their names, types, choices, descriptions, and the formats the engines can hold it to (`date`, `time`,
 `date-time`, `uuid`). Other limits (a minimum, a length, a default, another format) are said in words at the
 end of the description; patterns are dropped, and the server checks. Names and choices cannot be rewritten
-without breaking the call: a tool with one that could pass for a marker of a chat template is left out.
+without breaking the call: a tool with one that could pass for a marker of a chat template is left out, and
+so is one whose schema holds a number that is none (`NaN`, infinity). The result keeps to the shapes that the
+engines and the online providers all take: a choice between whole sets of arguments (`anyOf` beside or in
+place of `properties`) becomes one set, none of whose choices is required, and an array always says what it
+holds, be it any value.
 
 The definitions of the tools are part of every request, so they have a share of the prompt:
 
