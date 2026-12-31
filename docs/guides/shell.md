@@ -388,6 +388,17 @@ left out between them. On a later turn, a past command's result is sent as its l
 its first 800 and last 400 characters (`past_result_text`). When a command is refused or not
 applied, the model reads why, in one sentence.
 
+### A command called as a tool
+
+`remember`, `note`, `forget`, `doc`, `look` and `install-skill` are commands of `bash`, and a small model
+calls them as tools all the same: `remember {"title": "Sister", "detail": "Ines"}`. Such a call goes on
+as the `bash` call it means, `remember Sister Ines`, its texts quoted
+(`src/shell/called_as_tool.py`): the card, the rules, the step in the thread and the history hold
+that call and no other. The names and the order of the arguments do not matter as long as they make one
+command; when they do not (two titles, an argument too many), nothing runs and the model reads which
+command to write. It is done only when the turn offers `bash` and no tool of that name: a tool another
+server offers as `remember` stays that server's.
+
 ## Implementation
 
 | Module | Role |
@@ -402,6 +413,7 @@ applied, the model reads why, in one sentence.
 | `backend/src/shell/documents.py` | `doc` and `look`, their bounds, the threads they read in |
 | `backend/src/shell/readonly.py` | the read-only `/erudi`: the memory's folders, the skills and the attachments |
 | `backend/src/shell/recorder.py` | the commands that ask for a change beside the files: the memory's, `install-skill` |
+| `backend/src/shell/called_as_tool.py` | the `bash` command that a call of `remember`, `doc`… as a tool means |
 | `backend/src/shell/places.py` | where a path of the shell is on the disk, for `doc`, `look` and `install-skill` |
 | `backend/src/shell/session.py` | one bashkit instance per run, the mirror it runs on, Stop, the fallback mode |
 | `backend/src/shell/effects.py` | effects to rule keys, the card's sentences, Auto mode's paths |

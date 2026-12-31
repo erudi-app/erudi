@@ -68,7 +68,9 @@ The web search switch of a conversation still says whether the tool is offered t
 model at all; its rule says whether a call needs your approval. Only the calls of the tools a
 turn offers are decided: a call to any other name (a tool the model invented, or one a
 document it read told it to call) is no permission matter. It gets no card and no rule, and
-the model reads the agent's own "not a valid tool" error, as for any unknown tool.
+the model reads the agent's own "not a valid tool" error, as for any unknown tool. A command of the
+shell called by its name (`remember`) is not one of them: it is
+[read as the shell's call](shell.md#a-command-called-as-a-tool), whose rules decide.
 
 A **Refuse** rule on the knowledge base also stops its systematic retrieval: a model whose
 tool calls are not verified gets excerpts of its knowledge base read before it answers, with

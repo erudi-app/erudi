@@ -342,7 +342,7 @@ Other modules in the layer:
 | `mid_turn.py` | The messages that slip into an answer at its tool steps: the source the conversation service implements (`src/domains/conversations/mid_turn.py`), the turn's registry of what slipped in, the notes that name to the model every message the turn still has to answer (`pending_notes`, in the request only), and the turn scope that keeps the turn's bounds on its question (`last_human_index`) |
 | `model_factory.py` | Builds the chat client pointed at the engine's child server |
 | `chat_model.py` | `Erudi_Chat_OpenAI`: the `ChatOpenAI` subclass carrying the streaming budgets and the servers' dedicated reasoning field |
-| `tool_call_bound.py` | The bound on the tool calls of one completion: cuts a model that keeps calling, recovers a call written as text |
+| `tool_call_bound.py` | The bound on the tool calls of one completion: cuts a model that keeps calling, recovers a call written as text, reads a shell command called as a tool as the `bash` call it means |
 | `isolated_stream.py` | Iterates an async stream (the agent's LangGraph stream) from a child task, so a client disconnect reaches it as one cancellation and it is closed before the guard is released |
 | `reasoning_stream.py` | Pure extraction of `delta.reasoning_content` / `delta.reasoning` from raw chunks |
 | `think_splitter.py` | Fallback splitter: inline `<think>` the server parser missed stays out of the answer |

@@ -17,7 +17,9 @@ before it runs (``src.agents.permissions.decide``), in two places:
   is refused (fail closed).
 * Only the calls of the tools the turn offers (``offered``) are decided: a
   call to any other name gets no row and no card, and goes to the tools
-  node's unknown-tool error.
+  node's unknown-tool error; for a command of the shell called as a tool, and
+  not read as the ``bash`` call it means (``src.agents.tool_call_bound``), the
+  error says how to call it.
 * ``awrap_tool_call`` (around each call the tools node runs): a refused call
   never reaches its tool; it gets an error result in the tools node, so the
   results keep the order of the calls.
@@ -54,6 +56,7 @@ from langchain_core.messages import ToolMessage
 from src.agents.permissions import (
     RULE_REFUSE,
     SELF_DECIDING_TOOLS,
+    SHELL_TOOL,
     PermissionSettings,
     RecordedCall,
     StepRow,
@@ -69,6 +72,7 @@ from src.agents.permissions import (
 )
 from src.core.logging import logger
 from src.entities.ToolApproval import APPROVAL_APPROVED, APPROVAL_PENDING, APPROVAL_REFUSED
+from src.shell.called_as_tool import CALLED_AS_TOOLS, not_a_tool
 
 # What the model reads in place of a refused call's result. ASCII, addressed
 # to the model.
@@ -400,9 +404,12 @@ class _PermissionMiddleware(AgentMiddleware):
             # A name the turn does not offer: the tools node answers with its
             # unknown-tool error. Should the name resolve to a tool after all,
             # it is refused (fail closed).
-            if request.tool is None:
+            if request.tool is not None:
+                verdict = None
+            elif name in CALLED_AS_TOOLS and self._offered(SHELL_TOOL):
+                verdict = CallVerdict(VERDICT_REFUSE, None, not_a_tool(name))
+            else:
                 return await handler(request)
-            verdict = None
         elif verdict is not None and verdict.action == VERDICT_RUN:
             return await handler(request)
         refusal = verdict.refusal if verdict is not None else NOT_AUTHORIZED

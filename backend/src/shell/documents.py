@@ -45,7 +45,7 @@ from src.core.logging import logger
 from src.ingestion.extractors import pdf
 from src.ingestion.reader import IMAGE_EXTENSIONS, DocumentReader
 from src.shell.places import absolute, on_disk
-from src.shell.reads import DOC, LOOK, _unquoted
+from src.shell.reads import DOC, DOC_RANGE, LOOK, _unquoted
 from src.shell.readonly import Shown
 from src.utils.attachment_utils import counted, document_parts
 from src.utils.image_files import read_image_data_url
@@ -64,7 +64,6 @@ LAST_PART_CHARS = 1000
 MAX_PIPED_CHARS = 8_000_000
 MAX_IMAGES = 4
 
-_RANGE = re.compile(r"(\d{1,9})(-?)(\d{0,9})")
 _RANGE_OPTIONS = frozenset({"--pages", "--page", "--lines", "--line", "-p", "-l"})
 _ELSEWHERE = set("|<>`&(")
 
@@ -270,8 +269,8 @@ def _result(stdout: str = "", stderr: str = "", exit_code: int = 1):
 
 def _range(word: str) -> Optional[tuple]:
     """``(first, last)``, ``last`` None to the end; None when it is no range."""
-    match = _RANGE.fullmatch(word)
-    if match is None or (match[3] and not match[2]):
+    match = DOC_RANGE.fullmatch(word)
+    if match is None:
         return None
     first = max(1, int(match[1]))
     if not match[2]:

@@ -767,6 +767,11 @@ def erudi_chat_openai_class():
             if bound.recovered:
                 # The model's call, read as it meant it: nothing degraded.
                 logger.info(f"Tool call written as text read as a call: model={self.model_name}")
+            if bound.commands_read:
+                logger.info(
+                    f"Shell command called as a tool read as a bash call: "
+                    f"calls={bound.commands_read}, model={self.model_name}"
+                )
             if bound.dropped or bound.cut not in (None, CUT_WRITTEN_AS_TEXT):
                 # The app degraded on its own and the turn goes on with the
                 # calls kept: counts only, never the arguments.

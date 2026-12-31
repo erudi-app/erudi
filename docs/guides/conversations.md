@@ -617,7 +617,9 @@ waits to see which it is, and only until the value of `"name"` can no longer be 
 tool's (`{"name": "web_search", "description": ...}`) is held to its end, or to that tool's bound, and
 a Stop during that hold loses it; any other text, JSON included, streams as it comes and is the
 answer, untouched. One that got to its `"arguments"` and stops there is a call that is not whole: it
-neither runs nor shows.
+neither runs nor shows. A command of the shell called as a tool (`remember`, `doc`) counts as one the
+turn offers when it carries the shell, and goes on as the `bash` call it means
+([The agent's shell](shell.md#a-command-called-as-a-tool)).
 
 ### How much the model may think: reasoning effort
 

@@ -253,7 +253,8 @@ because the model kept writing tool calls. When complete calls remain and run, o
 the chat client before it gives the reason and the counts (`Tool calls of one model call bounded:
 reason=... kept=<n> dropped=<n>`, a call counted once, also written when a server that reports its
 calls at the end sent more than are kept); a call the model wrote as text and the client read as one
-is no degradation: one `INFO` (`Tool call written as text read as a call: model=...`), and the call's
+is no degradation: one `INFO` (`Tool call written as text read as a call: model=...`), nor is a shell command
+it called as a tool (`Shell command called as a tool read as a bash call: calls=..., model=...`), and the call's
 line says `cut` when the client closed the request after `</tool_call>`; when none remains, the turn ends on the loop line and the runner writes
 the one `WARNING` (`Agent stopped inside a tool call that never ended: reason=... kept=0
 dropped=<n>`). A call the engine rejects on its preflight and the app retries
