@@ -375,8 +375,11 @@ class TestASessionThatEndsDuringACall:
         monkeypatch.setattr(connections, "CALL_TIMEOUT_S", 0.2)
         with pytest.raises(Exception, match="(?i)timed out"):
             await hub.call(1, "slow", {"s": 5})
-        await asyncio.sleep(0.2)
-        assert len([entry for entry in journal(calls) if "cancelled" in entry]) == 2
+        deadline = time.monotonic() + 5
+        while len(told := [e for e in journal(calls) if "cancelled" in e]) < 2:
+            assert time.monotonic() < deadline, told
+            await asyncio.sleep(0.05)
+        assert len(told) == 2
 
 
 class TestOnline:
