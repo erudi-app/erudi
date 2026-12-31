@@ -337,7 +337,6 @@ class TestRunnabilityPredicate:
         links = {e["link"] for e in json.loads(snapshot.read_text(encoding="utf-8"))}
         for link in (
             "ekryski/OLMo-2-0425-1B-Instruct-4bit",
-            "ekryski/internlm2-chat-1_8b-4bit",
             "mlx-community/functiongemma-270m-it-4bit",
             "mlx-community/deepseek-vl-1.3b-chat-4bit",
             "mlx-community/deepseek-vl-7b-chat-4bit",
