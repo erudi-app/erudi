@@ -97,6 +97,19 @@ def test_the_lists_stay_within_the_budget_of_the_model(access, tier):
     assert f"(+{150 - len(notes)} more: ls /erudi/notes)" in text
 
 
+def test_a_small_window_shortens_the_lists(access):
+    for i in range(50):
+        _put(access.shared, f"g{i:03}", f"A preference of the user, number {i}", age=i)
+
+    def used(window):
+        text = index.memory_section(access, "large", window)
+        return sum(
+            counter_text_tokens(ln + "\n") for ln in text.splitlines() if ln.startswith("- g")
+        )
+
+    assert 0 < used(4096) <= 4096 // 32 < used(32768) == used(None)
+
+
 def test_a_short_list_leaves_its_room_to_the_other(access):
     _put(access.notes, "n", "One note")
     for i in range(150):

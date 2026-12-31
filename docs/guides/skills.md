@@ -59,6 +59,8 @@ of an output says so on its line, and is read by parts with `doc`.
 |---|---|---|---|---|---|
 | Tokens for the lines | 150 | 300 | 500 | 800 | 1 000 |
 
+and never over 1/32 of the model's context window (128 tokens of a window of 4,096).
+
 A description takes 60 tokens at most (about 200 characters of English, fewer in Chinese). When the lines
 do not fit, every description over a common length is cut to it, down to the names alone, so that a long one
 hides no other skill; names that still do not fit are counted in one line ("+4 more"), and the model can

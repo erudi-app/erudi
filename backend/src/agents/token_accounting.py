@@ -477,6 +477,17 @@ def counter_text_tokens(text: str) -> int:
     return math.ceil(counter_weight(HumanMessage(text)) * len(text) / APPROX_CHARS_PER_TOKEN)
 
 
+# The part of a known window one list of the system prompt may take.
+LIST_WINDOW_SHARE = 32
+
+
+def list_budget(tokens: int, window: Optional[int]) -> int:
+    """What a list of the system prompt (the skills, the memories) may take:
+    ``tokens`` for the size of the model, and never over ``1 / LIST_WINDOW_SHARE``
+    of a known ``window``, which every request of a small one pays."""
+    return tokens if window is None else min(tokens, window // LIST_WINDOW_SHARE)
+
+
 def counter_head(text: str, budget: int) -> str:
     """The longest head of ``text`` whose OWN count (``counter_text_tokens``)
     fits ``budget``, found by bisection on its length: the count only grows

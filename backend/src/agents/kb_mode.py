@@ -84,8 +84,8 @@ def plan_turn(
     effort_section: Optional[str] = None,
     context_count: bool = False,
     shell: Optional[Any] = None,
-    skills_section: Optional[Callable[[str], Optional[str]]] = None,
-    memory_section: Optional[Callable[[str], Optional[str]]] = None,
+    skills_section: Optional[Callable[[str, Optional[int]], Optional[str]]] = None,
+    memory_section: Optional[Callable[[str, Optional[int]], Optional[str]]] = None,
     mcp: Optional[Any] = None,
     window: Optional[int] = None,
 ) -> TurnPlan:
@@ -129,7 +129,7 @@ def plan_turn(
 
     ``skills_section`` and ``memory_section`` build what the system prompt says
     of the skills (``src.skills.index``) and of the memory
-    (``src.memory.index``) for a size of model. They go with the shell, whose
+    (``src.memory.index``) for a size of model and its window. They go with the shell, whose
     commands read them: a turn without it has neither.
 
     ``mcp`` is what the conversation may use of the MCP servers
@@ -182,7 +182,7 @@ def plan_turn(
     mcp_tools = external.tools if external is not None else []
 
     def beside_shell(section):
-        return section(size_category) if shell_tools and section is not None else None
+        return section(size_category, window) if shell_tools and section is not None else None
 
     closing_sections = [
         section

@@ -80,6 +80,17 @@ def test_the_list_stays_within_the_budget_of_the_model(folder, tier):
         assert "more: ls" not in text and "skill-59: Handles" in text
 
 
+def test_a_small_window_shortens_the_list(folder):
+    for i in range(20):
+        _put(folder, f"skill-{i:02}", "Handles one kind of document of the team. " * 3)
+
+    def used(window):
+        lines = _listed(index.skills_section(_all(folder), "large", window))
+        return sum(counter_text_tokens(f"{x}\n") for x in lines)
+
+    assert 0 < used(4096) <= 4096 // 32 < used(32768) == used(None)
+
+
 def test_a_long_description_hides_no_other_skill(folder):
     off = {"skill-creator": library.State(enabled=False)}
     _put(folder, "rapport", "\u6bcf\u6708\u62a5\u544a" * 40)

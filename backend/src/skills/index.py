@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Iterable, Optional
 
 from src.agents.plain_text import one_line
-from src.agents.token_accounting import counter_head, counter_text_tokens
+from src.agents.token_accounting import counter_head, counter_text_tokens, list_budget
 from src.skills.library import Skill
 from src.skills.package import MANIFEST
 
@@ -77,12 +77,15 @@ def _lines(usable: list, budget: int) -> list:
     return [_line(skill, low) for skill in usable]
 
 
-def skills_section(skills: Iterable[Skill], size_category: str) -> Optional[str]:
-    """The section for the usable ones of ``skills``; None without any."""
+def skills_section(
+    skills: Iterable[Skill], size_category: str, window: Optional[int] = None
+) -> Optional[str]:
+    """The section for the usable ones of ``skills``; None without any.
+    ``window`` is the model's, when it is known."""
     usable = [skill for skill in skills if skill.usable]
     if not usable:
         return None
-    lines, left = [], SKILLS_TOKENS[size_category]
+    lines, left = [], list_budget(SKILLS_TOKENS[size_category], window)
     for line in _lines(usable, left):
         if _cost(line) <= left:
             left -= _cost(line)

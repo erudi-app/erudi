@@ -20,9 +20,10 @@ replaced, so that it can open neither a line, a section nor a turn.
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 from src.agents.plain_text import one_line
-from src.agents.token_accounting import counter_text_tokens
+from src.agents.token_accounting import counter_text_tokens, list_budget
 from src.memory import files
 from src.memory.access import MemoryAccess
 
@@ -76,16 +77,18 @@ def _listing(heading: str, entries: list, lines: list, mount: str) -> str:
 def memory_section(
     access: MemoryAccess,
     size_category: str,
+    window: Optional[int] = None,
     *,
     may_remember: bool = True,
     may_note: bool = True,
 ) -> str:
-    """The section for a conversation. ``may_remember``, ``may_note``: False
+    """The section for a conversation. ``window`` is the model's, when it is
+    known. ``may_remember``, ``may_note``: False
     where a rule refuses that memory's writes, whose command it then leaves
     out. Blocking (it reads files)."""
     shared = files.entries(access.shared) if access.shared is not None else []
     notes = files.entries(access.notes)
-    budget = INDEX_TOKENS[size_category]
+    budget = list_budget(INDEX_TOKENS[size_category], window)
     shared_lines, shared_used = _fitting(shared, budget)
     notes_lines, notes_used = _fitting(notes, max(budget // 2, budget - shared_used))
     if shared_used + notes_used > budget:

@@ -3789,12 +3789,13 @@ class ConversationService:
         if shell is None or shell.memory is None:
             return None
 
-        def build(size_category: str) -> str:
+        def build(size_category: str, window: Optional[int]) -> str:
             permissions = PermissionRepository(self.db)
             rules = (permissions.conversation_rules(conversation_id), permissions.global_rules())
             return memory_section(
                 shell.memory.access,
                 size_category,
+                window,
                 may_remember=effective_rule(MEMORY_GLOBAL, *rules) != RULE_REFUSE,
                 may_note=effective_rule(MEMORY_CONVERSATION, *rules) != RULE_REFUSE,
             )

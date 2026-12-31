@@ -45,6 +45,8 @@ the conversation when one does. It counts in the context like the rest of the pr
 |---|---|---|---|---|---|
 | Tokens for the titles | 200 | 300 | 500 | 800 | 1 200 |
 
+and never over 1/32 of the model's context window (128 tokens of a window of 4,096).
+
 The two memories share that room, neither taking more than half when both would fill it; what does
 not fit is counted in one line ("+12 more"), and the model can list the folder. A title is cut to
 one line of 120 characters, invisible characters are left out, and the characters chat templates build
