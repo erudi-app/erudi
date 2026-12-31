@@ -13,11 +13,12 @@ which puts it in its result (``src.shell.tool``).
 Given a bare name that is not where the shell stands, both look among the
 attachments.
 
-**Bytes never reach the model.** The output of any command (``cat``, ``head`` on
-a PDF) that holds bytes that are no text is replaced by a line that says what the
-file is and which command reads it (``Documents.readable``), told from the
-file's content. The command ran as written: a pipe or a redirection carries
-every byte.
+**Bytes never reach the model.** An output that shows the bytes of a file that is
+no text (``cat``, ``head`` on a PDF) is replaced by a line that says what the file
+is and which command reads it (``Documents.readable``), told from the file's
+content. Any other output is shown, without its few control characters (``find
+-print0``, the backspaces of a log). The command ran as written: a pipe or a
+redirection carries every byte.
 
 Both are reads. They find a file through the folders mounted in the instance
 that runs them, and its real path must stay inside its mount: they reach
@@ -95,6 +96,11 @@ PDF_MARK = "%PDF-"
 # What no text holds: the control characters but tab, line ends and escape.
 _BYTES = re.compile("[\x00-\x08\x0e-\x1a]")
 _BYTES_IN_FILE = re.compile(rb"[\x00-\x08\x0e-\x1a]")
+# A text may hold a few of them (an old DOS file ends with one), and any number of
+# backspaces (a log with a progress bar). More of the others than this share, and
+# a file (the first) or an output (the second) is no text.
+_FEW, _MANY = 0.05, 0.3
+_SHOWN_BYTES = re.compile("^" + PDF_MARK, re.MULTILINE)
 MAX_NAMED = 3
 NOT_SHOWN = "[{name} is {kind}. Its bytes are not shown, nor is the rest of this output.{how}]\n"
 LINES_LEFT_OUT = "\n[{count} line(s) left out: bytes of a file that is no text.{how}]\n"
@@ -211,24 +217,33 @@ class Documents:
     def readable(self, output: str, words: list, stands: tuple) -> str:
         """An ``output`` that ``holds_bytes``, without them. ``words``: what the
         command was given (its files among them), looked for from the folders
-        ``stands``. Blocking (it reads the beginning of the files)."""
+        ``stands``. Blocking (it reads the beginning of the files). It never
+        fails on a file: the command has run, and its result stands."""
+        if not _shows_bytes(output):
+            return _plain(output)
         said: dict = {}
         for path, real in _named(words, stands, self._run.places):
-            if len(said) < MAX_NAMED and path not in said:
+            if len(said) == MAX_NAMED:
+                break
+            try:
                 nature = _nature(real, shlex.quote(path), self.vision)
-                if nature is not None:
-                    kind, how = nature
-                    said[path] = NOT_SHOWN.format(name=path, kind=kind, how=how)
+            except OSError:  # it cannot be read: the command said so itself
+                continue
+            if nature is not None:
+                kind, how = nature
+                said[path] = NOT_SHOWN.format(name=path, kind=kind, how=how)
         if said:
             return "".join(said.values())
         # A file the command does not name: its lines alone go.
         lines = output.split("\n")
         kept = [line for line in lines if not ("\ufffd" in line and _BYTES.search(line))]
         if len(kept) == len(lines):
-            return output
+            return _plain(output)
         how = " doc <file> reads a PDF, Word or Excel file"
         how += ", look <image> an image." if self.vision else "."
-        return "\n".join(kept) + LINES_LEFT_OUT.format(count=len(lines) - len(kept), how=how)
+        return _plain("\n".join(kept)) + LINES_LEFT_OUT.format(
+            count=len(lines) - len(kept), how=how
+        )
 
     # ------------------------------------------------------------ the commands
 
@@ -362,26 +377,58 @@ def _named(words: list, stands: tuple, places: list) -> Iterator[tuple]:
     a pattern (``*.pdf``) opened."""
     for word in words:
         for cwd in dict.fromkeys(stands):
-            path = absolute(word, cwd)
-            _mounted, real = on_disk(str(path), "/", places)
-            if real is not None and real.is_file():
-                yield str(path), real
-                break
-            if not set("*?[") & set(path.name):
+            try:
+                found = _files_at(absolute(word, cwd), places)
+            except (OSError, ValueError):
+                # A word that is no path (a long text, a program), or a folder
+                # that cannot be listed.
                 continue
-            _mounted, folder = on_disk(str(path.parent), "/", places)
-            if folder is not None and folder.is_dir():
-                for name in sorted(os.listdir(folder)):
-                    if fnmatch.fnmatchcase(name, path.name):
-                        found = str(path.parent / name)
-                        _mounted, real = on_disk(found, "/", places)
-                        if real is not None and real.is_file():
-                            yield found, real
+            if found:
+                yield from found
+                break
+
+
+def _files_at(path, places: list) -> list:
+    _mounted, real = on_disk(str(path), "/", places)
+    if real is not None and real.is_file():
+        return [(str(path), real)]
+    if not set("*?[") & set(path.name):
+        return []
+    _mounted, folder = on_disk(str(path.parent), "/", places)
+    if folder is None or not folder.is_dir():
+        return []
+    names = fnmatch.filter(sorted(os.listdir(folder)), path.name)
+    found = [
+        (str(path.parent / name), on_disk(str(path.parent / name), "/", places)[1])
+        for name in names
+    ]
+    return [(shown, real) for shown, real in found if real is not None and real.is_file()]
 
 
 def holds_bytes(output: str) -> bool:
-    """Whether a command's output holds what is no text."""
+    """Whether a command's output may hold what is no text (``readable``)."""
     return PDF_MARK in output or bool(_BYTES.search(output))
+
+
+def _shows_bytes(output: str) -> bool:
+    """Whether ``output`` shows the bytes of a file, and not a text that holds a
+    few control characters or speaks of a PDF."""
+    if _SHOWN_BYTES.search(output):
+        return True
+    found = len(_BYTES.findall(output))
+    if found and "\ufffd" in output:
+        return True
+    return found - output.count("\b") > _MANY * len(output)
+
+
+def _plain(output: str) -> str:
+    """A text without its control characters; the names of ``-print0`` stay apart."""
+    return _BYTES.sub("", output.replace("\0", " "))
+
+
+def _is_text(head: bytes) -> bool:
+    """Whether the beginning of a file that has no known signature is a text."""
+    return len(_BYTES_IN_FILE.findall(head)) - head.count(b"\b") <= _FEW * len(head)
 
 
 def _head(path: Path) -> bytes:
@@ -419,6 +466,8 @@ def _nature(path: Path, shown: str, vision: bool) -> Optional[tuple]:
         return "an archive", f" To list it: tar -tf {shown}"
     if packed:
         return "a compressed file", f" To read it: gunzip -c {shown}"
+    if _is_text(head):
+        return None
     return "no text", " No command here reads it."
 
 

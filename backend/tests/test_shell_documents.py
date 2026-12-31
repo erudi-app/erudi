@@ -20,6 +20,7 @@ from src.domains.conversations import workdirs
 from src.ingestion import bounds
 from src.ingestion.extractors import pdf
 from src.shell import documents, folders
+from src.shell.cow import MODE_FALLBACK
 from src.shell.documents import Documents
 from src.shell.effects import FILES_READ
 from src.shell.session import ChosenSpace, ShellSession
@@ -454,6 +455,79 @@ async def test_it_holds_in_the_folder_the_user_chose(shell, tmp_path):
     s = shell(chosen=chosen)
     for command in ("cat report.pdf", "cat report.pdf; echo x > made.txt"):
         assert (await s.run(command)).stdout.startswith("[/workspace/report.pdf is a PDF.")
+
+
+LONG = "a sentence about nothing. " * 14  # longer than a file name may be
+
+
+async def test_looking_for_the_file_never_costs_what_the_command_did(shell):
+    s = shell()
+    (s.attachments / "report.pdf").write_bytes(PDF_BYTES)
+    made = await s.session.measure(
+        f"echo '{LONG}' > notes.md; head -3 /erudi/attachments/report.pdf"
+    )
+    assert made.ran and made.error is None
+    assert made.stdout.startswith("[/erudi/attachments/report.pdf is a PDF.")
+    assert (s.session.mirror / "notes.md").read_text() == LONG + "\n"
+    await s.session.release()
+
+
+async def test_what_was_written_in_the_folder_itself_is_never_said_undone(shell, tmp_path):
+    chosen = tmp_path / "docs"
+    chosen.mkdir()
+    (chosen / "report.pdf").write_bytes(PDF_BYTES)
+    s = shell(chosen=chosen)
+    s.session.mode = MODE_FALLBACK
+    asked = await s.session.measure(f"echo '{LONG}' > notes.md; head -3 report.pdf")
+    done = await s.session.run_on_folder(asked, lambda _started: None)
+    assert done.error is None and "report.pdf is a PDF." in done.stdout
+    assert (chosen / "notes.md").read_text() == LONG + "\n"
+
+
+async def test_a_file_that_cannot_be_opened_is_passed_over(shell, monkeypatch):
+    s = shell()
+    (s.attachments / "report.pdf").write_bytes(PDF_BYTES)
+    (s.attachments / "held.txt").write_text("x")
+    head = documents._head
+
+    def held(path):
+        if path.name == "held.txt":
+            raise PermissionError(path)
+        return head(path)
+
+    monkeypatch.setattr(documents, "_head", held)
+    read = await s.run("cd /erudi/attachments && cat held.txt report.pdf")
+    assert read.stdout.startswith("[/erudi/attachments/report.pdf is a PDF.")
+
+
+@pytest.mark.parametrize(
+    "data, shown",
+    [
+        (b"first\r\nlast\r\n\x1a", "last"),
+        (b"a,b\n1,\x002\n3,4\n", "3,4"),
+        (b"10%\x08\x08\x0820%\x08\x08\x0830%\n", "30%"),
+        ("caf\u00e9 \x08 fini\n".encode() * 9_000, "caf\u00e9"),
+    ],
+    ids=["dos", "nul", "progress", "accents"],
+)
+async def test_a_text_with_a_few_control_characters_is_shown(shell, data, shown):
+    s = shell()
+    (s.attachments / "build.log").write_bytes(data)
+    read = await s.run("cat /erudi/attachments/build.log")
+    assert shown in read.stdout and "no text" not in read.stdout
+    assert not documents.holds_bytes(read.stdout)
+
+
+async def test_a_result_that_is_not_the_bytes_of_the_file_is_shown(shell):
+    s = shell()
+    (s.attachments / "report.pdf").write_bytes(PDF_BYTES)
+    at = "cd /erudi/attachments && "
+    listed = await s.run(at + "find . -name '*.pdf' -print0")
+    assert listed.stdout.strip() == "./report.pdf"
+    counted = await s.run(at + "grep -c obj report.pdf; printf 'a\\0b\\n'")
+    assert counted.stdout.splitlines()[0].isdigit() and "a b" in counted.stdout
+    dumped = await s.run(at + "xxd report.pdf | head -1")
+    assert dumped.stdout.startswith("00000000")
 
 
 async def test_a_bare_name_is_found_among_the_attachments(shell, monkeypatch):
