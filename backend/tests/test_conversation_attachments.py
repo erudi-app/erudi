@@ -154,7 +154,7 @@ async def test_nothing_is_written_in_the_folder_the_user_chose(
     await _ask(service, cid, "Compare", TURN_1, attachments=[str(_long_text(tmp_path))])
 
     (result,) = [m for m in await _thread(service.checkpointer, cid) if m.type == "tool"]
-    assert "mine.txt\nline 1\n" in result.content
+    assert result.content.splitlines()[:2] == ["mine.txt", "line 1"]
     assert _names(chosen) == ["mine.txt"] and _names(folder) == ["report.txt"]
 
 
