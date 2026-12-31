@@ -125,11 +125,14 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         "{seconds} seconds, so the turn was stopped. Anything it had "
         "already written is kept above. Please try asking your question again."
     ),
-    # A runaway agent hit its tool-step limit without writing an answer (#277).
+    # The tool-step limit, with no answer written: a model that repeats one
+    # call (#277), or one that was getting there, a file at a time. A normal
+    # line, its trace kept: what its steps did stays.
     "loop_limit": CuratedKind(
-        "I couldn't reach a final answer for this request "
-        "(the model kept retrying without making progress). Please try rephrasing "
-        "your question."
+        "The model reached the limit of steps for one answer before writing it. "
+        "Anything its steps did is kept. Send a follow-up asking it to go on, or ask for "
+        "less at once.",
+        error=False,
     ),
     # No answer text (#554). Normal answers, not
     # failures: a failed turn is persisted without its reasoning, which is

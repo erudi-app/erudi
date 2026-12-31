@@ -299,7 +299,10 @@ async def test_the_tool_loop_limit_has_its_kind(monkeypatch):
 
     (event,) = _curated_events(events)
     assert event["curated_error"] == {"kind": "loop_limit", "params": {}}
-    assert event["curated"] is True
+    # No failed turn, which would lose its trace: the steps ran, and the model
+    # reads why it stopped when it is asked to go on.
+    assert "curated" not in event
+    assert _last_thread_message(saver, "c-loop").text == event["text"]
 
 
 @pytest.mark.parametrize(

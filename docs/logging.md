@@ -447,8 +447,7 @@ these rules, in both processes.
   opening the package, count as the file's fault even in the rare case where
   the library is. So is a
   curated failed turn (a prompt that does not fit the window, a model that
-  did not start answering in time or went silent mid-answer, the tool-loop
-  limit): the runner flags it
+  did not start answering in time or went silent mid-answer): the runner flags it
   `curated: true`, the stream's `error` event carries the flag and the page
   logs it at `WARNING`, so it does not badge the bug icon. A generic failure
   (and a model that fails to load) is an `ERROR`.

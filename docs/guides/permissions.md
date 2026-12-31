@@ -279,7 +279,8 @@ until the user sets the panel's), and an answer "In this conversation" covers th
   recursion limit is computed from the agent each turn builds (one superstep per node a
   step crosses), and since each resume starts that budget again, the permission step also
   counts the open turn's steps from the thread and ends the turn past the budget, like the
-  recursion limit (the loop-limit line).
+  recursion limit. The answer then says that the limit was reached and that what the steps did is kept
+  (`loop_limit`); the model reads the same, so it can go on when asked.
 
 Routes: `GET`/`PUT /erudi/permissions/` (the global mode and rules), `GET`/`PUT
 /erudi/conversations/{id}/permissions` (a conversation's own mode and rules; a change of the

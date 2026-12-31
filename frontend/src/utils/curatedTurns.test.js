@@ -72,7 +72,7 @@ describe("withCuratedTurn", () => {
     "The model finished its turn without writing an answer. Send a follow-up asking it to continue.";
   const STOP_FR =
     "Le modèle a terminé son tour sans écrire de réponse. Envoyez un message lui demandant de continuer.";
-  const LOOP_EN = "I couldn't reach a final answer for this request.";
+  const LOOP_EN = "The model reached the limit of steps for one answer before writing it.";
   const stop = [{ t: "curated_error", kind: "empty_answer_stop", params: {}, text: STOP_EN }];
   const loop = [{ t: "curated_error", kind: "loop_limit", params: {}, text: LOOP_EN }];
   const APOLOGY_EN =
@@ -81,7 +81,7 @@ describe("withCuratedTurn", () => {
   it("replaces the stored red line, keeping what streamed above it", async () => {
     await i18n.changeLanguage("zh");
     expect(withCuratedTurn(`Half an answer\n\n${SENTINEL} ${LOOP_EN}`, loop)).toBe(
-      `Half an answer\n\n${SENTINEL} 无法为此请求得出最终回答（模型一直在重试却没有进展）。请尝试换一种方式提问。`
+      `Half an answer\n\n${SENTINEL} 模型在写出回答之前已达到单次回答的步骤上限。这些步骤已完成的操作会保留。请发送后续消息让它继续，或一次少提一些要求。`
     );
   });
 

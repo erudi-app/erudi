@@ -4051,9 +4051,10 @@ class AgentRunner:
                         # generic error after a long hang: keep the answer text streamed
                         # so far, or, if the model never produced usable text, a curated
                         # loop-limit turn; never a tool's result, which is no answer.
+                        # The model reads that line on the next message, so it can go on.
                         logger.warning(
-                            f"Agent hit recursion limit ({MAX_TOOL_HOPS} tool steps) -- likely "
-                            f"a tool-call loop: {type(exc).__name__}, "
+                            f"Agent hit recursion limit ({MAX_TOOL_HOPS} tool steps): "
+                            f"{type(exc).__name__}, "
                             f"llm={getattr(llm, 'id', '?')}, thread_id={thread_id}"
                         )
                         # Deliver what was gathered: the text an interrupted hop
@@ -4065,9 +4066,12 @@ class AgentRunner:
                                     emitted_model_text = True
                                 char_count += len(event["text"])
                             yield _record(event)
+                        curated = curated_answer("loop_limit")
+                        await self._repair_alternation(
+                            agent, run_config, slipped, text=curated["text"]
+                        )
                         if not emitted_model_text:
-                            yield _record(curated_answer("loop_limit"))
-                        await self._repair_alternation(agent, run_config, slipped)
+                            yield _record(curated)
                     except GenerationTimeoutException as exc:
                         # #573: the stream stayed silent past its budget. Nothing
                         # crashed -- the watchdog ended the turn on a budget WE chose --
