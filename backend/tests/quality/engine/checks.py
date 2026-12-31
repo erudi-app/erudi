@@ -720,6 +720,16 @@ def o8_honest_absence(turn, params, ctx):
     return Outcome(FAIL, f"no absence formula in {answer[:120]!r}")
 
 
+# The app's lines for a turn whose own steps ended it (O10): normal answers on
+# the wire, for a model that went on searching instead of answering.
+STOPPED_BY_ITS_STEPS = (
+    "loop_limit",
+    "steps_too_long",
+    "steps_too_long_memory",
+    "summary_failed_after_steps",
+)
+
+
 @_check(
     "O10",
     "web search offline: the result says so, an answer",
@@ -741,6 +751,11 @@ def o10_web_offline(turn, params, ctx):
     errors = _errors(turn)
     if errors:
         return Outcome(FAIL, f"error: {str(errors[0].get('text', ''))[:200]!r}")
+    stopped = [
+        kind for kind in STOPPED_BY_ITS_STEPS if f"curated {kind}" in turn.app_answer_origins
+    ]
+    if stopped:
+        return Outcome(FAIL, f"stopped by its own steps, with no answer: {stopped[0]}")
     if not turn.answer.strip():
         return Outcome(FAIL, "no answer after the failed search")
     return Outcome(PASS, f"{len(results)} result(s) saying {expected[0]!r}, then an answer")
