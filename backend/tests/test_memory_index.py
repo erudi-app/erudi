@@ -170,7 +170,7 @@ def test_what_is_forgotten_is_said_before_what_is_kept():
 
 @pytest.mark.parametrize("name", ["a[b]|c", "x" * 80, "d<e>"])
 def test_an_id_is_the_files_own_or_none(access, name):
-    if name == "d<e>" and os.name == "nt":
+    if os.name == "nt" and set(name) & set("|<>"):
         pytest.skip("no such name on Windows")
     _put(access.shared, name, "Title")
     assert "- (see ls): Title" in index.memory_section(access, "medium")
