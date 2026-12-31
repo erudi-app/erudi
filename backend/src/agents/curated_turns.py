@@ -121,6 +121,15 @@ CURATED_KINDS: dict[str, CuratedKind] = {
         'conversation, or choose "Compact the conversation" in the + menu beside the message box '
         "to summarize it now."
     ),
+    # The same once a tool of the turn ran: a normal line, its trace kept.
+    "summary_failed_after_steps": CuratedKind(
+        "The answer stopped: this conversation no longer fits the model's context window, and "
+        "its earlier messages could not be summarized to make room (with room for an answer "
+        "the request needs about {prompt_tokens} tokens; the window holds {context_tokens}). "
+        "Anything its steps did is kept. Start a new conversation, or choose "
+        '"Compact the conversation" in the + menu beside the message box to summarize it now.',
+        error=False,
+    ),
     # The MLX child's GPU ran out of memory (#504): the model is probably too
     # large for this computer's memory right now. No numbers: the engine's own
     # line travels as the turn's Details.

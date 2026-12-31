@@ -15,11 +15,14 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 
 from src.agents.reasoning_effort import NO_REASONING_PLAN
-from src.agents.result_room import KEPT_TAIL_CHARS, answer_reserve, cut_to_room
+from src.agents.result_room import KEPT_TAIL_CHARS, answer_reserve, cut_to_room, within_room
 from src.agents.runner import AgentRunner
 from src.agents.tools import _INSTRUCTION_TAILS
+from src.shell.cow import Effects
+from src.shell.effects import IN_THE_TRASH, changed_line
 from tests import test_compaction_keep as keep
 from tests._helpers import ToolableFakeChatModel
+from tests.test_compaction_refusals import _budget_request_tokens, _pause_of
 from tests.test_compaction_keep import (
     _PARAMS,
     _alternating,
@@ -69,7 +72,7 @@ class _Model(ToolableFakeChatModel):
         )
 
 
-async def _results(monkeypatch, *steps, window, seed=()):
+async def _run(monkeypatch, *steps, window, seed=(), saver=None, question="copy it all"):
     _WindowEngine.window = window
     main = _Model(messages=iter([*steps, AIMessage(content="Here.")]))
     summary = _ScriptedSummaryModel(messages=iter([]))
@@ -78,14 +81,14 @@ async def _results(monkeypatch, *steps, window, seed=()):
         "build_chat_model",
         lambda llm, **kw: summary if kw.get("effort_plan") is NO_REASONING_PLAN else main,
     )
-    saver = InMemorySaver()
+    saver = saver or InMemorySaver()
     if seed:
         await _seed(saver, "room", list(seed))
     events = [
         e
         async for e in AgentRunner(checkpointer=saver).astream_text(
             llm=_Llm(),
-            user_message="copy it all",
+            user_message=question,
             system_prompt="s",
             params=_PARAMS,
             thread_id="room",
@@ -93,8 +96,13 @@ async def _results(monkeypatch, *steps, window, seed=()):
             compaction_threshold=80,
         )
     ]
+    return events, await _state(saver, "room")
+
+
+async def _results(monkeypatch, *steps, **kwargs):
+    events, thread = await _run(monkeypatch, *steps, **kwargs)
     assert "".join(e["text"] for e in events if e["t"] == "answer") == "Here."
-    return [m.content for m in await _state(saver, "room") if m.type == "tool"]
+    return [m.content for m in thread if m.type == "tool"]
 
 
 async def test_a_turn_that_reads_on_keeps_room_for_its_answer(monkeypatch):
@@ -126,9 +134,65 @@ async def test_without_a_known_window_nothing_is_cut(monkeypatch):
     assert await _results(monkeypatch, *(_read(c) for c in "abcd"), window=None) == [PART] * 4
 
 
+def _history_kept(monkeypatch):
+    """Six thousand tokens of history that no summary can replace."""
+    monkeypatch.setattr(keep, "SUMMARY", "Bonjour.")  # rejected: far too short
+    return _alternating(20, 300)
+
+
+@pytest.mark.parametrize("paused_before", [False, True])
+async def test_a_history_no_summary_could_replace_leaves_no_room(monkeypatch, paused_before):
+    """The compaction failed, in this turn or in the one before: what it would
+    have freed is not there, and the results are cut to what is."""
+    saver = InMemorySaver()
+    seed = _history_kept(monkeypatch)
+    if paused_before:
+        long = "word " * 1_300
+        await _results(monkeypatch, window=9_886, seed=seed, saver=saver, question=long)
+        assert _pause_of(saver, "room") is not None
+        seed = ()
+    results = await _results(
+        monkeypatch, *(_read(c) for c in "abc"), window=9_886, seed=seed, saver=saver
+    )
+    assert len(results) == 3
+    assert all("characters left out here" in r for r in results[1:])
+
+
+async def test_a_refusal_after_a_step_keeps_what_the_steps_did(monkeypatch):
+    """No summary, and even a cut result does not fit: the turn that began by
+    reading ends on a line of its own, no red failure that loses its trace."""
+    monkeypatch.setattr(keep, "SUMMARY", "Bonjour.")
+    seeds = [_alternating(30, size) for size in range(280, 330)]
+    seed = [s for s in seeds if _budget_request_tokens(s) < 9_886 - 512 - 60][-1]
+    events, thread = await _run(monkeypatch, _read("a"), window=9_886, seed=seed)
+
+    (line,) = [e for e in events if "curated_error" in e]
+    assert line["curated_error"]["kind"] == "summary_failed_after_steps"
+    assert "curated" not in line and "kept" in line["text"]
+    assert any(e["t"] == "tool_result" for e in events)
+    assert thread[-1].text == line["text"]
+
+
+def test_several_texts_share_the_room():
+    parts = [{"type": "text", "text": "word " * 1_000} for _ in range(5)]
+    image = {"type": "image_url", "image_url": {"url": "data:"}}
+    cut = within_room([*parts, image], 5_000, 0.0)
+    assert cut[-1] is image
+    assert sum(len(p["text"]) for p in cut[:-1]) * 1.2 / 4 <= 5_000
+
+
+def test_what_a_command_changed_is_read_whole_after_a_cut():
+    """The longest list of changes, the note on the Trash and the exit code."""
+    created = [f"{i:02d}-" + "n" * 95 for i in range(12)]
+    line = changed_line(Effects(created=created), {}, {})
+    assert len(line) > 1_000
+    text = "\n".join(["word " * 3_000, line, IN_THE_TRASH, "[exit code 0]"])
+    assert line in cut_to_room(text, 0, 1.2)
+
+
 def test_a_cut_text_keeps_its_end_whatever_the_room():
     cut = cut_to_room(PART, -500, 1.2)
-    assert cut.endswith(PART[-KEPT_TAIL_CHARS:]) and len(cut) < 1_100
+    assert cut.endswith(PART[-KEPT_TAIL_CHARS:]) and len(cut) < KEPT_TAIL_CHARS + 300
     assert cut_to_room("short", -500, 1.2) == "short"
     # A search's instruction lines, cut off a later turn, are never split.
     assert max(map(len, _INSTRUCTION_TAILS)) <= KEPT_TAIL_CHARS

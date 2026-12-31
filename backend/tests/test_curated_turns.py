@@ -140,6 +140,7 @@ def test_every_kind_is_english_ascii_and_formats_with_its_params():
         "steps_too_long": {"prompt_tokens": 13531, "context_tokens": 8584},
         "steps_too_long_memory": {"prompt_tokens": 13531, "context_tokens": 8584},
         "summary_failed": {"prompt_tokens": 9030, "context_tokens": 8192},
+        "summary_failed_after_steps": {"prompt_tokens": 9030, "context_tokens": 8192},
         "prefill_timeout": {"minutes": 5},
         "decode_timeout": {"seconds": 120},
         "loop_limit": {},

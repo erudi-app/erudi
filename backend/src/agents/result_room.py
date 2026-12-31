@@ -16,11 +16,13 @@ from __future__ import annotations
 from typing import Any
 
 from src.agents.output_budget import OUTPUT_BUDGET_FLOOR_TOKENS
-from src.agents.token_accounting import APPROX_CHARS_PER_TOKEN
+from src.agents.token_accounting import APPROX_CHARS_PER_TOKEN, counter_weight
+from src.shell.effects import CHANGED_CHARS, IN_THE_TRASH
 
-# The end of a result, kept whatever the room: longer than the instruction
-# lines a search result ends with (``src.agents.tools``).
-KEPT_TAIL_CHARS = 800
+# The end of a result, kept whatever the room: what a command says last (the
+# list of its changes with the words around its names, the note on the Trash, its
+# exit code), longer than the instruction lines a search ends with.
+KEPT_TAIL_CHARS = CHANGED_CHARS + len(IN_THE_TRASH) + 200
 CUT_NOTE = (
     "\n[... {count} characters left out here: this conversation's context window is nearly "
     "full. Do not read more: answer from what you have, and say what you could not read ...]\n"
@@ -43,13 +45,22 @@ def cut_to_room(text: str, room: int, weight: float) -> str:
     return f"{text[:head]}{CUT_NOTE.format(count=left_out)}{text[-KEPT_TAIL_CHARS:]}"
 
 
-def with_text(content: Any, cut) -> Any:
-    """``content`` with ``cut`` applied to its text, its images untouched."""
+def within_room(content: Any, room: int, measured: float) -> Any:
+    """A result's ``content`` within ``room`` tokens, shared between its texts;
+    its images are left as they are. ``measured``: the real tokens per chars/4
+    of the last request (0: not known), when a text's own estimate is lower."""
+    from langchain_core.messages import HumanMessage
+
     if isinstance(content, str):
-        return cut(content)
+        return cut_to_room(content, room, max(measured, counter_weight(HumanMessage(content))))
+    texts = [i for i, part in enumerate(content) if _is_text(part)]
     return [
-        {**part, "text": cut(part["text"])}
-        if isinstance(part, dict) and part.get("type") == "text"
+        {**part, "text": within_room(part["text"], room // len(texts), measured)}
+        if i in texts
         else part
-        for part in content
+        for i, part in enumerate(content)
     ]
+
+
+def _is_text(part: Any) -> bool:
+    return isinstance(part, dict) and part.get("type") == "text"

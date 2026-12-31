@@ -97,7 +97,7 @@ from src.agents.model_factory import build_chat_model
 from src.agents.output_budget import OUTPUT_BUDGET_FLOOR_TOKENS
 from src.agents.overflow import ContextOverflow, parse_context_overflow
 from src.agents.reasoning_effort import NO_REASONING_PLAN, EffortPlan
-from src.agents.result_room import answer_reserve, cut_to_room, with_text
+from src.agents.result_room import answer_reserve, within_room
 from src.agents.token_accounting import (
     BUDGET_DENSE_TOKENS,
     COUNTER_DENSE_TOKENS,
@@ -2253,14 +2253,8 @@ def _summarization_middleware_class():
                 or not _known_window(self.allocated_window)
             ):
                 return result
-            room = self._result_room(messages)
-            measured = hop_ratio(messages[-1]) or 0.0
-            cut = with_text(
-                result.content,
-                lambda text: cut_to_room(
-                    text, room, max(measured, counter_weight(ToolMessage(text, tool_call_id="")))
-                ),
-            )
+            room = self._result_room(messages, request.state.get(COMPACTION_PAUSE_KEY))
+            cut = within_room(result.content, room, hop_ratio(messages[-1]) or 0.0)
             if cut == result.content:
                 return result
             logger.warning(
@@ -2269,12 +2263,13 @@ def _summarization_middleware_class():
             )
             return result.model_copy(update={"content": cut})
 
-        def _result_room(self, messages) -> int:
+        def _result_room(self, messages, paused_at) -> int:
             """The tokens one result of the last step may take: what the
             allocated window has left past ``answer_reserve``, shared between
             the calls of the step. What a compaction can still absorb counts
             as free, at the size of its summary: it runs before the next call
-            of the model."""
+            of the model, unless one failed, in this turn or a little before
+            (``paused_at``, the state's ``COMPACTION_PAUSE_KEY``)."""
             self._freeze(messages)
             # The engine's own count of the request that made the call, when it
             # gave one, then the call.
@@ -2286,6 +2281,8 @@ def _summarization_middleware_class():
             # (``compaction_cutoff``).
             history = self._real_count(messages[: max(0, question - 1)])
             freed = max(0, history - summary_cap(self.allocated_window))
+            if _compaction_paused(messages, paused_at):
+                freed = 0
             left = self.allocated_window - answer_reserve(self.allocated_window) - used + freed
             return left // max(1, len(getattr(messages[-1], "tool_calls", None) or []))
 
@@ -2322,15 +2319,19 @@ def _summarization_middleware_class():
             return _refusal_figures(self._budget_count(messages), self.allocated_window)
 
         def _refuse_unless_it_fits(self, messages, *, state_update=None) -> None:
-            """Raise ``TurnRefused`` (``summary_failed``) when the whole
+            """Raise ``TurnRefused`` (``summary_failed``, or
+            ``summary_failed_after_steps`` once a tool of the turn ran, whose
+            work the line then says is kept) when the whole
             request -- ``O`` + ``messages``, budget-counted -- does not fit the
             allocated window (``_refusal_figures``), no compaction having made
             room; ``state_update`` is what the refusal still writes."""
             figures = self._refusal(messages)
             if figures is not None:
                 needed, limit = figures
+                asked = last_human_index(messages) or 0
+                steps = any(getattr(m, "type", None) == "tool" for m in messages[asked:])
                 raise TurnRefused(
-                    "summary_failed",
+                    "summary_failed_after_steps" if steps else "summary_failed",
                     state_update=state_update,
                     prompt_tokens=needed,
                     context_tokens=limit,
@@ -2831,6 +2832,12 @@ def _context_overflow_answer(overflow: ContextOverflow, memory_bound: Optional[i
         prompt_tokens=overflow.prompt_tokens,
         context_tokens=overflow.context_tokens,
     )
+
+
+def _closing_line(curated: dict) -> str:
+    """What the model reads back of a turn that ended on ``curated``: the
+    generic failure, or the line itself when it is none (its steps ran)."""
+    return ERROR_MESSAGE if curated.get("curated") else curated["text"]
 
 
 def _share_field(share: Optional[float]) -> str:
@@ -4074,12 +4081,15 @@ class AgentRunner:
                             f"prompt_tokens={refusal.params.get('prompt_tokens')}, "
                             f"context_tokens={refusal.params.get('context_tokens')}"
                         )
-                        await self._repair_alternation(agent, run_config, slipped)
+                        curated = curated_answer(refusal.kind, **refusal.params)
+                        await self._repair_alternation(
+                            agent, run_config, slipped, text=_closing_line(curated)
+                        )
                         if refusal.state_update:
                             await self._write_compaction_state(
                                 agent, run_config, refusal.state_update
                             )
-                        yield _record(curated_answer(refusal.kind, **refusal.params))
+                        yield _record(curated)
                     except RunawayToolCallException as exc:
                         # A tool call that is not whole never runs
                         # (``tool_call_bound``), and the model, told so once
@@ -4158,10 +4168,9 @@ class AgentRunner:
                                 f"alone_share={_share_field(overflow.alone_share)}"
                             )
                             curated = _context_overflow_answer(overflow, _memory_bound_of(engine))
-                            # What the steps did stays: the model reads why the
-                            # turn stopped there, not a failure.
-                            closing = {} if curated.get("curated") else {"text": curated["text"]}
-                            await self._repair_alternation(agent, run_config, slipped, **closing)
+                            await self._repair_alternation(
+                                agent, run_config, slipped, text=_closing_line(curated)
+                            )
                             yield _record(curated)
                         elif is_child_prefill_timeout(exc):
                             # Defense in depth (#573 alignment): the MLX child's

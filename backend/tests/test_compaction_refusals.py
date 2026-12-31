@@ -281,7 +281,12 @@ async def test_an_engine_overflow_caused_by_the_history_stays_the_conversation_k
     }
 
 
-async def test_a_hop_two_overflow_caused_by_a_big_tool_result_names_the_steps(monkeypatch):
+@pytest.mark.parametrize(
+    "bound, kind", [(11_886, "steps_too_long_memory"), (None, "steps_too_long")]
+)
+async def test_a_hop_two_overflow_caused_by_a_big_tool_result_names_the_steps(
+    monkeypatch, bound, kind
+):
     """The current turn's tool round comes back in a new conversation too, and
     the message is one sentence: neither "this conversation" nor "this message
     alone"."""
@@ -321,7 +326,7 @@ async def test_a_hop_two_overflow_caused_by_a_big_tool_result_names_the_steps(mo
         )
 
     _WindowEngine.window = 11_886
-    monkeypatch.setattr(_WindowEngine, "memory_bound_tokens", classmethod(lambda cls: 11_886))
+    monkeypatch.setattr(_WindowEngine, "memory_bound_tokens", classmethod(lambda cls: bound))
     monkeypatch.setattr(ChatOpenAI, "_astream", _server)
     main = erudi_chat_openai_class()(
         base_url="http://127.0.0.1:1/v1", api_key="k", model="m", streaming=True
@@ -352,7 +357,7 @@ async def test_a_hop_two_overflow_caused_by_a_big_tool_result_names_the_steps(mo
 
     assert len(calls) == 2
     (curated,) = _curated(events)
-    assert curated["kind"] == "steps_too_long_memory"
+    assert curated["kind"] == kind
     assert curated["params"]["context_tokens"] == 11_886
     # The steps ran: a line with its trace, that the model reads back.
     assert not any(e.get("curated") for e in events)

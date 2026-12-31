@@ -744,8 +744,10 @@ A turn seldom gets there by its own steps: a tool's result is cut to what the wi
 (`src/agents/result_room.py`, the compaction middleware's `awrap_tool_call`). The room is the allocated
 window, less what the call that asked for the tool already occupied (the engine's own count when it gave
 one), less an eighth of the window (1,024 tokens at least) kept for the answer; what a compaction can
-still absorb counts as free, and the calls of one step share the room. A result past it loses its middle, never
-its last 800 characters (how a command ended, how to read on, the instruction lines of a search), and says
+still absorb counts as free, unless one failed in this turn or the automatic one is paused, and the calls of
+one step share the room, as do the texts of one result. A result past it loses its middle, never
+its end, about 1,300 characters (what a command changed and how it ended, how to read on, the instruction
+lines of a search), and says
 how much was left out and that the model must answer from what it has. `backend.log` has one
 `Tool result cut, the context window is nearly full` warning per result. An image a command shows is
 not cut.
@@ -780,7 +782,8 @@ would turn away requests the engine serves.
   allocated window with the 512-token floor, the turn is refused (`summary_failed`): `This
   conversation no longer fits the model's context window, and its earlier messages could not be
   summarized to make room (...). Start a new conversation, or use Compact in this conversation's
-  settings to summarize it now.`
+  settings to summarize it now.` Once a tool of the turn ran, the refusal is a normal line that says
+  what the steps did is kept (`summary_failed_after_steps`): its trace stays, and the model reads it back.
 
 `backend.log` carries one `Agent turn refused before generation: kind=...` warning per refusal,
 with both figures.
@@ -801,6 +804,7 @@ mid-answer, or hit the tool-loop limit, is a **curated turn**: one entry of `CUR
 | `steps_too_long` | `prompt_tokens`, `context_tokens` | The message fits, the tool calls and results of its own turn do not; what the steps did stays (a normal answer, not red) |
 | `steps_too_long_memory` | `prompt_tokens`, `context_tokens` | The same, the window being the memory bound |
 | `summary_failed` | `prompt_tokens`, `context_tokens` | The summary that would make room failed or was rejected, and the request does not fit; suggests a new conversation or Compact in the conversation's settings |
+| `summary_failed_after_steps` | `prompt_tokens`, `context_tokens` | The same once a tool of the turn ran; what the steps did stays (a normal answer, not red) |
 | `prefill_timeout` | `minutes` | No first token within the budget |
 | `decode_timeout` | `seconds` | Silent mid-answer past the inter-chunk budget |
 | `loop_limit` | — | The limit of tool steps, with no answer written; what the steps did stays (a normal answer, not red) |
@@ -1406,7 +1410,7 @@ has no boundary: its queued messages wait for its end and run as their own turns
 - **The context window.** The answer goes on with them as if they had been sent: when they make
   the request overflow the window, the compaction runs on this very call, with no notice, exactly
   as for a message sent normally; a summary that fails takes the same paths (a pause, or the
-  red `summary_failed` turn when the request no longer fits).
+  `summary_failed_after_steps` line when the request no longer fits, since a tool ran before them).
 - **Inside the turn.** A slipped message is not where the turn starts: its own bounds stay the
   question's (its tool results are sent whole, the compaction never summarizes past the question,
   a pause anchors on the question). Every bound of the turn finds the question through
